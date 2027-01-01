@@ -389,8 +389,8 @@ impl WorktreeModalModel {
         };
         Ok(ManagementPlan {
             operation,
-            job: copy::JOB_ADDING_WORKTREE.as_str(),
-            failure: copy::WORKTREE_ADD_FAILED.as_str(),
+            job: copy::JOB_ADDING_WORKTREE,
+            failure: copy::WORKTREE_ADD_FAILED,
         })
     }
 }

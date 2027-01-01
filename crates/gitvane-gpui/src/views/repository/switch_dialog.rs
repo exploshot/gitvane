@@ -9,6 +9,7 @@ use crate::copy;
 use crate::model::{SwitchDialogAction, SwitchDialogOperation, SwitchDialogState};
 use crate::organisms::{SwitchDialogHandler, switch_dialog};
 use crate::views::bind;
+use texts::Label;
 
 impl RepositoryView {
     pub(super) fn spawn_switch(
@@ -141,42 +142,40 @@ impl RepositoryView {
         };
         self.ref_mutations += 1;
         let selected = self.graph_selected.clone();
-        self.spawn_tracked(
-            copy::JOB_CONTEXT_CHECKOUT.as_str(),
-            working,
-            cx,
-            move |view, outcome, cx| {
-                view.ref_mutations = view.ref_mutations.saturating_sub(1);
-                match outcome {
-                    Ok(result) => {
-                        view.switch_dialog = None;
-                        view.load_recoverable(cx);
-                        view.reload(cx);
-                        view.announce(copy::job_finished(copy::JOB_CONTEXT_CHECKOUT), cx);
-                        if let Some(returned) = &result.switch_return {
-                            view.announce_local_changes(returned, cx);
-                        }
-                        if let Some(warning) = result.post_checkout_warning {
-                            view.warn(warning, None, cx);
-                        }
-                        if view.graph_selected == selected
-                            && let Some(sha) = &reveal
-                        {
-                            view.select_revealed(sha, cx);
-                        }
+        self.spawn_tracked(copy::JOB_CONTEXT_CHECKOUT, working, cx, move |view, outcome, cx| {
+            view.ref_mutations = view.ref_mutations.saturating_sub(1);
+            match outcome {
+                Ok(result) => {
+                    view.switch_dialog = None;
+                    view.load_recoverable(cx);
+                    view.reload(cx);
+                    view.announce(
+                        Label::sentence(move || copy::job_finished(copy::JOB_CONTEXT_CHECKOUT)),
+                        cx,
+                    );
+                    if let Some(returned) = &result.switch_return {
+                        view.announce_local_changes(returned, cx);
                     }
-                    Err(error) => {
-                        if reload_on_refusal {
-                            view.reload(cx);
-                        }
-                        if !view.switch_blocked(reveal, &error, cx) {
-                            view.switch_dialog = None;
-                            view.report_operation_error(copy::CHECKOUT_FAILED, &error, cx);
-                        }
+                    if let Some(warning) = result.post_checkout_warning {
+                        view.warn(warning, None, cx);
+                    }
+                    if view.graph_selected == selected
+                        && let Some(sha) = &reveal
+                    {
+                        view.select_revealed(sha, cx);
                     }
                 }
-            },
-        );
+                Err(error) => {
+                    if reload_on_refusal {
+                        view.reload(cx);
+                    }
+                    if !view.switch_blocked(reveal, &error, cx) {
+                        view.switch_dialog = None;
+                        view.report_operation_error(copy::CHECKOUT_FAILED, &error, cx);
+                    }
+                }
+            }
+        });
     }
 
     pub(super) fn switch_blocked(
@@ -225,10 +224,9 @@ impl RepositoryView {
             SwitchMutationRefusal::CheckedOutElsewhere { branch_name, worktree_path } => {
                 self.switch_dialog = None;
                 let path = PathBuf::from(worktree_path);
-                let action =
-                    self.retry_action(copy::OPEN_THAT_WORKTREE.as_str(), cx, move |_view, cx| {
-                        cx.emit(RepositoryEvent::Open(path.clone()));
-                    });
+                let action = self.retry_action(copy::OPEN_THAT_WORKTREE, cx, move |_view, cx| {
+                    cx.emit(RepositoryEvent::Open(path.clone()));
+                });
                 self.report_operation_error_with_action(
                     copy::switch_checked_out_elsewhere(branch_name),
                     error,

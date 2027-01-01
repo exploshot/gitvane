@@ -143,7 +143,7 @@ impl RepositoryView {
         self.triage.focus_pending = true;
         let generation = self.triage.generation;
         self.spawn_tracked(
-            copy::JOB_OPENING_JIRA_TRIAGE.as_str(),
+            copy::JOB_OPENING_JIRA_TRIAGE,
             self.runtime.triage_connections(),
             cx,
             move |view, result, cx| {
@@ -218,7 +218,7 @@ impl RepositoryView {
             TriageAction::Mark { .. } => None,
         };
         let work = self.runtime.triage(connection, action.clone());
-        self.spawn_tracked(label.map(|text| text.as_str()), work, cx, move |view, result, cx| {
+        self.spawn_tracked(label, work, cx, move |view, result, cx| {
             if generation != view.triage.generation {
                 return;
             }
@@ -377,7 +377,7 @@ impl RepositoryView {
                     );
                     self.focus_search(TRIAGE_INPUT_ID, cx);
                     self.spawn_tracked(
-                        copy::JOB_LOADING_ISSUE_TRANSITIONS.as_str(),
+                        copy::JOB_LOADING_ISSUE_TRANSITIONS,
                         work,
                         cx,
                         move |view, result, cx| {
@@ -840,7 +840,7 @@ impl RepositoryView {
                                 .and_then(|validated| validated.issue_url(&issue.issue_id));
                         open_external(
                             url.map(Some),
-                            copy::ISSUE_OPEN_FAILED.as_str(),
+                            copy::ISSUE_OPEN_FAILED,
                             &this.messages,
                             None,
                             cx,
@@ -1005,26 +1005,21 @@ impl RepositoryView {
         self.triage.links_revision = self.triage.links_revision.wrapping_add(1);
         let revision = self.triage.links_revision;
         let generation = self.triage.generation;
-        self.spawn_tracked(
-            copy::JOB_LOADING_JIRA_LINKS.as_str(),
-            work,
-            cx,
-            move |view, result, cx| {
-                if generation != view.triage.generation || revision != view.triage.links_revision {
-                    return;
-                }
-                match result {
-                    Ok(links) => view.triage.links = links,
-                    Err(error) => {
-                        if view.triage.links.is_none() {
-                            view.triage.links_connection = None;
-                        }
-                        view.report_read_error(copy::TRIAGE_PR_ERROR, &error, cx)
+        self.spawn_tracked(copy::JOB_LOADING_JIRA_LINKS, work, cx, move |view, result, cx| {
+            if generation != view.triage.generation || revision != view.triage.links_revision {
+                return;
+            }
+            match result {
+                Ok(links) => view.triage.links = links,
+                Err(error) => {
+                    if view.triage.links.is_none() {
+                        view.triage.links_connection = None;
                     }
+                    view.report_read_error(copy::TRIAGE_PR_ERROR, &error, cx)
                 }
-                cx.notify();
-            },
-        );
+            }
+            cx.notify();
+        });
     }
 
     fn triage_section(
@@ -1195,7 +1190,7 @@ impl RepositoryView {
                     if crate::model::is_browsable(key) {
                         open_external(
                             Ok(Some(key.to_owned())),
-                            copy::ISSUE_OPEN_FAILED.as_str(),
+                            copy::ISSUE_OPEN_FAILED,
                             &view.messages,
                             None,
                             cx,
@@ -1207,7 +1202,7 @@ impl RepositoryView {
                             key.to_owned(),
                         );
                         view.spawn_tracked(
-                            copy::JOB_OPENING_ISSUE.as_str(),
+                            copy::JOB_OPENING_ISSUE,
                             opening,
                             cx,
                             |view, outcome, cx| {

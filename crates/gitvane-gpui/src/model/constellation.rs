@@ -18,6 +18,7 @@ use crate::model::node_canvas::{
 use crate::model::review_drafts::line_in;
 use crate::model::{DiffModel, Emphasis, sourced_emphases, syntax_language};
 use crate::theme;
+use texts::Label;
 
 pub const ZOOM_MIN: f32 = 0.2;
 pub const ZOOM_MAX: f32 = 2.4;
@@ -239,7 +240,7 @@ struct Branch {
     to: usize,
     rect: Rect,
     dash: Option<Dash>,
-    label: Option<String>,
+    label: Option<Label>,
     lit: bool,
 }
 
@@ -315,7 +316,8 @@ impl Trunk {
         let distance = |branch: &Branch| (branch_y(&branch.rect) - self.origin.1).abs();
         branches.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
         let mut pin = uses.filter(|count| *count > 1).map(|count| {
-            (copy::relation_fanout(ReviewRelationKind::SymbolDefUse, count), self.pin)
+            let fanout = move || copy::relation_fanout(ReviewRelationKind::SymbolDefUse, count);
+            (Label::sentence(fanout), self.pin)
         });
         let (mut down, mut up): (Option<f32>, Option<f32>) = (None, None);
         branches
@@ -667,7 +669,7 @@ impl Constellation {
         let inside = cross.iter().filter_map(|edge| {
             let rect = rects.get(&edge.to)?;
             let label = (edge.kind != ReviewRelationKind::SymbolDefUse)
-                .then(|| copy::relation_label(edge.kind).to_owned());
+                .then(|| Label::from(copy::relation_label(edge.kind)));
             Some((
                 edge.from,
                 Branch { to: edge.to, rect: *rect, dash: dash_for(edge.kind), label, lit: false },
@@ -734,7 +736,7 @@ impl Constellation {
             from: edge.from,
             to: edge.to,
             dash: dash_for(edge.kind),
-            label: Some(copy::relation_label(edge.kind).to_owned()),
+            label: Some(copy::relation_label(edge.kind).into()),
             pinned: None,
             lit: false,
             directed: true,

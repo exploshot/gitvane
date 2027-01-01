@@ -204,7 +204,7 @@ impl PullRequestPreviewHost {
         spawn_tracked_with(
             self.jobs.clone(),
             self.messages.clone(),
-            Some(copy::JOB_KEEPING_PREVIEW_PLACE.as_str()),
+            Some(copy::JOB_KEEPING_PREVIEW_PLACE),
             JobTracking::routine(),
             saving,
             cx,
@@ -256,7 +256,7 @@ impl PullRequestPreviewHost {
         spawn_tracked_with(
             self.jobs.clone(),
             self.messages.clone(),
-            Some(copy::JOB_FINDING_PREVIEW_PAGES.as_str()),
+            Some(copy::JOB_FINDING_PREVIEW_PAGES),
             JobTracking { canceller: Some(canceller), ..JobTracking::finished() },
             loading,
             cx,
@@ -338,8 +338,8 @@ impl PullRequestPreviewHost {
             PreviewAction::Open(number) => match model.begin_open(number) {
                 Ok(target) => self.finish_preview(
                     run,
-                    copy::JOB_OPENING_PREVIEW.as_str(),
-                    copy::PREVIEW_OPEN_FAILED.as_str(),
+                    copy::JOB_OPENING_PREVIEW,
+                    copy::PREVIEW_OPEN_FAILED,
                     runtime.preview_open(path, target),
                     PreviewModel::apply_open,
                     cx,
@@ -349,14 +349,12 @@ impl PullRequestPreviewHost {
             PreviewAction::Approve(approval) => {
                 if let Some((identity, digest)) = model.begin_approve(approval) {
                     let (job, failure) = match approval {
-                        PreviewApproval::Configuration => (
-                            copy::JOB_APPROVING_PREVIEW.as_str(),
-                            copy::PREVIEW_APPROVE_FAILED.as_str(),
-                        ),
-                        PreviewApproval::Hosts => (
-                            copy::JOB_ALLOWING_PREVIEW_HOSTS.as_str(),
-                            copy::PREVIEW_ALLOW_HOSTS_FAILED.as_str(),
-                        ),
+                        PreviewApproval::Configuration => {
+                            (copy::JOB_APPROVING_PREVIEW, copy::PREVIEW_APPROVE_FAILED)
+                        }
+                        PreviewApproval::Hosts => {
+                            (copy::JOB_ALLOWING_PREVIEW_HOSTS, copy::PREVIEW_ALLOW_HOSTS_FAILED)
+                        }
                     };
                     self.finish_preview(
                         run,
@@ -372,7 +370,7 @@ impl PullRequestPreviewHost {
                 if let Some((identity, shown)) = model.begin_images() {
                     let fetched = runtime.preview_fetch_images(path, identity.clone(), shown);
                     let job = copy::JOB_DOWNLOADING_PREVIEW_IMAGES;
-                    self.spawn_tracked(job.as_str(), fetched, cx, move |view, outcome, cx| {
+                    self.spawn_tracked(job, fetched, cx, move |view, outcome, cx| {
                         let (images, failure) = match outcome {
                             Ok(fetched) => fetched,
                             Err(error) => (None, Some(error)),
@@ -392,8 +390,8 @@ impl PullRequestPreviewHost {
                     let exported = runtime.preview_export(path, proposal);
                     self.finish_preview(
                         run,
-                        copy::JOB_EXPORTING_PREVIEW.as_str(),
-                        copy::PREVIEW_EXPORT_FAILED.as_str(),
+                        copy::JOB_EXPORTING_PREVIEW,
+                        copy::PREVIEW_EXPORT_FAILED,
                         async move { preview_export_result(exported.await?) },
                         PreviewModel::apply_export,
                         cx,
@@ -405,8 +403,8 @@ impl PullRequestPreviewHost {
                     self.modal.open();
                     self.finish_preview(
                         run,
-                        copy::JOB_READING_PREVIEW_CONFIGURATION.as_str(),
-                        copy::PREVIEW_CONFIGURE_READ_FAILED.as_str(),
+                        copy::JOB_READING_PREVIEW_CONFIGURATION,
+                        copy::PREVIEW_CONFIGURE_READ_FAILED,
                         runtime.preview_configuration_has_comments(path),
                         PreviewModel::apply_form,
                         cx,
@@ -419,8 +417,8 @@ impl PullRequestPreviewHost {
             PreviewAction::Save => match model.begin_save() {
                 Some(Ok((identity, edit))) => self.finish_preview(
                     run,
-                    copy::JOB_CONFIGURING_PREVIEW.as_str(),
-                    copy::PREVIEW_CONFIGURE_FAILED.as_str(),
+                    copy::JOB_CONFIGURING_PREVIEW,
+                    copy::PREVIEW_CONFIGURE_FAILED,
                     runtime.preview_edit(path, identity, edit),
                     PreviewModel::apply_open,
                     cx,
@@ -433,8 +431,8 @@ impl PullRequestPreviewHost {
                     let starting = runtime.preview_start(path, identity);
                     self.finish_preview(
                         run,
-                        copy::JOB_STARTING_PREVIEW.as_str(),
-                        copy::PREVIEW_START_FAILED.as_str(),
+                        copy::JOB_STARTING_PREVIEW,
+                        copy::PREVIEW_START_FAILED,
                         stop_if_left(cx.weak_entity(), runtime, starting, |launch| {
                             launch.owned_session().into_iter().collect()
                         }),
@@ -447,8 +445,8 @@ impl PullRequestPreviewHost {
                 if let Some(identity) = model.begin_use_checkout() {
                     self.finish_preview(
                         run,
-                        copy::JOB_CONFIGURING_PREVIEW.as_str(),
-                        copy::PREVIEW_CONFIGURE_FAILED.as_str(),
+                        copy::JOB_CONFIGURING_PREVIEW,
+                        copy::PREVIEW_CONFIGURE_FAILED,
                         runtime.preview_use_checkout(path, identity),
                         PreviewModel::apply_open,
                         cx,
@@ -460,8 +458,8 @@ impl PullRequestPreviewHost {
                 if let Some((identity, generation)) = model.begin_stop() {
                     self.finish_preview(
                         run,
-                        copy::JOB_STOPPING_PREVIEW.as_str(),
-                        copy::PREVIEW_STOP_FAILED.as_str(),
+                        copy::JOB_STOPPING_PREVIEW,
+                        copy::PREVIEW_STOP_FAILED,
                         runtime.preview_stop(path, identity, generation),
                         PreviewModel::apply_session,
                         cx,
@@ -478,8 +476,8 @@ impl PullRequestPreviewHost {
                     };
                     self.finish_preview(
                         run,
-                        copy::JOB_REFRESHING_PREVIEW.as_str(),
-                        copy::PREVIEW_REFRESH_FAILED.as_str(),
+                        copy::JOB_REFRESHING_PREVIEW,
+                        copy::PREVIEW_REFRESH_FAILED,
                         runtime.preview_open(path, target),
                         PreviewModel::apply_open,
                         cx,
@@ -534,12 +532,12 @@ impl PullRequestPreviewHost {
             return;
         };
         self.spawn_tracked(
-            copy::JOB_OPENING_PREVIEW_PAGE.as_str(),
+            copy::JOB_OPENING_PREVIEW_PAGE,
             self.runtime.preview_page_address(identity, generation),
             cx,
             |view, address, cx| {
                 let url = address.map(|address| address.map(|(url, _)| url));
-                open_external(url, copy::PREVIEW_LINK_FAILED.as_str(), &view.messages, None, cx);
+                open_external(url, copy::PREVIEW_LINK_FAILED, &view.messages, None, cx);
             },
         );
     }
@@ -555,7 +553,7 @@ impl PullRequestPreviewHost {
         self.set_installing(true);
         let installing = self.runtime.preview_guest_install();
         self.spawn_tracked(
-            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING.as_str(),
+            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING,
             installing,
             cx,
             |view, outcome, cx| {
@@ -759,7 +757,7 @@ impl PullRequestPreviewHost {
         let kept = self.runtime.preview_kept_place(key.0.clone());
         let opening = self.runtime.preview_page_address(key.0.clone(), key.1);
         self.spawn_tracked(
-            copy::JOB_OPENING_PREVIEW_PAGE.as_str(),
+            copy::JOB_OPENING_PREVIEW_PAGE,
             async move { Ok::<_, shared_errors::Error>((kept.await, opening.await?)) },
             cx,
             move |view, outcome, cx| {
@@ -853,7 +851,7 @@ impl PullRequestPreviewHost {
     fn follow_preview_link(&mut self, link: Option<String>, cx: &mut Context<Self>) {
         if let Some(link) = link {
             let messages = self.messages.clone();
-            open_external(Ok(Some(link)), copy::PREVIEW_LINK_FAILED.as_str(), &messages, None, cx);
+            open_external(Ok(Some(link)), copy::PREVIEW_LINK_FAILED, &messages, None, cx);
         }
     }
 
@@ -1053,7 +1051,7 @@ impl PullRequestPreviewHost {
         let run = PreviewRun { side: PreviewSide::Base, stopping: false };
         self.finish_preview(
             run,
-            copy::JOB_COPYING_PREVIEW_CONFIGURATION.as_str(),
+            copy::JOB_COPYING_PREVIEW_CONFIGURATION,
             copy::PREVIEW_COPY_CONFIGURATION_FAILED,
             copying,
             PreviewModel::apply_open,
@@ -1076,7 +1074,7 @@ impl PullRequestPreviewHost {
             });
         self.settle_previews(cx);
         self.spawn_tracked(
-            copy::JOB_STARTING_PREVIEW_PAIR.as_str(),
+            copy::JOB_STARTING_PREVIEW_PAIR,
             starting,
             cx,
             move |view, outcome, cx| {
@@ -1128,7 +1126,7 @@ impl PullRequestPreviewHost {
             Ok((base, head, sequence)) => {
                 let loading = self.runtime.commit_files(self.path.clone(), head, vec![base]);
                 self.spawn_tracked(
-                    copy::JOB_LOADING_PREVIEW_COMPARISON.as_str(),
+                    copy::JOB_LOADING_PREVIEW_COMPARISON,
                     loading,
                     cx,
                     move |view, outcome, cx| {
@@ -1261,27 +1259,22 @@ impl PullRequestPreviewHost {
         cx: &mut Context<Self>,
     ) {
         let sequence = self.preview_side(side).sequence();
-        self.spawn_tracked(
-            copy::JOB_CONFIGURING_PREVIEW.as_str(),
-            request,
-            cx,
-            move |view, outcome, cx| {
-                let model = view.preview_side_mut(side);
-                match outcome {
-                    Ok(setup) => {
-                        model.apply_setup(sequence, setup);
-                        if model.setup().is_some_and(|form| form.close_when_saved) {
-                            view.close_preview_setup(side, cx);
-                        }
-                    }
-                    Err(error) => {
-                        model.fail(sequence);
-                        view.report_operation_error(copy::PREVIEW_SETUP_FAILED, &error, cx);
+        self.spawn_tracked(copy::JOB_CONFIGURING_PREVIEW, request, cx, move |view, outcome, cx| {
+            let model = view.preview_side_mut(side);
+            match outcome {
+                Ok(setup) => {
+                    model.apply_setup(sequence, setup);
+                    if model.setup().is_some_and(|form| form.close_when_saved) {
+                        view.close_preview_setup(side, cx);
                     }
                 }
-                cx.notify();
-            },
-        );
+                Err(error) => {
+                    model.fail(sequence);
+                    view.report_operation_error(copy::PREVIEW_SETUP_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
     }
 
     fn take_preview_values(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
@@ -1318,7 +1311,7 @@ impl PullRequestPreviewHost {
     fn finish_preview<T: 'static>(
         &mut self,
         run: PreviewRun,
-        job: &'static str,
+        job: ::texts::Text,
         failure: impl Into<Caption>,
         request: impl Future<Output = Result<T>> + 'static,
         apply: fn(&mut PreviewModel, u64, T),

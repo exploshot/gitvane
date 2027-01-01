@@ -329,7 +329,7 @@ impl AppShell {
                 let common = PathBuf::from(repository);
                 self.resolve_repository_tab(
                     common.clone(),
-                    copy::NOTIFICATION_OPEN_FAILED.as_str(),
+                    copy::NOTIFICATION_OPEN_FAILED,
                     move |shell, tab, cx| match tab {
                         Some(tab) => shell.open_checked_repository(tab, cx, |_, _| {}),
                         None => shell.open_checked_repository(common, cx, |_, _| {}),

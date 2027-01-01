@@ -107,7 +107,7 @@ impl FeedbackView {
 
     fn remember_email(&mut self, email: String, cx: &mut Context<Self>) {
         if let Err(error) = self.form.remember_email(email.clone()) {
-            return self.push_failed(copy::FEEDBACK_EMAIL_SAVE_FAILED.as_str(), &error, cx);
+            return self.push_failed(copy::FEEDBACK_EMAIL_SAVE_FAILED, &error, cx);
         }
         self.save_email(email, cx);
     }
@@ -120,7 +120,7 @@ impl FeedbackView {
     fn save_email(&mut self, email: String, cx: &mut Context<Self>) {
         self.persist(
             move |store| remember_feedback_email(store, &email),
-            copy::FEEDBACK_EMAIL_SAVE_FAILED.as_str(),
+            copy::FEEDBACK_EMAIL_SAVE_FAILED,
             cx,
         );
     }
@@ -130,7 +130,7 @@ impl FeedbackView {
         let identified = !self.form.anonymous();
         self.persist(
             move |store| remember_feedback_identified(store, identified),
-            copy::FEEDBACK_ANONYMOUS_SAVE_FAILED.as_str(),
+            copy::FEEDBACK_ANONYMOUS_SAVE_FAILED,
             cx,
         );
     }
@@ -138,7 +138,7 @@ impl FeedbackView {
     fn persist(
         &mut self,
         write: impl FnOnce(&SqlStore) -> shared_errors::Result<AppSettings> + Send + 'static,
-        failure: &'static str,
+        failure: ::texts::Text,
         cx: &mut Context<Self>,
     ) {
         let Some(store) = self.store.clone() else {
@@ -204,7 +204,7 @@ impl FeedbackView {
         }
         self.form.pending = FeedbackPending::Loading;
         let work = run_on(&self.handle, feedback::kinds());
-        self.spawn_tracked(copy::FEEDBACK_JOB_LOAD.as_str(), work, cx, Self::kinds_loaded);
+        self.spawn_tracked(copy::FEEDBACK_JOB_LOAD, work, cx, Self::kinds_loaded);
     }
 
     fn attach_view(&mut self, capture: Result<ViewCapture, Error>, cx: &mut Context<Self>) {
@@ -274,7 +274,7 @@ impl FeedbackView {
         };
         self.form.pending = FeedbackPending::Sending;
         let work = run_on(&self.handle, feedback::submit(draft));
-        self.spawn_tracked(copy::FEEDBACK_JOB_SUBMIT.as_str(), work, cx, Self::submitted);
+        self.spawn_tracked(copy::FEEDBACK_JOB_SUBMIT, work, cx, Self::submitted);
         cx.notify();
     }
 
@@ -321,7 +321,7 @@ impl FeedbackView {
         if self.form.pending != FeedbackPending::Idle || self.form.attachment_slots() == 0 {
             return;
         }
-        let picked = cx.prompt_for_paths(file_options(copy::FEEDBACK_IMAGE_PROMPT.as_str(), true));
+        let picked = cx.prompt_for_paths(file_options(copy::FEEDBACK_IMAGE_PROMPT, true));
         let slots = self.form.attachment_slots();
         let (messages, jobs, handle) =
             (self.messages.clone(), self.jobs.clone(), self.handle.clone());
@@ -380,7 +380,7 @@ impl FeedbackView {
         }
         self.form.pending = FeedbackPending::Attaching;
         let work = run_on(&self.handle, async { feedback::log_preview() });
-        self.spawn_tracked(copy::FEEDBACK_JOB_LOGS.as_str(), work, cx, Self::logs_loaded);
+        self.spawn_tracked(copy::FEEDBACK_JOB_LOGS, work, cx, Self::logs_loaded);
         cx.notify();
     }
 

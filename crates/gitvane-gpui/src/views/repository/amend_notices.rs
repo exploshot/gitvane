@@ -80,21 +80,16 @@ impl RepositoryView {
                     head_oid: head.clone(),
                 },
             );
-            self.spawn_tracked(
-                copy::JOB_CHECKING_REMOTE.as_str(),
-                reading,
-                cx,
-                move |view, outcome, cx| {
-                    if view.noticed.head.as_ref() != Some(&head)
-                        || view.noticed.amend != AmendState::Current
-                    {
-                        return;
-                    }
-                    view.noticed.remote_rewrite =
-                        Some(view.read_destructive_consequence(outcome, true, cx));
-                    cx.notify();
-                },
-            );
+            self.spawn_tracked(copy::JOB_CHECKING_REMOTE, reading, cx, move |view, outcome, cx| {
+                if view.noticed.head.as_ref() != Some(&head)
+                    || view.noticed.amend != AmendState::Current
+                {
+                    return;
+                }
+                view.noticed.remote_rewrite =
+                    Some(view.read_destructive_consequence(outcome, true, cx));
+                cx.notify();
+            });
         }
         let notices = match state {
             AmendState::Off => Vec::new(),

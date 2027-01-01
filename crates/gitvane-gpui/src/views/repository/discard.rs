@@ -87,7 +87,7 @@ pub(crate) fn restore_discard_action<V: 'static>(
     cx: &Context<V>,
 ) -> ToastAction {
     let view = cx.entity().downgrade();
-    let action = ToastAction::new(copy::ACTION_RESTORE.as_str(), move |_, cx| {
+    let action = ToastAction::new(copy::ACTION_RESTORE, move |_, cx| {
         let (id, path) = (id.clone(), path.clone());
         if view.update(cx, |view, cx| restore(view, id, path, cx)).is_err() {
             let messages = messages.clone();
@@ -199,23 +199,16 @@ impl RepositoryView {
     pub(super) fn restore_discard(&mut self, id: String, path: PathBuf, cx: &mut Context<Self>) {
         let restoring =
             self.runtime.mutate_all(path, vec![MutationOperation::RestoreDiscard { id }]);
-        self.spawn_tracked(
-            copy::JOB_RESTORING_DISCARD.as_str(),
-            restoring,
-            cx,
-            move |view, outcome, cx| {
-                match outcome {
-                    Ok(results) => {
-                        if push_restored(&view.messages, results, cx) {
-                            view.reload(cx);
-                        }
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::RESTORE_DISCARD_FAILED, &error, cx)
+        self.spawn_tracked(copy::JOB_RESTORING_DISCARD, restoring, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(results) => {
+                    if push_restored(&view.messages, results, cx) {
+                        view.reload(cx);
                     }
                 }
-                cx.notify();
-            },
-        );
+                Err(error) => view.report_operation_error(copy::RESTORE_DISCARD_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
     }
 }

@@ -49,8 +49,8 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
         .head
         .detail
         .clone()
-        .filter(|detail| detail.as_ref() != summary.as_ref() && *detail != title)
-        .map(|detail| message_detail(detail).into_any_element());
+        .filter(|detail| detail.as_str() != summary.as_str() && detail.as_str() != &*title)
+        .map(|detail| message_detail(detail.into()).into_any_element());
     let footer = layout::inline(px(theme::SPACE_6_PX))
         .flex_wrap()
         .justify_between()

@@ -11,27 +11,29 @@ use super::multiplan::{build_steps, cell_rect, on_critical_edge, repository_labe
 use super::node_canvas::{Anchor, FIT_MIN_SCALE, Point2, Rect, Scene, SceneEdge, SceneFrame};
 use crate::copy;
 use crate::theme;
+use texts::Label;
 
 fn edge_label(
     edge: &MultiplanDependency,
     prs: &HashMap<&str, &MultiplanPr>,
     waiting: &BTreeSet<(&str, &str)>,
     relates: bool,
-) -> String {
-    let rationale = match (&edge.evidence, edge.kind) {
-        (Some(evidence), _) => truncated(evidence),
-        (None, MultiplanDependencyKind::Stack) => copy::MULTIPLAN_EDGE_STACK.to_owned(),
-        (None, MultiplanDependencyKind::Production) => copy::MULTIPLAN_EDGE_PRODUCTION.to_owned(),
-        (None, MultiplanDependencyKind::Relates) => copy::MULTIPLAN_EDGE_RELATES.to_owned(),
-        (None, MultiplanDependencyKind::MergeFirst) => copy::MULTIPLAN_EDGE_MERGE_FIRST.to_owned(),
+) -> Label {
+    let rationale: Label = match (&edge.evidence, edge.kind) {
+        (Some(evidence), _) => truncated(evidence).into(),
+        (None, MultiplanDependencyKind::Stack) => copy::MULTIPLAN_EDGE_STACK.into(),
+        (None, MultiplanDependencyKind::Production) => copy::MULTIPLAN_EDGE_PRODUCTION.into(),
+        (None, MultiplanDependencyKind::Relates) => copy::MULTIPLAN_EDGE_RELATES.into(),
+        (None, MultiplanDependencyKind::MergeFirst) => copy::MULTIPLAN_EDGE_MERGE_FIRST.into(),
     };
     match (prs.get(edge.from_pr_id.as_str()), relates) {
         (Some(blocker), false)
             if waiting.contains(&(edge.to_pr_id.as_str(), edge.from_pr_id.as_str())) =>
         {
-            copy::multiplan_edge_blocked(&rationale, &blocker.key)
+            let blocker = blocker.key.clone();
+            Label::sentence(move || copy::multiplan_edge_blocked(&rationale, &blocker))
         }
-        (None, false) => copy::multiplan_edge_blocker_unknown(&rationale),
+        (None, false) => Label::sentence(move || copy::multiplan_edge_blocker_unknown(&rationale)),
         (Some(_), false) | (Some(_), true) | (None, true) => rationale,
     }
 }

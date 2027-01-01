@@ -27,6 +27,7 @@ use crate::theme;
 
 use super::{DiffSlot, RepositoryEvent, RepositoryView};
 use crate::views::{dependency_card_host, dependency_token_hover, spawn_token_releases};
+use texts::Label;
 
 impl RepositoryView {
     pub(super) fn comparing(&self) -> bool {
@@ -346,7 +347,7 @@ impl RepositoryView {
         let preview =
             self.runtime.dependency_config_preview(self.path.clone(), today, advisory_packages);
         self.spawn_tracked(
-            copy::JOB_PREVIEWING_DEPENDENCY_CONFIG.as_str(),
+            copy::JOB_PREVIEWING_DEPENDENCY_CONFIG,
             preview,
             cx,
             move |view, outcome, cx| {
@@ -383,7 +384,7 @@ impl RepositoryView {
         let writing = self.runtime.dependency_config_write(self.path.clone(), dialog.files());
         let generation = self.dependency_config_generation;
         self.spawn_tracked(
-            copy::JOB_WRITING_DEPENDENCY_CONFIG.as_str(),
+            copy::JOB_WRITING_DEPENDENCY_CONFIG,
             writing,
             cx,
             move |view, outcome, cx| {
@@ -396,7 +397,7 @@ impl RepositoryView {
                         push_severity(
                             &view.messages,
                             MessageSeverity::Info,
-                            copy::dependency_config_written(count),
+                            Label::sentence(move || copy::dependency_config_written(count)),
                             None,
                             None,
                             cx,
@@ -479,7 +480,7 @@ impl RepositoryView {
             copy::JOB_LOADING_DEPENDENCY_DETAIL
         };
         let generation = load.generation;
-        self.spawn_tracked(label.as_str(), reading, cx, move |view, outcome, cx| {
+        self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
             view.apply_dependency_detail(slot, &manifest, generation, scan, outcome, cx)
         });
     }
@@ -572,7 +573,7 @@ impl RepositoryView {
         let syncing = self.runtime.dependency_sync_corpus();
         self.history_deps_mut().set_syncing(true);
         self.spawn_tracked(
-            copy::JOB_SYNCING_ADVISORY_CORPUS.as_str(),
+            copy::JOB_SYNCING_ADVISORY_CORPUS,
             syncing,
             cx,
             move |view, outcome, cx| view.apply_corpus_sync(outcome, cx),

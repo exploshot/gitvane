@@ -80,7 +80,7 @@ impl AppShell {
             form.set_text(SourceField::Url, std::mem::take(&mut self.clone_address));
             match default_clone_folder(self.last_clone_folder.as_deref()) {
                 Ok(folder) => form.set_text(SourceField::Destination, folder),
-                Err(error) => self.report(copy::CLONE_TITLE.as_str(), error, cx),
+                Err(error) => self.report(copy::CLONE_TITLE, error, cx),
             }
         }
         self.source_dialog = Some(form);
@@ -141,7 +141,7 @@ impl AppShell {
         spawn_tracked_with(
             jobs,
             self.messages.clone(),
-            Some(copy::JOB_LOADING_ACCOUNTS.as_str()),
+            Some(copy::JOB_LOADING_ACCOUNTS),
             JobTracking::routine(),
             accounts,
             cx,
@@ -213,7 +213,7 @@ impl AppShell {
         spawn_tracked_with(
             self.dashboard.read(cx).jobs().clone(),
             self.messages.clone(),
-            Some(copy::JOB_SAVING_SETTING.as_str()),
+            Some(copy::JOB_SAVING_SETTING),
             JobTracking::routine(),
             write,
             cx,
@@ -295,7 +295,7 @@ impl AppShell {
 
     fn spawn_remote_job<T: 'static>(
         &self,
-        label: &'static str,
+        label: ::texts::Text,
         failure: impl Into<Caption>,
         work: impl Future<Output = Result<T, Error>> + 'static,
         cx: &mut Context<Self>,
@@ -323,7 +323,7 @@ impl AppShell {
         };
         let listing = remote.ssh_config_hosts();
         self.spawn_remote_job(
-            copy::JOB_LISTING_HOSTS.as_str(),
+            copy::JOB_LISTING_HOSTS,
             copy::REMOTE_HOSTS_FAILED,
             listing,
             cx,
@@ -386,7 +386,7 @@ impl AppShell {
             }
         };
         self.spawn_remote_job(
-            copy::JOB_LISTING_DIRECTORY.as_str(),
+            copy::JOB_LISTING_DIRECTORY,
             copy::REMOTE_DIRECTORY_FAILED,
             listing,
             cx,
@@ -442,7 +442,7 @@ impl AppShell {
         };
         let resolving = remote.effective_ssh_user(target.clone());
         self.spawn_remote_job(
-            copy::JOB_RESOLVING_SSH_USER.as_str(),
+            copy::JOB_RESOLVING_SSH_USER,
             copy::REMOTE_USER_FAILED,
             resolving,
             cx,
@@ -574,7 +574,7 @@ impl AppShell {
     }
 
     fn browse_clone_destination(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(directory_options(copy::CLONE_BROWSE_PROMPT.as_str()));
+        let picked = cx.prompt_for_paths(directory_options(copy::CLONE_BROWSE_PROMPT));
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let paths = picked_paths(picked, &messages, cx).await;

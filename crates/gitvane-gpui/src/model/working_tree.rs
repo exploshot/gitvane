@@ -208,8 +208,8 @@ pub struct StashSelection {
 
 #[derive(Debug)]
 pub struct WorkingMutation {
-    pub job: &'static str,
-    pub failure: &'static str,
+    pub job: ::texts::Text,
+    pub failure: ::texts::Text,
     pub operations: Vec<MutationOperation>,
     pub follow: Option<WorkingSelection>,
 }
@@ -238,12 +238,7 @@ impl WorkingMutation {
                 MutationOperation::DiscardHunk { selection, confirm_without_backup: false },
             ),
         };
-        Self {
-            job: job.as_str(),
-            failure: failure.as_str(),
-            operations: vec![operation],
-            follow: None,
-        }
+        Self { job, failure, operations: vec![operation], follow: None }
     }
 
     pub fn revert_hunk(operation: MutationOperation) -> Self {
@@ -252,18 +247,13 @@ impl WorkingMutation {
         } else {
             (copy::JOB_REVERTING_HUNK, copy::HUNK_REVERT_FAILED)
         };
-        Self {
-            job: job.as_str(),
-            failure: failure.as_str(),
-            operations: vec![operation],
-            follow: None,
-        }
+        Self { job, failure, operations: vec![operation], follow: None }
     }
 
     pub fn commit(operation: MutationOperation) -> Self {
         Self {
-            job: copy::JOB_COMMITTING.as_str(),
-            failure: copy::COMMIT_FAILED.as_str(),
+            job: copy::JOB_COMMITTING,
+            failure: copy::COMMIT_FAILED,
             operations: vec![operation],
             follow: None,
         }
@@ -737,7 +727,7 @@ impl WorkingTreeModel {
                 (copy::JOB_STAGING, copy::STAGE_FAILED, vec![operation])
             }
         };
-        Some(WorkingMutation { job: job.as_str(), failure: failure.as_str(), operations, follow })
+        Some(WorkingMutation { job, failure, operations, follow })
     }
 
     fn followed(&self, staged: bool, paths: &[String]) -> Option<WorkingSelection> {
@@ -830,8 +820,8 @@ impl WorkingTreeModel {
             group != WorkingGroup::Staged && !paths.is_empty() && self.filter.trim().is_empty();
         if stage_all {
             return Some(WorkingMutation {
-                job: copy::JOB_STAGING.as_str(),
-                failure: copy::STAGE_FAILED.as_str(),
+                job: copy::JOB_STAGING,
+                failure: copy::STAGE_FAILED,
                 operations: vec![MutationOperation::StagePathspec {
                     paths: vec![String::new()],
                     force: false,
@@ -850,8 +840,8 @@ impl WorkingTreeModel {
             Err(paths) => MutationOperation::IgnorePaths { paths },
         };
         Some(WorkingMutation {
-            job: copy::JOB_IGNORING.as_str(),
-            failure: copy::IGNORE_FAILED.as_str(),
+            job: copy::JOB_IGNORING,
+            failure: copy::IGNORE_FAILED,
             operations: vec![operation],
             follow: None,
         })

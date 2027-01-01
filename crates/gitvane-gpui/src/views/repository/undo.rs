@@ -175,11 +175,7 @@ impl RepositoryView {
                                 cx,
                             ),
                             None => view.retry_action(
-                                if redo {
-                                    copy::UNDO_LABEL.as_str()
-                                } else {
-                                    copy::REDO_LABEL.as_str()
-                                },
+                                if redo { copy::UNDO_LABEL } else { copy::REDO_LABEL },
                                 cx,
                                 move |view, cx| {
                                     view.request_undo(step.clone(), opposite.clone(), !redo, cx)

@@ -423,23 +423,23 @@ fn stash_plan(message: &str, include_untracked: bool) -> ManagementPlan {
                 paths: Vec::new(),
             },
         },
-        job: copy::JOB_SAVING_STASH.as_str(),
-        failure: copy::STASH_SAVE_FAILED.as_str(),
+        job: copy::JOB_SAVING_STASH,
+        failure: copy::STASH_SAVE_FAILED,
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct ManagementPlan {
     pub operation: MutationOperation,
-    pub job: &'static str,
-    pub failure: &'static str,
+    pub job: ::texts::Text,
+    pub failure: ::texts::Text,
 }
 
 #[derive(Debug, Clone)]
 pub struct RequestPlan<R> {
     pub request: R,
-    pub job: &'static str,
-    pub failure: &'static str,
+    pub job: ::texts::Text,
+    pub failure: ::texts::Text,
 }
 
 pub type TeamDocumentSyncPlan = RequestPlan<TeamDocumentSyncRequest>;
@@ -469,8 +469,8 @@ pub enum SubtreeSubmission {
 pub struct ManagementBatch {
     pub operations: Vec<MutationOperation>,
     pub skip_labels: Vec<String>,
-    pub job: &'static str,
-    pub failure: &'static str,
+    pub job: ::texts::Text,
+    pub failure: ::texts::Text,
 }
 
 impl From<ManagementPlan> for ManagementBatch {
@@ -716,8 +716,8 @@ impl ManagementModel {
         Ok(ManagementBatch {
             operations: address.into_iter().chain(rename).collect(),
             skip_labels: Vec::new(),
-            job: copy::JOB_SAVING_REMOTE.as_str(),
-            failure: copy::REMOTE_SAVE_FAILED.as_str(),
+            job: copy::JOB_SAVING_REMOTE,
+            failure: copy::REMOTE_SAVE_FAILED,
         })
     }
 
@@ -1042,8 +1042,8 @@ impl ManagementModel {
         Ok(ManagementBatch {
             operations,
             skip_labels,
-            job: copy::JOB_REMOVING_BRANCH.as_str(),
-            failure: copy::BRANCH_REMOVE_FAILED.as_str(),
+            job: copy::JOB_REMOVING_BRANCH,
+            failure: copy::BRANCH_REMOVE_FAILED,
         })
     }
 
@@ -1568,14 +1568,14 @@ impl ManagementModel {
                         },
                         force: WORKTREE_REMOVE_WITHOUT_FORCE,
                     },
-                    job: copy::JOB_REMOVING_WORKTREE_WITH_BRANCH.as_str(),
-                    failure: copy::WORKTREE_REMOVE_WITH_BRANCH_FAILED.as_str(),
+                    job: copy::JOB_REMOVING_WORKTREE_WITH_BRANCH,
+                    failure: copy::WORKTREE_REMOVE_WITH_BRANCH_FAILED,
                 })
             }
             Pending::Prune => Some(ManagementPlan {
                 operation: MutationOperation::PruneWorktrees { abandon_cleanup: None },
-                job: copy::JOB_PRUNING_WORKTREES.as_str(),
-                failure: copy::WORKTREES_PRUNE_FAILED.as_str(),
+                job: copy::JOB_PRUNING_WORKTREES,
+                failure: copy::WORKTREES_PRUNE_FAILED,
             }),
             Pending::BreakLease(_) | Pending::RebindTeamDocuments | Pending::SubtreeAddress => None,
             Pending::DropStash => self.pending_stash(stashes).map(drop_stash_plan),
@@ -1599,8 +1599,8 @@ impl ManagementModel {
         let entry = removable_entry(report, row)?;
         Some(ManagementPlan {
             operation: removal_operation(report, entry)?,
-            job: copy::JOB_REMOVING_BRANCH.as_str(),
-            failure: copy::BRANCH_REMOVE_FAILED.as_str(),
+            job: copy::JOB_REMOVING_BRANCH,
+            failure: copy::BRANCH_REMOVE_FAILED,
         })
     }
 
@@ -1617,8 +1617,8 @@ impl ManagementModel {
                     start_point: start_point.to_owned(),
                 },
             },
-            job: copy::JOB_CREATING_BRANCH.as_str(),
-            failure: copy::BRANCH_CREATE_FAILED.as_str(),
+            job: copy::JOB_CREATING_BRANCH,
+            failure: copy::BRANCH_CREATE_FAILED,
         })
     }
 
@@ -1630,8 +1630,8 @@ impl ManagementModel {
         };
         Ok(ManagementPlan {
             operation: MutationOperation::AddRemote { name: name.to_owned(), url: url.to_owned() },
-            job: copy::JOB_ADDING_REMOTE.as_str(),
-            failure: copy::REMOTE_ADD_FAILED.as_str(),
+            job: copy::JOB_ADDING_REMOTE,
+            failure: copy::REMOTE_ADD_FAILED,
         })
     }
 
@@ -1653,29 +1653,26 @@ impl ManagementModel {
                 document: document.to_owned(),
                 take_ownership: self.option_enabled,
             },
-            job: copy::JOB_SYNCING_TEAM_DOCUMENT.as_str(),
-            failure: copy::TEAM_DOCUMENT_SYNC_FAILED.as_str(),
+            job: copy::JOB_SYNCING_TEAM_DOCUMENT,
+            failure: copy::TEAM_DOCUMENT_SYNC_FAILED,
         })
     }
 
     pub fn create_team_document(&self) -> Result<TeamDocumentNamePlan, ManagementRefusal> {
-        self.name_team_document(
-            copy::JOB_CREATING_TEAM_DOCUMENT.as_str(),
-            copy::TEAM_DOCUMENT_CREATE_FAILED.as_str(),
-        )
+        self.name_team_document(copy::JOB_CREATING_TEAM_DOCUMENT, copy::TEAM_DOCUMENT_CREATE_FAILED)
     }
 
     pub fn rebind_team_document(&self) -> Result<TeamDocumentNamePlan, ManagementRefusal> {
         self.name_team_document(
-            copy::JOB_PLANNING_TEAM_DOCUMENT_REBIND.as_str(),
-            copy::TEAM_DOCUMENT_REBIND_FAILED.as_str(),
+            copy::JOB_PLANNING_TEAM_DOCUMENT_REBIND,
+            copy::TEAM_DOCUMENT_REBIND_FAILED,
         )
     }
 
     fn name_team_document(
         &self,
-        job: &'static str,
-        failure: &'static str,
+        job: ::texts::Text,
+        failure: ::texts::Text,
     ) -> Result<TeamDocumentNamePlan, ManagementRefusal> {
         Ok(RequestPlan { request: self.team_document_name()?.to_owned(), job, failure })
     }
@@ -1746,8 +1743,8 @@ impl ManagementModel {
                         url,
                         resolved_url,
                     },
-                    job: copy::JOB_CHANGING_SUBMODULE_URL.as_str(),
-                    failure: copy::SUBMODULE_URL_FAILED.as_str(),
+                    job: copy::JOB_CHANGING_SUBMODULE_URL,
+                    failure: copy::SUBMODULE_URL_FAILED,
                 }))
             }
             Some(SubmoduleForm::Add) => {
@@ -1764,8 +1761,8 @@ impl ManagementModel {
                 };
                 Ok(SubmoduleSubmission::Add(RequestPlan {
                     request: TransportOperation::AddSubmodule { request },
-                    job: copy::JOB_ADDING_SUBMODULE.as_str(),
-                    failure: copy::SUBMODULE_ADD_FAILED.as_str(),
+                    job: copy::JOB_ADDING_SUBMODULE,
+                    failure: copy::SUBMODULE_ADD_FAILED,
                 }))
             }
             None => Err(ManagementRefusal::SubmoduleSpec),
@@ -1806,7 +1803,7 @@ impl ManagementModel {
             ),
             _ => return None,
         };
-        Some(ManagementPlan { operation, job: job.as_str(), failure: failure.as_str() })
+        Some(ManagementPlan { operation, job, failure })
     }
 
     fn listed_subtree(&self, index: usize) -> Result<&SubtreeEntry, ManagementRefusal> {
@@ -1862,8 +1859,8 @@ impl ManagementModel {
                     configured_remote: None,
                 },
             },
-            job: copy::JOB_PULLING_SUBTREE.as_str(),
-            failure: copy::SUBTREE_PULL_FAILED.as_str(),
+            job: copy::JOB_PULLING_SUBTREE,
+            failure: copy::SUBTREE_PULL_FAILED,
         })
     }
 
@@ -1935,8 +1932,8 @@ impl ManagementModel {
                 configured_remote: None,
                 lfs_allowed: Vec::new(),
             },
-            job: copy::JOB_PUSHING_SUBTREE.as_str(),
-            failure: copy::SUBTREE_PUSH_FAILED.as_str(),
+            job: copy::JOB_PUSHING_SUBTREE,
+            failure: copy::SUBTREE_PUSH_FAILED,
         })
     }
 
@@ -1959,8 +1956,8 @@ impl ManagementModel {
                     configured_remote: None,
                 },
             },
-            job: copy::JOB_ADDING_SUBTREE.as_str(),
-            failure: copy::SUBTREE_ADD_FAILED.as_str(),
+            job: copy::JOB_ADDING_SUBTREE,
+            failure: copy::SUBTREE_ADD_FAILED,
         })
     }
 
@@ -2181,16 +2178,16 @@ fn remove_worktree_plan_forced(worktree: &Worktree, force: u8) -> ManagementPlan
     };
     ManagementPlan {
         operation,
-        job: copy::JOB_REMOVING_WORKTREE.as_str(),
-        failure: copy::WORKTREE_REMOVE_FAILED.as_str(),
+        job: copy::JOB_REMOVING_WORKTREE,
+        failure: copy::WORKTREE_REMOVE_FAILED,
     }
 }
 
 fn remove_remote_plan(remote: &RemoteEntry) -> ManagementPlan {
     ManagementPlan {
         operation: MutationOperation::RemoveRemote { name: remote.name.clone() },
-        job: copy::JOB_REMOVING_REMOTE.as_str(),
-        failure: copy::REMOTE_REMOVE_FAILED.as_str(),
+        job: copy::JOB_REMOVING_REMOTE,
+        failure: copy::REMOTE_REMOVE_FAILED,
     }
 }
 
@@ -2224,8 +2221,8 @@ pub fn apply_stash_plan(stash: &StashEntry) -> ManagementPlan {
                 reinstate_index: false,
             },
         },
-        job: copy::JOB_APPLYING_STASH.as_str(),
-        failure: copy::STASH_APPLY_FAILED.as_str(),
+        job: copy::JOB_APPLYING_STASH,
+        failure: copy::STASH_APPLY_FAILED,
     }
 }
 
@@ -2238,8 +2235,8 @@ pub fn pop_stash_plan(stash: &StashEntry) -> ManagementPlan {
                 reinstate_index: false,
             },
         },
-        job: copy::JOB_CONTEXT_STASH.as_str(),
-        failure: copy::STASH_POP_FAILED.as_str(),
+        job: copy::JOB_CONTEXT_STASH,
+        failure: copy::STASH_POP_FAILED,
     }
 }
 
@@ -2248,8 +2245,8 @@ pub fn drop_stash_plan(stash: &StashEntry) -> ManagementPlan {
         operation: MutationOperation::DropStash {
             request: StashDropRequest { index: stash.index, oid: stash.oid.clone() },
         },
-        job: copy::JOB_DROPPING_STASH.as_str(),
-        failure: copy::STASH_DROP_FAILED.as_str(),
+        job: copy::JOB_DROPPING_STASH,
+        failure: copy::STASH_DROP_FAILED,
     }
 }
 

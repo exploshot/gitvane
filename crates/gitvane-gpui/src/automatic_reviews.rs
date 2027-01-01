@@ -19,6 +19,7 @@ use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{NoticeScope, ReviewFeed, SharedReviewFeed, review_notice};
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
+use texts::Label;
 
 #[derive(Clone)]
 struct Surfaces {
@@ -107,7 +108,8 @@ async fn run_review(surfaces: &Surfaces, fact: PullRequestFact, cx: &mut AsyncAp
             Some(review) = started.recv() => {
                 if job.is_none() {
                     let canceller = canceller(surfaces, &fact, Rc::clone(&cancelled));
-                    let label = copy::review_job_label(review.number);
+                    let number = review.number;
+                    let label = Label::sentence(move || copy::review_job_label(number));
                     let id = surfaces.jobs.update(cx, |jobs, cx| {
                         jobs.start_cancellable(label, canceller, cx)
                     });

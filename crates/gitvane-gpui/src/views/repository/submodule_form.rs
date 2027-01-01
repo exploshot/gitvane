@@ -9,6 +9,7 @@ use crate::copy;
 use crate::jobs::settle;
 use crate::model::{RequestPlan, SubmoduleSubmission, SubtreeFetchPlan};
 use crate::organisms::submodule_form_dialog;
+use texts::Label;
 
 impl RepositoryView {
     pub(super) fn submodule_form(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -68,7 +69,9 @@ impl RepositoryView {
                 view.update(cx, |view, cx| {
                     view.ref_mutations = view.ref_mutations.saturating_sub(1);
                     match outcome {
-                        Ok(_) => view.announce(copy::job_finished(job), cx),
+                        Ok(_) => {
+                            view.announce(Label::sentence(move || copy::job_finished(job)), cx)
+                        }
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }
                     if let Some(warning) = warning {

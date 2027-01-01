@@ -442,7 +442,7 @@ impl<T> JobTracking<T> {
 pub fn spawn_tracked_with<V: 'static, T: 'static>(
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
-    label: Option<&'static str>,
+    label: Option<::texts::Text>,
     tracking: JobTracking<T>,
     work: impl Future<Output = Result<T>> + 'static,
     cx: &mut Context<V>,
@@ -483,7 +483,7 @@ macro_rules! tracked_view {
         impl $view {
             pub(crate) fn spawn_tracked<T: 'static>(
                 &self,
-                label: impl Into<Option<&'static str>>,
+                label: impl Into<Option<::texts::Text>>,
                 work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
                 cx: &mut gpui::Context<Self>,
                 apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut gpui::Context<Self>)

@@ -536,42 +536,32 @@ impl ContextCommand {
         }
     }
 
-    fn job(self) -> Option<(&'static str, &'static str)> {
+    fn job(self) -> Option<(::texts::Text, ::texts::Text)> {
         match self {
-            Self::Rename => Some((copy::JOB_CONTEXT_RENAME.as_str(), copy::RENAME_FAILED.as_str())),
-            Self::Delete | Self::DeleteTag => {
-                Some((copy::JOB_CONTEXT_DELETE.as_str(), copy::DELETE_FAILED.as_str()))
-            }
-            Self::SetUpstream => {
-                Some((copy::JOB_CONTEXT_UPSTREAM.as_str(), copy::UPSTREAM_FAILED.as_str()))
-            }
+            Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
+            Self::Delete | Self::DeleteTag => Some((copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED)),
+            Self::SetUpstream => Some((copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED)),
             Self::CreateTag | Self::CreateAnnotatedTag => {
-                Some((copy::JOB_CONTEXT_TAG.as_str(), copy::TAG_FAILED.as_str()))
+                Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED))
             }
-            Self::CreateWorktree => {
-                Some((copy::JOB_CONTEXT_WORKTREE.as_str(), copy::WORKTREE_ADD_FAILED.as_str()))
-            }
+            Self::CreateWorktree => Some((copy::JOB_CONTEXT_WORKTREE, copy::WORKTREE_ADD_FAILED)),
             Self::EditMessage | Self::DropCommit | Self::MoveUp | Self::MoveDown => {
-                Some((copy::JOB_CONTEXT_HISTORY_EDIT.as_str(), copy::HISTORY_EDIT_FAILED.as_str()))
+                Some((copy::JOB_CONTEXT_HISTORY_EDIT, copy::HISTORY_EDIT_FAILED))
             }
-            Self::Revert => Some((copy::JOB_CONTEXT_REVERT.as_str(), copy::REVERT_FAILED.as_str())),
+            Self::Revert => Some((copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED)),
             Self::ResetSoft | Self::ResetMixed | Self::ResetHard => {
-                Some((copy::JOB_CONTEXT_RESET.as_str(), copy::RESET_FAILED.as_str()))
+                Some((copy::JOB_CONTEXT_RESET, copy::RESET_FAILED))
             }
             Self::Merge | Self::MergeFastForwardOnly => {
-                Some((copy::JOB_MERGING.as_str(), copy::MERGE_FAILED.as_str()))
+                Some((copy::JOB_MERGING, copy::MERGE_FAILED))
             }
-            Self::RestoreFile => {
-                Some((copy::JOB_DISCARDING.as_str(), copy::DISCARD_FAILED.as_str()))
-            }
+            Self::RestoreFile => Some((copy::JOB_DISCARDING, copy::DISCARD_FAILED)),
             Self::StashFiles | Self::StashUntrackedFiles => {
-                Some((copy::JOB_SAVING_STASH.as_str(), copy::STASH_SAVE_FAILED.as_str()))
+                Some((copy::JOB_SAVING_STASH, copy::STASH_SAVE_FAILED))
             }
-            Self::LockWorktree => {
-                Some((copy::JOB_LOCKING_WORKTREE.as_str(), copy::WORKTREE_LOCK_FAILED.as_str()))
-            }
+            Self::LockWorktree => Some((copy::JOB_LOCKING_WORKTREE, copy::WORKTREE_LOCK_FAILED)),
             Self::UnlockWorktree => {
-                Some((copy::JOB_UNLOCKING_WORKTREE.as_str(), copy::WORKTREE_UNLOCK_FAILED.as_str()))
+                Some((copy::JOB_UNLOCKING_WORKTREE, copy::WORKTREE_UNLOCK_FAILED))
             }
             _ => None,
         }
@@ -1188,8 +1178,8 @@ pub fn apply_patch_plan(patch_text: String) -> OperationPlan {
         operations: vec![MutationOperation::ApplyPatch {
             request: PatchApplyRequest { patch_text },
         }],
-        job: copy::JOB_APPLYING_PATCH.as_str(),
-        failure: copy::PATCH_APPLY_FAILED.as_str(),
+        job: copy::JOB_APPLYING_PATCH,
+        failure: copy::PATCH_APPLY_FAILED,
     }
 }
 

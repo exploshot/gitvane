@@ -13,6 +13,7 @@ use crate::messages::{
 };
 use crate::model::FetchHistory;
 use crate::runtime::RepositoryRuntime;
+use texts::Label;
 
 #[derive(Clone)]
 pub(super) struct FetchRemote {
@@ -38,12 +39,12 @@ impl FetchRemote {
             }),
             _ => {
                 let pause = automatic_fetch_pause(error);
-                let summary = copy::automatic_fetch_paused(
-                    repository,
-                    &self.remote,
-                    pause.reason,
-                    pause.next_step,
-                );
+                let (repository, remote) = (repository.to_owned(), self.remote.clone());
+                let (reason, next_step) = (pause.reason, pause.next_step);
+                let summary = Label::sentence(move || {
+                    let reason = reason.as_deref();
+                    copy::automatic_fetch_paused(&repository, &remote, reason, next_step)
+                });
                 let retry = pause.hand_fetch_helps.then(|| self.fetch_now());
                 let detail = Some(error.to_string());
                 self.messages.update(cx, |messages, cx| {
@@ -69,15 +70,17 @@ impl FetchRemote {
     fn ask(self, question: &AutomaticFetchQuestion, cx: &mut App) {
         let allowed = AutomaticFetchChoice::Allowed { digest: question.digest.clone() };
         let answers = self
-            .answer(copy::FETCH_AUTOMATICALLY.as_str(), allowed)
-            .beside(self.answer(copy::FETCH_ONLY_BY_HAND.as_str(), AutomaticFetchChoice::ByHand));
-        let summary = copy::automatic_fetch_question(&self.repository, &self.remote);
-        let detail = copy::automatic_fetch_question_detail(question);
+            .answer(copy::FETCH_AUTOMATICALLY, allowed)
+            .beside(self.answer(copy::FETCH_ONLY_BY_HAND, AutomaticFetchChoice::ByHand));
+        let (repository, remote) = (self.repository.clone(), self.remote.clone());
+        let summary = Label::sentence(move || copy::automatic_fetch_question(&repository, &remote));
+        let asked = question.clone();
+        let detail = Label::sentence(move || copy::automatic_fetch_question_detail(&asked));
         let key = automatic_fetch_key(&self.common, &self.remote);
         self.messages.update(cx, |messages, cx| messages.ask(key, summary, detail, answers, cx));
     }
 
-    fn answer(&self, label: &'static str, choice: AutomaticFetchChoice) -> ToastAction {
+    fn answer(&self, label: ::texts::Text, choice: AutomaticFetchChoice) -> ToastAction {
         let target = self.clone();
         ToastAction::new(label, move |_, cx| target.clone().choose(Some(choice.clone()), cx))
     }

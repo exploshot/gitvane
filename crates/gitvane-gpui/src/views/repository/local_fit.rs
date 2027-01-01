@@ -69,7 +69,7 @@ impl RepositoryView {
         self.local_fit.scroll = ScrollHandle::new();
         self.local_fit.modal.open();
         let reading = self.runtime.local_fit(self.path.clone(), change);
-        self.spawn_tracked(copy::FIT_LOADING.as_str(), reading, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::FIT_LOADING, reading, cx, move |view, outcome, cx| {
             if view.local_fit.generation != generation {
                 return;
             }
@@ -192,7 +192,7 @@ impl FitHost for RepositoryView {
 
     fn fit_spawn<T: 'static>(
         &self,
-        label: Option<&'static str>,
+        label: Option<::texts::Text>,
         work: impl Future<Output = Result<T>> + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,

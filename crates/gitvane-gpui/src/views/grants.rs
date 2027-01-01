@@ -15,6 +15,7 @@ use crate::messages::{
 use crate::model::RepositorySettingsModel;
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::RepositoryRuntime;
+use texts::Label;
 
 const GRANTS_MESSAGE_GROUP: &str = "repository-grants";
 
@@ -35,7 +36,7 @@ pub(super) fn load_grants<V: GrantHost>(view: &mut V, cx: &mut Context<V>) {
     spawn_tracked_with(
         jobs,
         messages.clone(),
-        Some(copy::JOB_LOADING_GRANTS.as_str()),
+        Some(copy::JOB_LOADING_GRANTS),
         JobTracking::finished(),
         reading,
         cx,
@@ -63,7 +64,7 @@ pub(super) fn revoke_grant<V: GrantHost>(view: &mut V, identity: String, cx: &mu
     spawn_tracked_with(
         jobs,
         messages.clone(),
-        Some(copy::JOB_REVOKING_GRANT.as_str()),
+        Some(copy::JOB_REVOKING_GRANT),
         JobTracking::finished(),
         revoking,
         cx,
@@ -82,8 +83,7 @@ pub(super) fn authorize_grant<V: GrantHost>(view: &mut V, cx: &mut Context<V>) {
         return;
     };
     view.grant_model().set_authorizing(true);
-    let picked =
-        cx.prompt_for_paths(directory_options(copy::REPO_SETTINGS_AUTHORIZE_PROMPT.as_str()));
+    let picked = cx.prompt_for_paths(directory_options(copy::REPO_SETTINGS_AUTHORIZE_PROMPT));
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let chosen = picked_paths(picked, &messages, cx).await.into_iter().next();
         let outcome = match chosen {
@@ -146,7 +146,7 @@ fn report_notes<V: 'static>(
         push_severity(
             messages,
             MessageSeverity::Warning,
-            copy::grants_unreadable(count),
+            Label::sentence(move || copy::grants_unreadable(count)),
             None,
             None,
             cx,

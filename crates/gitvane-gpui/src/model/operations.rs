@@ -141,8 +141,8 @@ pub enum OperationAction {
 #[derive(Debug, Clone)]
 pub struct OperationPlan {
     pub operations: Vec<MutationOperation>,
-    pub job: &'static str,
-    pub failure: &'static str,
+    pub job: ::texts::Text,
+    pub failure: ::texts::Text,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -161,8 +161,8 @@ pub struct IntegrationRefs<'a> {
 pub fn cherry_pick_plan(revisions: Vec<String>, expected_head: Option<HeadState>) -> OperationPlan {
     OperationPlan {
         operations: vec![MutationOperation::CherryPickCommits { revisions, expected_head }],
-        job: copy::JOB_CHERRY_PICKING.as_str(),
-        failure: copy::CHERRY_PICK_FAILED.as_str(),
+        job: copy::JOB_CHERRY_PICKING,
+        failure: copy::CHERRY_PICK_FAILED,
     }
 }
 
@@ -194,8 +194,8 @@ impl<'a> OperationContext<'a> {
                 message: None,
                 cleanup: false,
             }],
-            job: copy::JOB_MERGING.as_str(),
-            failure: copy::MERGE_FAILED.as_str(),
+            job: copy::JOB_MERGING,
+            failure: copy::MERGE_FAILED,
         })
     }
 
@@ -512,7 +512,7 @@ pub fn recovery_plan(
         }
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
-    Ok(OperationPlan { operations: vec![operation], job: job.as_str(), failure: failure.as_str() })
+    Ok(OperationPlan { operations: vec![operation], job, failure })
 }
 
 pub fn session_abort_plan(
@@ -536,8 +536,8 @@ pub fn session_abort_plan(
     };
     Ok(OperationPlan {
         operations: vec![operation],
-        job: copy::JOB_ABORTING.as_str(),
-        failure: copy::ABORT_FAILED.as_str(),
+        job: copy::JOB_ABORTING,
+        failure: copy::ABORT_FAILED,
     })
 }
 
@@ -642,7 +642,7 @@ pub fn finish_plan(
         }
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
-    Ok(OperationPlan { operations: vec![operation], job: job.as_str(), failure: failure.as_str() })
+    Ok(OperationPlan { operations: vec![operation], job, failure })
 }
 
 pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, OperationRefusal> {
@@ -683,8 +683,8 @@ pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, Operatio
     };
     Ok(OperationPlan {
         operations,
-        job: copy::JOB_RESOLVING_CONFLICTS.as_str(),
-        failure: copy::CONFLICTS_RESOLVE_FAILED.as_str(),
+        job: copy::JOB_RESOLVING_CONFLICTS,
+        failure: copy::CONFLICTS_RESOLVE_FAILED,
     })
 }
 

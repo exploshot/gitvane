@@ -195,7 +195,7 @@ impl RepositoryView {
             }
             IssuesAction::PostComment => self.post_issue_comment(cx),
             IssuesAction::LinkPullRequest => self.start_jira(
-                copy::JOB_LINKING_JIRA_PR.as_str(),
+                copy::JOB_LINKING_JIRA_PR,
                 copy::JIRA_LINK_FAILED,
                 Some((copy::JIRA_PR_LINKED.as_str(), Box::new(IssuesModel::settle_pull_request))),
                 self.issues
@@ -207,13 +207,13 @@ impl RepositoryView {
                 if let Some((repository, number)) = self.issues.provider_target(index) {
                     let resolving = self.runtime.provider_issue_url(repository, number);
                     self.spawn_issue_write(
-                        copy::JOB_OPENING_PROVIDER_ISSUE.as_str(),
+                        copy::JOB_OPENING_PROVIDER_ISSUE,
                         copy::ISSUE_OPEN_FAILED,
                         resolving,
                         |view, url, cx| {
                             open_external(
                                 Ok(Some(url)),
-                                copy::ISSUE_OPEN_FAILED.as_str(),
+                                copy::ISSUE_OPEN_FAILED,
                                 &view.messages,
                                 None,
                                 cx,
@@ -228,7 +228,7 @@ impl RepositoryView {
                         target.issue_id,
                     );
                     self.spawn_issue_write(
-                        copy::JOB_OPENING_ISSUE.as_str(),
+                        copy::JOB_OPENING_ISSUE,
                         copy::ISSUE_OPEN_FAILED,
                         opening,
                         |_, (), _| {},
@@ -657,8 +657,8 @@ impl RepositoryView {
             _ if crate::model::is_browsable(key) => {
                 let url = key.to_owned();
                 self.open_browser_job(
-                    copy::PROVIDER_REFERENCE_JOB.as_str(),
-                    copy::PROVIDER_REFERENCE_FAILURE.as_str(),
+                    copy::PROVIDER_REFERENCE_JOB,
+                    copy::PROVIDER_REFERENCE_FAILURE,
                     async move { Ok(url) },
                     cx,
                 )
@@ -774,7 +774,7 @@ impl RepositoryView {
             }
         };
         self.spawn_tracked(
-            copy::JOB_LOADING_PROVIDER_ISSUE_DETAIL.as_str(),
+            copy::JOB_LOADING_PROVIDER_ISSUE_DETAIL,
             reading,
             cx,
             move |view, outcome, cx| {
@@ -864,7 +864,7 @@ impl RepositoryView {
         })
         .detach();
         self.spawn_tracked(
-            copy::JOB_LOADING_PROVIDER_ISSUE_DETAIL.as_str(),
+            copy::JOB_LOADING_PROVIDER_ISSUE_DETAIL,
             reading,
             cx,
             move |view, outcome, cx| match outcome {
@@ -933,27 +933,22 @@ impl RepositoryView {
     ) {
         let working =
             self.runtime.issue_preview(self.path.clone(), target.issue_id, target.connection_id);
-        self.spawn_tracked(
-            copy::ISSUE_DESCRIPTION_JOB.as_str(),
-            working,
-            cx,
-            move |view, outcome, cx| {
-                let (text, refusal) = match &outcome {
-                    Ok(TrackerIssueOutcome::Found { issue }) => (Some(issue.clone()), None),
-                    Ok(refused) => (None, Some(refusal_line(refused))),
-                    Err(_) => (None, None),
-                };
-                if settle(view, text, cx) {
-                    match (outcome, refusal) {
-                        (Err(error), _) if !is_user_cancelled(&error) => {
-                            view.report_read_error(copy::ISSUE_DESCRIPTION_FAILED, &error, cx)
-                        }
-                        (_, Some(line)) => view.warn(line, None, cx),
-                        _ => {}
+        self.spawn_tracked(copy::ISSUE_DESCRIPTION_JOB, working, cx, move |view, outcome, cx| {
+            let (text, refusal) = match &outcome {
+                Ok(TrackerIssueOutcome::Found { issue }) => (Some(issue.clone()), None),
+                Ok(refused) => (None, Some(refusal_line(refused))),
+                Err(_) => (None, None),
+            };
+            if settle(view, text, cx) {
+                match (outcome, refusal) {
+                    (Err(error), _) if !is_user_cancelled(&error) => {
+                        view.report_read_error(copy::ISSUE_DESCRIPTION_FAILED, &error, cx)
                     }
+                    (_, Some(line)) => view.warn(line, None, cx),
+                    _ => {}
                 }
-            },
-        );
+            }
+        });
     }
 
     pub(super) fn apply_ready_issue_scroll_restore(&mut self) {
@@ -968,7 +963,7 @@ impl RepositoryView {
 
     fn spawn_issue_write<T: 'static>(
         &mut self,
-        job: &'static str,
+        job: ::texts::Text,
         failure: impl Into<Caption>,
         working: RuntimeFuture<T>,
         on_done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
@@ -994,7 +989,7 @@ impl RepositoryView {
         match (provider, self.issues.selected().cloned()) {
             (Some(transitions), Some(target)) => self.issues.set_transitions(&target, transitions),
             _ => self.start_jira(
-                copy::JOB_LOADING_ISSUE_TRANSITIONS.as_str(),
+                copy::JOB_LOADING_ISSUE_TRANSITIONS,
                 copy::ISSUE_TRANSITIONS_FAILED,
                 None,
                 Some(JiraIssueAction::Transitions),
@@ -1010,7 +1005,7 @@ impl RepositoryView {
             (provider, self.issues.selected().cloned(), self.issues.chosen_transition_id())
         else {
             self.start_jira(
-                copy::JOB_APPLYING_ISSUE_TRANSITION.as_str(),
+                copy::JOB_APPLYING_ISSUE_TRANSITION,
                 copy::ISSUE_TRANSITION_FAILED,
                 Some((
                     copy::ISSUE_TRANSITIONED.as_str(),
@@ -1023,7 +1018,7 @@ impl RepositoryView {
         };
         let working = self.runtime.transition_provider_issue(repository, number, transition_id);
         self.spawn_issue_write(
-            copy::JOB_APPLYING_ISSUE_TRANSITION.as_str(),
+            copy::JOB_APPLYING_ISSUE_TRANSITION,
             copy::ISSUE_TRANSITION_FAILED,
             working,
             move |view, _, cx| {
@@ -1046,7 +1041,7 @@ impl RepositoryView {
         let posted = body.clone();
         let Some((repository, number)) = provider else {
             self.start_jira(
-                copy::JOB_COMMENTING_JIRA_ISSUE.as_str(),
+                copy::JOB_COMMENTING_JIRA_ISSUE,
                 copy::JIRA_COMMENT_FAILED,
                 Some((
                     copy::JIRA_COMMENTED.as_str(),
@@ -1065,7 +1060,7 @@ impl RepositoryView {
             body,
         });
         self.spawn_issue_write(
-            copy::JOB_POSTING_ISSUE_COMMENT.as_str(),
+            copy::JOB_POSTING_ISSUE_COMMENT,
             copy::ISSUE_COMMENT_FAILED,
             posting,
             move |view, outcome, cx| match outcome {
@@ -1105,7 +1100,7 @@ impl RepositoryView {
 
     fn start_jira(
         &mut self,
-        job: &'static str,
+        job: ::texts::Text,
         failure: impl Into<Caption>,
         written: Option<JiraWritten>,
         action: Option<JiraIssueAction>,
@@ -1193,7 +1188,7 @@ impl RepositoryView {
         };
         let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
         self.spawn_issue_write(
-            copy::JOB_STARTING_ISSUE_WORK.as_str(),
+            copy::JOB_STARTING_ISSUE_WORK,
             copy::ISSUE_BRANCH_FAILED,
             working,
             move |view, _, cx| {

@@ -328,7 +328,7 @@ impl PullRequestPanel {
                     let runtime = runtime.clone();
                     move |widths| runtime.save_pane_widths(widths)
                 },
-                [copy::PR_PANES_RESTORE_FAILED.as_str(), copy::PR_PANES_SAVE_FAILED.as_str()],
+                [copy::PR_PANES_RESTORE_FAILED, copy::PR_PANES_SAVE_FAILED],
                 messages.clone(),
                 |panel: &mut Self, saved, _| {
                     panel.nav = SplitLayout::restored(SplitSide::Sidebar, saved.nav);
@@ -817,30 +817,20 @@ impl PullRequestPanel {
         self.syncing = true;
         cx.notify();
         let sweeping = self.runtime.sweep();
-        self.spawn_tracked(
-            copy::JOB_SYNCING_PULL_REQUESTS.as_str(),
-            sweeping,
-            cx,
-            |panel, outcome, cx| {
-                panel.messages.update(cx, |messages, cx| match &outcome {
-                    Ok(_) => messages.dismiss_group(PR_SWEEP_GROUP, cx),
-                    Err(error) => {
-                        let key = MessageKey::bare(PR_SWEEP_GROUP, MessageKind::SyncFailed);
-                        messages.push_keyed(
-                            key,
-                            copy::PR_SYNC_FAILED,
-                            Some(failure_detail(error)),
-                            cx,
-                        )
-                    }
-                });
-                panel.syncing = false;
-                panel.reload(false, cx);
-                if std::mem::take(&mut panel.sweep_queued) {
-                    panel.sweep(cx);
+        self.spawn_tracked(copy::JOB_SYNCING_PULL_REQUESTS, sweeping, cx, |panel, outcome, cx| {
+            panel.messages.update(cx, |messages, cx| match &outcome {
+                Ok(_) => messages.dismiss_group(PR_SWEEP_GROUP, cx),
+                Err(error) => {
+                    let key = MessageKey::bare(PR_SWEEP_GROUP, MessageKind::SyncFailed);
+                    messages.push_keyed(key, copy::PR_SYNC_FAILED, Some(failure_detail(error)), cx)
                 }
-            },
-        );
+            });
+            panel.syncing = false;
+            panel.reload(false, cx);
+            if std::mem::take(&mut panel.sweep_queued) {
+                panel.sweep(cx);
+            }
+        });
     }
 
     pub fn account_lines(&self) -> Vec<(ProviderKind, String)> {
@@ -947,7 +937,7 @@ impl PullRequestPanel {
         self.review_open_generation += 1;
         let generation = self.review_open_generation;
         self.spawn_tracked(
-            copy::JOB_OPENING_NOTIFIED_REVIEW.as_str(),
+            copy::JOB_OPENING_NOTIFIED_REVIEW,
             resolving,
             cx,
             move |panel, outcome, cx| {
@@ -1153,7 +1143,7 @@ impl PullRequestPanel {
         };
         let key = row.key.clone();
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_ISSUES.as_str(),
+            copy::JOB_LOADING_REVIEW_ISSUES,
             loading,
             cx,
             move |panel, outcome, cx| match outcome {
@@ -1340,7 +1330,7 @@ impl PullRequestPanel {
     }
 
     pub fn open_in_browser(&self, url: Option<String>, cx: &mut Context<Self>) {
-        open_external(Ok(url), copy::REVIEW_OPEN_FAILED.as_str(), &self.messages, None, cx);
+        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, None, cx);
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {

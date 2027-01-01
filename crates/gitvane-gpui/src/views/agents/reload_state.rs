@@ -8,8 +8,8 @@ use crate::pull_requests::PollBackoff;
 
 #[derive(Clone)]
 pub(super) struct RunsJob {
-    pub label: Option<&'static str>,
-    pub failure: &'static str,
+    pub label: Option<::texts::Text>,
+    pub failure: ::texts::Text,
     pub group: &'static str,
     pub reload: bool,
     pub flow: bool,
@@ -20,7 +20,7 @@ pub(super) struct RunsJob {
 }
 
 impl RunsJob {
-    pub fn new(label: Option<&'static str>, failure: &'static str, group: &'static str) -> Self {
+    pub fn new(label: Option<::texts::Text>, failure: ::texts::Text, group: &'static str) -> Self {
         Self {
             label,
             failure,
@@ -42,23 +42,23 @@ impl RunsJob {
         Self { start: Some(start), ..self }
     }
 
-    pub fn load(label: Option<&'static str>) -> Self {
-        Self::new(label, copy::AGENT_RUNS_LOAD_FAILED.as_str(), element_ids::AGENT_RUNS_LOAD_GROUP)
+    pub fn load(label: Option<::texts::Text>) -> Self {
+        Self::new(label, copy::AGENT_RUNS_LOAD_FAILED, element_ids::AGENT_RUNS_LOAD_GROUP)
     }
 
     pub fn failing(self, failed: fn(&mut AgentsView)) -> Self {
         Self { failed: Some(failed), ..self }
     }
 
-    pub fn flow(label: &'static str, failure: &'static str, group: &'static str) -> Self {
+    pub fn flow(label: ::texts::Text, failure: ::texts::Text, group: &'static str) -> Self {
         Self { flow: true, ..Self::new(Some(label), failure, group) }
     }
 
-    pub fn pending(label: &'static str, failure: &'static str, group: &'static str) -> Self {
+    pub fn pending(label: ::texts::Text, failure: ::texts::Text, group: &'static str) -> Self {
         Self { pending: true, ..Self::flow(label, failure, group) }
     }
 
-    pub fn action(label: &'static str, failure: &'static str) -> Self {
+    pub fn action(label: ::texts::Text, failure: ::texts::Text) -> Self {
         Self::pending(label, failure, element_ids::FLOWS_ACTION_GROUP)
     }
 }

@@ -70,14 +70,14 @@ impl ToolbarSpace {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum CommandKind {
-        Fetch => ("fetch", shortcuts::FETCH_REPOSITORY_ID, copy::COMMAND_FETCH.as_str(), copy::JOB_FETCHING.as_str()),
-        Pull => ("pull", shortcuts::PULL_REPOSITORY_ID, copy::COMMAND_PULL.as_str(), copy::JOB_PULLING.as_str()),
-        Push => ("push", shortcuts::PUSH_REPOSITORY_ID, copy::COMMAND_PUSH.as_str(), copy::JOB_PUSHING.as_str()),
+        Fetch => ("fetch", shortcuts::FETCH_REPOSITORY_ID, copy::COMMAND_FETCH.as_str(), copy::JOB_FETCHING),
+        Pull => ("pull", shortcuts::PULL_REPOSITORY_ID, copy::COMMAND_PULL.as_str(), copy::JOB_PULLING),
+        Push => ("push", shortcuts::PUSH_REPOSITORY_ID, copy::COMMAND_PUSH.as_str(), copy::JOB_PUSHING),
     }
     slug: &'static str = 0;
     shortcut_id: &'static str = 1;
     label: &'static str = 2;
-    job: &'static str = 3;
+    job: ::texts::Text = 3;
 }
 
 impl CommandKind {

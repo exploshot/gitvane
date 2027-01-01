@@ -17,6 +17,8 @@ pub mod copy {
 }
 
 pub use generate::{build, build_german, build_table, generate};
-pub use language::{Caption, Entry, Label, Language, Number, Text, language, set_language};
+pub use language::{
+    Caption, Entry, Label, Language, Number, Sentence, Text, language, set_language,
+};
 pub use pattern::{ATTRIBUTES, Message, Part, parse};
 pub use words::words;

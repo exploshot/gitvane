@@ -265,8 +265,8 @@ fn refused(
 
 pub fn save_required_plan(
     error: &Error,
-    job: &'static str,
-    failure: &'static str,
+    job: ::texts::Text,
+    failure: ::texts::Text,
     operations: &[MutationOperation],
     path: PathBuf,
 ) -> Option<DiscardSaveRequired> {
@@ -277,8 +277,8 @@ pub fn save_required_plan(
 
 pub fn save_required_mutation(
     error: &Error,
-    job: &'static str,
-    failure: &'static str,
+    job: ::texts::Text,
+    failure: ::texts::Text,
     operations: &[MutationOperation],
     follow: Option<WorkingSelection>,
     path: PathBuf,

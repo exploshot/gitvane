@@ -92,7 +92,7 @@ pub(super) fn server_group(servers: &[RepositoryServer], on_action: &RulesHandle
     let rows = servers.iter().map(|server| server_row(server, on_action)).collect();
     explained_group(
         copy::MCP_GROUP.as_str(),
-        about(MCP_ABOUT_ID, copy::MCP_GROUP.as_str(), &copy::MCP_ABOUT),
+        about(MCP_ABOUT_ID, copy::MCP_GROUP, &copy::MCP_ABOUT),
         Some(add.into_any_element()),
         listed(rows, copy::MCP_EMPTY.as_str(), MCP_EMPTY_SELECTOR),
     )

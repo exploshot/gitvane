@@ -360,30 +360,25 @@ impl SettingsView {
         self.signing_generation += 1;
         let generation = self.signing_generation;
         let loading = cx.background_spawn(async move { signing_rows::load(repository.as_deref()) });
-        self.spawn_tracked(
-            copy::JOB_LOADING_SIGNING.as_str(),
-            loading,
-            cx,
-            move |view, outcome, cx| {
-                if view.signing_generation != generation {
-                    return;
+        self.spawn_tracked(copy::JOB_LOADING_SIGNING, loading, cx, move |view, outcome, cx| {
+            if view.signing_generation != generation {
+                return;
+            }
+            match outcome {
+                Ok(rows) => {
+                    dismiss_group(&view.messages, element_ids::SIGNING_LOAD_GROUP, cx);
+                    view.model.signing = rows;
                 }
-                match outcome {
-                    Ok(rows) => {
-                        dismiss_group(&view.messages, element_ids::SIGNING_LOAD_GROUP, cx);
-                        view.model.signing = rows;
-                    }
-                    Err(error) => report_settings_failure(
-                        &view.messages,
-                        element_ids::SIGNING_LOAD_GROUP,
-                        None,
-                        copy::SIGNING_LOAD_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
-                }
-            },
-        );
+                Err(error) => report_settings_failure(
+                    &view.messages,
+                    element_ids::SIGNING_LOAD_GROUP,
+                    None,
+                    copy::SIGNING_LOAD_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            }
+        });
     }
 
     pub fn agent_status(&self) -> Option<&AgentSettingsStatus> {
@@ -519,9 +514,9 @@ impl SettingsView {
         let common = self.model.common().map(Path::to_path_buf);
         self.load_optional(
             (
-                copy::JOB_LOADING_AGENT_STATUS.as_str(),
+                copy::JOB_LOADING_AGENT_STATUS,
                 element_ids::AGENT_STATUS_LOAD_GROUP,
-                copy::AGENT_STATUS_LOAD_FAILED.as_str(),
+                copy::AGENT_STATUS_LOAD_FAILED,
             ),
             |backend| backend.agent_status(common),
             |view| (&mut view.agent_status_loading, &mut view.agent_status),
@@ -535,9 +530,9 @@ impl SettingsView {
         }
         self.load_optional(
             (
-                copy::JOB_LOADING_SNAPSHOT_USAGE.as_str(),
+                copy::JOB_LOADING_SNAPSHOT_USAGE,
                 element_ids::SNAPSHOT_USAGE_LOAD_GROUP,
-                copy::SNAPSHOT_USAGE_LOAD_FAILED.as_str(),
+                copy::SNAPSHOT_USAGE_LOAD_FAILED,
             ),
             ManagedBackend::snapshot_usage,
             |view| (&mut view.snapshot_usage_loading, &mut view.snapshot_usage),
@@ -605,7 +600,7 @@ impl SettingsView {
 
     fn load_optional<T: 'static>(
         &mut self,
-        (label, group, failure): (&'static str, &'static str, &'static str),
+        (label, group, failure): (::texts::Text, &'static str, ::texts::Text),
         load: impl FnOnce(&ManagedBackend) -> RuntimeFuture<T>,
         state: fn(&mut Self) -> (&mut bool, &mut Option<T>),
         cx: &mut Context<Self>,
@@ -1095,7 +1090,7 @@ impl SettingsView {
     fn report(
         &self,
         code: Option<String>,
-        summary: &'static str,
+        summary: ::texts::Text,
         detail: String,
         cx: &mut Context<Self>,
     ) {
@@ -1123,7 +1118,7 @@ impl SettingsView {
         if let Some(watch) = self.watch.take()
             && let Err(error) = watch.stop()
         {
-            self.report(None, copy::SETTINGS_WATCH_FAILED.as_str(), error.to_string(), cx);
+            self.report(None, copy::SETTINGS_WATCH_FAILED, error.to_string(), cx);
         }
         let (sender, mut events) = unbounded_channel();
         let started = SettingsWatch::start(
@@ -1138,7 +1133,7 @@ impl SettingsView {
         match started {
             Ok(watch) => self.watch = Some(watch),
             Err(error) => {
-                self.report(None, copy::SETTINGS_WATCH_FAILED.as_str(), error.to_string(), cx);
+                self.report(None, copy::SETTINGS_WATCH_FAILED, error.to_string(), cx);
                 return;
             }
         }
@@ -1168,7 +1163,7 @@ impl SettingsView {
                         if self.model.common().is_some() {
                             self.report(
                                 Some(path.display().to_string()),
-                                copy::SETTINGS_EVENT_UNRESOLVED.as_str(),
+                                copy::SETTINGS_EVENT_UNRESOLVED,
                                 detail,
                                 cx,
                             );
@@ -1178,7 +1173,7 @@ impl SettingsView {
                     Err(error) => {
                         self.report(
                             Some(path.display().to_string()),
-                            copy::SETTINGS_EVENT_UNRESOLVED.as_str(),
+                            copy::SETTINGS_EVENT_UNRESOLVED,
                             error.to_string(),
                             cx,
                         );
@@ -1243,7 +1238,7 @@ impl SettingsView {
             Ok(()) => self.apply_event(SettingsEvent::Changed(scope), cx),
             Err(error) => {
                 let code = Some(path.display().to_string());
-                self.report(code, copy::SETTINGS_WRITE_FAILED.as_str(), error.to_string(), cx);
+                self.report(code, copy::SETTINGS_WRITE_FAILED, error.to_string(), cx);
             }
         }
         cx.notify();
@@ -1288,9 +1283,7 @@ impl SettingsView {
         match document.app_settings() {
             Ok(settings) if settings.agents.continue_with_other_account_at_limit => {}
             Ok(_) => self.push_limit_offer(cx),
-            Err(error) => {
-                self.report(None, copy::SETTINGS_LOAD_FAILED.as_str(), error.to_string(), cx)
-            }
+            Err(error) => self.report(None, copy::SETTINGS_LOAD_FAILED, error.to_string(), cx),
         }
     }
 
@@ -1355,23 +1348,20 @@ impl SettingsView {
                 }),
             }
         });
-        self.spawn_tracked(
-            copy::JOB_SAVING_SETTING.as_str(),
-            write,
-            cx,
-            move |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_SAVING_SETTING, write, cx, move |view, outcome, cx| {
+            match outcome {
                 Ok(()) => {
                     view.clear_report(key.config_key(), cx);
                     view.load_signing(cx)
                 }
                 Err(error) => view.report(
                     Some(key.config_key().to_owned()),
-                    copy::SETTINGS_WRITE_FAILED.as_str(),
+                    copy::SETTINGS_WRITE_FAILED,
                     error.to_string(),
                     cx,
                 ),
-            },
-        );
+            }
+        });
     }
 
     pub fn apply_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {
@@ -1395,29 +1385,26 @@ impl SettingsView {
         let common = self.model.common().map(Path::to_path_buf);
         let write =
             cx.background_spawn(async move { save_edits(&store, common.as_deref(), scope, edits) });
-        self.spawn_tracked(
-            copy::JOB_SAVING_SETTING.as_str(),
-            write,
-            cx,
-            move |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_SAVING_SETTING, write, cx, move |view, outcome, cx| {
+            match outcome {
                 Ok(()) => view.clear_report(report_key, cx),
                 Err(error) => {
                     view.report(
                         Some(report_key.to_owned()),
-                        copy::SETTINGS_WRITE_FAILED.as_str(),
+                        copy::SETTINGS_WRITE_FAILED,
                         error.to_string(),
                         cx,
                     );
                     view.settings_applied(cx);
                 }
-            },
-        );
+            }
+        });
     }
 
     fn reject(&self, key: &'static str, reason: SettingsEditRejection, cx: &mut Context<Self>) {
         self.report(
             Some(key.to_owned()),
-            copy::SETTINGS_WRITE_FAILED.as_str(),
+            copy::SETTINGS_WRITE_FAILED,
             Error::SettingsEdit { key, reason }.to_string(),
             cx,
         );
@@ -1433,7 +1420,7 @@ impl SettingsView {
         match outcome {
             Ok(registry) => self.shortcuts = registry,
             Err(error) => {
-                self.report(None, copy::SETTINGS_SHORTCUT_REJECTED.as_str(), error.to_string(), cx)
+                self.report(None, copy::SETTINGS_SHORTCUT_REJECTED, error.to_string(), cx)
             }
         }
     }
@@ -1449,7 +1436,7 @@ impl SettingsView {
             }
             Err(error) => self.report(
                 Some(id.to_owned()),
-                copy::SETTINGS_SHORTCUT_REJECTED.as_str(),
+                copy::SETTINGS_SHORTCUT_REJECTED,
                 error.to_string(),
                 cx,
             ),
@@ -1476,7 +1463,7 @@ impl SettingsView {
             ),
             Err(error) => self.report(
                 Some(copy::SETTINGS_BINDINGS_SUBJECT.to_owned()),
-                copy::SETTINGS_SHORTCUT_REJECTED.as_str(),
+                copy::SETTINGS_SHORTCUT_REJECTED,
                 error.to_string(),
                 cx,
             ),
@@ -1493,7 +1480,7 @@ impl SettingsView {
             Ok(chord) => self.rebind(id, Rebinding::Record(chord), cx),
             Err(error) => self.report(
                 Some(id.to_owned()),
-                copy::SETTINGS_SHORTCUT_REJECTED.as_str(),
+                copy::SETTINGS_SHORTCUT_REJECTED,
                 error.to_string(),
                 cx,
             ),
@@ -1566,7 +1553,7 @@ impl SettingsView {
                 if !copy::is_incomplete_number(reason) {
                     self.report(
                         Some(key.to_owned()),
-                        copy::settings_rejection_summary(reason).as_str(),
+                        copy::settings_rejection_summary(reason),
                         copy::labelled(Error::SettingsEdit { key, reason }, text),
                         cx,
                     );
@@ -1643,7 +1630,7 @@ impl SettingsView {
         if let Some(id) = self.recording.take() {
             self.report(
                 Some(id.to_owned()),
-                copy::SETTINGS_SHORTCUT_REJECTED.as_str(),
+                copy::SETTINGS_SHORTCUT_REJECTED,
                 copy::SETTINGS_SHORTCUT_RECORDING_CANCELLED.to_owned(),
                 cx,
             );
@@ -1673,7 +1660,7 @@ impl SettingsView {
                     self.revert_preview(cx);
                     self.report(
                         Some(key.to_owned()),
-                        copy::settings_rejection_summary(reason).as_str(),
+                        copy::settings_rejection_summary(reason),
                         copy::labelled(Error::SettingsEdit { key, reason }, text),
                         cx,
                     )
@@ -1706,7 +1693,7 @@ impl SettingsView {
                 ),
                 Err(reason) => self.report(
                     Some(key.to_owned()),
-                    copy::SETTINGS_RULE_REJECTED.as_str(),
+                    copy::SETTINGS_RULE_REJECTED,
                     copy::labelled(Error::SettingsEdit { key, reason }, text),
                     cx,
                 ),
@@ -1816,13 +1803,11 @@ impl SettingsView {
             Ok((path, true)) => cx.open_with_system(&path),
             Ok((path, false)) => self.report(
                 Some(path.display().to_string()),
-                copy::SETTINGS_OPEN_FAILED.as_str(),
+                copy::SETTINGS_OPEN_FAILED,
                 copy::labelled(copy::SETTINGS_FILE_MISSING, path.display()),
                 cx,
             ),
-            Err(error) => {
-                self.report(None, copy::SETTINGS_OPEN_FAILED.as_str(), error.to_string(), cx)
-            }
+            Err(error) => self.report(None, copy::SETTINGS_OPEN_FAILED, error.to_string(), cx),
         }
     }
 

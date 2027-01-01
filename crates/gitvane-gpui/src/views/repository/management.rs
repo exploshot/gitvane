@@ -30,6 +30,7 @@ use crate::organisms::{
     management_confirmation, management_dialog, management_form, management_page,
 };
 use crate::runtime::RuntimeFuture;
+use texts::Label;
 
 impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
@@ -377,7 +378,7 @@ impl RepositoryView {
             ReadResult::into_inspect_submodule,
         );
         self.spawn_tracked(
-            copy::JOB_INSPECTING_SUBMODULE.as_str(),
+            copy::JOB_INSPECTING_SUBMODULE,
             reading,
             cx,
             move |this, outcome, cx| match outcome {
@@ -388,7 +389,7 @@ impl RepositoryView {
                     this.load_submodule_history(cx);
                 }
                 Err(error) => {
-                    let retry = this.retry_action(copy::RETRY.as_str(), cx, move |view, cx| {
+                    let retry = this.retry_action(copy::RETRY, cx, move |view, cx| {
                         view.inspect_submodule(path.clone(), cx)
                     });
                     let retry = retry.tracked(this.jobs.clone(), copy::JOB_INSPECTING_SUBMODULE);
@@ -406,16 +407,11 @@ impl RepositoryView {
     fn load_consequence(&mut self, request: ConsequenceRequest, cx: &mut Context<Self>) {
         let ConsequenceRequest { operation, subject, generation } = request;
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
-        self.spawn_tracked(
-            copy::JOB_PREVIEWING_REMOVAL.as_str(),
-            reading,
-            cx,
-            move |view, outcome, cx| {
-                let read = view.read_destructive_consequence(outcome, false, cx);
-                view.management.set_consequence(&subject, generation, read);
-                cx.notify();
-            },
-        );
+        self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
+            let read = view.read_destructive_consequence(outcome, false, cx);
+            view.management.set_consequence(&subject, generation, read);
+            cx.notify();
+        });
     }
 
     pub(super) fn read_destructive_consequence(
@@ -470,15 +466,21 @@ impl RepositoryView {
 
     fn spawn_lease_break(&mut self, lease_id: String, cx: &mut Context<Self>) {
         let working = self.runtime.break_agent_lease(self.path.clone(), lease_id);
-        self.spawn_tracked(copy::JOB_BREAKING_LEASE.as_str(), working, cx, |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_BREAKING_LEASE,
+            working,
+            cx,
+            |view, outcome, cx| match outcome {
                 Ok(()) => {
-                    view.announce(copy::job_finished(copy::JOB_BREAKING_LEASE), cx);
+                    view.announce(
+                        Label::sentence(move || copy::job_finished(copy::JOB_BREAKING_LEASE)),
+                        cx,
+                    );
                     view.load_management(ManagementTab::Worktrees, cx);
                 }
                 Err(error) => view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx),
-            }
-        });
+            },
+        );
     }
 
     pub(super) fn spawn_or_refuse(
@@ -541,11 +543,8 @@ impl RepositoryView {
 
     fn spawn_team_document_rebind(&mut self, confirmed: RebindPlan, cx: &mut Context<Self>) {
         let moving = self.runtime.rebind_team_documents(self.path.clone(), confirmed);
-        self.spawn_tracked(
-            copy::JOB_REBINDING_TEAM_DOCUMENT.as_str(),
-            moving,
-            cx,
-            |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_REBINDING_TEAM_DOCUMENT, moving, cx, |view, outcome, cx| {
+            match outcome {
                 Ok(moved) => {
                     let line = copy::team_documents_rebound(&moved.documents, &moved.contested);
                     view.announce(line, cx);
@@ -554,8 +553,8 @@ impl RepositoryView {
                 Err(error) => {
                     view.report_operation_error(copy::TEAM_DOCUMENT_REBIND_FAILED, &error, cx)
                 }
-            },
-        );
+            }
+        });
     }
 
     fn spawn_team_document_sync(&mut self, plan: TeamDocumentSyncPlan, cx: &mut Context<Self>) {
@@ -632,7 +631,7 @@ impl RepositoryView {
     fn finish_ref_transport(
         &mut self,
         outcome: Result<(Vec<String>, Option<String>)>,
-        job: &'static str,
+        job: ::texts::Text,
         failure: impl Into<Caption>,
         skipped_title: impl Into<Caption>,
         cx: &mut Context<Self>,
@@ -641,7 +640,7 @@ impl RepositoryView {
         let skipped_title: Caption = skipped_title.into();
         match outcome {
             Ok((skipped, warning)) => {
-                self.announce(copy::job_finished(job), cx);
+                self.announce(Label::sentence(move || copy::job_finished(job)), cx);
                 if !skipped.is_empty() {
                     self.push_management_lines(
                         MessageSeverity::Warning,
@@ -760,7 +759,7 @@ impl RepositoryView {
                 let attention =
                     results.iter().flatten().flat_map(result_attention).collect::<Vec<_>>();
                 if attention.is_empty() {
-                    view.announce(copy::job_finished(job), cx);
+                    view.announce(Label::sentence(move || copy::job_finished(job)), cx);
                 } else {
                     view.push_management_lines(
                         MessageSeverity::Error,

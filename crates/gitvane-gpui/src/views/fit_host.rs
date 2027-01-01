@@ -26,7 +26,7 @@ pub(crate) trait FitHost: Sized + 'static {
     fn fit_messages(&self) -> Entity<MessageCentre>;
     fn fit_spawn<T: 'static>(
         &self,
-        label: Option<&'static str>,
+        label: Option<::texts::Text>,
         work: impl Future<Output = Result<T>> + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,

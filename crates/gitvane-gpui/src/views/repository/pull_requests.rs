@@ -85,7 +85,7 @@ impl RepositoryView {
                 match self.repository_pull_requests.begin_sync() {
                     Some(repository) => self.sync_repository_pull_requests(
                         repository,
-                        Some(copy::JOB_SYNCING_REPO_PRS.as_str()),
+                        Some(copy::JOB_SYNCING_REPO_PRS),
                         ProviderRequestMode::Interactive,
                         cx,
                     ),
@@ -108,7 +108,7 @@ impl RepositoryView {
             RepositoryPullRequestsAction::Comparison(action) => self.comparison_action(action, cx),
             RepositoryPullRequestsAction::OpenDeployedPreview(address) => {
                 let failed = copy::PREVIEW_LINK_FAILED;
-                open_external(Ok(Some(address)), failed.as_str(), &self.messages, None, cx);
+                open_external(Ok(Some(address)), failed, &self.messages, None, cx);
             }
             RepositoryPullRequestsAction::RefreshCi => {
                 if let Some((repository, number)) = self.repository_pull_requests.refresh_ci() {
@@ -136,7 +136,7 @@ impl RepositoryView {
             }
             RepositoryPullRequestsAction::StartViewNaming => {
                 if let Err(error) = self.repository_pull_requests.begin_view_naming() {
-                    self.report_operation_error(copy::SAVED_INVALID.as_str(), &error, cx);
+                    self.report_operation_error(copy::SAVED_INVALID, &error, cx);
                 }
             }
             RepositoryPullRequestsAction::EditViewName(text) => {
@@ -547,7 +547,7 @@ impl RepositoryView {
                     {
                         view.sync_repository_pull_requests(
                             repository,
-                            Some(copy::JOB_SYNCING_REPO_PRS.as_str()),
+                            Some(copy::JOB_SYNCING_REPO_PRS),
                             ProviderRequestMode::Background,
                             cx,
                         );
@@ -701,11 +701,8 @@ impl RepositoryView {
         match self.repository_pull_requests.prepare_view_save() {
             Ok((account, input)) => {
                 let saving = self.runtime.save_pr_view(account, input);
-                self.spawn_tracked(
-                    copy::JOB_SAVING_VIEW.as_str(),
-                    saving,
-                    cx,
-                    |view, outcome, cx| match outcome {
+                self.spawn_tracked(copy::JOB_SAVING_VIEW, saving, cx, |view, outcome, cx| {
+                    match outcome {
                         Ok(()) => {
                             view.repository_pull_requests.cancel_view_naming();
                             view.reload_pull_request_views(cx);
@@ -713,10 +710,10 @@ impl RepositoryView {
                         Err(error) => {
                             view.report_operation_error(copy::SAVED_SAVE_FAILED, &error, cx)
                         }
-                    },
-                );
+                    }
+                });
             }
-            Err(error) => self.report_operation_error(copy::SAVED_INVALID.as_str(), &error, cx),
+            Err(error) => self.report_operation_error(copy::SAVED_INVALID, &error, cx),
         }
     }
 
@@ -724,19 +721,16 @@ impl RepositoryView {
         match self.repository_pull_requests.view_account() {
             Ok(account) => {
                 let deleting = self.runtime.delete_pr_view(account, id);
-                self.spawn_tracked(
-                    copy::JOB_DELETING_SAVED.as_str(),
-                    deleting,
-                    cx,
-                    |view, outcome, cx| match outcome {
+                self.spawn_tracked(copy::JOB_DELETING_SAVED, deleting, cx, |view, outcome, cx| {
+                    match outcome {
                         Ok(()) => view.reload_pull_request_views(cx),
                         Err(error) => {
                             view.report_operation_error(copy::SAVED_DELETE_FAILED, &error, cx)
                         }
-                    },
-                );
+                    }
+                });
             }
-            Err(error) => self.report_operation_error(copy::SAVED_INVALID.as_str(), &error, cx),
+            Err(error) => self.report_operation_error(copy::SAVED_INVALID, &error, cx),
         }
     }
 
@@ -843,27 +837,22 @@ impl RepositoryView {
         let state = self.repository_pull_requests.filter().state.query_state();
         let loading = self.runtime.repository_pull_requests_page(repository, state, page);
         let work = async move { Ok((loading.await?, now_seconds()?)) };
-        self.spawn_tracked(
-            copy::JOB_LOADING_MORE_REPO_PRS.as_str(),
-            work,
-            cx,
-            move |view, outcome, cx| {
-                let applied = outcome.and_then(|(loaded, now)| {
-                    view.repository_pull_requests.apply_page(generation, &loaded, now)
-                });
-                match applied {
-                    Ok(()) => {
-                        view.settle_previews(cx);
-                        view.announce_pull_request_notices(cx);
-                        view.walk_repository_pull_request_search(cx)
-                    }
-                    Err(error) => {
-                        view.repository_pull_requests.fail_page(generation);
-                        view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
-                    }
+        self.spawn_tracked(copy::JOB_LOADING_MORE_REPO_PRS, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(loaded, now)| {
+                view.repository_pull_requests.apply_page(generation, &loaded, now)
+            });
+            match applied {
+                Ok(()) => {
+                    view.settle_previews(cx);
+                    view.announce_pull_request_notices(cx);
+                    view.walk_repository_pull_request_search(cx)
                 }
-            },
-        );
+                Err(error) => {
+                    view.repository_pull_requests.fail_page(generation);
+                    view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
+                }
+            }
+        });
     }
 
     pub(crate) fn shared_issue_binding(&self) -> (Rc<[String]>, Option<Rc<str>>) {
@@ -921,7 +910,7 @@ impl RepositoryView {
     fn sync_repository_pull_requests(
         &mut self,
         repository: ProviderRepository,
-        job: Option<&'static str>,
+        job: Option<::texts::Text>,
         mode: ProviderRequestMode,
         cx: &mut Context<Self>,
     ) {
@@ -959,7 +948,7 @@ impl RepositoryView {
             if let Some(repository) = resync {
                 view.sync_repository_pull_requests(
                     repository,
-                    Some(copy::JOB_SYNCING_REPO_PRS.as_str()),
+                    Some(copy::JOB_SYNCING_REPO_PRS),
                     ProviderRequestMode::Background,
                     cx,
                 );
@@ -979,17 +968,12 @@ impl RepositoryView {
         };
         let replaying =
             self.runtime.replay_repository_outbox(repository, provider_account_id.clone());
-        self.spawn_tracked(
-            copy::JOB_REPLAYING_OUTBOX.as_str(),
-            replaying,
-            cx,
-            |view, outcome, cx| {
-                if let Err(error) = outcome.and_then(crate::model::replay_held) {
-                    view.report_operation_error(copy::OUTBOX_REPLAY_FAILED, &error, cx);
-                }
-                view.refresh_offline_marks(cx);
-            },
-        );
+        self.spawn_tracked(copy::JOB_REPLAYING_OUTBOX, replaying, cx, |view, outcome, cx| {
+            if let Err(error) = outcome.and_then(crate::model::replay_held) {
+                view.report_operation_error(copy::OUTBOX_REPLAY_FAILED, &error, cx);
+            }
+            view.refresh_offline_marks(cx);
+        });
     }
 
     fn refresh_synced_rows(&mut self, cx: &mut Context<Self>) {
@@ -1004,7 +988,7 @@ impl RepositoryView {
         let loading =
             self.runtime.repository_pull_requests_page(repository, state.query_state(), FIRST_PAGE);
         let work = async move { Ok((loading.await?, now_seconds()?)) };
-        self.spawn_tracked(Option::<&'static str>::None, work, cx, move |view, outcome, cx| {
+        self.spawn_tracked(None::<::texts::Text>, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(page, now)| {
                 view.repository_pull_requests.apply_sync_refresh(generation, &page, now)
             });
@@ -1082,24 +1066,19 @@ impl RepositoryView {
             }
         };
         let creating = self.runtime.create_local_pull_request(self.path.clone(), draft);
-        self.spawn_tracked(
-            copy::JOB_CREATING_LOCAL_PR.as_str(),
-            creating,
-            cx,
-            move |view, outcome, cx| {
-                view.repository_pull_requests.local_form.finish_create();
-                match outcome {
-                    Ok(()) => {
-                        view.repository_pull_requests.local_form.close();
-                        view.load_repository_pull_requests(false, cx);
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::REPO_PR_LOCAL_CREATE_FAILED, &error, cx)
-                    }
+        self.spawn_tracked(copy::JOB_CREATING_LOCAL_PR, creating, cx, move |view, outcome, cx| {
+            view.repository_pull_requests.local_form.finish_create();
+            match outcome {
+                Ok(()) => {
+                    view.repository_pull_requests.local_form.close();
+                    view.load_repository_pull_requests(false, cx);
                 }
-                cx.notify();
-            },
-        );
+                Err(error) => {
+                    view.report_operation_error(copy::REPO_PR_LOCAL_CREATE_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn pull_request_search_focused(&self, window: &Window, cx: &App) -> bool {
@@ -1256,7 +1235,7 @@ impl RepositoryView {
             LinkedIssueKeys::of(&row, &self.settings.shared_issue_binding().0);
         let loading = self.runtime.pull_request_issues(ReviewTarget::from_row(&row));
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_ISSUES.as_str(),
+            copy::JOB_LOADING_REVIEW_ISSUES,
             loading,
             cx,
             move |view, outcome, cx| match outcome {

@@ -56,7 +56,7 @@ impl RepositoryView {
                 );
                 let key = key.to_owned();
                 self.spawn_tracked(
-                    copy::PROVIDER_REFERENCE_JOB.as_str(),
+                    copy::PROVIDER_REFERENCE_JOB,
                     reading,
                     cx,
                     move |view, outcome, cx| match outcome {
@@ -87,8 +87,8 @@ impl RepositoryView {
                 self.show_repository_pull_request(number, cx);
             }
             IssueClick::OpenCard(CardTarget::Link(url)) => self.open_browser_job(
-                copy::PROVIDER_REFERENCE_JOB.as_str(),
-                copy::PROVIDER_REFERENCE_FAILURE.as_str(),
+                copy::PROVIDER_REFERENCE_JOB,
+                copy::PROVIDER_REFERENCE_FAILURE,
                 async move { Ok(url) },
                 cx,
             ),
@@ -121,45 +121,35 @@ impl RepositoryView {
                 seed_filter.clone(),
             )
         });
-        self.spawn_tracked(
-            copy::JOB_REVEALING_COMMIT.as_str(),
-            resolving,
-            cx,
-            move |view, outcome, cx| {
-                match outcome {
-                    Ok((oid, reveal @ RevealOutcome::Window(_))) if oid.starts_with(&prefix) => {
-                        view.show_subview(RepositorySubview::History, cx);
-                        view.begin_reveal(cx);
-                        view.history_job_id(cx);
-                        view.apply_reveal(
-                            view.reveal_generation,
-                            &oid,
-                            Ok((oid.clone(), reveal)),
-                            cx,
-                        );
-                        return;
-                    }
-                    Ok(_) => {}
-                    Err(error) if is_live_duplicate(&error) => return,
-                    Err(
-                        Error::RevisionNotFound { .. }
-                        | Error::RevisionAmbiguous { .. }
-                        | Error::RevisionNotCommit { .. }
-                        | Error::RevisionInvalid { .. },
-                    ) => {}
-                    Err(error) => {
-                        view.report_operation_error(copy::MARKDOWN_LINK_OPEN_FAILED, &error, cx)
-                    }
+        self.spawn_tracked(copy::JOB_REVEALING_COMMIT, resolving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok((oid, reveal @ RevealOutcome::Window(_))) if oid.starts_with(&prefix) => {
+                    view.show_subview(RepositorySubview::History, cx);
+                    view.begin_reveal(cx);
+                    view.history_job_id(cx);
+                    view.apply_reveal(view.reveal_generation, &oid, Ok((oid.clone(), reveal)), cx);
+                    return;
                 }
-                crate::views::open_external(
-                    Ok(Some(url)),
-                    copy::MARKDOWN_LINK_OPEN_FAILED.as_str(),
-                    &view.messages,
-                    None,
-                    cx,
-                );
-            },
-        );
+                Ok(_) => {}
+                Err(error) if is_live_duplicate(&error) => return,
+                Err(
+                    Error::RevisionNotFound { .. }
+                    | Error::RevisionAmbiguous { .. }
+                    | Error::RevisionNotCommit { .. }
+                    | Error::RevisionInvalid { .. },
+                ) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::MARKDOWN_LINK_OPEN_FAILED, &error, cx)
+                }
+            }
+            crate::views::open_external(
+                Ok(Some(url)),
+                copy::MARKDOWN_LINK_OPEN_FAILED,
+                &view.messages,
+                None,
+                cx,
+            );
+        });
     }
 
     fn open_issue_card(&mut self, key: &str, pointer: Point<Pixels>, cx: &mut Context<Self>) {
@@ -280,7 +270,7 @@ impl RepositoryView {
                 repository,
             );
             self.spawn_tracked(
-                copy::PROVIDER_REFERENCE_JOB.as_str(),
+                copy::PROVIDER_REFERENCE_JOB,
                 resolving,
                 cx,
                 move |view, outcome, cx| match outcome {
@@ -310,8 +300,11 @@ impl RepositoryView {
             return;
         }
         let working = self.runtime.issue_sources(self.path.clone(), key.clone());
-        self.spawn_tracked(copy::ISSUE_PILL_JOB.as_str(), working, cx, move |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::ISSUE_PILL_JOB,
+            working,
+            cx,
+            move |view, outcome, cx| match outcome {
                 Ok(outcomes) => {
                     let bodies = outcomes
                         .iter()
@@ -351,8 +344,8 @@ impl RepositoryView {
                         }
                     }
                 }
-            }
-        });
+            },
+        );
         cx.notify();
     }
 

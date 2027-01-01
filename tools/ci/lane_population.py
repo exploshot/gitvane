@@ -174,7 +174,7 @@ ADDITIONAL_TESTS = (
     ('agents', 'conflict_delivery', 3),
     ('store', 'owned_remote_data', 6),
     ('companion-client', 'host_session', 9),
-    ('gitvane-gpui', 'language', 4),
+    ('gitvane-gpui', 'language', 5),
 )
 TOOLS_CI_TEST_COUNT = 744
 TOOLS_CI_TEST_DIGEST = 'e62f4cdc668d8dbd00ac098f8f7e22ec3419a7d4c450dd4dfa3fac80591f22f8'
@@ -214,7 +214,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'store/owned_remote_data': '39af403ebf9faa6cc73eb47f5801758622c4291927a8cbdea1a84230b9799bf9',
     'companion-client/host_session': '391dbd72b713443bb2881bc88f96e5afce08b4419c7b81e7e2cab7fbd09821e2',
-    'gitvane-gpui/language': '20fa3411bf90a71cc901f1c6f346f33d1fdcb9369ca0c0b0416a76d5c3680cd1',
+    'gitvane-gpui/language': 'e34edb93023f6075b99127673287dd24ed89415024c793c7ad7c632e8331ee68',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
     'agents': '548ee3ae6ed4e225181c4eaba1bca039c1a982b175a48d91607ead33c278c271',

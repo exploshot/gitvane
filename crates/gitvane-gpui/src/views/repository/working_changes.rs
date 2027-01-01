@@ -406,10 +406,10 @@ impl RepositoryView {
                     }
                     Err(error) if is_outcome_unknown(&error) => {
                         let line = if action.is_some() {
-                            copy::outcome_unknown(job)
+                            copy::outcome_unknown(job.as_str())
                         } else {
                             view.refresh_working(cx);
-                            copy::outcome_unknown_files(job)
+                            copy::outcome_unknown_files(job.as_str())
                         };
                         view.warn(line, Some(error.to_string()), cx);
                     }

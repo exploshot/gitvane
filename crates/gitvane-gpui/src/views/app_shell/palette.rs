@@ -29,17 +29,13 @@ impl AppShell {
                 self.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
             }
             self.palette_return_focus = window.focused(cx);
-            let input = SearchInput::new(
-                copy::PALETTE_PLACEHOLDER.as_str(),
-                window,
-                cx,
-                |shell, query, _, cx| {
+            let input =
+                SearchInput::new(copy::PALETTE_PLACEHOLDER, window, cx, |shell, query, _, cx| {
                     shell.palette.set_query(query);
                     shell.refresh_palette(cx);
                     shell.search_palette(cx);
                     shell.reveal_palette_selection();
-                },
-            );
+                });
             input.focus(window, cx);
             self.palette_input = Some(input);
             self.watch_palette_sources(cx);

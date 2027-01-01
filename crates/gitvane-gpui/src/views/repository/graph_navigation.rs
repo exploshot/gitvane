@@ -461,16 +461,13 @@ impl RepositoryView {
             return;
         };
         let locating = self.runtime.graph_range_first_commit(self.path.clone(), snapshot, from, to);
-        self.spawn_tracked(
-            copy::JOB_REVEALING_COMMIT.as_str(),
-            locating,
-            cx,
-            |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_REVEALING_COMMIT, locating, cx, |view, outcome, cx| {
+            match outcome {
                 Ok((_, Some(sha))) => view.scroll_to_commit(&sha, cx),
                 Ok((_, None)) => view.graph_insights.mark_empty(true),
                 Err(_) => view.graph_insights.clear(),
-            },
-        );
+            }
+        });
     }
 
     pub(super) fn clear_insights(&mut self, cx: &mut Context<Self>) {

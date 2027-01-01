@@ -138,13 +138,13 @@ fn groups(instructions: &RepositoryInstructions, on_action: &RulesHandler) -> [D
     [
         explained_group(
             copy::RULES_GROUP.as_str(),
-            about(RULES_ABOUT_ID, copy::RULES_GROUP.as_str(), &copy::RULES_ABOUT),
+            about(RULES_ABOUT_ID, copy::RULES_GROUP, &copy::RULES_ABOUT),
             Some(add.into_any_element()),
             listed(rules, copy::RULES_EMPTY.as_str(), RULES_EMPTY_SELECTOR),
         ),
         explained_group(
             copy::SKILLS_GROUP.as_str(),
-            about(SKILLS_ABOUT_ID, copy::SKILLS_GROUP.as_str(), &copy::SKILLS_ABOUT),
+            about(SKILLS_ABOUT_ID, copy::SKILLS_GROUP, &copy::SKILLS_ABOUT),
             None,
             listed(skills, copy::SKILLS_EMPTY.as_str(), SKILLS_EMPTY_SELECTOR),
         ),

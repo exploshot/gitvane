@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::theme;
+use texts::Label;
 
 pub const DRAG_THRESHOLD_PX: f32 = 4.0;
 pub const FIT_PADDING_PX: f32 = 48.0;
@@ -357,7 +358,7 @@ pub struct SceneEdge {
     pub from: usize,
     pub to: usize,
     pub dash: Option<Dash>,
-    pub label: Option<String>,
+    pub label: Option<Label>,
     pub pinned: Option<Point2>,
     pub lit: bool,
     pub directed: bool,

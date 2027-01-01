@@ -41,7 +41,7 @@ impl ReviewView {
 
     pub(super) fn refuse_open_edit(
         &mut self,
-        summary: &'static str,
+        summary: ::texts::Text,
         cx: &mut Context<Self>,
     ) -> bool {
         let open = self.drafts.inline_open() || self.draft_saving();
@@ -58,7 +58,7 @@ impl ReviewView {
         surface: ComposerSurface,
         cx: &mut Context<Self>,
     ) {
-        if target.is_some() && self.refuse_open_edit(copy::REVIEW_DRAFT_SAVE_FAILED.as_str(), cx) {
+        if target.is_some() && self.refuse_open_edit(copy::REVIEW_DRAFT_SAVE_FAILED, cx) {
             return;
         }
         let target = target.filter(|_| self.drafts.can_comment());
@@ -123,7 +123,7 @@ impl ReviewView {
             (copy::JOB_REVERTING_FILE, copy::FILE_REVERT_FAILED)
         };
         let reverting = self.runtime.mutate_all(path.clone(), vec![operation]);
-        self.spawn_tracked(job.as_str(), reverting, cx, move |view, outcome, cx| match outcome {
+        self.spawn_tracked(job, reverting, cx, move |view, outcome, cx| match outcome {
             Ok(results) => {
                 if let Some(capture) = discard_capture(&results) {
                     let action = capture.discard_id.clone().map(|id| {
@@ -134,24 +134,21 @@ impl ReviewView {
                     push_discard(&view.messages, summary, &capture, action, cx);
                 }
             }
-            Err(error) => view.report(failure.as_str(), &error, cx),
+            Err(error) => view.report(failure, &error, cx),
         });
     }
 
     fn restore_discard(&mut self, id: String, path: PathBuf, cx: &mut Context<Self>) {
         let restoring =
             self.runtime.mutate_all(path, vec![MutationOperation::RestoreDiscard { id }]);
-        self.spawn_tracked(
-            copy::JOB_RESTORING_DISCARD.as_str(),
-            restoring,
-            cx,
-            |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_RESTORING_DISCARD, restoring, cx, |view, outcome, cx| {
+            match outcome {
                 Ok(results) => {
                     push_restored(&view.messages, results, cx);
                 }
-                Err(error) => view.report(copy::RESTORE_DISCARD_FAILED.as_str(), &error, cx),
-            },
-        );
+                Err(error) => view.report(copy::RESTORE_DISCARD_FAILED, &error, cx),
+            }
+        });
     }
 
     pub(super) fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
@@ -169,7 +166,7 @@ impl ReviewView {
             Ok(save) => save,
             Err(error) => {
                 self.save_failed();
-                return self.report(copy::REVIEW_DRAFT_SAVE_FAILED.as_str(), &error, cx);
+                return self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
             }
         };
         if let DraftCommentEdit::Add(target, _) = &save.edit
@@ -179,39 +176,34 @@ impl ReviewView {
         }
         let saving =
             self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
-        self.spawn_tracked(
-            copy::JOB_SAVING_REVIEW_DRAFT.as_str(),
-            saving,
-            cx,
-            move |view, outcome, cx| {
-                let added = view.drafts.composer().is_some();
-                let resave = match view.drafts.finish_save(outcome) {
-                    Ok(lost) => {
-                        view.report_lost_edits(lost, cx);
-                        if announce {
-                            push_note(&view.messages, copy::REVIEW_DRAFT_KEPT, None, cx);
-                        }
-                        if added {
-                            view.model.diff.clear_range();
-                            view.card_range.clear();
-                        }
-                        view.drafts.inline_open()
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, move |view, outcome, cx| {
+            let added = view.drafts.composer().is_some();
+            let resave = match view.drafts.finish_save(outcome) {
+                Ok(lost) => {
+                    view.report_lost_edits(lost, cx);
+                    if announce {
+                        push_note(&view.messages, copy::REVIEW_DRAFT_KEPT, None, cx);
                     }
-                    Err(error) => {
-                        view.save_failed();
-                        view.report(copy::REVIEW_DRAFT_SAVE_FAILED.as_str(), &error, cx);
-                        false
+                    if added {
+                        view.model.diff.clear_range();
+                        view.card_range.clear();
                     }
-                };
-                view.drafts_changed();
-                view.reload_drafts_if_pending(cx);
-                if resave {
-                    view.save_draft_comment(announce, cx);
-                } else if std::mem::take(&mut view.leaving) {
-                    cx.emit(ReviewEvent::Cleared);
+                    view.drafts.inline_open()
                 }
-            },
-        );
+                Err(error) => {
+                    view.save_failed();
+                    view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
+                    false
+                }
+            };
+            view.drafts_changed();
+            view.reload_drafts_if_pending(cx);
+            if resave {
+                view.save_draft_comment(announce, cx);
+            } else if std::mem::take(&mut view.leaving) {
+                cx.emit(ReviewEvent::Cleared);
+            }
+        });
     }
 
     fn save_failed(&mut self) {
@@ -222,17 +214,17 @@ impl ReviewView {
         let id = match self.drafts.begin_delete(index) {
             Ok(id) => id,
             Err(error) => {
-                return self.report(copy::REVIEW_DRAFT_DELETE_FAILED.as_str(), &error, cx);
+                return self.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
             }
         };
         let deleting = self.runtime.delete_review_draft_comment(id.clone());
         self.spawn_tracked(
-            copy::JOB_DELETING_REVIEW_DRAFT.as_str(),
+            copy::JOB_DELETING_REVIEW_DRAFT,
             deleting,
             cx,
             move |view, outcome, cx| {
                 if let Err(error) = view.drafts.finish_delete(&id, outcome) {
-                    view.report(copy::REVIEW_DRAFT_DELETE_FAILED.as_str(), &error, cx);
+                    view.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
                 }
                 view.drafts_changed();
                 view.reload_drafts_if_pending(cx);
@@ -250,12 +242,12 @@ impl ReviewView {
             Ok(Some(request)) => request,
             Ok(None) => return,
             Err(error) => {
-                return self.report(copy::REVIEW_DRAFT_RECOVERY_FAILED.as_str(), &error, cx);
+                return self.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx);
             }
         };
         let recovering = self.runtime.recover_review_draft(request);
         self.spawn_tracked(
-            copy::JOB_RECOVERING_REVIEW_DRAFT.as_str(),
+            copy::JOB_RECOVERING_REVIEW_DRAFT,
             recovering,
             cx,
             |view, outcome, cx| {
@@ -270,9 +262,7 @@ impl ReviewView {
                         )
                     }),
                     Ok(None) => {}
-                    Err(error) => {
-                        view.report(copy::REVIEW_DRAFT_RECOVERY_FAILED.as_str(), &error, cx)
-                    }
+                    Err(error) => view.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx),
                 }
                 view.reload_drafts_if_pending(cx);
             },
@@ -364,7 +354,7 @@ impl ReviewView {
     pub(super) fn submit(&mut self, cx: &mut Context<Self>) {
         let Some(verdict) = self.model.form.verdict() else {
             return self.report(
-                copy::REVIEW_SUBMIT_FAILED.as_str(),
+                copy::REVIEW_SUBMIT_FAILED,
                 &refused(copy::REVIEW_VERDICT_REQUIRED.as_str()),
                 cx,
             );
@@ -375,7 +365,7 @@ impl ReviewView {
         let synced_repository = repository.clone();
         let request = match self.model.begin_submit(repository) {
             Ok(request) => request,
-            Err(error) => return self.report(copy::REVIEW_SUBMIT_FAILED.as_str(), &error, cx),
+            Err(error) => return self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
         };
         let unsent = UnsentReview { verdict, body: request.body.clone() };
         match self.drafts.begin_submit(&request, verdict) {
@@ -387,7 +377,7 @@ impl ReviewView {
             SubmitRoute::Refused(reason) => {
                 self.restore_review(unsent);
                 let error = Error::Validation { reason: reason.to_owned() };
-                self.report(copy::REVIEW_SUBMIT_FAILED.as_str(), &error, cx);
+                self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
             }
         }
         cx.emit(ReviewEvent::OfflineStateChanged);
@@ -410,7 +400,7 @@ impl ReviewView {
             Err(error) => {
                 view.drafts.finish_operation();
                 view.restore_review(unsent);
-                view.report(copy::REVIEW_SUBMIT_FAILED.as_str(), &error, cx);
+                view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                 view.load_waiting(cx);
                 cx.emit(ReviewEvent::OfflineStateChanged);
             }
@@ -428,37 +418,30 @@ impl ReviewView {
         let number = self.model.target().number;
         let replaying =
             self.runtime.replay_pull_request_outbox(repository, pull_request_id, number);
-        self.spawn_tracked(
-            copy::JOB_SUBMITTING_REVIEW.as_str(),
-            replaying,
-            cx,
-            move |view, outcome, cx| {
-                view.drafts.finish_operation();
-                match outcome {
-                    Ok(report) => match unsent_review(&report, &key) {
-                        None => cx.emit(ReviewEvent::Submitted {
-                            target: view.model.target().clone(),
-                            verdict,
-                        }),
-                        Some(summary) => {
-                            let reason = report.conflicts.iter().find(|(other, _)| *other == key);
-                            view.warn_unsent(summary, reason.map(|(_, it)| it.to_string()), cx);
-                        }
-                    },
-                    Err(error) => {
-                        view.warn_unsent(copy::REVIEW_UNKNOWN.as_str(), Some(error.to_string()), cx)
+        self.spawn_tracked(copy::JOB_SUBMITTING_REVIEW, replaying, cx, move |view, outcome, cx| {
+            view.drafts.finish_operation();
+            match outcome {
+                Ok(report) => match unsent_review(&report, &key) {
+                    None => cx.emit(ReviewEvent::Submitted {
+                        target: view.model.target().clone(),
+                        verdict,
+                    }),
+                    Some(summary) => {
+                        let reason = report.conflicts.iter().find(|(other, _)| *other == key);
+                        view.warn_unsent(summary, reason.map(|(_, it)| it.to_string()), cx);
                     }
-                }
-                view.load_waiting(cx);
-                view.reload_drafts_if_pending(cx);
-                cx.emit(ReviewEvent::OfflineStateChanged);
-            },
-        );
+                },
+                Err(error) => view.warn_unsent(copy::REVIEW_UNKNOWN, Some(error.to_string()), cx),
+            }
+            view.load_waiting(cx);
+            view.reload_drafts_if_pending(cx);
+            cx.emit(ReviewEvent::OfflineStateChanged);
+        });
     }
 
     fn warn_unsent(
         &mut self,
-        summary: &'static str,
+        summary: ::texts::Text,
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -466,7 +449,7 @@ impl ReviewView {
         let messages = self.messages.clone();
         let look = ToastAction::new(copy::REPO_PR_OPEN_BROWSER, move |_, cx| {
             let url = Ok(url.clone());
-            open_external(url, copy::REVIEW_OPEN_FAILED.as_str(), &messages, None, cx);
+            open_external(url, copy::REVIEW_OPEN_FAILED, &messages, None, cx);
         });
         push_severity(&self.messages, MessageSeverity::Warning, summary, detail, Some(look), cx);
     }
@@ -479,7 +462,7 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         self.spawn_tracked(
-            copy::JOB_SUBMITTING_REVIEW.as_str(),
+            copy::JOB_SUBMITTING_REVIEW,
             submitting,
             cx,
             move |view, outcome, cx| {
@@ -504,7 +487,7 @@ impl ReviewView {
                         if let Some(unsent) = unsent {
                             view.restore_review(unsent);
                         }
-                        view.report(copy::REVIEW_SUBMIT_FAILED.as_str(), &error, cx);
+                        view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                         if let Some(line) =
                             view.model.local_comment_refusal(&error, &view.drafts.comment_paths())
                         {
@@ -577,7 +560,7 @@ impl ReviewView {
                 let error = Error::Validation {
                     reason: copy::REVIEW_DRAFT_SUGGESTION_UNAVAILABLE.to_owned(),
                 };
-                self.report(copy::SUGGESTION_AUTHOR_FAILED.as_str(), &error, cx);
+                self.report(copy::SUGGESTION_AUTHOR_FAILED, &error, cx);
             }
         }
     }
@@ -585,28 +568,23 @@ impl ReviewView {
     pub(super) fn apply_suggestion(&mut self, at: CommentRef, cx: &mut Context<Self>) {
         let Some(checkout) = self.drafts.checkout_path().map(PathBuf::from) else {
             let error = Error::Validation { reason: copy::SUGGESTION_APPLY_UNLINKED.to_owned() };
-            self.report(copy::SUGGESTION_APPLY_FAILED.as_str(), &error, cx);
+            self.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
             return;
         };
         let request = match self.model.suggestion_request(at, self.current_head()) {
             Ok(request) => request,
             Err(error) => {
-                self.report(copy::SUGGESTION_APPLY_FAILED.as_str(), &error, cx);
+                self.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
                 return;
             }
         };
         let applying = self.runtime.apply_suggestion(checkout, request);
-        self.spawn_tracked(
-            copy::JOB_APPLYING_SUGGESTION.as_str(),
-            applying,
-            cx,
-            |view, outcome, cx| {
-                if let Err(error) = outcome {
-                    view.report(copy::SUGGESTION_APPLY_FAILED.as_str(), &error, cx);
-                }
-                cx.notify();
-            },
-        );
+        self.spawn_tracked(copy::JOB_APPLYING_SUGGESTION, applying, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn open_thread_compose(
@@ -624,7 +602,7 @@ impl ReviewView {
                 }
                 self.thread_compose = Some(self.held_composes.resume(kind, body));
             }
-            Err(error) => self.report(copy::THREAD_WRITE_FAILED.as_str(), &error, cx),
+            Err(error) => self.report(copy::THREAD_WRITE_FAILED, &error, cx),
         }
     }
 
@@ -637,7 +615,7 @@ impl ReviewView {
         }
         if self.thread_compose.is_some() {
             let error = Error::Validation { reason: copy::THREAD_COMPOSE_OPEN.to_owned() };
-            self.report(copy::THREAD_WRITE_FAILED.as_str(), &error, cx);
+            self.report(copy::THREAD_WRITE_FAILED, &error, cx);
             return;
         }
         let mut compose = ThreadCompose::new(composer.thread_kind(), String::new());
@@ -667,7 +645,7 @@ impl ReviewView {
             Ok(key) => key,
             Err(error) => {
                 self.finish_thread_write(None, owns_compose, false);
-                self.report(copy::THREAD_WRITE_FAILED.as_str(), &error, cx);
+                self.report(copy::THREAD_WRITE_FAILED, &error, cx);
                 return;
             }
         };
@@ -678,14 +656,14 @@ impl ReviewView {
         if key.as_ref().is_some_and(|key| self.threads_writing.contains(key)) {
             self.finish_thread_write(None, owns_compose, false);
             let error = Error::Validation { reason: copy::THREAD_WRITE_BUSY.to_owned() };
-            self.report(copy::THREAD_WRITE_FAILED.as_str(), &error, cx);
+            self.report(copy::THREAD_WRITE_FAILED, &error, cx);
             return;
         }
         let request = match self.model.comment_write(&write, repository, self.current_head()) {
             Ok(request) => request,
             Err(error) => {
                 self.finish_thread_write(None, owns_compose, false);
-                self.report(copy::THREAD_WRITE_FAILED.as_str(), &error, cx);
+                self.report(copy::THREAD_WRITE_FAILED, &error, cx);
                 return;
             }
         };
@@ -693,7 +671,7 @@ impl ReviewView {
         self.threads_writing.extend(key.clone());
         let writing = self.runtime.write_provider_review_comment(request);
         self.spawn_tracked(
-            copy::JOB_WRITING_REVIEW_COMMENT.as_str(),
+            copy::JOB_WRITING_REVIEW_COMMENT,
             writing,
             cx,
             move |view, outcome, cx| {
@@ -707,11 +685,11 @@ impl ReviewView {
                         view.finish_thread_write(key.clone(), owns_compose, false);
                         let error =
                             Error::Validation { reason: copy::THREAD_WRITE_UNCONFIRMED.to_owned() };
-                        view.report(copy::THREAD_WRITE_FAILED.as_str(), &error, cx);
+                        view.report(copy::THREAD_WRITE_FAILED, &error, cx);
                     }
                     Err(error) => {
                         view.finish_thread_write(key.clone(), owns_compose, false);
-                        view.report(copy::THREAD_WRITE_FAILED.as_str(), &error, cx);
+                        view.report(copy::THREAD_WRITE_FAILED, &error, cx);
                     }
                 }
                 cx.notify();
@@ -723,7 +701,7 @@ impl ReviewView {
         let comment = match self.model.agent_bridge_fields(at) {
             Ok(fields) => fields,
             Err(error) => {
-                return self.report(copy::REVIEW_AGENT_BRIDGE_FAILED.as_str(), &error, cx);
+                return self.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx);
             }
         };
         let target = self.linked.as_ref().map(|linked| linked.path.clone());
@@ -741,7 +719,7 @@ impl ReviewView {
             comment,
         );
         self.spawn_tracked(
-            copy::JOB_BRIDGING_REVIEW_COMMENT.as_str(),
+            copy::JOB_BRIDGING_REVIEW_COMMENT,
             bridging,
             cx,
             move |view, outcome, cx| match outcome {
@@ -758,7 +736,7 @@ impl ReviewView {
                     push_severity(&view.messages, MessageSeverity::Info, text, None, None, cx);
                     cx.notify();
                 }
-                Err(error) => view.report(copy::REVIEW_AGENT_BRIDGE_FAILED.as_str(), &error, cx),
+                Err(error) => view.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
             },
         );
     }

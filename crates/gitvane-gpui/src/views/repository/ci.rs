@@ -528,7 +528,7 @@ impl RepositoryView {
             }
             CiViewAction::OpenUrl(url) => open_external(
                 Ok(Some(url)),
-                copy::REVIEW_CHECK_OPEN_FAILED.as_str(),
+                copy::REVIEW_CHECK_OPEN_FAILED,
                 &self.messages,
                 None,
                 cx,

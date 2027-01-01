@@ -151,8 +151,8 @@ impl RenderOnce for UassetCompare {
                     .child(
                         layout::row(layout::LOOSE)
                             .debug_selector(|| UASSET_TABLE_SELECTOR.to_owned())
-                            .child(field_row(copy::UASSET_CLASS.as_str(), class))
-                            .child(field_row(copy::UASSET_ENGINE_VERSION.as_str(), engine_version)),
+                            .child(field_row(copy::UASSET_CLASS, class))
+                            .child(field_row(copy::UASSET_ENGINE_VERSION, engine_version)),
                     )
                     .children(changes)
                     .into_any_element()

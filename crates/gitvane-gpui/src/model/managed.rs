@@ -163,27 +163,27 @@ impl ManagedCommand {
         }
     }
 
-    pub fn job(&self) -> &'static str {
+    pub fn job(&self) -> ::texts::Text {
         match self {
             Self::Fetch(_) => CommandKind::Fetch.job(),
             Self::Push(_) => CommandKind::Push.job(),
-            Self::FetchGuestLayer(_) => copy::JOB_FETCHING_GUEST_LAYER.as_str(),
-            Self::RemoveGuestLayer(_) => copy::JOB_REMOVING_GUEST_LAYER.as_str(),
-            Self::RemoveAllGuestLayers => copy::JOB_REMOVING_ALL_GUEST_LAYERS.as_str(),
-            Self::PruneGuestLayers => copy::JOB_PRUNING_GUEST_LAYERS.as_str(),
-            Self::AddModel { .. } => copy::JOB_ADDING_MODEL.as_str(),
-            Self::ReplaceModelKey { .. } => copy::JOB_REPLACING_MODEL_KEY.as_str(),
-            Self::TestModelKey(_) => copy::JOB_TESTING_MODEL_KEY.as_str(),
-            Self::DownloadAntigravity => copy::JOB_DOWNLOADING_ANTIGRAVITY.as_str(),
-            Self::SignOutModel(_) => copy::JOB_SIGNING_OUT_ANTIGRAVITY.as_str(),
-            Self::RefreshGuestLayers => copy::JOB_REFRESHING_GUEST_LAYERS.as_str(),
-            Self::RefreshStorage => copy::JOB_REFRESHING_STORAGE.as_str(),
-            Self::BuildLayer { .. } => copy::JOB_BUILDING_LAYER.as_str(),
-            Self::RefreshLayers => copy::JOB_REFRESHING_LAYERS.as_str(),
-            Self::PairCompanion => copy::JOB_PAIRING_COMPANION.as_str(),
-            Self::SetAiHelpSettings(_) => copy::JOB_SAVING_AI_HELP_SETTINGS.as_str(),
-            Self::RevokeAiHelpConsent { .. } => copy::JOB_REVOKING_AI_HELP_CONSENT.as_str(),
-            _ => copy::JOB_CHANGING_MANAGED.as_str(),
+            Self::FetchGuestLayer(_) => copy::JOB_FETCHING_GUEST_LAYER,
+            Self::RemoveGuestLayer(_) => copy::JOB_REMOVING_GUEST_LAYER,
+            Self::RemoveAllGuestLayers => copy::JOB_REMOVING_ALL_GUEST_LAYERS,
+            Self::PruneGuestLayers => copy::JOB_PRUNING_GUEST_LAYERS,
+            Self::AddModel { .. } => copy::JOB_ADDING_MODEL,
+            Self::ReplaceModelKey { .. } => copy::JOB_REPLACING_MODEL_KEY,
+            Self::TestModelKey(_) => copy::JOB_TESTING_MODEL_KEY,
+            Self::DownloadAntigravity => copy::JOB_DOWNLOADING_ANTIGRAVITY,
+            Self::SignOutModel(_) => copy::JOB_SIGNING_OUT_ANTIGRAVITY,
+            Self::RefreshGuestLayers => copy::JOB_REFRESHING_GUEST_LAYERS,
+            Self::RefreshStorage => copy::JOB_REFRESHING_STORAGE,
+            Self::BuildLayer { .. } => copy::JOB_BUILDING_LAYER,
+            Self::RefreshLayers => copy::JOB_REFRESHING_LAYERS,
+            Self::PairCompanion => copy::JOB_PAIRING_COMPANION,
+            Self::SetAiHelpSettings(_) => copy::JOB_SAVING_AI_HELP_SETTINGS,
+            Self::RevokeAiHelpConsent { .. } => copy::JOB_REVOKING_AI_HELP_CONSENT,
+            _ => copy::JOB_CHANGING_MANAGED,
         }
     }
 
@@ -218,34 +218,32 @@ impl ManagedCommand {
         }
     }
 
-    pub fn failure(&self, error: &Error) -> &'static str {
+    pub fn failure(&self, error: &Error) -> ::texts::Text {
         match self {
-            Self::Fetch(_) => CommandKind::Fetch.failure(error).as_str(),
-            Self::Push(_) => CommandKind::Push.failure(error).as_str(),
-            Self::BuildLayer { .. } => copy::LAYER_BUILD_FAILED.as_str(),
-            Self::DownloadAntigravity => copy::MODEL_ANTIGRAVITY_DOWNLOAD_FAILED.as_str(),
-            Self::SignOutModel(_) => copy::MODEL_ANTIGRAVITY_SIGN_OUT_FAILED.as_str(),
-            Self::SubmitModelCode { .. } => copy::MODEL_ANTIGRAVITY_CODE_FAILED.as_str(),
+            Self::Fetch(_) => CommandKind::Fetch.failure(error),
+            Self::Push(_) => CommandKind::Push.failure(error),
+            Self::BuildLayer { .. } => copy::LAYER_BUILD_FAILED,
+            Self::DownloadAntigravity => copy::MODEL_ANTIGRAVITY_DOWNLOAD_FAILED,
+            Self::SignOutModel(_) => copy::MODEL_ANTIGRAVITY_SIGN_OUT_FAILED,
+            Self::SubmitModelCode { .. } => copy::MODEL_ANTIGRAVITY_CODE_FAILED,
             Self::PairCompanion => match error {
-                Error::CredentialStoreUnavailable { reason } => {
-                    copy::credential_note(*reason).as_str()
-                }
-                _ => copy::COMPANION_PAIRING_FAILED.as_str(),
+                Error::CredentialStoreUnavailable { reason } => copy::credential_note(*reason),
+                _ => copy::COMPANION_PAIRING_FAILED,
             },
-            Self::AllowCompanion { .. } => copy::COMPANION_PERMISSION_FAILED.as_str(),
+            Self::AllowCompanion { .. } => copy::COMPANION_PERMISSION_FAILED,
             Self::FetchGuestLayer(name) if name == guest_layers::BASE_LAYER_NAME => {
-                copy::GUEST_IMAGE_FETCH_FAILED.as_str()
+                copy::GUEST_IMAGE_FETCH_FAILED
             }
-            Self::FetchGuestLayer(_) => copy::GUEST_LAYER_FETCH_FAILED.as_str(),
+            Self::FetchGuestLayer(_) => copy::GUEST_LAYER_FETCH_FAILED,
             Self::AddModel { .. } | Self::ReplaceModelKey { .. } | Self::TestModelKey(_)
                 if matches!(error, Error::ModelKeyRefused { .. }) =>
             {
-                copy::MODEL_KEY_TEST_FAILED.as_str()
+                copy::MODEL_KEY_TEST_FAILED
             }
-            _ if matches!(error, Error::ModelKeyRemovalFailed) => copy::MODEL_KEY_KEPT.as_str(),
-            Self::SetAiHelpSettings(_) => copy::AI_HELP_SAVE_FAILED.as_str(),
-            Self::RevokeAiHelpConsent { .. } => copy::AI_HELP_REVOKE_FAILED.as_str(),
-            _ => copy::MANAGED_MUTATION_FAILED.as_str(),
+            _ if matches!(error, Error::ModelKeyRemovalFailed) => copy::MODEL_KEY_KEPT,
+            Self::SetAiHelpSettings(_) => copy::AI_HELP_SAVE_FAILED,
+            Self::RevokeAiHelpConsent { .. } => copy::AI_HELP_REVOKE_FAILED,
+            _ => copy::MANAGED_MUTATION_FAILED,
         }
     }
 
@@ -358,7 +356,7 @@ pub struct ManagedRow {
     pub provider: Option<ProviderKind>,
     pub card: Option<CardMark>,
     pub tracker: bool,
-    pub failure: Option<(&'static str, String)>,
+    pub failure: Option<(::texts::Text, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub hint: Option<String>,
     pub about: &'static About,
@@ -1009,7 +1007,7 @@ fn account_row(
     }
     let mut failure = None;
     if account.login_email == LoginEmail::Unreadable {
-        failure = Some((copy::MODEL_LOGIN_EMAIL_UNREADABLE.as_str(), account.label.clone()));
+        failure = Some((copy::MODEL_LOGIN_EMAIL_UNREADABLE, account.label.clone()));
     }
     facts.push(copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL.as_str()));
     facts.extend(account.model.clone());

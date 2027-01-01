@@ -63,7 +63,7 @@ impl RepositoryView {
         state.queue_busy = true;
         let work = self.runtime.jira_queue(connection, action.clone());
         let label = (action != JiraQueueAction::Load).then_some(copy::JOB_UPDATING_JIRA_OUTBOX);
-        self.spawn_tracked(label.map(|text| text.as_str()), work, cx, move |view, result, cx| {
+        self.spawn_tracked(label, work, cx, move |view, result, cx| {
             let state = &mut *view.triage;
             if state.generation != generation {
                 return;

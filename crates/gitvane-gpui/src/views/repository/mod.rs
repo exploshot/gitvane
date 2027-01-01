@@ -1819,12 +1819,9 @@ impl RepositoryView {
         self.source_editor = None;
         let generation = self.source.begin_open(&file);
         let loading = self.runtime.working_file(self.shown_path(), file);
-        self.spawn_tracked(
-            copy::JOB_OPENING_FILE.as_str(),
-            loading,
-            cx,
-            move |view, outcome, cx| view.apply_source_read(generation, outcome, cx),
-        );
+        self.spawn_tracked(copy::JOB_OPENING_FILE, loading, cx, move |view, outcome, cx| {
+            view.apply_source_read(generation, outcome, cx)
+        });
         cx.notify();
     }
 
@@ -1854,7 +1851,7 @@ impl RepositoryView {
             editor.lock(cx);
         }
         let saving = self.runtime.save_working_file(self.shown_path(), request);
-        self.spawn_tracked(copy::JOB_SAVING_FILE.as_str(), saving, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SAVING_FILE, saving, cx, move |view, outcome, cx| {
             view.apply_source_save(generation, outcome, cx)
         });
         cx.notify();

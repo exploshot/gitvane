@@ -13,14 +13,14 @@ pub(super) struct PanePersistence {
     restore: Option<Task<()>>,
     save: Rc<dyn Fn(SavedPaneWidths) -> RuntimeFuture<()>>,
     messages: Entity<MessageCentre>,
-    failure: &'static str,
+    failure: ::texts::Text,
 }
 
 impl PanePersistence {
     pub fn new<V: 'static>(
         loading: RuntimeFuture<Option<SavedPaneWidths>>,
         save: impl Fn(SavedPaneWidths) -> RuntimeFuture<()> + 'static,
-        failures: [&'static str; 2],
+        failures: [::texts::Text; 2],
         messages: Entity<MessageCentre>,
         apply: impl FnOnce(&mut V, SavedPaneWidths, &mut Context<V>) + 'static,
         cx: &mut Context<V>,

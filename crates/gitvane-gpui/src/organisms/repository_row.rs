@@ -234,7 +234,7 @@ pub fn repository_row(
                     row_action(
                         &row.path,
                         RecentAction::Relocate,
-                        copy::RELOCATE_REPOSITORY.as_str(),
+                        copy::RELOCATE_REPOSITORY,
                         relocate,
                         true,
                         focus,
@@ -244,7 +244,7 @@ pub fn repository_row(
                     row_action(
                         &row.path,
                         RecentAction::Remove,
-                        copy::REMOVE_FROM_RECENTS.as_str(),
+                        copy::REMOVE_FROM_RECENTS,
                         remove,
                         missing,
                         focus,

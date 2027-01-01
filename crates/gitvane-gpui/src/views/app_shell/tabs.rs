@@ -652,7 +652,7 @@ impl AppShell {
         spawn_tracked_with(
             jobs,
             self.messages.clone(),
-            Some(copy::JOB_RESTORING_ACCESS.as_str()),
+            Some(copy::JOB_RESTORING_ACCESS),
             JobTracking::finished(),
             restoring,
             cx,

@@ -10,6 +10,7 @@ use super::node_canvas::{
 };
 use crate::copy;
 use crate::theme;
+use texts::Label;
 
 fn slot_of(definition: &FlowDefinition, id: &str) -> Option<usize> {
     definition.nodes.iter().position(|node| node.id == id)
@@ -62,7 +63,7 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
             from,
             to,
             dash: None,
-            label: copy::flow_outcome_text(outcome).map(str::to_owned),
+            label: copy::flow_outcome_text(outcome).map(Label::from),
             pinned: None,
             lit: false,
             directed: true,

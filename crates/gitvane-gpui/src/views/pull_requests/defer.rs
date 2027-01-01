@@ -128,7 +128,7 @@ impl PullRequestPanel {
         self.defer_prompt = None;
         let work = self.runtime.defer(prompt.key, now_ms, minutes);
         self.spawn_tracked(
-            Some(copy::JOB_DEFERRING_PULL_REQUEST).map(|text| text.as_str()),
+            Some(copy::JOB_DEFERRING_PULL_REQUEST),
             work,
             cx,
             move |panel, outcome, cx| match outcome {

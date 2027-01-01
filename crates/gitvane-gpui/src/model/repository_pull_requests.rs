@@ -479,7 +479,7 @@ impl RepositoryPullRequestsAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyncOutcome {
-    pub notice: Option<&'static str>,
+    pub notice: Option<::texts::Text>,
     pub reload: bool,
     pub failed: bool,
     pub skipped: usize,
@@ -500,20 +500,20 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
         PrSyncSummary::Synced { skipped, .. } => *skipped,
         PrSyncSummary::Unsupported => 0,
     };
-    SyncOutcome { notice: notice.map(|text| text.as_str()), reload, failed, skipped }
+    SyncOutcome { notice, reload, failed, skipped }
 }
 
-pub fn unsent_review(report: &ReplayReport, key: &str) -> Option<&'static str> {
+pub fn unsent_review(report: &ReplayReport, key: &str) -> Option<::texts::Text> {
     let ours = |other: &String| other == key;
     if report.sent.iter().any(ours) {
         None
     } else if report.uncertain.iter().any(ours) {
-        Some(copy::REVIEW_UNKNOWN.as_str())
+        Some(copy::REVIEW_UNKNOWN)
     } else if report.conflicts.iter().any(|(other, _)| ours(other)) || !report.uncertain.is_empty()
     {
-        Some(copy::REVIEW_KEPT.as_str())
+        Some(copy::REVIEW_KEPT)
     } else {
-        Some(copy::REVIEW_UNCONFIRMED.as_str())
+        Some(copy::REVIEW_UNCONFIRMED)
     }
 }
 

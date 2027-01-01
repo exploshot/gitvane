@@ -14,7 +14,7 @@ macro_rules! offline_host {
                 };
                 let work = self.runtime.take_offline(set);
                 self.spawn_tracked(
-                    ($crate::copy::JOB_TAKING_OFFLINE).as_str(),
+                    $crate::copy::JOB_TAKING_OFFLINE,
                     work,
                     cx,
                     |view, outcome, cx| match outcome {
@@ -55,7 +55,7 @@ macro_rules! offline_host {
                 };
                 let work = self.runtime.release_offline(set);
                 self.spawn_tracked(
-                    ($crate::copy::JOB_RELEASING_OFFLINE).as_str(),
+                    $crate::copy::JOB_RELEASING_OFFLINE,
                     work,
                     cx,
                     |view, outcome, cx| match outcome {
@@ -122,7 +122,7 @@ macro_rules! offline_host {
                     operation,
                 );
                 self.spawn_tracked(
-                    ($crate::copy::JOB_RESOLVING_OUTBOX).as_str(),
+                    $crate::copy::JOB_RESOLVING_OUTBOX,
                     work,
                     cx,
                     |view, outcome, cx| {

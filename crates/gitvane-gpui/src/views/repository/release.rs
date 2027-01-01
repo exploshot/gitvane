@@ -88,12 +88,9 @@ impl RepositoryView {
             ReadOperation::Changelog { from_ref: from, to_ref: to },
             ReadResult::into_changelog,
         );
-        self.spawn_tracked(
-            copy::JOB_BUILDING_RELEASE.as_str(),
-            reading,
-            cx,
-            move |view, outcome, cx| view.apply_release(generation, outcome, cx),
-        );
+        self.spawn_tracked(copy::JOB_BUILDING_RELEASE, reading, cx, move |view, outcome, cx| {
+            view.apply_release(generation, outcome, cx)
+        });
     }
 
     fn apply_release(

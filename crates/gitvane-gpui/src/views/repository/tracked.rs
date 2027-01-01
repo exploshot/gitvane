@@ -89,7 +89,7 @@ impl RepositoryView {
 
     pub(super) fn spawn_tracked_if<T: 'static>(
         &self,
-        label: impl Into<Option<&'static str>>,
+        label: impl Into<Option<::texts::Text>>,
         work: impl Future<Output = Result<T>> + 'static,
         cx: &mut Context<Self>,
         admits: impl Fn(&mut Self) -> bool + 'static,

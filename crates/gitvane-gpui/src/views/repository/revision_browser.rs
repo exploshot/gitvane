@@ -48,17 +48,12 @@ impl RepositoryView {
         let generation = self.revision_browser.model.open(revision.clone());
         self.revision_browser.modal.open();
         let listing = self.runtime.list_tree(self.path.clone(), revision);
-        self.spawn_tracked(
-            copy::JOB_LISTING_TREE.as_str(),
-            listing,
-            cx,
-            move |view, outcome, cx| {
-                if let Some(error) = view.revision_browser.model.apply_tree(generation, outcome) {
-                    view.report_read_error(copy::TREE_LIST_FAILED, &error, cx);
-                }
-                cx.notify();
-            },
-        );
+        self.spawn_tracked(copy::JOB_LISTING_TREE, listing, cx, move |view, outcome, cx| {
+            if let Some(error) = view.revision_browser.model.apply_tree(generation, outcome) {
+                view.report_read_error(copy::TREE_LIST_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -111,17 +106,12 @@ impl RepositoryView {
             return;
         };
         let searching = self.runtime.grep_tree(self.path.clone(), revision, pattern);
-        self.spawn_tracked(
-            copy::JOB_GREP_TREE.as_str(),
-            searching,
-            cx,
-            move |view, outcome, cx| {
-                if let Some(error) = view.revision_browser.model.apply_search(generation, outcome) {
-                    view.report_read_error(copy::GREP_TREE_FAILED, &error, cx);
-                }
-                cx.notify();
-            },
-        );
+        self.spawn_tracked(copy::JOB_GREP_TREE, searching, cx, move |view, outcome, cx| {
+            if let Some(error) = view.revision_browser.model.apply_search(generation, outcome) {
+                view.report_read_error(copy::GREP_TREE_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
     }
 
     fn open_revision_file(&mut self, position: usize, cx: &mut Context<Self>) {
@@ -137,17 +127,12 @@ impl RepositoryView {
     fn load_revision_file(&mut self, row: BrowserRow, revision: String, cx: &mut Context<Self>) {
         let generation = self.revision_browser.model.open_file(&row);
         let loading = self.runtime.file_at_revision(self.path.clone(), row.path, revision);
-        self.spawn_tracked(
-            copy::JOB_LOADING_FILE_VIEW.as_str(),
-            loading,
-            cx,
-            move |view, outcome, cx| {
-                if let Some(error) = view.revision_browser.model.apply_file(generation, outcome) {
-                    view.report_read_error(copy::FILE_VIEW_FAILED, &error, cx);
-                }
-                cx.notify();
-            },
-        );
+        self.spawn_tracked(copy::JOB_LOADING_FILE_VIEW, loading, cx, move |view, outcome, cx| {
+            if let Some(error) = view.revision_browser.model.apply_file(generation, outcome) {
+                view.report_read_error(copy::FILE_VIEW_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn revision_browser_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

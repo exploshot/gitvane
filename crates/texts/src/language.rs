@@ -1,8 +1,9 @@
 use std::borrow::Cow;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::ops::Deref;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -11,6 +12,8 @@ pub enum Language {
 }
 
 impl Language {
+    const COUNT: usize = Self::German as usize + 1;
+
     pub fn code(self) -> &'static str {
         match self {
             Self::English => "en",
@@ -190,14 +193,52 @@ impl gpui::IntoElement for Caption {
 pub enum Label {
     Key(Text),
     Plain(Arc<str>),
+    Sentence(Sentence),
 }
 
 impl Label {
+    pub fn sentence(write: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        Self::Sentence(Sentence { write: Arc::new(write), written: Arc::default() })
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             Self::Key(text) => text.as_str(),
             Self::Plain(plain) => plain,
+            Self::Sentence(sentence) => sentence.as_str(),
         }
+    }
+}
+
+#[derive(Clone)]
+pub struct Sentence {
+    write: Arc<dyn Fn() -> String + Send + Sync>,
+    written: Arc<[OnceLock<String>; Language::COUNT]>,
+}
+
+impl Sentence {
+    fn as_str(&self) -> &str {
+        self.written[language() as usize].get_or_init(|| (self.write)())
+    }
+}
+
+impl fmt::Debug for Sentence {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), formatter)
+    }
+}
+
+impl PartialEq for Sentence {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for Sentence {}
+
+impl Hash for Sentence {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
     }
 }
 
@@ -298,6 +339,7 @@ impl From<Label> for gpui::SharedString {
         match label {
             Label::Key(text) => text.into(),
             Label::Plain(plain) => Self::new(plain),
+            Label::Sentence(sentence) => Self::from(sentence.as_str().to_owned()),
         }
     }
 }

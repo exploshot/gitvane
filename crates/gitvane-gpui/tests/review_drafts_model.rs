@@ -47,12 +47,12 @@ fn submission() -> ProviderReviewSubmit {
 fn an_unsent_review_is_called_sent_only_when_it_was_confirmed() {
     let mut report = ReplayReport::default();
     report.uncertain.push("mine".into());
-    assert_eq!(unsent_review(&report, "mine"), Some(copy::REVIEW_UNKNOWN.as_str()));
-    assert_eq!(unsent_review(&report, "behind"), Some(copy::REVIEW_KEPT.as_str()));
+    assert_eq!(unsent_review(&report, "mine"), Some(copy::REVIEW_UNKNOWN));
+    assert_eq!(unsent_review(&report, "behind"), Some(copy::REVIEW_KEPT));
     report.uncertain.clear();
     report.sent.push("mine".into());
     assert_eq!(unsent_review(&report, "mine"), None);
-    assert_eq!(unsent_review(&report, "other"), Some(copy::REVIEW_UNCONFIRMED.as_str()));
+    assert_eq!(unsent_review(&report, "other"), Some(copy::REVIEW_UNCONFIRMED));
 }
 
 #[test]

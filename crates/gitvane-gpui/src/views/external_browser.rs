@@ -7,7 +7,7 @@ use crate::model::is_browsable;
 
 pub fn open_external(
     url: Result<Option<String>>,
-    failure_copy: &'static str,
+    failure_copy: ::texts::Text,
     messages: &Entity<MessageCentre>,
     group: Option<&str>,
     cx: &mut App,

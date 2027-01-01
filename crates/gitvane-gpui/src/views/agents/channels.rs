@@ -18,21 +18,17 @@ pub(super) struct ChannelsState {
     steer: Option<SearchInput>,
 }
 
-fn act_job(label: &'static str) -> RunsJob {
+fn act_job(label: ::texts::Text) -> RunsJob {
     RunsJob::new(
         Some(label),
-        copy::AGENT_CHANNELS_ACT_FAILED.as_str(),
+        copy::AGENT_CHANNELS_ACT_FAILED,
         element_ids::AGENT_CHANNELS_ACT_GROUP,
     )
 }
 
-fn load_job(label: Option<&'static str>) -> RunsJob {
-    RunsJob::new(
-        label,
-        copy::AGENT_CHANNELS_LOAD_FAILED.as_str(),
-        element_ids::AGENT_CHANNELS_LOAD_GROUP,
-    )
-    .of_listed_run()
+fn load_job(label: Option<::texts::Text>) -> RunsJob {
+    RunsJob::new(label, copy::AGENT_CHANNELS_LOAD_FAILED, element_ids::AGENT_CHANNELS_LOAD_GROUP)
+        .of_listed_run()
 }
 
 impl AgentsView {
@@ -87,8 +83,7 @@ impl AgentsView {
         };
         let work = self.runs_backend.bus_snapshot(run, self.channels.model.extra_pages());
         self.runs_job(
-            load_job(label.map(|text| text.as_str()))
-                .failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
+            load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
             work,
             move |view, snapshot, cx| {
                 let again = view.channels.model.bus.apply(view.channels.model.run, run, snapshot);
@@ -111,8 +106,8 @@ impl AgentsView {
             Begin::Refresh => None,
         };
         let job = RunsJob::new(
-            label.map(|text| text.as_str()),
-            copy::AGENT_TOOLING_SAVED_FAILED.as_str(),
+            label,
+            copy::AGENT_TOOLING_SAVED_FAILED,
             element_ids::AGENT_TOOLING_SAVED_GROUP,
         );
         self.runs_job(
@@ -144,7 +139,7 @@ impl AgentsView {
         };
         let work = self.runs_backend.tooling_snapshot(path, run, live);
         self.runs_job(
-            load_job(label.map(|text| text.as_str()))
+            load_job(label)
                 .failing(|view| view.channels.model.tooling.fail(view.selected_run_id())),
             work,
             move |view, snapshot, cx| {
@@ -160,7 +155,7 @@ impl AgentsView {
 
     fn channel_mutation(
         &mut self,
-        label: &'static str,
+        label: ::texts::Text,
         work: RuntimeFuture<()>,
         cx: &mut Context<Self>,
     ) {
@@ -170,7 +165,7 @@ impl AgentsView {
     fn take_back(&mut self, selection: TakeBack, cx: &mut Context<Self>) {
         self.channels.model.drop_grants();
         let work = self.runs_backend.tool_take_back(selection);
-        self.channel_mutation(copy::JOB_TAKING_BACK_AGENT_TOOLS.as_str(), work, cx);
+        self.channel_mutation(copy::JOB_TAKING_BACK_AGENT_TOOLS, work, cx);
     }
 
     fn channel_action(&mut self, action: ChannelAction, cx: &mut Context<Self>) {
@@ -203,7 +198,7 @@ impl AgentsView {
                 if let Some((recipients, body, key)) = self.channels.model.begin_steer() {
                     let work = self.runs_backend.steer(run, recipients, body, key);
                     self.runs_job(
-                        act_job(copy::JOB_SENDING_AGENT_STEER.as_str())
+                        act_job(copy::JOB_SENDING_AGENT_STEER)
                             .failing(|view| view.channels.model.steer_failed()),
                         work,
                         move |view, (), cx| {
@@ -217,11 +212,11 @@ impl AgentsView {
             }
             ChannelAction::SetMode(principal, mode) => {
                 let work = self.runs_backend.set_mailbox_mode(run, principal, mode);
-                self.channel_mutation(copy::JOB_SETTING_AGENT_MAILBOX.as_str(), work, cx);
+                self.channel_mutation(copy::JOB_SETTING_AGENT_MAILBOX, work, cx);
             }
             ChannelAction::Release(principal, delivery) => {
                 let work = self.runs_backend.release_held(run, principal, delivery);
-                self.channel_mutation(copy::JOB_RELEASING_AGENT_DELIVERY.as_str(), work, cx);
+                self.channel_mutation(copy::JOB_RELEASING_AGENT_DELIVERY, work, cx);
             }
             ChannelAction::LoadMore(list) => {
                 self.channels.model.load_more(list);
@@ -231,7 +226,7 @@ impl AgentsView {
             ChannelAction::PreviewGrant => {
                 let work = self.runs_backend.tool_preview(path, run);
                 self.runs_job(
-                    act_job(copy::JOB_PREVIEWING_AGENT_GRANT.as_str()),
+                    act_job(copy::JOB_PREVIEWING_AGENT_GRANT),
                     work,
                     move |view, preview, _| view.channels.model.apply_preview(run, preview),
                     cx,
@@ -245,7 +240,7 @@ impl AgentsView {
                 let tools = self.channels.model.selected_tools().to_vec();
                 let work = self.runs_backend.tool_approve(path, run, tools);
                 self.runs_job(
-                    act_job(copy::JOB_APPROVING_AGENT_GRANT.as_str()),
+                    act_job(copy::JOB_APPROVING_AGENT_GRANT),
                     work,
                     |view, grant, cx| {
                         let running = view.runs.runs().iter().any(|run| {
@@ -262,12 +257,12 @@ impl AgentsView {
             ChannelAction::SetScope(scope) => {
                 self.channels.model.drop_grants();
                 let work = self.runs_backend.tool_scope(scope);
-                self.channel_mutation(copy::JOB_SETTING_AGENT_SCOPE.as_str(), work, cx);
+                self.channel_mutation(copy::JOB_SETTING_AGENT_SCOPE, work, cx);
             }
             ChannelAction::SetActivation { server_id, digest, active } => {
                 self.channels.model.drop_grants();
                 let work = self.runs_backend.tool_activation(path, server_id, digest, active);
-                self.channel_mutation(copy::JOB_SETTING_AGENT_ACTIVATION.as_str(), work, cx);
+                self.channel_mutation(copy::JOB_SETTING_AGENT_ACTIVATION, work, cx);
             }
             ChannelAction::TakeBackOne(id) => self.take_back(TakeBack::One(id), cx),
             ChannelAction::TakeBackRepository => self.take_back(TakeBack::Repository(path), cx),

@@ -38,12 +38,9 @@ impl RepositoryView {
             .await?;
             backend.split_suggestion_prepare(collected_from, path, conventions).await
         };
-        self.spawn_tracked(
-            copy::JOB_SUGGESTING_SPLIT.as_str(),
-            preparing,
-            cx,
-            move |view, outcome, cx| view.split_suggestion_prepared(run, outcome, cx),
-        );
+        self.spawn_tracked(copy::JOB_SUGGESTING_SPLIT, preparing, cx, move |view, outcome, cx| {
+            view.split_suggestion_prepared(run, outcome, cx)
+        });
     }
 
     fn split_suggestion_prepared(
@@ -104,12 +101,9 @@ impl RepositoryView {
             }
             backend.split_suggestion_send(prepared, receiver).await
         };
-        self.spawn_tracked(
-            copy::JOB_SUGGESTING_SPLIT.as_str(),
-            sending,
-            cx,
-            move |view, outcome, cx| view.finish_split_suggestion(run, &fingerprint, outcome, cx),
-        );
+        self.spawn_tracked(copy::JOB_SUGGESTING_SPLIT, sending, cx, move |view, outcome, cx| {
+            view.finish_split_suggestion(run, &fingerprint, outcome, cx)
+        });
     }
 
     fn finish_split_suggestion(

@@ -21,7 +21,7 @@ impl<T: 'static> WriteQueue<T> {
     pub(in crate::views) fn spawn<V: 'static, F: Future<Output = Result<()>> + 'static>(
         queue: &Rc<RefCell<Self>>,
         mut write: T,
-        failure: &'static str,
+        failure: ::texts::Text,
         messages: Entity<MessageCentre>,
         save: impl Fn(T) -> F + 'static,
         cx: &mut Context<V>,

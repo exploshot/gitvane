@@ -113,7 +113,7 @@ impl PullRequestPanel {
         let generation = self.multiplan_generation;
         let loading = self.runtime.multiplans();
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLANS.as_str(),
+            copy::JOB_LOADING_MULTIPLANS,
             copy::MULTIPLAN_LIST_FAILED,
             generation,
             loading,
@@ -135,11 +135,8 @@ impl PullRequestPanel {
         }
         self.multiplan.summary_load = MultiplanLoad::Loading;
         let loading = self.runtime.multiplan_summaries();
-        self.spawn_tracked(
-            copy::JOB_LOADING_PROGRAMMES.as_str(),
-            loading,
-            cx,
-            |panel, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_LOADING_PROGRAMMES, loading, cx, |panel, outcome, cx| {
+            match outcome {
                 Ok((list, outcomes)) => {
                     panel.multiplan.summary_retries = 0;
                     if outcomes.iter().all(|outcome| outcome.is_ok()) {
@@ -160,8 +157,8 @@ impl PullRequestPanel {
                     panel.report_summary_failure(&error, cx);
                     panel.retry_programme_summaries(cx);
                 }
-            },
-        );
+            }
+        });
     }
 
     fn retry_programme_summaries(&mut self, cx: &mut Context<Self>) {
@@ -201,7 +198,7 @@ impl PullRequestPanel {
         let generation = self.multiplan_generation;
         let loading = self.beside_shared(self.runtime.multiplan_analysis(id.to_owned()));
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLAN.as_str(),
+            copy::JOB_LOADING_MULTIPLAN,
             copy::MULTIPLAN_LOAD_FAILED,
             generation,
             loading,
@@ -265,7 +262,7 @@ impl PullRequestPanel {
             return self.open_multiplan(cx);
         };
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLAN.as_str(),
+            copy::JOB_LOADING_MULTIPLAN,
             copy::MULTIPLAN_LOAD_FAILED,
             self.multiplan_generation,
             self.runtime.shared_analysis(shared),
@@ -283,25 +280,20 @@ impl PullRequestPanel {
     fn refresh_shared(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.shared_programmes();
         let generation = self.multiplan_generation;
-        self.spawn_tracked(
-            copy::JOB_LOADING_MULTIPLANS.as_str(),
-            loading,
-            cx,
-            move |panel, outcome, cx| {
-                if panel.multiplan_generation != generation {
-                    return;
+        self.spawn_tracked(copy::JOB_LOADING_MULTIPLANS, loading, cx, move |panel, outcome, cx| {
+            if panel.multiplan_generation != generation {
+                return;
+            }
+            match outcome.map(|shared| panel.hold_shared(shared, cx)) {
+                Ok(true) if panel.multiplan.is_shared() => panel.show_shared(cx),
+                Ok(true) => panel.refresh_multiplan(false, cx),
+                Ok(false) => panel.poll_multiplan(cx),
+                Err(error) => {
+                    panel.report_error(copy::MULTIPLAN_SHARED_FAILED, &error, cx);
+                    panel.poll_multiplan(cx);
                 }
-                match outcome.map(|shared| panel.hold_shared(shared, cx)) {
-                    Ok(true) if panel.multiplan.is_shared() => panel.show_shared(cx),
-                    Ok(true) => panel.refresh_multiplan(false, cx),
-                    Ok(false) => panel.poll_multiplan(cx),
-                    Err(error) => {
-                        panel.report_error(copy::MULTIPLAN_SHARED_FAILED, &error, cx);
-                        panel.poll_multiplan(cx);
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     fn refresh_multiplan(&mut self, mark_read: bool, cx: &mut Context<Self>) {
@@ -311,7 +303,7 @@ impl PullRequestPanel {
         let loading = self.beside_shared(self.runtime.multiplan_analysis(id));
         let generation = self.multiplan_generation;
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLAN.as_str(),
+            copy::JOB_LOADING_MULTIPLAN,
             copy::MULTIPLAN_LOAD_FAILED,
             generation,
             loading,
@@ -340,7 +332,7 @@ impl PullRequestPanel {
         }
         let loading = self.beside_shared(self.runtime.multiplan_analysis(id));
         let generation = self.multiplan_generation;
-        self.spawn_tracked(None::<&'static str>, loading, cx, move |panel, outcome, cx| {
+        self.spawn_tracked(None::<::texts::Text>, loading, cx, move |panel, outcome, cx| {
             if panel.multiplan_generation != generation || panel.multiplan.busy() {
                 return;
             }
@@ -370,7 +362,7 @@ impl PullRequestPanel {
         let history = self.runtime.multiplan_history(id);
         let generation = self.multiplan_generation;
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLAN_HISTORY.as_str(),
+            copy::JOB_LOADING_MULTIPLAN_HISTORY,
             copy::MULTIPLAN_HISTORY_FAILED,
             generation,
             history,
@@ -393,7 +385,7 @@ impl PullRequestPanel {
         let loading = self.runtime.multiplan_analysis_at(id, revision);
         let generation = self.multiplan_generation;
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLAN.as_str(),
+            copy::JOB_LOADING_MULTIPLAN,
             copy::MULTIPLAN_LOAD_FAILED,
             generation,
             loading,
@@ -436,7 +428,7 @@ impl PullRequestPanel {
         };
         let nearby = self.runtime.multiplan_nearby(id);
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLAN_NEARBY.as_str(),
+            copy::JOB_LOADING_MULTIPLAN_NEARBY,
             copy::MULTIPLAN_NEARBY_FAILED,
             generation,
             nearby,
@@ -466,8 +458,8 @@ impl PullRequestPanel {
     pub(super) fn add_multiplan_prs(&mut self, cx: &mut Context<Self>) {
         let request = self.multiplan.add_selected_request();
         self.request_multiplan_action(
-            copy::JOB_ADDING_MULTIPLAN_PR.as_str(),
-            copy::MULTIPLAN_ADD_FAILED.as_str(),
+            copy::JOB_ADDING_MULTIPLAN_PR,
+            copy::MULTIPLAN_ADD_FAILED,
             request,
             |runtime, (id, identities, revision)| {
                 runtime.add_multiplan_providers(id, identities, revision)
@@ -479,8 +471,8 @@ impl PullRequestPanel {
     pub(super) fn change_multiplan_window(&mut self, cx: &mut Context<Self>) {
         let request = self.multiplan.window_request();
         self.request_multiplan_action(
-            copy::JOB_CHANGING_MULTIPLAN_WINDOW.as_str(),
-            copy::MULTIPLAN_WINDOW_FAILED.as_str(),
+            copy::JOB_CHANGING_MULTIPLAN_WINDOW,
+            copy::MULTIPLAN_WINDOW_FAILED,
             request,
             |runtime, (id, window, revision)| runtime.set_multiplan_window(id, window, revision),
             cx,
@@ -490,8 +482,8 @@ impl PullRequestPanel {
     pub(super) fn change_multiplan_goal(&mut self, cx: &mut Context<Self>) {
         let request = self.multiplan.goal_request();
         self.request_multiplan_action(
-            copy::JOB_CHANGING_MULTIPLAN_GOAL.as_str(),
-            copy::MULTIPLAN_GOAL_FAILED.as_str(),
+            copy::JOB_CHANGING_MULTIPLAN_GOAL,
+            copy::MULTIPLAN_GOAL_FAILED,
             request,
             |runtime, (id, goal, revision)| runtime.set_multiplan_goal(id, goal, revision),
             cx,
@@ -535,7 +527,7 @@ impl PullRequestPanel {
         let stacks = async move { available_stacks(listing.await?) };
         let generation = self.multiplan_generation;
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLAN_STACKS.as_str(),
+            copy::JOB_LOADING_MULTIPLAN_STACKS,
             copy::MULTIPLAN_STACKS_FAILED,
             generation,
             stacks,
@@ -553,7 +545,7 @@ impl PullRequestPanel {
             Ok((title, path, stack)) => {
                 let creating = self.runtime.create_multiplan_from_stack(title, path, stack);
                 self.spawn_created_multiplan(
-                    copy::JOB_CREATING_MULTIPLAN_FROM_STACK.as_str(),
+                    copy::JOB_CREATING_MULTIPLAN_FROM_STACK,
                     copy::MULTIPLAN_STACK_CREATE_FAILED,
                     creating,
                     None,
@@ -571,7 +563,7 @@ impl PullRequestPanel {
         }
         let creating = self.runtime.create_multiplan(title);
         self.spawn_created_multiplan(
-            copy::JOB_CREATING_MULTIPLAN.as_str(),
+            copy::JOB_CREATING_MULTIPLAN,
             copy::MULTIPLAN_CREATE_FAILED,
             creating,
             Some(MultiplanPopover::Add),
@@ -581,7 +573,7 @@ impl PullRequestPanel {
 
     fn spawn_created_multiplan(
         &mut self,
-        label: &'static str,
+        label: ::texts::Text,
         failure: impl Into<Caption>,
         creating: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
         open: Option<MultiplanPopover>,
@@ -626,7 +618,7 @@ impl PullRequestPanel {
         };
         let loading = self.runtime.multiplan_target_branch(id, key.clone());
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLAN.as_str(),
+            copy::JOB_LOADING_MULTIPLAN,
             copy::MULTIPLAN_TARGET_FAILED,
             self.multiplan_generation,
             loading,
@@ -655,7 +647,7 @@ impl PullRequestPanel {
             (self.multiplan_generation, self.review_open_generation);
         let opened = id.to_owned();
         self.spawn_tracked(
-            copy::JOB_OPENING_MULTIPLAN_REVIEW.as_str(),
+            copy::JOB_OPENING_MULTIPLAN_REVIEW,
             resolving,
             cx,
             move |panel, outcome, cx| {
@@ -699,8 +691,8 @@ impl PullRequestPanel {
             return;
         };
         self.request_multiplan_action(
-            copy::JOB_MARKING_MULTIPLAN_READ.as_str(),
-            copy::MULTIPLAN_READ_FAILED.as_str(),
+            copy::JOB_MARKING_MULTIPLAN_READ,
+            copy::MULTIPLAN_READ_FAILED,
             request,
             |runtime, (id, pr_id, revision, content_hash)| {
                 runtime.mark_multiplan_read(id, pr_id, revision, content_hash)
@@ -751,7 +743,7 @@ impl PullRequestPanel {
         match action {
             PlanAction::Open(open) => {
                 if let Err(error) = self.multiplan.open_plan(open) {
-                    self.report_error(copy::MULTIPLAN_EDIT_FAILED.as_str(), &error, cx);
+                    self.report_error(copy::MULTIPLAN_EDIT_FAILED, &error, cx);
                 }
             }
             PlanAction::Close => self.multiplan.plan.close(),
@@ -796,7 +788,7 @@ impl PullRequestPanel {
         if self.multiplan.busy() {
             return;
         }
-        let failure = copy::MULTIPLAN_EDIT_FAILED.as_str();
+        let failure = copy::MULTIPLAN_EDIT_FAILED;
         let (id, edits, revision) = match request {
             Ok(request) => request,
             Err(error) => return self.report_error(failure, &error, cx),
@@ -805,7 +797,7 @@ impl PullRequestPanel {
         let links = edits.iter().any(|edit| matches!(edit, MultiplanEdit::LinkPr { .. }));
         let work = self.runtime.edit_multiplan(id.clone(), edits, revision);
         self.run_multiplan_edit(
-            copy::JOB_EDITING_MULTIPLAN.as_str(),
+            copy::JOB_EDITING_MULTIPLAN,
             failure,
             work,
             move |panel, revision, cx| {
@@ -835,8 +827,8 @@ impl PullRequestPanel {
         };
         let work = self.runtime.plan_multiplan_pr(id, path, title, revision);
         self.run_multiplan_edit(
-            copy::JOB_PLANNING_MULTIPLAN_PR.as_str(),
-            failure.as_str(),
+            copy::JOB_PLANNING_MULTIPLAN_PR,
+            failure,
             work,
             |panel, revision, _| {
                 panel.multiplan.plan.edited = Some(revision);
@@ -855,8 +847,8 @@ impl PullRequestPanel {
         }
         let work = self.runtime.undo_multiplan(id, revision);
         self.run_multiplan_edit(
-            copy::JOB_UNDOING_MULTIPLAN.as_str(),
-            copy::MULTIPLAN_UNDO_FAILED.as_str(),
+            copy::JOB_UNDOING_MULTIPLAN,
+            copy::MULTIPLAN_UNDO_FAILED,
             work,
             |panel, _, cx| {
                 panel.multiplan.plan.edited = None;
@@ -970,8 +962,8 @@ impl PullRequestPanel {
         );
         let reloading = runtime.multiplan_analysis(target.multiplan_id);
         self.run_multiplan_action(
-            copy::JOB_APPROVING_MULTIPLAN.as_str(),
-            copy::MULTIPLAN_APPROVE_FAILED.as_str(),
+            copy::JOB_APPROVING_MULTIPLAN,
+            copy::MULTIPLAN_APPROVE_FAILED,
             async move {
                 approving.await?;
                 reloading.await
@@ -993,8 +985,8 @@ impl PullRequestPanel {
         );
         let reloading = runtime.multiplan_analysis(target.multiplan_id);
         self.run_multiplan_action(
-            copy::JOB_STARTING_MULTIPLAN_BUILD.as_str(),
-            copy::MULTIPLAN_START_FAILED.as_str(),
+            copy::JOB_STARTING_MULTIPLAN_BUILD,
+            copy::MULTIPLAN_START_FAILED,
             async move {
                 ensure_build_started(&starting.await?)?;
                 reloading.await
@@ -1024,8 +1016,8 @@ impl PullRequestPanel {
         let runtime = self.runtime.clone();
         let draft = self.multiplan.draft_pr();
         self.run_multiplan_action(
-            copy::JOB_OPENING_MULTIPLAN_PR.as_str(),
-            copy::MULTIPLAN_OPEN_PR_FAILED.as_str(),
+            copy::JOB_OPENING_MULTIPLAN_PR,
+            copy::MULTIPLAN_OPEN_PR_FAILED,
             async move {
                 let opening = runtime.open_multiplan_pull_request(
                     target.multiplan_id.clone(),
@@ -1047,18 +1039,15 @@ impl PullRequestPanel {
             return;
         };
         let deleting = self.runtime.delete_multiplan(id);
-        self.spawn_tracked(
-            copy::JOB_DELETING_MULTIPLAN.as_str(),
-            deleting,
-            cx,
-            |panel, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_DELETING_MULTIPLAN, deleting, cx, |panel, outcome, cx| {
+            match outcome {
                 Ok(()) => {
                     panel.multiplan.summary_load = MultiplanLoad::Idle;
                     panel.open_multiplan(cx);
                 }
                 Err(error) => panel.report_error(copy::MULTIPLAN_DELETE_FAILED, &error, cx),
-            },
-        );
+            }
+        });
         cx.notify();
     }
 
@@ -1069,8 +1058,8 @@ impl PullRequestPanel {
         let queued = self.runtime.queued_multiplan_builds(id.clone());
         let reloading = self.runtime.multiplan_analysis(id);
         self.run_multiplan_action(
-            copy::JOB_REFRESHING_MULTIPLAN_BUILDS.as_str(),
-            copy::MULTIPLAN_REFRESH_FAILED.as_str(),
+            copy::JOB_REFRESHING_MULTIPLAN_BUILDS,
+            copy::MULTIPLAN_REFRESH_FAILED,
             async move {
                 queued.await?;
                 reloading.await
@@ -1105,8 +1094,8 @@ impl PullRequestPanel {
         }
         let request = self.multiplan.question_request(&action);
         self.request_multiplan_action(
-            label.as_str(),
-            failure.as_str(),
+            label,
+            failure,
             request,
             |runtime, (transition, command)| runtime.question_command(transition, command),
             cx,
@@ -1125,8 +1114,8 @@ impl PullRequestPanel {
                 }
                 let request = self.multiplan.ask_request();
                 self.request_multiplan_action(
-                    copy::JOB_ASKING_MULTIPLAN.as_str(),
-                    copy::MULTIPLAN_ASK_FAILED.as_str(),
+                    copy::JOB_ASKING_MULTIPLAN,
+                    copy::MULTIPLAN_ASK_FAILED,
                     request,
                     PullRequestRuntime::ask_multiplan_question,
                     cx,
@@ -1141,8 +1130,8 @@ impl PullRequestPanel {
         }
         let request = self.multiplan.toggle_agent_questions_request();
         self.request_multiplan_action(
-            copy::JOB_TOGGLING_MULTIPLAN_AGENT_QUESTIONS.as_str(),
-            copy::MULTIPLAN_AGENT_QUESTIONS_FAILED.as_str(),
+            copy::JOB_TOGGLING_MULTIPLAN_AGENT_QUESTIONS,
+            copy::MULTIPLAN_AGENT_QUESTIONS_FAILED,
             request,
             |runtime, (id, enabled, revision)| {
                 runtime.set_multiplan_agent_questions_enabled(id, enabled, revision)
@@ -1153,8 +1142,8 @@ impl PullRequestPanel {
 
     fn request_multiplan_action<Input, Work>(
         &mut self,
-        label: &'static str,
-        failure: &'static str,
+        label: ::texts::Text,
+        failure: ::texts::Text,
         request: Result<Input>,
         start: impl FnOnce(&PullRequestRuntime, Input) -> Work,
         cx: &mut Context<Self>,
@@ -1172,8 +1161,8 @@ impl PullRequestPanel {
 
     fn run_multiplan_action(
         &mut self,
-        label: &'static str,
-        failure: &'static str,
+        label: ::texts::Text,
+        failure: ::texts::Text,
         work: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -1182,8 +1171,8 @@ impl PullRequestPanel {
 
     fn run_multiplan_edit(
         &mut self,
-        label: &'static str,
-        failure: &'static str,
+        label: ::texts::Text,
+        failure: ::texts::Text,
         work: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
         settled: impl FnOnce(&mut Self, i64, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -1217,8 +1206,7 @@ impl PullRequestPanel {
                     if conflict {
                         panel.multiplan.accept_change();
                     }
-                    let summary =
-                        if conflict { copy::MULTIPLAN_EDIT_CONFLICT.as_str() } else { failure };
+                    let summary = if conflict { copy::MULTIPLAN_EDIT_CONFLICT } else { failure };
                     panel.report_error(summary, &error, cx);
                     if let Err(error) = panel.multiplan.set_busy(false) {
                         panel.report_error(failure, &error, cx);
@@ -1317,15 +1305,13 @@ impl PullRequestPanel {
 
     fn answer_pointer(&mut self, show: bool, cx: &mut Context<Self>) {
         let saving = self.runtime.team_documents().answer_pointer(show);
-        self.spawn_tracked(copy::JOB_SAVING_SETTING.as_str(), saving, cx, |panel, saved, cx| {
-            match saved {
-                Ok(()) => {
-                    if panel.multiplan.presence.set_unanswered(false) {
-                        cx.notify();
-                    }
+        self.spawn_tracked(copy::JOB_SAVING_SETTING, saving, cx, |panel, saved, cx| match saved {
+            Ok(()) => {
+                if panel.multiplan.presence.set_unanswered(false) {
+                    cx.notify();
                 }
-                Err(error) => panel.report_error(copy::SETTINGS_WRITE_FAILED, &error, cx),
             }
+            Err(error) => panel.report_error(copy::SETTINGS_WRITE_FAILED, &error, cx),
         });
     }
 
@@ -1482,7 +1468,7 @@ impl PullRequestPanel {
 
     fn spawn_multiplan<T: 'static>(
         &self,
-        label: &'static str,
+        label: ::texts::Text,
         failure: impl Into<Caption>,
         generation: u64,
         work: impl Future<Output = Result<T>> + 'static,

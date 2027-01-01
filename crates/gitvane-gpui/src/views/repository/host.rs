@@ -54,12 +54,9 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let loading = remote.host_specs(request);
-        self.spawn_tracked(
-            copy::JOB_LOADING_HOST_SPECS.as_str(),
-            loading,
-            cx,
-            move |view, outcome, cx| view.apply_host_specs(outcome, cx),
-        );
+        self.spawn_tracked(copy::JOB_LOADING_HOST_SPECS, loading, cx, move |view, outcome, cx| {
+            view.apply_host_specs(outcome, cx)
+        });
     }
 
     fn apply_host_specs(&mut self, outcome: Result<RemoteHostSpecs>, cx: &mut Context<Self>) {

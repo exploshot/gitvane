@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::BackgroundJobs;
-use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::messages::{MessageCentre, MessageSeverity, ToastAction};
 use gitvane_gpui::model::RepositoryTarget;
 use gitvane_gpui::runtime::DashboardRuntime;
 use gitvane_gpui::views::{AppShell, DashboardView, SettingsView};
@@ -18,7 +18,7 @@ use gpui::{
 };
 use shared_types::LanguageChoice;
 use shared_types::recent_repositories::RecentRepositoryProfile;
-use texts::{Language, Part, generate, parse};
+use texts::{Label, Language, Part, generate, parse};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 const STALE_ALLOWED: [&str; 0] = [];
@@ -172,6 +172,33 @@ fn an_open_window_changes_its_label_and_changes_it_back(cx: &mut TestAppContext)
     assert!(window.debug_bounds(english).is_some());
     assert!(window.debug_bounds(german).is_none());
     assert_eq!(&*gpui_component::locale(), "en");
+}
+
+#[gpui::test]
+fn a_kept_message_follows_the_switch_and_a_name_stays(cx: &mut TestAppContext) {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    cx.update(|cx| language::apply(LanguageChoice::De));
+    let messages = cx.new(|_| MessageCentre::new());
+    let name = copy::FETCH_NOW.english();
+    let count: usize = 3;
+    let kept = messages.update(cx, |messages, cx| {
+        let action = ToastAction::new(copy::FETCH_NOW, |_, _| {});
+        let summary = Label::sentence(move || copy::pr_sync_skipped(count));
+        messages.push_severity(MessageSeverity::Error, summary, None, Some(action), cx);
+        messages.push(name.to_owned(), None, cx);
+        let [sentence, branch] = messages.entries() else { panic!("two messages") };
+        let button = sentence.action.as_ref().expect("button");
+        (sentence.summary.clone(), button.clone(), branch.summary.clone())
+    });
+    let (summary, button, branch) = kept;
+    let german = summary.to_string();
+
+    cx.update(|cx| language::apply(LanguageChoice::En));
+
+    assert_eq!(summary, copy::pr_sync_skipped(count));
+    assert_ne!(summary.to_string(), german);
+    assert_eq!(button.label(), copy::FETCH_NOW.english());
+    assert_eq!(branch, name);
 }
 
 #[test]

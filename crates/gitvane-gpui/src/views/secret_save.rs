@@ -65,7 +65,7 @@ impl SecretSaveView {
             cx,
             |view, outcome, cx| match outcome {
                 Ok(manager) => view.manager = manager,
-                Err(error) => view.report(copy::SECRET_SAVE_UNREAD.as_str(), &error, cx),
+                Err(error) => view.report(copy::SECRET_SAVE_UNREAD, &error, cx),
             },
         );
     }
@@ -85,7 +85,7 @@ impl SecretSaveView {
         self.dialog = Some(SecretSaveDialog::new(item));
         self.focus_pending = true;
         self.run(
-            (copy::JOB_SECRET_SAVE_LOADING.as_str(), copy::SECRET_SAVE_UNREAD.as_str()),
+            (copy::JOB_SECRET_SAVE_LOADING, copy::SECRET_SAVE_UNREAD),
             |manager, _, cancelled| manager.accounts(cancelled),
             cx,
             |view, accounts, cx| {
@@ -100,7 +100,7 @@ impl SecretSaveView {
 
     fn run<T: Send + 'static>(
         &mut self,
-        (label, summary): (&'static str, &'static str),
+        (label, summary): (::texts::Text, ::texts::Text),
         work: impl FnOnce(&dyn PasswordManager, &SqlStore, &AtomicBool) -> Result<T> + Send + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
@@ -145,13 +145,13 @@ impl SecretSaveView {
         );
     }
 
-    fn report(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+    fn report(&self, summary: ::texts::Text, error: &Error, cx: &mut Context<Self>) {
         if is_user_cancelled(error) {
             return;
         }
         self.messages.update(cx, |messages, cx| match error {
             Error::PasswordManager { reason } => {
-                messages.push(copy::secret_save_refused(summary, *reason), None, cx);
+                messages.push(copy::secret_save_refused(summary.as_str(), *reason), None, cx);
             }
             error => messages.push_error(summary, error, cx),
         });
@@ -174,17 +174,13 @@ impl SecretSaveView {
             return;
         };
         self.run(
-            (copy::JOB_SECRET_SAVE_LOADING.as_str(), copy::SECRET_SAVE_UNREAD.as_str()),
+            (copy::JOB_SECRET_SAVE_LOADING, copy::SECRET_SAVE_UNREAD),
             move |manager, store, cancelled| vault_choice(manager, store, &account, cancelled),
             cx,
             |view, choice, cx| {
                 if choice.vaults.is_empty() {
                     let reason = PasswordManagerError::UnknownVault;
-                    view.report(
-                        copy::SECRET_SAVE_UNREAD.as_str(),
-                        &Error::PasswordManager { reason },
-                        cx,
-                    );
+                    view.report(copy::SECRET_SAVE_UNREAD, &Error::PasswordManager { reason }, cx);
                 }
                 view.change(|dialog| {
                     let only = (choice.vaults.len() == 1).then_some(0);
@@ -202,12 +198,12 @@ impl SecretSaveView {
             return;
         };
         self.run(
-            (copy::JOB_SECRET_SAVE.as_str(), copy::SECRET_SAVE_FAILED.as_str()),
+            (copy::JOB_SECRET_SAVE, copy::SECRET_SAVE_FAILED),
             move |manager, store, cancelled| save_secret(manager, store, &item, &target, cancelled),
             cx,
             |view, saved, cx| {
                 if let Some(error) = saved.not_remembered {
-                    view.report(copy::SECRET_SAVE_NOT_REMEMBERED.as_str(), &error, cx);
+                    view.report(copy::SECRET_SAVE_NOT_REMEMBERED, &error, cx);
                 }
                 view.close(true, cx);
             },

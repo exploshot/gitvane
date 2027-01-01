@@ -6,22 +6,16 @@ use shared_types::{ReviewAnalysisStage, ReviewRelationKind, ReviewRepositoryPhas
 pub fn constellation_job_label(
     phase: ReviewRepositoryPhase,
     stage: Option<ReviewAnalysisStage>,
-) -> &'static str {
+) -> ::texts::Text {
     match (phase, stage) {
-        (ReviewRepositoryPhase::Resolving, _) => super::CONSTELLATION_ANALYSING_RESOLVING.as_str(),
-        (ReviewRepositoryPhase::PreparingRepository, _) => {
-            super::CONSTELLATION_ANALYSING_PREPARING.as_str()
-        }
-        (ReviewRepositoryPhase::Complete, _) => JOB_LOADING_CONSTELLATION.as_str(),
-        (_, Some(ReviewAnalysisStage::Grouping)) => {
-            super::CONSTELLATION_ANALYSING_ORDERING.as_str()
-        }
-        (_, Some(ReviewAnalysisStage::BuildingStacks)) => {
-            super::CONSTELLATION_ANALYSING_BUILDING.as_str()
-        }
-        (_, Some(ReviewAnalysisStage::Saving)) => super::CONSTELLATION_ANALYSING_SAVING.as_str(),
+        (ReviewRepositoryPhase::Resolving, _) => super::CONSTELLATION_ANALYSING_RESOLVING,
+        (ReviewRepositoryPhase::PreparingRepository, _) => super::CONSTELLATION_ANALYSING_PREPARING,
+        (ReviewRepositoryPhase::Complete, _) => JOB_LOADING_CONSTELLATION,
+        (_, Some(ReviewAnalysisStage::Grouping)) => super::CONSTELLATION_ANALYSING_ORDERING,
+        (_, Some(ReviewAnalysisStage::BuildingStacks)) => super::CONSTELLATION_ANALYSING_BUILDING,
+        (_, Some(ReviewAnalysisStage::Saving)) => super::CONSTELLATION_ANALYSING_SAVING,
         (_, Some(ReviewAnalysisStage::ProcessingFiles) | None) => {
-            super::CONSTELLATION_ANALYSING_READING.as_str()
+            super::CONSTELLATION_ANALYSING_READING
         }
     }
 }
@@ -38,14 +32,14 @@ pub fn constellation_more_lines(count: usize) -> String {
     super::constellation_show_lines(count)
 }
 
-pub fn relation_label(kind: ReviewRelationKind) -> &'static str {
+pub fn relation_label(kind: ReviewRelationKind) -> ::texts::Text {
     match kind {
-        ReviewRelationKind::SymbolDefUse => super::RELATION_USES.as_str(),
-        ReviewRelationKind::ModuleImport => super::RELATION_IMPORTS.as_str(),
-        ReviewRelationKind::TestSubject => super::RELATION_TESTS.as_str(),
-        ReviewRelationKind::GeneratedFrom => super::RELATION_GENERATED.as_str(),
-        ReviewRelationKind::ConfigConsumer => super::RELATION_CONFIGURES.as_str(),
-        ReviewRelationKind::SiblingPath => super::RELATION_SIBLING.as_str(),
+        ReviewRelationKind::SymbolDefUse => super::RELATION_USES,
+        ReviewRelationKind::ModuleImport => super::RELATION_IMPORTS,
+        ReviewRelationKind::TestSubject => super::RELATION_TESTS,
+        ReviewRelationKind::GeneratedFrom => super::RELATION_GENERATED,
+        ReviewRelationKind::ConfigConsumer => super::RELATION_CONFIGURES,
+        ReviewRelationKind::SiblingPath => super::RELATION_SIBLING,
     }
 }
 

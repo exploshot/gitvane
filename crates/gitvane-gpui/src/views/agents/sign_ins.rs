@@ -23,7 +23,7 @@ pub(super) enum Attention {
 
 impl AgentsView {
     pub(super) fn sign_in_action(
-        label: &'static str,
+        label: ::texts::Text,
         request: Option<ModelSignIn>,
         cx: &mut Context<Self>,
     ) -> ToastAction {
@@ -55,7 +55,7 @@ impl AgentsView {
                 let work = self.runs_backend.refused_sign_in(run_id);
                 let job = RunsJob::new(
                     None,
-                    copy::AGENT_MODEL_POOL_FAILED.as_str(),
+                    copy::AGENT_MODEL_POOL_FAILED,
                     copy::AGENT_MODEL_POOL_GROUP.as_str(),
                 )
                 .failing(|view| view.published_attention = None);
@@ -80,7 +80,7 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         let key = attention_key(&text);
-        let action = Self::sign_in_action(copy::MODEL_ACTION_SIGN_IN.as_str(), request, cx);
+        let action = Self::sign_in_action(copy::MODEL_ACTION_SIGN_IN, request, cx);
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed_with_action(key, text, detail, action, cx)
         });
@@ -107,7 +107,7 @@ impl AgentsView {
         self.runs_job(
             RunsJob::new(
                 None,
-                copy::AGENT_MODEL_POOL_FAILED.as_str(),
+                copy::AGENT_MODEL_POOL_FAILED,
                 copy::AGENT_MODEL_POOL_GROUP.as_str(),
             ),
             work,
@@ -129,7 +129,7 @@ impl AgentsView {
                 code: Some(request.account.clone()),
             };
             let label = copy::MODEL_ACTION_ADD_SIGN_IN;
-            (key, text, Self::sign_in_action(label.as_str(), Some(request), cx))
+            (key, text, Self::sign_in_action(label, Some(request), cx))
         });
         self.messages.update(cx, |messages, cx| {
             messages.dismiss_group(element_ids::MODEL_SIGN_INS_FULL_GROUP, cx);

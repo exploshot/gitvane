@@ -73,8 +73,8 @@ impl AgentsView {
             asked.tag_name.clone(),
         );
         let job = RunsJob::pending(
-            copy::JOB_RELEASE_PREVIEW.as_str(),
-            copy::RELEASE_PREVIEW_FAILED.as_str(),
+            copy::JOB_RELEASE_PREVIEW,
+            copy::RELEASE_PREVIEW_FAILED,
             element_ids::FLOWS_START_GROUP,
         )
         .failing(|view| view.model.release.finish_load());
@@ -97,8 +97,8 @@ impl AgentsView {
         let ReleaseAsk { subject, path, tag_name } = asked;
         let work = self.backend.release_approve(subject, path, tag_name, digest, commands);
         let job = RunsJob::pending(
-            copy::JOB_RELEASE_RUN.as_str(),
-            copy::RELEASE_RUN_FAILED.as_str(),
+            copy::JOB_RELEASE_RUN,
+            copy::RELEASE_RUN_FAILED,
             element_ids::FLOWS_START_GROUP,
         )
         .failing(|view| view.model.release.finish_load());
@@ -123,8 +123,8 @@ impl AgentsView {
         };
         let work = self.backend.release_close(request);
         let job = RunsJob::pending(
-            copy::JOB_RELEASE_STOP.as_str(),
-            copy::RELEASE_STOP_FAILED.as_str(),
+            copy::JOB_RELEASE_STOP,
+            copy::RELEASE_STOP_FAILED,
             element_ids::FLOWS_START_GROUP,
         )
         .failing(|view| {

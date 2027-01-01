@@ -1293,7 +1293,7 @@ impl AppShell {
         spawn_tracked_with(
             jobs,
             self.messages.clone(),
-            Some(copy::JOB_SAVING_SETTING.as_str()),
+            Some(copy::JOB_SAVING_SETTING),
             JobTracking::finished(),
             write,
             cx,
@@ -1526,7 +1526,7 @@ impl AppShell {
     ) {
         self.resolve_repository_tab(
             common,
-            copy::REVIEW_PREVIEW_TAB_FAILED.as_str(),
+            copy::REVIEW_PREVIEW_TAB_FAILED,
             move |shell, tab, cx| shell.open_preview_tab(tab, number, &review, cx),
             cx,
         );
@@ -1535,7 +1535,7 @@ impl AppShell {
     fn resolve_repository_tab(
         &mut self,
         common: PathBuf,
-        failure: &'static str,
+        failure: ::texts::Text,
         apply: impl FnOnce(&mut Self, Option<PathBuf>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -1710,7 +1710,7 @@ impl AppShell {
         spawn_tracked_with(
             jobs,
             messages,
-            Some(copy::JOB_LOADING_LOCAL_PRS.as_str()),
+            Some(copy::JOB_LOADING_LOCAL_PRS),
             JobTracking::routine(),
             work,
             cx,
@@ -2523,7 +2523,7 @@ impl AppShell {
             }
             None => super::open_external(
                 Ok(Some(url.to_owned())),
-                copy::MARKDOWN_LINK_OPEN_FAILED.as_str(),
+                copy::MARKDOWN_LINK_OPEN_FAILED,
                 &self.messages,
                 None,
                 cx,
@@ -2679,7 +2679,10 @@ fn announce_sync_batch(messages: &Entity<MessageCentre>, batch: SyncBatch, cx: &
     let SyncBatch { faults, item_failures, states, missed } = batch;
     messages.update(cx, |messages, cx| {
         if missed > 0 {
-            messages.push_warning(copy::review_sync_notices_missed(missed), cx);
+            messages.push_warning(
+                Label::sentence(move || copy::review_sync_notices_missed(missed)),
+                cx,
+            );
         }
         for reason in faults {
             let error = Error::Validation { reason };

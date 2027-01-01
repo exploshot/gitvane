@@ -18,21 +18,21 @@ pub fn flow_started_from(phone: &str) -> String {
     super::flow_started_from_phone(phone)
 }
 
-pub fn flow_outcome_text(outcome: &str) -> Option<&'static str> {
+pub fn flow_outcome_text(outcome: &str) -> Option<::texts::Text> {
     match outcome {
-        "received" => Some(super::FLOW_OUTCOME_RECEIVED.as_str()),
-        "completed" => Some(super::FLOW_OUTCOME_COMPLETED.as_str()),
-        "failed" => Some(super::FLOW_OUTCOME_FAILED.as_str()),
-        "accepted" => Some(super::FLOW_OUTCOME_ACCEPTED.as_str()),
-        "changes_needed" => Some(super::FLOW_OUTCOME_CHANGES_NEEDED.as_str()),
-        "retry" => Some(super::FLOW_OUTCOME_RETRY.as_str()),
-        "exhausted" => Some(super::FLOW_OUTCOME_EXHAUSTED.as_str()),
-        "passed" => Some(super::FLOW_OUTCOME_PASSED.as_str()),
-        "resumed" => Some(super::FLOW_OUTCOME_RESUMED.as_str()),
-        "interrupted" => Some(super::FLOW_OUTCOME_INTERRUPTED.as_str()),
-        "interrupted_before_start" => Some(super::FLOW_OUTCOME_INTERRUPTED_BEFORE_START.as_str()),
-        "task_completed" => Some(super::FLOW_OUTCOME_TASK_COMPLETED.as_str()),
-        "approved" => Some(super::FLOW_OUTCOME_APPROVED.as_str()),
+        "received" => Some(super::FLOW_OUTCOME_RECEIVED),
+        "completed" => Some(super::FLOW_OUTCOME_COMPLETED),
+        "failed" => Some(super::FLOW_OUTCOME_FAILED),
+        "accepted" => Some(super::FLOW_OUTCOME_ACCEPTED),
+        "changes_needed" => Some(super::FLOW_OUTCOME_CHANGES_NEEDED),
+        "retry" => Some(super::FLOW_OUTCOME_RETRY),
+        "exhausted" => Some(super::FLOW_OUTCOME_EXHAUSTED),
+        "passed" => Some(super::FLOW_OUTCOME_PASSED),
+        "resumed" => Some(super::FLOW_OUTCOME_RESUMED),
+        "interrupted" => Some(super::FLOW_OUTCOME_INTERRUPTED),
+        "interrupted_before_start" => Some(super::FLOW_OUTCOME_INTERRUPTED_BEFORE_START),
+        "task_completed" => Some(super::FLOW_OUTCOME_TASK_COMPLETED),
+        "approved" => Some(super::FLOW_OUTCOME_APPROVED),
         _ => None,
     }
 }

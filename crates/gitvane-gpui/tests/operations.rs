@@ -1287,8 +1287,8 @@ fn keeping_markers_does_not_resolve_an_integration_a_second_time() {
 
     let prompt = gitvane_gpui::model::save_required_plan(
         &error,
-        "job",
-        "failure",
+        copy::JOB_SAVING_STASH,
+        copy::STASH_SAVE_FAILED,
         &operations,
         "/repository".into(),
     )
@@ -1324,8 +1324,8 @@ fn a_stash_stopped_by_a_marked_file_offers_to_clear_the_mark_and_repeat() {
     let asked = |mark| {
         gitvane_gpui::model::save_required_plan(
             &refusal(mark),
-            "job",
-            "failure",
+            copy::JOB_SAVING_STASH,
+            copy::STASH_SAVE_FAILED,
             &operations,
             "/repository".into(),
         )

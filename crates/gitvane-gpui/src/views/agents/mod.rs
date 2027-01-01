@@ -579,7 +579,7 @@ impl AgentsView {
                             return;
                         }
                         let sign_in = ModelSignIn::refused(&error).map(|request| {
-                            let label = copy::MODEL_ACTION_SIGN_IN.as_str();
+                            let label = copy::MODEL_ACTION_SIGN_IN;
                             Self::sign_in_action(label, Some(request), cx)
                         });
                         if sign_in.is_some() || guest_image_refused(&error) {
@@ -625,7 +625,7 @@ impl AgentsView {
             Ok((overview, metrics))
         });
         self.runs_job(
-            RunsJob { reload: true, ..RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUNS.as_str())) },
+            RunsJob { reload: true, ..RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUNS)) },
             work,
             move |view, (overview, metrics), cx| {
                 view.dismiss_run_load_failures(cx);
@@ -648,11 +648,7 @@ impl AgentsView {
     fn load_stats(&mut self, cx: &mut Context<Self>) {
         let work = self.runs_backend.stats(self.runs.run_folders_of_repositories());
         self.runs_job(
-            RunsJob::new(
-                None,
-                copy::AGENT_RUNS_LOAD_FAILED.as_str(),
-                element_ids::AGENT_RUNS_METRICS_GROUP,
-            ),
+            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, element_ids::AGENT_RUNS_METRICS_GROUP),
             work,
             |view, stats, _| view.runs.apply_stats(stats),
             cx,
@@ -683,11 +679,7 @@ impl AgentsView {
         let work = self.runs_backend.metrics(run_ids);
         let ticket = self.runs.next_metrics_ticket();
         self.runs_job(
-            RunsJob::new(
-                None,
-                copy::AGENT_RUNS_LOAD_FAILED.as_str(),
-                element_ids::AGENT_RUNS_METRICS_GROUP,
-            ),
+            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, element_ids::AGENT_RUNS_METRICS_GROUP),
             work,
             move |view, metrics, _| view.runs.merge_metrics(ticket, metrics),
             cx,
@@ -737,7 +729,7 @@ impl AgentsView {
         self.runs_job(
             RunsJob::new(
                 None,
-                copy::AGENT_TOOL_CALLS_LOAD_FAILED.as_str(),
+                copy::AGENT_TOOL_CALLS_LOAD_FAILED,
                 element_ids::AGENT_TOOL_CALLS_LOAD_GROUP,
             )
             .failing(|view| view.calls_in_flight = false),
@@ -794,8 +786,8 @@ impl AgentsView {
             self.runs_backend.answer_tool_call(common, self.run_owners.clone(), call, approve);
         self.runs_job(
             RunsJob::new(
-                Some(copy::JOB_ANSWERING_TOOL_CALL.as_str()),
-                copy::AGENT_TOOL_CALL_ANSWER_FAILED.as_str(),
+                Some(copy::JOB_ANSWERING_TOOL_CALL),
+                copy::AGENT_TOOL_CALL_ANSWER_FAILED,
                 element_ids::AGENT_TOOL_CALL_ANSWER_GROUP,
             ),
             work,
@@ -818,7 +810,7 @@ impl AgentsView {
         let work = self.runs_backend.detail(run_id, None, None);
         let label = tracked.then_some(copy::JOB_LOADING_AGENT_RUN_DETAIL);
         self.runs_job(
-            RunsJob::load(label.map(|text| text.as_str())).of_listed_run(),
+            RunsJob::load(label).of_listed_run(),
             work,
             |view, detail, cx| {
                 view.runs.apply_detail(detail);
@@ -837,7 +829,7 @@ impl AgentsView {
         let (run_id, after_step, after_artifact) = request.clone();
         let work = self.runs_backend.detail(run_id, after_step, after_artifact);
         self.runs_job(
-            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_DETAIL.as_str())).of_listed_run(),
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_DETAIL)).of_listed_run(),
             work,
             move |view, page, _| view.runs.apply_history(&request, page),
             cx,
@@ -851,8 +843,8 @@ impl AgentsView {
         let work = self.runs_backend.publish(folder, run_id);
         self.runs_job(
             RunsJob::new(
-                Some(copy::JOB_PUBLISHING_AGENT_RUN.as_str()),
-                copy::AGENT_RUNS_PUBLISH_FAILED.as_str(),
+                Some(copy::JOB_PUBLISHING_AGENT_RUN),
+                copy::AGENT_RUNS_PUBLISH_FAILED,
                 element_ids::AGENT_RUNS_PUBLISH_GROUP,
             ),
             work,
@@ -885,8 +877,8 @@ impl AgentsView {
         });
         self.runs_job_settling(
             RunsJob::new(
-                Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT.as_str()),
-                copy::AGENT_OUTPUT_LOAD_FAILED.as_str(),
+                Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT),
+                copy::AGENT_OUTPUT_LOAD_FAILED,
                 element_ids::AGENT_OUTPUT_LOAD_GROUP,
             ),
             JobTracking::finished(),
@@ -908,8 +900,8 @@ impl AgentsView {
         let work = self.runs_backend.artifact_text(run_id, artifact_id);
         self.runs_job_settling(
             RunsJob::new(
-                Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT.as_str()),
-                copy::AGENT_OUTPUT_LOAD_FAILED.as_str(),
+                Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT),
+                copy::AGENT_OUTPUT_LOAD_FAILED,
                 element_ids::AGENT_OUTPUT_LOAD_GROUP,
             )
             .of_listed_run(),
@@ -930,7 +922,7 @@ impl AgentsView {
         self.runs_job_settling(
             RunsJob::new(
                 None,
-                copy::AGENT_OUTPUT_LOAD_FAILED.as_str(),
+                copy::AGENT_OUTPUT_LOAD_FAILED,
                 element_ids::AGENT_OUTPUT_LOAD_GROUP,
             )
             .of_listed_run(),
@@ -953,7 +945,7 @@ impl AgentsView {
         self.runs_job_settling(
             RunsJob::new(
                 None,
-                copy::AGENT_CHANGES_LOAD_FAILED.as_str(),
+                copy::AGENT_CHANGES_LOAD_FAILED,
                 element_ids::AGENT_CHANGES_LOAD_GROUP,
             )
             .of_listed_run(),
@@ -995,13 +987,13 @@ impl AgentsView {
         let (work, job, failed) = match kind {
             TerminalTabKind::Watch => (
                 self.runs_backend.watch_output(run_id, size),
-                copy::JOB_OPENING_RUN_WATCH.as_str(),
-                copy::AGENT_RUN_OUTPUT_FAILED.as_str(),
+                copy::JOB_OPENING_RUN_WATCH,
+                copy::AGENT_RUN_OUTPUT_FAILED,
             ),
             TerminalTabKind::Machine | TerminalTabKind::Shell => (
                 self.runs_backend.open_machine_terminal(run_id, size),
-                copy::JOB_OPENING_MACHINE_TERMINAL.as_str(),
-                copy::AGENT_RUNS_MACHINE_TERMINAL_FAILED.as_str(),
+                copy::JOB_OPENING_MACHINE_TERMINAL,
+                copy::AGENT_RUNS_MACHINE_TERMINAL_FAILED,
             ),
         };
         self.runs_job(
@@ -1024,8 +1016,8 @@ impl AgentsView {
         let held = (run_id, directory.clone());
         self.runs_job_settling(
             RunsJob::new(
-                Some(copy::JOB_TAKING_OVER_RUN.as_str()),
-                copy::AGENT_RUNS_TAKE_OVER_FAILED.as_str(),
+                Some(copy::JOB_TAKING_OVER_RUN),
+                copy::AGENT_RUNS_TAKE_OVER_FAILED,
                 element_ids::AGENT_RUNS_CONTROL_GROUP,
             ),
             JobTracking::finished(),
@@ -1085,7 +1077,7 @@ impl AgentsView {
         };
         let work = self.runs_backend.artifact_chunk(run_id, artifact_id, offset);
         self.runs_job(
-            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_ARTIFACT.as_str())).of_listed_run(),
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_ARTIFACT)).of_listed_run(),
             work,
             |view, chunk, cx| {
                 if let Err(error) = view.runs.apply_artifact_chunk(&chunk) {
@@ -1116,15 +1108,11 @@ impl AgentsView {
         self.store_changed = false;
         let work = self.runs_backend.replay(self.runs.last_sequence());
         self.runs_job(
-            RunsJob::new(
-                None,
-                copy::AGENT_RUNS_LOAD_FAILED.as_str(),
-                element_ids::AGENT_RUNS_POLL_GROUP,
-            )
-            .failing(|view| {
-                view.poll_in_flight = false;
-                view.store_changed = true;
-            }),
+            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, element_ids::AGENT_RUNS_POLL_GROUP)
+                .failing(|view| {
+                    view.poll_in_flight = false;
+                    view.store_changed = true;
+                }),
             work,
             |view, replay, cx| {
                 view.poll_in_flight = false;
@@ -1175,7 +1163,7 @@ impl AgentsView {
         self.runs_job(
             RunsJob::new(
                 Some(control.job_label()),
-                copy::AGENT_RUNS_CONTROL_FAILED.as_str(),
+                copy::AGENT_RUNS_CONTROL_FAILED,
                 element_ids::AGENT_RUNS_CONTROL_GROUP,
             ),
             work,
@@ -1203,8 +1191,8 @@ impl AgentsView {
         let work = self.backend.decide(request.execution_id, request.revision, request.decision);
         self.runs_job_settling(
             RunsJob::new(
-                Some(copy::JOB_DECIDING_FLOW.as_str()),
-                copy::AGENT_RUNS_FLOW_DECISION_FAILED.as_str(),
+                Some(copy::JOB_DECIDING_FLOW),
+                copy::AGENT_RUNS_FLOW_DECISION_FAILED,
                 element_ids::AGENT_RUNS_DECIDE_GROUP,
             ),
             JobTracking::finished(),
@@ -1226,7 +1214,7 @@ impl AgentsView {
         self.runs_job(
             RunsJob::new(
                 None,
-                copy::AGENT_MODEL_POOL_FAILED.as_str(),
+                copy::AGENT_MODEL_POOL_FAILED,
                 copy::AGENT_MODEL_POOL_GROUP.as_str(),
             ),
             work,
@@ -1240,7 +1228,7 @@ impl AgentsView {
         self.runs_job(
             RunsJob::new(
                 None,
-                copy::AGENT_RUNS_FLOW_LINK_FAILED.as_str(),
+                copy::AGENT_RUNS_FLOW_LINK_FAILED,
                 element_ids::AGENT_RUNS_FLOW_LINK_GROUP,
             ),
             work,
@@ -1393,7 +1381,7 @@ impl AgentsView {
             AgentRunAction::CancelStartQuestion => self.start_question.cancel(),
             AgentRunAction::OpenAgentsDocs => open_external(
                 Ok(Some(AGENTS_DOCS_URL.to_owned())),
-                copy::AGENT_ACCESS_DOCS_OPEN_FAILED.as_str(),
+                copy::AGENT_ACCESS_DOCS_OPEN_FAILED,
                 &self.messages,
                 None,
                 cx,
@@ -1539,8 +1527,8 @@ impl AgentsView {
         }
         let work = self.backend.load();
         let job = RunsJob::pending(
-            copy::JOB_LOADING_FLOWS.as_str(),
-            copy::FLOWS_LOAD_FAILED.as_str(),
+            copy::JOB_LOADING_FLOWS,
+            copy::FLOWS_LOAD_FAILED,
             element_ids::FLOWS_LOAD_GROUP,
         );
         self.run(job, work, None, cx);
@@ -1573,7 +1561,7 @@ impl AgentsView {
     }
 
     fn load_runs(&mut self, flow_id: String, cx: &mut Context<Self>) {
-        self.load_runs_as(flow_id, Some(copy::JOB_LOADING_RUNS.as_str()), cx);
+        self.load_runs_as(flow_id, Some(copy::JOB_LOADING_RUNS), cx);
     }
 
     fn follow_flow_runs(&mut self, cx: &mut Context<Self>) {
@@ -1590,13 +1578,13 @@ impl AgentsView {
     fn load_runs_as(
         &mut self,
         flow_id: String,
-        label: Option<&'static str>,
+        label: Option<::texts::Text>,
         cx: &mut Context<Self>,
     ) {
         let work = self.backend.executions(flow_id.clone());
         let job = RunsJob::flow(
-            copy::JOB_LOADING_RUNS.as_str(),
-            copy::FLOW_RUNS_FAILED.as_str(),
+            copy::JOB_LOADING_RUNS,
+            copy::FLOW_RUNS_FAILED,
             element_ids::FLOW_RUNS_GROUP,
         );
         self.runs_job_settling(
@@ -1629,8 +1617,8 @@ impl AgentsView {
         let work = self.backend.record(id);
         self.runs_job(
             RunsJob::flow(
-                copy::JOB_OPENING_FLOW.as_str(),
-                copy::FLOWS_OPEN_FAILED.as_str(),
+                copy::JOB_OPENING_FLOW,
+                copy::FLOWS_OPEN_FAILED,
                 element_ids::FLOWS_OPEN_GROUP,
             ),
             work,
@@ -1649,7 +1637,7 @@ impl AgentsView {
         };
         let work = self.runs_backend.branches(repository.clone());
         self.runs_job(
-            RunsJob::load(Some(copy::JOB_LOADING_TASK_BRANCHES.as_str())),
+            RunsJob::load(Some(copy::JOB_LOADING_TASK_BRANCHES)),
             work,
             move |view, branches, _| view.model.set_run_branches(&repository, &branches),
             cx,
@@ -1670,8 +1658,8 @@ impl AgentsView {
             }
         });
         let job = RunsJob::flow(
-            copy::JOB_CHECKING_ISOLATION.as_str(),
-            copy::FLOW_ISOLATION_FAILED.as_str(),
+            copy::JOB_CHECKING_ISOLATION,
+            copy::FLOW_ISOLATION_FAILED,
             element_ids::FLOWS_START_GROUP,
         )
         .failing(|view| view.model.fail_preflight());
@@ -1734,8 +1722,8 @@ impl AgentsView {
 
     fn persist(
         &mut self,
-        label: &'static str,
-        failure: &'static str,
+        label: ::texts::Text,
+        failure: ::texts::Text,
         work: RuntimeFuture<FlowRecord>,
         cx: &mut Context<Self>,
     ) {
@@ -1753,12 +1741,7 @@ impl AgentsView {
         }
         if let Some(definition) = self.model.draft_request() {
             let work = self.backend.save_draft(definition);
-            self.persist(
-                copy::JOB_SAVING_DRAFT.as_str(),
-                copy::FLOW_SAVE_DRAFT_FAILED.as_str(),
-                work,
-                cx,
-            );
+            self.persist(copy::JOB_SAVING_DRAFT, copy::FLOW_SAVE_DRAFT_FAILED, work, cx);
         }
     }
 
@@ -1770,8 +1753,8 @@ impl AgentsView {
             self.model.finish_editing();
             let work = self.backend.save_version(request);
             let job = RunsJob::pending(
-                copy::JOB_SAVING_VERSION.as_str(),
-                copy::FLOW_SAVE_VERSION_FAILED.as_str(),
+                copy::JOB_SAVING_VERSION,
+                copy::FLOW_SAVE_VERSION_FAILED,
                 element_ids::FLOW_SAVE_GROUP,
             );
             self.runs_job(job, work, Self::settle_version, cx);
@@ -1798,12 +1781,7 @@ impl AgentsView {
         match self.model.discard() {
             Ok(Some(definition)) => {
                 let work = self.backend.save_draft(definition);
-                self.persist(
-                    copy::JOB_SAVING_DRAFT.as_str(),
-                    copy::FLOW_SAVE_DRAFT_FAILED.as_str(),
-                    work,
-                    cx,
-                );
+                self.persist(copy::JOB_SAVING_DRAFT, copy::FLOW_SAVE_DRAFT_FAILED, work, cx);
             }
             Ok(None) => {}
             Err(error) => self.report_edit(Err(error), cx),
@@ -1856,8 +1834,8 @@ impl AgentsView {
         let work = self.backend.start(flow_id.clone(), version, (*package).clone());
         let path = PathBuf::from(&package.repository_path);
         let job = RunsJob::pending(
-            copy::JOB_STARTING_FLOW.as_str(),
-            copy::FLOWS_START_FAILED.as_str(),
+            copy::JOB_STARTING_FLOW,
+            copy::FLOWS_START_FAILED,
             element_ids::FLOWS_START_GROUP,
         )
         .starting(PendingAgentStart::Flow { path, flow_id, version, package })
@@ -1886,8 +1864,7 @@ impl AgentsView {
         }
         let name = self.model.text(FlowField::NewName).to_owned();
         let work = self.backend.create(name.clone());
-        let job =
-            RunsJob::action(copy::JOB_CREATING_FLOW.as_str(), copy::FLOWS_CREATE_FAILED.as_str());
+        let job = RunsJob::action(copy::JOB_CREATING_FLOW, copy::FLOWS_CREATE_FAILED);
         self.run(job, work, Some(name), cx);
     }
 
@@ -1897,8 +1874,7 @@ impl AgentsView {
         }
         let text = self.model.text(FlowField::ImportText).to_owned();
         let work = self.backend.import_yaml(text.clone());
-        let job =
-            RunsJob::action(copy::JOB_IMPORTING_FLOW.as_str(), copy::FLOWS_IMPORT_FAILED.as_str());
+        let job = RunsJob::action(copy::JOB_IMPORTING_FLOW, copy::FLOWS_IMPORT_FAILED);
         self.run(job, work, Some(text), cx);
     }
 
@@ -2120,10 +2096,7 @@ impl AgentsView {
             FlowAction::Duplicate(id) => {
                 let work = self.backend.duplicate(id);
                 self.run(
-                    RunsJob::action(
-                        copy::JOB_DUPLICATING_FLOW.as_str(),
-                        copy::FLOWS_DUPLICATE_FAILED.as_str(),
-                    ),
+                    RunsJob::action(copy::JOB_DUPLICATING_FLOW, copy::FLOWS_DUPLICATE_FAILED),
                     work,
                     None,
                     cx,
@@ -2131,9 +2104,9 @@ impl AgentsView {
             }
             FlowAction::SetArchived { id, archived } => {
                 let (label, failure) = if archived {
-                    (copy::JOB_ARCHIVING_FLOW.as_str(), copy::FLOWS_ARCHIVE_FAILED.as_str())
+                    (copy::JOB_ARCHIVING_FLOW, copy::FLOWS_ARCHIVE_FAILED)
                 } else {
-                    (copy::JOB_RESTORING_FLOW.as_str(), copy::FLOWS_RESTORE_FAILED.as_str())
+                    (copy::JOB_RESTORING_FLOW, copy::FLOWS_RESTORE_FAILED)
                 };
                 let work = self.backend.set_archived(id, archived);
                 self.run(RunsJob::action(label, failure), work, None, cx);

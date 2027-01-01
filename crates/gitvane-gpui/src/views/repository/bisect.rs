@@ -207,7 +207,7 @@ impl RepositoryView {
             MutationResult::into_step_bisect,
         );
         self.bisect.running = true;
-        self.spawn_tracked(copy::JOB_BISECT_STEP.as_str(), future, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_BISECT_STEP, future, cx, |view, outcome, cx| {
             view.bisect.running = false;
             match outcome {
                 Ok(_) => view.reload(cx),
@@ -302,7 +302,7 @@ impl RepositoryView {
             MutationOperation::StartBisect { request },
             MutationResult::into_start_bisect,
         );
-        self.spawn_tracked(copy::JOB_BISECT_START.as_str(), future, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_BISECT_START, future, cx, |view, outcome, cx| {
             view.bisect.preview.starting = false;
             match outcome {
                 Ok(_) => {
@@ -369,8 +369,8 @@ impl RepositoryView {
                         confirm_without_backup: false,
                         confirmed_unsaved_paths: Vec::new(),
                     }],
-                    job: copy::JOB_BISECT_STOP.as_str(),
-                    failure: copy::BISECT_STOP_FAILED.as_str(),
+                    job: copy::JOB_BISECT_STOP,
+                    failure: copy::BISECT_STOP_FAILED,
                 },
                 cx,
             );
@@ -388,7 +388,7 @@ impl RepositoryView {
             MutationResult::into_stop_bisect,
         );
         self.bisect.running = true;
-        self.spawn_tracked(copy::JOB_BISECT_STOP.as_str(), future, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_BISECT_STOP, future, cx, |view, outcome, cx| {
             view.bisect.running = false;
             match outcome {
                 Ok(removed) => {
@@ -567,8 +567,8 @@ impl RepositoryView {
                     request: RevertRequest { commit_oid: sha, mainline_parent_index: None },
                     expected_head: Some(head),
                 }],
-                job: copy::JOB_CONTEXT_REVERT.as_str(),
-                failure: copy::REVERT_FAILED.as_str(),
+                job: copy::JOB_CONTEXT_REVERT,
+                failure: copy::REVERT_FAILED,
             },
             cx,
         );
@@ -597,7 +597,7 @@ impl RepositoryView {
             .map(|mark| (mark.commit_oid.clone(), bisect_verdict_label(mark.verdict).as_str()))
             .collect();
         let (Some(good), Some(bad)) = (state.good.first(), state.bad.first()) else {
-            self.warn(copy::REFUSAL_COMMIT_UNKNOWN.as_str(), None, cx);
+            self.warn(copy::REFUSAL_COMMIT_UNKNOWN, None, cx);
             return;
         };
         let report = copy::bisect_report(good, bad, &first_bad, &tested);
@@ -726,26 +726,21 @@ impl RepositoryView {
         let path = self.path.clone();
         let future = self.runtime.set_repository_agent_choice(path, choice);
         cx.notify();
-        self.spawn_tracked(
-            copy::JOB_SAVING_AGENT_ACCESS.as_str(),
-            future,
-            cx,
-            move |view, outcome, cx| {
-                match outcome {
-                    Ok(()) if view.bisect.run.awaits(generation) => {
-                        view.resolve_bisect_run_access(generation, cx);
-                    }
-                    Ok(()) => {}
-                    Err(error) => {
-                        if view.bisect.run.awaits(generation) {
-                            view.bisect.run.ask_access_again();
-                        }
-                        view.report_operation_error(copy::BISECT_RUN_ACCESS_FAILED, &error, cx)
-                    }
+        self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, future, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(()) if view.bisect.run.awaits(generation) => {
+                    view.resolve_bisect_run_access(generation, cx);
                 }
-                cx.notify();
-            },
-        );
+                Ok(()) => {}
+                Err(error) => {
+                    if view.bisect.run.awaits(generation) {
+                        view.bisect.run.ask_access_again();
+                    }
+                    view.report_operation_error(copy::BISECT_RUN_ACCESS_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
     }
 
     fn start_bisect_run(&mut self, cx: &mut Context<Self>) {
@@ -778,7 +773,7 @@ impl RepositoryView {
             progress.await;
             outcome
         };
-        self.spawn_tracked(copy::JOB_BISECT_RUN.as_str(), completion, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_BISECT_RUN, completion, cx, |view, outcome, cx| {
             view.finish_bisect_run(outcome, cx);
         });
         cx.notify();
@@ -816,7 +811,7 @@ impl RepositoryView {
         let path = self.path.clone();
         let future = self.runtime.confirm_fork_run(path, commit_oid);
         cx.notify();
-        self.spawn_tracked(copy::JOB_BISECT_RUN.as_str(), future, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_BISECT_RUN, future, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(()) if view.bisect.run.awaits(generation) => {
                     view.start_bisect_run(cx);

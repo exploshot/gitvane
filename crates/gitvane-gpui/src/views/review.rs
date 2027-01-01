@@ -288,17 +288,14 @@ impl BlameHost for ReviewView {
     fn start_blame(&mut self, request: InspectionRequest, cx: &mut Context<Self>) {
         let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
             self.reset_blame();
-            push_note(&self.messages, copy::BLAME_NEEDS_REPOSITORY.as_str(), None, cx);
+            push_note(&self.messages, copy::BLAME_NEEDS_REPOSITORY, None, cx);
             return;
         };
         let generation = request.generation;
         let loading = self.runtime.file_blame(path, request);
-        self.spawn_tracked(
-            copy::JOB_LOADING_BLAME.as_str(),
-            loading,
-            cx,
-            move |view, outcome, cx| view.apply_blame(generation, outcome, cx),
-        );
+        self.spawn_tracked(copy::JOB_LOADING_BLAME, loading, cx, move |view, outcome, cx| {
+            view.apply_blame(generation, outcome, cx)
+        });
     }
 
     fn blame_card_parts(&self, commit: &BlameCommit, _: &mut Context<Self>) -> BlameCardParts<'_> {
@@ -333,7 +330,7 @@ impl FitHost for ReviewView {
 
     fn fit_spawn<T: 'static>(
         &self,
-        label: Option<&'static str>,
+        label: Option<::texts::Text>,
         work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
@@ -384,10 +381,7 @@ impl ReviewView {
                     let runtime = runtime.clone();
                     move |widths| runtime.save_review_pane_widths(widths)
                 },
-                [
-                    copy::REVIEW_PANES_RESTORE_FAILED.as_str(),
-                    copy::REVIEW_PANES_SAVE_FAILED.as_str(),
-                ],
+                [copy::REVIEW_PANES_RESTORE_FAILED, copy::REVIEW_PANES_SAVE_FAILED],
                 messages.clone(),
                 |view: &mut Self, saved, cx| {
                     view.panes.update(cx, |panes, _| panes.restore(saved));
@@ -528,13 +522,13 @@ impl ReviewView {
         );
     }
 
-    fn report(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+    fn report(&self, summary: ::texts::Text, error: &Error, cx: &mut Context<Self>) {
         push_failure(&self.messages, summary, error, cx);
     }
 
     fn repository(
         &self,
-        summary: &'static str,
+        summary: ::texts::Text,
         cx: &mut Context<Self>,
     ) -> Option<ProviderRepository> {
         match self.model.target().repository() {
@@ -583,7 +577,7 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         for error in errors {
-            self.report(copy::REVIEW_DIFF_FAILED.as_str(), &error, cx);
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
         self.constellation.extend_drawable(drawable);
     }
@@ -637,25 +631,20 @@ impl ReviewView {
 
     fn load_viewer(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.provider_accounts();
-        self.spawn_tracked(
-            copy::JOB_LOADING_ACCOUNTS.as_str(),
-            loading,
-            cx,
-            |view, outcome, cx| {
-                match outcome {
-                    Ok(loaded) => view.model.set_viewer(&loaded.accounts),
-                    Err(error) => view.report(copy::ACCOUNTS_LOAD_FAILED.as_str(), &error, cx),
-                }
-                cx.notify();
-            },
-        );
+        self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, loading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(loaded) => view.model.set_viewer(&loaded.accounts),
+                Err(error) => view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
     }
 
     fn load_review_hotspots(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.load_review_hotspots(path);
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_HOTSPOTS.as_str(),
+            copy::JOB_LOADING_REVIEW_HOTSPOTS,
             loading,
             cx,
             move |view, outcome, cx| {
@@ -663,14 +652,14 @@ impl ReviewView {
                     && let Err(error) =
                         outcome.and_then(|hotspots| view.model.apply_hotspots(hotspots))
                 {
-                    view.report(copy::REVIEW_HOTSPOTS_LOAD_FAILED.as_str(), &error, cx);
+                    view.report(copy::REVIEW_HOTSPOTS_LOAD_FAILED, &error, cx);
                 }
             },
         );
     }
 
     fn load_comments(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_COMMENTS_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_COMMENTS_FAILED, cx) else {
             self.model.fail_comments(generation);
             return;
         };
@@ -681,7 +670,7 @@ impl ReviewView {
                 let applied = outcome
                     .and_then(|comments| view.model.apply_stored_comments(generation, &comments));
                 if let Err(error) = applied {
-                    view.report(copy::REVIEW_COMMENTS_FAILED.as_str(), &error, cx);
+                    view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
                 }
             });
         }
@@ -692,7 +681,7 @@ impl ReviewView {
                 let Some(view) = this.upgrade() else { break };
                 view.update(cx, |view, cx| {
                     if let Err(error) = view.model.apply_comment_page(generation, &comments) {
-                        view.report(copy::REVIEW_COMMENTS_FAILED.as_str(), &error, cx);
+                        view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
                     }
                     cx.notify();
                 });
@@ -700,7 +689,7 @@ impl ReviewView {
         })
         .detach();
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_COMMENTS.as_str(),
+            copy::JOB_LOADING_REVIEW_COMMENTS,
             loading,
             cx,
             move |view, outcome, cx| {
@@ -714,7 +703,7 @@ impl ReviewView {
                     Ok(refusals) => refusals
                         .into_iter()
                         .for_each(|(summary, refusal)| view.report(summary, &refusal, cx)),
-                    Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED.as_str(), &error, cx),
+                    Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
                 }
             },
         );
@@ -725,7 +714,7 @@ impl ReviewView {
         let read = self.issue_read;
         let loading = self.runtime.pull_request_issues(self.model.target().clone());
         self.spawn_model_tracked(
-            copy::JOB_LOADING_REVIEW_ISSUES.as_str(),
+            copy::JOB_LOADING_REVIEW_ISSUES,
             generation,
             loading,
             cx,
@@ -735,7 +724,7 @@ impl ReviewView {
                         view.model.apply_stored_issues(keys);
                     }
                 }
-                Err(error) => view.report(copy::REVIEW_ISSUES_LOAD_FAILED.as_str(), &error, cx),
+                Err(error) => view.report(copy::REVIEW_ISSUES_LOAD_FAILED, &error, cx),
             },
         );
     }
@@ -743,13 +732,13 @@ impl ReviewView {
     fn load_issue_options(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
             let error = Error::Validation { reason: copy::REVIEW_ISSUES_NOT_LINKED.to_owned() };
-            self.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED.as_str(), &error, cx);
+            self.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx);
             return;
         };
         let generation = self.model.generation();
         let loading = self.runtime.issue_listing(path, IssueScope::default(), IssueCursor::new());
         self.spawn_model_tracked(
-            copy::JOB_LOADING_REVIEW_ISSUE_OPTIONS.as_str(),
+            copy::JOB_LOADING_REVIEW_ISSUE_OPTIONS,
             generation,
             loading,
             cx,
@@ -765,9 +754,7 @@ impl ReviewView {
                     }
                     view.model.apply_issue_options(listing.issues);
                 }
-                Err(error) => {
-                    view.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED.as_str(), &error, cx)
-                }
+                Err(error) => view.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx),
             },
         );
     }
@@ -776,29 +763,24 @@ impl ReviewView {
         let generation = self.model.generation();
         self.issue_writes_pending += 1;
         let saving = self.runtime.set_pull_request_issue(self.model.target().clone(), key, link);
-        self.spawn_tracked(
-            copy::JOB_SAVING_REVIEW_ISSUE.as_str(),
-            saving,
-            cx,
-            move |view, outcome, cx| {
-                view.issue_writes_pending = view.issue_writes_pending.saturating_sub(1);
-                if let Err(error) = outcome
-                    && view.model.admits(generation)
-                {
-                    view.report(copy::REVIEW_ISSUE_SAVE_FAILED.as_str(), &error, cx);
-                }
-                if view.issue_writes_pending == 0 {
-                    let current = view.model.generation();
-                    view.load_stored_issues(current, cx);
-                }
-            },
-        );
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_ISSUE, saving, cx, move |view, outcome, cx| {
+            view.issue_writes_pending = view.issue_writes_pending.saturating_sub(1);
+            if let Err(error) = outcome
+                && view.model.admits(generation)
+            {
+                view.report(copy::REVIEW_ISSUE_SAVE_FAILED, &error, cx);
+            }
+            if view.issue_writes_pending == 0 {
+                let current = view.model.generation();
+                view.load_stored_issues(current, cx);
+            }
+        });
     }
 
     fn load_review_marks(&mut self, release_saving: bool, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.review_marks_snapshot(self.model.target().workspace_review());
-        self.spawn_tracked(Option::<&str>::None, loading, cx, move |view, outcome, cx| {
+        self.spawn_tracked(None::<::texts::Text>, loading, cx, move |view, outcome, cx| {
             if release_saving {
                 view.saving_marks = false;
             }
@@ -806,7 +788,7 @@ impl ReviewView {
                 && let Err(error) =
                     outcome.and_then(|snapshot| view.model.apply_marks_snapshot(snapshot))
             {
-                view.report(copy::REVIEW_MARKS_LOAD_FAILED.as_str(), &error, cx);
+                view.report(copy::REVIEW_MARKS_LOAD_FAILED, &error, cx);
             }
         });
     }
@@ -823,7 +805,7 @@ impl ReviewView {
                     .map(Advance::File);
                 self.save_marks(scope, changes, advance, cx);
             }
-            Err(error) => self.report(copy::REVIEW_MARK_FAILED.as_str(), &error, cx),
+            Err(error) => self.report(copy::REVIEW_MARK_FAILED, &error, cx),
         }
     }
 
@@ -868,25 +850,20 @@ impl ReviewView {
         let generation = self.model.generation();
         let saving =
             self.runtime.set_review_marks(self.model.target().workspace_review(), scope, changes);
-        self.spawn_tracked(
-            copy::JOB_SAVING_REVIEW_MARK.as_str(),
-            saving,
-            cx,
-            move |view, outcome, cx| {
-                let mut reloading = false;
-                if view.model.admits(generation) {
-                    match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
-                        Ok(()) => view.advance_after_mark(advance, cx),
-                        Err(error) => {
-                            view.report(copy::REVIEW_MARK_FAILED.as_str(), &error, cx);
-                            view.load_review_marks(true, cx);
-                            reloading = true;
-                        }
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_MARK, saving, cx, move |view, outcome, cx| {
+            let mut reloading = false;
+            if view.model.admits(generation) {
+                match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
+                    Ok(()) => view.advance_after_mark(advance, cx),
+                    Err(error) => {
+                        view.report(copy::REVIEW_MARK_FAILED, &error, cx);
+                        view.load_review_marks(true, cx);
+                        reloading = true;
                     }
                 }
-                view.saving_marks = reloading;
-            },
-        );
+            }
+            view.saving_marks = reloading;
+        });
     }
 
     fn advance_after_mark(&mut self, advance: Option<Advance>, cx: &mut Context<Self>) {
@@ -1000,7 +977,7 @@ impl ReviewView {
                                 } else {
                                     view.constellation.fail_load();
                                 }
-                                view.report(copy::CONSTELLATION_LOAD_FAILED.as_str(), &error, cx);
+                                view.report(copy::CONSTELLATION_LOAD_FAILED, &error, cx);
                             }
                         }
                     }
@@ -1231,7 +1208,7 @@ impl ReviewView {
         }
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
-            Err(error) => self.report(copy::REVIEW_DIFF_FAILED.as_str(), &error, cx),
+            Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
         }
         self.follow_selection(cx);
     }
@@ -1241,7 +1218,7 @@ impl ReviewView {
         if let Some(key) = &self.snapshot_key
             && let Err(error) = self.runtime.update_review_priority(key, self.snapshot_priority())
         {
-            self.report(copy::REVIEW_DIFF_FAILED.as_str(), &error, cx);
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
         self.dependency_card.dismiss();
         self.focus_dependency_tokens();
@@ -1271,7 +1248,7 @@ impl ReviewView {
         let generation = load.generation;
         let reading = self.runtime.dependency_summary(path, load.head, load.base, load.paths);
         self.spawn_tracked(
-            copy::JOB_LOADING_DEPENDENCIES.as_str(),
+            copy::JOB_LOADING_DEPENDENCIES,
             reading,
             cx,
             move |view, outcome, cx| {
@@ -1289,7 +1266,7 @@ impl ReviewView {
                         }
                     }
                     DependencySettled::Failed(error) => {
-                        view.report(copy::DEPENDENCY_FAILED.as_str(), &error, cx)
+                        view.report(copy::DEPENDENCY_FAILED, &error, cx)
                     }
                     DependencySettled::Quiet => {}
                 }
@@ -1441,7 +1418,7 @@ impl ReviewView {
                 }
                 self.show_thread_in_side_pane(index);
             }
-            Err(error) => self.report(copy::REVIEW_THREAD_REVEAL_FAILED.as_str(), &error, cx),
+            Err(error) => self.report(copy::REVIEW_THREAD_REVEAL_FAILED, &error, cx),
         }
     }
 
@@ -1492,7 +1469,7 @@ impl ReviewView {
                             thread: Some(bridge.thread_id.clone()),
                         }),
                         None => self.report(
-                            copy::REVIEW_RUN_OPEN_FAILED.as_str(),
+                            copy::REVIEW_RUN_OPEN_FAILED,
                             &Error::Validation {
                                 reason: copy::REVIEW_AGENT_THREAD_UNAVAILABLE.to_owned(),
                             },
@@ -1500,7 +1477,7 @@ impl ReviewView {
                         ),
                     }
                 }
-                Err(error) => self.report(copy::REVIEW_RUN_OPEN_FAILED.as_str(), &error, cx),
+                Err(error) => self.report(copy::REVIEW_RUN_OPEN_FAILED, &error, cx),
             },
         }
         cx.notify();
@@ -1509,7 +1486,7 @@ impl ReviewView {
     fn open_in_files(&mut self, path: &str, line: Option<(DiffSide, u32)>, cx: &mut Context<Self>) {
         let Some(index) = self.model.file_index(path) else {
             let error = Error::Validation { reason: copy::review_thread_file_missing(path) };
-            return self.report(copy::REVIEW_DIFF_FAILED.as_str(), &error, cx);
+            return self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         };
         self.leave_commit();
         self.set_mode(ReviewMode::Files, cx);
@@ -1569,7 +1546,7 @@ impl ReviewView {
 
     fn scope_tree(&mut self, scope: Option<HashSet<String>>, cx: &mut Context<Self>) {
         if let Err(error) = self.model.set_scope(scope) {
-            self.report(copy::REVIEW_DIFF_FAILED.as_str(), &error, cx);
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
         self.tree_scroll.set_offset(point(px(0.0), px(0.0)));
     }
@@ -1638,25 +1615,20 @@ impl ReviewView {
 
     fn probe_preview_runtime(&mut self, cx: &mut Context<Self>) {
         let probing = self.runtime.preview_preflight();
-        self.spawn_tracked(
-            copy::REVIEW_PREVIEW_PROBING.as_str(),
-            probing,
-            cx,
-            |view, outcome, cx| {
-                view.preview_card.dismiss();
-                view.preview_runtime = match outcome {
-                    Ok(reasons) => match reasons.first() {
-                        None => PreviewRuntimeState::Available,
-                        Some(reason) => PreviewRuntimeState::Blocked(*reason),
-                    },
-                    Err(error) => {
-                        view.report(copy::REVIEW_PREVIEW_PROBE_FAILED.as_str(), &error, cx);
-                        PreviewRuntimeState::ProbeFailed
-                    }
-                };
-                cx.notify();
-            },
-        );
+        self.spawn_tracked(copy::REVIEW_PREVIEW_PROBING, probing, cx, |view, outcome, cx| {
+            view.preview_card.dismiss();
+            view.preview_runtime = match outcome {
+                Ok(reasons) => match reasons.first() {
+                    None => PreviewRuntimeState::Available,
+                    Some(reason) => PreviewRuntimeState::Blocked(*reason),
+                },
+                Err(error) => {
+                    view.report(copy::REVIEW_PREVIEW_PROBE_FAILED, &error, cx);
+                    PreviewRuntimeState::ProbeFailed
+                }
+            };
+            cx.notify();
+        });
     }
 
     fn install_preview_runtime(&mut self, cx: &mut Context<Self>) {
@@ -1668,13 +1640,13 @@ impl ReviewView {
         self.preview_runtime = PreviewRuntimeState::Installing;
         let installing = self.runtime.preview_guest_install();
         self.spawn_tracked(
-            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING.as_str(),
+            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING,
             installing,
             cx,
             |view, outcome, cx| match outcome {
                 Ok(()) => view.probe_preview_runtime(cx),
                 Err(error) => {
-                    view.report(copy::REVIEW_PREVIEW_INSTALL_FAILED.as_str(), &error, cx);
+                    view.report(copy::REVIEW_PREVIEW_INSTALL_FAILED, &error, cx);
                     view.preview_runtime = PreviewRuntimeState::Blocked(
                         shared_types::preview::PreviewUnavailable::GuestImage,
                     );
@@ -1747,7 +1719,7 @@ impl ReviewView {
             let outcome = track(&jobs, &messages, copy::JOB_EXPORTING_PATCH, writing, cx).await;
             if let (Err(error), Some(view)) = (outcome, this.upgrade()) {
                 view.update(cx, |view, cx| {
-                    view.report(copy::REVIEW_PATCH_EXPORT_FAILED.as_str(), &error, cx)
+                    view.report(copy::REVIEW_PATCH_EXPORT_FAILED, &error, cx)
                 });
             }
         })
@@ -1756,7 +1728,7 @@ impl ReviewView {
 
     fn open_provider(&self, cx: &mut Context<Self>) {
         let url = self.model.request().map(|request| request.web_url.clone());
-        open_external(Ok(url), copy::REVIEW_OPEN_FAILED.as_str(), &self.messages, None, cx);
+        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, None, cx);
     }
 
     fn set_split_width(&mut self, side: SplitSide, width: f32, cx: &mut Context<Self>) {
@@ -1995,7 +1967,7 @@ impl ReviewView {
                     None => self.model.toggle_directory(&path),
                 };
                 if let Err(error) = toggled {
-                    self.report(copy::REVIEW_DIFF_FAILED.as_str(), &error, cx);
+                    self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
                 }
             }
             ReviewAction::PreviousFile => self.step_selection(-1, cx),
@@ -2009,7 +1981,7 @@ impl ReviewView {
                 cx.notify();
             }
             ReviewAction::OpenSubmit(verdict) => {
-                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED.as_str(), cx)
+                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
                     && self.model.verdict_block(verdict).is_none()
                 {
                     self.keep_draft_composer(cx);
@@ -2018,7 +1990,7 @@ impl ReviewView {
                 }
             }
             ReviewAction::SubmitReview => {
-                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED.as_str(), cx) {
+                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
                     let behind =
                         self.current_head().is_some_and(|head| self.drafts.needs_placing(&head));
                     self.submit(cx);
@@ -2144,7 +2116,7 @@ impl ReviewView {
                             _ => copy::REVIEW_STACK_NO_NEIGHBOUR,
                         };
                         let error = Error::Validation { reason: reason.to_owned() };
-                        self.report(copy::REVIEW_STACK_NAVIGATION_FAILED.as_str(), &error, cx);
+                        self.report(copy::REVIEW_STACK_NAVIGATION_FAILED, &error, cx);
                     }
                 }
             }

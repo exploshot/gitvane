@@ -134,14 +134,14 @@ pub fn pause_detail(
         detail: pause.worktree_path.clone(),
         actions: vec![(StackAction::OpenResolver, copy::STACK_ACTION_RESOLVE.as_str())],
     }];
-    entries.extend(path_entry(copy::STACK_PAUSE_CONFLICTED.as_str(), &pause.conflicted_paths));
-    entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED.as_str(), &pause.diverged_paths).map(
+    entries.extend(path_entry(copy::STACK_PAUSE_CONFLICTED, &pause.conflicted_paths));
+    entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED, &pause.diverged_paths).map(
         |mut entry| {
             entry.detail = copy::stack_pause_diverged_detail(&entry.detail);
             entry
         },
     ));
-    entries.extend(path_entry(copy::STACK_PAUSE_BLOCKED.as_str(), &pause.blocked_descendants));
+    entries.extend(path_entry(copy::STACK_PAUSE_BLOCKED, &pause.blocked_descendants));
     let decline = operation
         .merge_base_collapses
         .iter()

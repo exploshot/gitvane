@@ -9,14 +9,14 @@ use crate::copy;
 use crate::model::{AgentRunAction, AgentsMode, FlowAction};
 
 impl AgentsView {
-    pub(super) fn load_worktrees(&mut self, label: Option<&'static str>, cx: &mut Context<Self>) {
+    pub(super) fn load_worktrees(&mut self, label: Option<::texts::Text>, cx: &mut Context<Self>) {
         let Some(key) = self.home_path() else {
             return;
         };
         let work = self.runs_backend.ownership(key);
         let job = RunsJob::new(
             label,
-            copy::AGENT_WORKTREES_LOAD_FAILED.as_str(),
+            copy::AGENT_WORKTREES_LOAD_FAILED,
             element_ids::AGENT_WORKTREES_LOAD_GROUP,
         )
         .failing(|view| view.worktrees.load_failed());

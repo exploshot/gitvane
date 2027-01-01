@@ -2070,7 +2070,7 @@ pub(super) fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEnt
         .collect()
 }
 
-type ThreadRefusal = (&'static str, Error);
+type ThreadRefusal = (::texts::Text, Error);
 
 fn thread_comment(
     comment: &ProviderReviewComment,
@@ -2122,7 +2122,7 @@ fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
 
 fn refuse<T>(
     result: Result<Option<T>>,
-    summary: &'static str,
+    summary: ::texts::Text,
     refusals: &mut Vec<ThreadRefusal>,
 ) -> Option<T> {
     match result {
@@ -2177,23 +2177,20 @@ fn thread_rows(
             Some(path) => copy::review_thread_location(path, head.line),
             None => copy::REVIEW_THREAD_GENERAL.to_owned(),
         };
-        let anchor = refuse(
-            place(head, outdated),
-            copy::REVIEW_THREAD_ANCHOR_REFUSED.as_str(),
-            &mut refusals,
-        )
-        .or_else(|| {
-            head.path.clone().map(|path| ThreadAnchor { path, slot: ThreadSlot::Outdated })
-        });
+        let anchor =
+            refuse(place(head, outdated), copy::REVIEW_THREAD_ANCHOR_REFUSED, &mut refusals)
+                .or_else(|| {
+                    head.path.clone().map(|path| ThreadAnchor { path, slot: ThreadSlot::Outdated })
+                });
         let hunk = refuse(
             head.diff_hunk.as_deref().map(parse_hunk).transpose().map(Option::flatten),
-            copy::REVIEW_THREAD_HUNK_REFUSED.as_str(),
+            copy::REVIEW_THREAD_HUNK_REFUSED,
             &mut refusals,
         );
         let anchored = match (anchor.as_ref(), hunk.as_deref(), outdated) {
             (Some(anchor), Some(hunk), false) => refuse(
                 anchored_original(anchor, hunk, head.original_line),
-                copy::REVIEW_THREAD_ORIGINAL_REFUSED.as_str(),
+                copy::REVIEW_THREAD_ORIGINAL_REFUSED,
                 &mut refusals,
             ),
             _ => None,

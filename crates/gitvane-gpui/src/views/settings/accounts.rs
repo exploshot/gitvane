@@ -236,7 +236,7 @@ impl SettingsView {
             AccountAction::DisconnectGitVane => self.disconnect_gitvane(cx),
             AccountAction::OpenGitVaneVerification => open_external(
                 Ok(self.gitvane_enrollment().map(|enrollment| enrollment.verification_url.clone())),
-                copy::ACCOUNT_SIGN_IN_OPEN_FAILED.as_str(),
+                copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
                 &self.messages,
                 Some(element_ids::ACCOUNT_GITVANE_GROUP),
                 cx,
@@ -446,7 +446,7 @@ impl SettingsView {
         };
         let job = progress.job;
         self.spawn_tracked(
-            copy::JOB_CANCELLING_SIGN_IN.as_str(),
+            copy::JOB_CANCELLING_SIGN_IN,
             backend.sign_in_cancel(progress.status.attempt_id.clone()),
             cx,
             move |view, outcome, cx| match outcome {
@@ -497,7 +497,7 @@ impl SettingsView {
         };
         let (connecting, failure) = backend.connect_account(request);
         self.spawn_tracked(
-            copy::JOB_CONNECTING_ACCOUNT.as_str(),
+            copy::JOB_CONNECTING_ACCOUNT,
             connecting,
             cx,
             move |view, outcome, cx| {
@@ -542,7 +542,7 @@ impl SettingsView {
             return;
         };
         self.spawn_tracked(
-            copy::JOB_LOADING_GITVANE.as_str(),
+            copy::JOB_LOADING_GITVANE,
             backend.gitvane_status(),
             cx,
             |view, outcome, cx| match outcome {
@@ -646,7 +646,7 @@ impl SettingsView {
         let cancelling = backend.gitvane_cancel(enrollment.attempt_id.clone());
         self.accounts.gitvane.calling = true;
         self.spawn_tracked(
-            copy::JOB_CANCELLING_SIGN_IN.as_str(),
+            copy::JOB_CANCELLING_SIGN_IN,
             cancelling,
             cx,
             move |view, outcome, cx| {
@@ -675,7 +675,7 @@ impl SettingsView {
         }
         self.accounts.gitvane.calling = true;
         self.spawn_tracked(
-            copy::JOB_DISCONNECTING_GITVANE.as_str(),
+            copy::JOB_DISCONNECTING_GITVANE,
             backend.gitvane_disconnect(),
             cx,
             |view, outcome, cx| {

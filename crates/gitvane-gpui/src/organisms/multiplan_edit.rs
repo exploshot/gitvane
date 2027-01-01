@@ -263,7 +263,7 @@ fn order_rows(tab: &MultiplanTab, card: &PlanCardView, links: &WaitLinks, on: &A
             .child(small(
                 prefixed_id(MULTIPLAN_PR_UNORDER_PREFIX, id),
                 IconName::X,
-                copy::MULTIPLAN_ORDER_REMOVE.as_str(),
+                copy::MULTIPLAN_ORDER_REMOVE,
                 change(tab, on, unorder(id, &card.id)),
             ))
     });
@@ -354,25 +354,25 @@ pub(super) fn step_editor(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> 
                 .child(small(
                     prefixed_id(MULTIPLAN_STEP_RENAME_PREFIX, &step.id),
                     IconName::Pencil,
-                    copy::MULTIPLAN_STEP_RENAME.as_str(),
+                    copy::MULTIPLAN_STEP_RENAME,
                     idle(tab, on, PlanAction::Open(PlanOpen::Field(field.clone()))),
                 ))
                 .child(small(
                     prefixed_id(MULTIPLAN_STEP_UP_PREFIX, &step.id),
                     IconName::ChevronUp,
-                    copy::MULTIPLAN_STEP_UP.as_str(),
+                    copy::MULTIPLAN_STEP_UP,
                     index.checked_sub(1).and_then(|above| change(tab, on, to(above))),
                 ))
                 .child(small(
                     prefixed_id(MULTIPLAN_STEP_DOWN_PREFIX, &step.id),
                     IconName::ChevronDown,
-                    copy::MULTIPLAN_STEP_DOWN.as_str(),
+                    copy::MULTIPLAN_STEP_DOWN,
                     change(tab, on, to(index + 1)).filter(|_| index < last),
                 ))
                 .child(small(
                     prefixed_id(MULTIPLAN_STEP_REMOVE_PREFIX, &step.id),
                     IconName::Trash,
-                    copy::MULTIPLAN_STEP_REMOVE.as_str(),
+                    copy::MULTIPLAN_STEP_REMOVE,
                     change(tab, on, removed),
                 ))
         };

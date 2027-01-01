@@ -146,30 +146,25 @@ impl SpacesView {
         self.reloads += 1;
         let reload = self.reloads;
         let loading = self.backend.overview();
-        self.spawn_tracked(
-            copy::JOB_SPACE_LOADING.as_str(),
-            loading,
-            cx,
-            move |view, outcome, cx| {
-                if view.reloads != reload {
-                    return;
-                }
-                view.model.loading = false;
-                match outcome {
-                    Ok(mut overview) => {
-                        for error in &overview.failures {
-                            view.report_error(copy::SPACE_LOAD_FAILED, error, cx);
-                        }
-                        if overview.elsewhere.is_none() {
-                            overview.elsewhere =
-                                view.model.overview.take().and_then(|shown| shown.elsewhere);
-                        }
-                        view.model.overview = Some(overview);
+        self.spawn_tracked(copy::JOB_SPACE_LOADING, loading, cx, move |view, outcome, cx| {
+            if view.reloads != reload {
+                return;
+            }
+            view.model.loading = false;
+            match outcome {
+                Ok(mut overview) => {
+                    for error in &overview.failures {
+                        view.report_error(copy::SPACE_LOAD_FAILED, error, cx);
                     }
-                    Err(error) => view.report_error(copy::SPACE_LOAD_FAILED, &error, cx),
+                    if overview.elsewhere.is_none() {
+                        overview.elsewhere =
+                            view.model.overview.take().and_then(|shown| shown.elsewhere);
+                    }
+                    view.model.overview = Some(overview);
                 }
-            },
-        );
+                Err(error) => view.report_error(copy::SPACE_LOAD_FAILED, &error, cx),
+            }
+        });
         self.load_open_link(cx);
         cx.notify();
     }
@@ -186,22 +181,17 @@ impl SpacesView {
         let read = path.clone();
         let reading =
             self.backend.call(|service| async move { service.repository_link(read).await });
-        self.spawn_tracked(
-            copy::JOB_SPACE_LINK_LOADING.as_str(),
-            reading,
-            cx,
-            |view, outcome, cx| {
-                if view.reading.remove(&path) == Some(true) {
-                    return view.load_link(path, cx);
+        self.spawn_tracked(copy::JOB_SPACE_LINK_LOADING, reading, cx, |view, outcome, cx| {
+            if view.reading.remove(&path) == Some(true) {
+                return view.load_link(path, cx);
+            }
+            match outcome {
+                Ok(link) => {
+                    view.model.links.insert(path, link);
                 }
-                match outcome {
-                    Ok(link) => {
-                        view.model.links.insert(path, link);
-                    }
-                    Err(error) => view.report_error(copy::SPACE_LOAD_FAILED, &error, cx),
-                }
-            },
-        );
+                Err(error) => view.report_error(copy::SPACE_LOAD_FAILED, &error, cx),
+            }
+        });
     }
 
     fn report_error(&self, summary: impl Into<Caption>, error: &Error, cx: &mut Context<Self>) {
@@ -299,16 +289,11 @@ impl SpacesView {
                 let marking = self
                     .backend
                     .call(move |service| async move { service.mark_seen(space, record).await });
-                self.spawn_tracked(
-                    copy::JOB_SPACE_WORK.as_str(),
-                    marking,
-                    cx,
-                    |view, outcome, cx| {
-                        if let Err(error) = outcome {
-                            view.report_error(copy::SPACE_WORK_FAILED, &error, cx);
-                        }
-                    },
-                );
+                self.spawn_tracked(copy::JOB_SPACE_WORK, marking, cx, |view, outcome, cx| {
+                    if let Err(error) = outcome {
+                        view.report_error(copy::SPACE_WORK_FAILED, &error, cx);
+                    }
+                });
             }
             SpaceAction::ShareProgrammes { space, path, shared } => {
                 let sharing = self.backend.call(move |service| async move {
@@ -326,15 +311,12 @@ impl SpacesView {
                 let switching = self.backend.call(move |service| async move {
                     service.set_code_sharing(space, shared).await
                 });
-                self.spawn_tracked(
-                    copy::JOB_SPACE_WORK.as_str(),
-                    switching,
-                    cx,
-                    |view, outcome, cx| match outcome {
+                self.spawn_tracked(copy::JOB_SPACE_WORK, switching, cx, |view, outcome, cx| {
+                    match outcome {
                         Ok(()) => view.reload(cx),
                         Err(error) => view.report_error(copy::SPACE_WORK_FAILED, &error, cx),
-                    },
-                );
+                    }
+                });
             }
             SpaceAction::Close => {
                 if !self.dialog().is_some_and(SpaceDialog::locked) {
@@ -363,12 +345,15 @@ impl SpacesView {
         F: Future<Output = Result<SpaceStep>> + Send + 'static,
     {
         let preparing = self.backend.call(work);
-        self.spawn_tracked(copy::JOB_SPACE_WORK.as_str(), preparing, cx, |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_SPACE_WORK,
+            preparing,
+            cx,
+            |view, outcome, cx| match outcome {
                 Ok(step) => view.act(SpaceAction::Open(step), cx),
                 Err(error) => view.report_error(copy::SPACE_WORK_FAILED, &error, cx),
-            }
-        });
+            },
+        );
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -383,15 +368,13 @@ impl SpacesView {
         }
         let held = std::mem::take(&mut self.held);
         let working = self.backend.call(|service| advance(service, step, choice, text, held));
-        self.spawn_tracked(copy::JOB_SPACE_WORK.as_str(), working, cx, |view, outcome, cx| {
-            match outcome {
-                Ok(next) => view.apply(next, cx),
-                Err(error) => {
-                    if let Some(dialog) = &mut view.model.dialog {
-                        dialog.busy = false;
-                    }
-                    view.report_error(copy::SPACE_WORK_FAILED, &error, cx);
+        self.spawn_tracked(copy::JOB_SPACE_WORK, working, cx, |view, outcome, cx| match outcome {
+            Ok(next) => view.apply(next, cx),
+            Err(error) => {
+                if let Some(dialog) = &mut view.model.dialog {
+                    dialog.busy = false;
                 }
+                view.report_error(copy::SPACE_WORK_FAILED, &error, cx);
             }
         });
     }
@@ -403,7 +386,7 @@ impl SpacesView {
             self.report_outcome(space, summary, &outcome, cx);
         }
         if let Some(error) = next.failure {
-            self.report_error(copy::SPACE_WORK_FAILED.as_str(), &error, cx);
+            self.report_error(copy::SPACE_WORK_FAILED, &error, cx);
         }
         if let Some((space, line, detail)) = next.code_failure {
             let offer = (copy::SPACE_NEW_RECOVERY.as_str(), SpaceAction::NewRecoveryCode(space));
@@ -458,15 +441,12 @@ impl SpacesView {
         answering: impl Future<Output = Result<()>> + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.spawn_tracked(
-            copy::JOB_SPACE_WORK.as_str(),
-            answering,
-            cx,
-            move |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_SPACE_WORK, answering, cx, move |view, outcome, cx| {
+            match outcome {
                 Ok(()) => view.reload_links(space, cx),
                 Err(error) => view.report_error(copy::SPACE_WORK_FAILED, &error, cx),
-            },
-        );
+            }
+        });
     }
 
     fn reload_links(&mut self, space: SpaceId, cx: &mut Context<Self>) {
@@ -510,7 +490,7 @@ impl SpacesView {
     fn sync(&mut self, space: SpaceId, cx: &mut Context<Self>) {
         self.told.remove(&space);
         let syncing = self.backend.call(move |service| async move { service.sync(space).await });
-        self.spawn_tracked(copy::JOB_SPACE_SYNC.as_str(), syncing, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SPACE_SYNC, syncing, cx, move |view, outcome, cx| {
             let event = match outcome {
                 Ok(report) => SpaceEvent::Synced(Box::new(report)),
                 Err(error) => SpaceEvent::Failed(error),
@@ -597,11 +577,11 @@ impl SpacesView {
         let outcome = AdminOutcome { access_refused, access_pending, dropped_cuts, held };
         if published + pulled.merged > 0 {
             let finished = self.jobs.update(cx, |jobs, cx| {
-                let job = jobs.start(copy::JOB_SPACE_SYNCED.as_str(), cx);
+                let job = jobs.start(copy::JOB_SPACE_SYNCED, cx);
                 jobs.finish(job, JobOutcome::Finished, cx)
             });
             if let Err(error) = finished {
-                self.report_error(copy::JOB_UNTRACKED.as_str(), &error, cx);
+                self.report_error(copy::JOB_UNTRACKED, &error, cx);
             }
         }
         let mut lines =

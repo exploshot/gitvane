@@ -75,7 +75,7 @@ impl RepositoryView {
                 if let Some(operation) = self.settings.toggle_operation(action) {
                     let saving = self.runtime.set_repository_setting(self.path.clone(), operation);
                     self.spawn_settings_read(
-                        copy::JOB_SAVING_REPOSITORY_SETTING.as_str(),
+                        copy::JOB_SAVING_REPOSITORY_SETTING,
                         copy::SETTING_SAVE_FAILED,
                         saving,
                         stored(RepositorySettingsModel::set_settings),
@@ -124,7 +124,7 @@ impl RepositoryView {
             RepositorySettingsAction::DiscardKept(run_id) => self.settings.request_discard(run_id),
             RepositorySettingsAction::OpenAgentsDocs => open_external(
                 Ok(Some(AGENTS_DOCS_URL.to_owned())),
-                copy::AGENT_ACCESS_DOCS_OPEN_FAILED.as_str(),
+                copy::AGENT_ACCESS_DOCS_OPEN_FAILED,
                 &self.messages,
                 None,
                 cx,
@@ -155,7 +155,7 @@ impl RepositoryView {
                 self.load_lfs_address(cx);
                 let reading = self.runtime.repository_settings(self.path.clone());
                 self.spawn_settings_read(
-                    copy::JOB_LOADING_SETTINGS.as_str(),
+                    copy::JOB_LOADING_SETTINGS,
                     copy::SETTINGS_LOAD_FAILED,
                     reading,
                     stored(RepositorySettingsModel::set_settings),
@@ -176,7 +176,7 @@ impl RepositoryView {
         self.settings.rules = RepositoryRulesModel::default();
         let reading = self.runtime.repository_instructions(self.path.clone());
         self.spawn_settings_read(
-            copy::JOB_LOADING_SETTINGS.as_str(),
+            copy::JOB_LOADING_SETTINGS,
             copy::RULES_LOAD_FAILED,
             reading,
             stored(|model, instructions| model.rules.load(instructions)),
@@ -190,7 +190,7 @@ impl RepositoryView {
             return;
         };
         let saving = self.runtime.change_repository_instructions(self.path.clone(), change);
-        self.spawn_tracked(copy::JOB_SAVING_RULES.as_str(), saving, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SAVING_RULES, saving, cx, |view, outcome, cx| {
             match outcome {
                 Ok(instructions) => view.settings.rules.finish(Some(instructions)),
                 Err(error) => {
@@ -207,7 +207,7 @@ impl RepositoryView {
             return;
         }
         self.spawn_settings_read(
-            copy::JOB_LOADING_SETTINGS.as_str(),
+            copy::JOB_LOADING_SETTINGS,
             copy::LFS_ADDRESS_LOAD_FAILED,
             self.runtime.confirmed_lfs_address(self.path.clone()),
             stored(RepositorySettingsModel::set_lfs_address),
@@ -217,7 +217,7 @@ impl RepositoryView {
 
     fn forget_lfs_address(&mut self, cx: &mut Context<Self>) {
         self.spawn_settings_read(
-            copy::JOB_FORGETTING_LFS_ADDRESS.as_str(),
+            copy::JOB_FORGETTING_LFS_ADDRESS,
             copy::LFS_ADDRESS_FORGET_FAILED,
             self.runtime.forget_lfs_address(self.path.clone()),
             |model, _| {
@@ -234,21 +234,16 @@ impl RepositoryView {
             return;
         }
         let reading = self.runtime.review_settings(self.path.clone());
-        self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_SETTINGS.as_str(),
-            reading,
-            cx,
-            |view, outcome, cx| {
-                match outcome {
-                    Ok(load) => view.settings.reviews.set_load(load),
-                    Err(error) => {
-                        view.settings.reviews.clear();
-                        view.report_operation_error(copy::REVIEW_SETTINGS_LOAD_FAILED, &error, cx)
-                    }
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW_SETTINGS, reading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(load) => view.settings.reviews.set_load(load),
+                Err(error) => {
+                    view.settings.reviews.clear();
+                    view.report_operation_error(copy::REVIEW_SETTINGS_LOAD_FAILED, &error, cx)
                 }
-                cx.notify();
-            },
-        );
+            }
+            cx.notify();
+        });
     }
 
     fn review_settings_action(&mut self, action: ReviewSettingsAction, cx: &mut Context<Self>) {
@@ -260,21 +255,16 @@ impl RepositoryView {
             }
         };
         let saving = self.runtime.save_repository_review_settings(self.path.clone(), save);
-        self.spawn_tracked(
-            copy::JOB_SAVING_REVIEW_SETTINGS.as_str(),
-            saving,
-            cx,
-            |view, outcome, cx| {
-                match outcome {
-                    Ok(()) => announce_review_change(cx),
-                    Err(error) => {
-                        view.report_operation_error(copy::REVIEW_SETTINGS_SAVE_FAILED, &error, cx);
-                        view.load_review_settings(cx);
-                    }
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_SETTINGS, saving, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(()) => announce_review_change(cx),
+                Err(error) => {
+                    view.report_operation_error(copy::REVIEW_SETTINGS_SAVE_FAILED, &error, cx);
+                    view.load_review_settings(cx);
                 }
-                cx.notify();
-            },
-        );
+            }
+            cx.notify();
+        });
     }
 
     fn load_agent_access(&mut self, cx: &mut Context<Self>) {
@@ -282,26 +272,21 @@ impl RepositoryView {
         self.load_agent_cleanup(cx);
         let path = self.path.clone();
         let reading = self.runtime.repository_agent_choice(path.clone());
-        self.spawn_tracked(
-            copy::JOB_LOADING_SETTINGS.as_str(),
-            reading,
-            cx,
-            |view, outcome, cx| {
-                match outcome {
-                    Ok(choice) => view.settings.set_agent_choice_loaded(choice),
-                    Err(error) if is_endpoint_unsupported(&error) => {
-                        view.settings.mark_agent_choice_remote()
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::AGENT_ACCESS_LOAD_FAILED, &error, cx)
-                    }
+        self.spawn_tracked(copy::JOB_LOADING_SETTINGS, reading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(choice) => view.settings.set_agent_choice_loaded(choice),
+                Err(error) if is_endpoint_unsupported(&error) => {
+                    view.settings.mark_agent_choice_remote()
                 }
-                cx.notify();
-            },
-        );
+                Err(error) => {
+                    view.report_operation_error(copy::AGENT_ACCESS_LOAD_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
         self.load_tool_permissions(cx);
         let active = self.runtime.repository_active_agent_runs(path);
-        self.spawn_tracked(copy::JOB_LOADING_SETTINGS.as_str(), active, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_LOADING_SETTINGS, active, cx, |view, outcome, cx| {
             match outcome {
                 Ok((stoppable, working)) => view.settings.set_agent_run_counts(stoppable, working),
                 Err(error) if is_endpoint_unsupported(&error) => {}
@@ -318,7 +303,7 @@ impl RepositoryView {
             return;
         }
         let reading = self.runtime.kept_worktrees(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_CLEANUP.as_str(), reading, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_LOADING_CLEANUP, reading, cx, |view, outcome, cx| {
             match outcome.and_then(|rows| Ok((now_seconds()?, rows))) {
                 Ok(kept) => view.settings.kept = Some(kept),
                 Err(error) => view.report_operation_error(copy::CLEANUP_LOAD_FAILED, &error, cx),
@@ -329,37 +314,27 @@ impl RepositoryView {
 
     fn discard_kept(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
         let discarding = self.runtime.discard_kept_worktree(run_id);
-        self.spawn_tracked(
-            copy::JOB_DISCARDING_KEPT.as_str(),
-            discarding,
-            cx,
-            |view, outcome, cx| {
-                if let Err(error) = outcome {
-                    view.report_operation_error(copy::KEPT_DISCARD_FAILED, &error, cx);
-                }
-                view.load_agent_cleanup(cx);
-            },
-        );
+        self.spawn_tracked(copy::JOB_DISCARDING_KEPT, discarding, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report_operation_error(copy::KEPT_DISCARD_FAILED, &error, cx);
+            }
+            view.load_agent_cleanup(cx);
+        });
     }
 
     fn load_tool_permissions(&mut self, cx: &mut Context<Self>) {
         let revision = self.settings.tool_permissions_revision();
         let reading = self.runtime.repository_tool_settings(self.path.clone());
-        self.spawn_tracked(
-            copy::JOB_LOADING_SETTINGS.as_str(),
-            reading,
-            cx,
-            move |view, outcome, cx| {
-                match outcome {
-                    Ok(permissions) => view.settings.load_tool_permissions(revision, permissions),
-                    Err(error) if is_endpoint_unsupported(&error) => {}
-                    Err(error) => {
-                        view.report_operation_error(copy::AGENT_TOOLS_LOAD_FAILED, &error, cx)
-                    }
+        self.spawn_tracked(copy::JOB_LOADING_SETTINGS, reading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(permissions) => view.settings.load_tool_permissions(revision, permissions),
+                Err(error) if is_endpoint_unsupported(&error) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::AGENT_TOOLS_LOAD_FAILED, &error, cx)
                 }
-                cx.notify();
-            },
-        );
+            }
+            cx.notify();
+        });
     }
 
     fn set_tool_permission(
@@ -397,73 +372,58 @@ impl RepositoryView {
         saving: RuntimeFuture<AgentToolSettings>,
         cx: &mut Context<Self>,
     ) {
-        self.spawn_tracked(
-            copy::JOB_SAVING_AGENT_ACCESS.as_str(),
-            saving,
-            cx,
-            |view, outcome, cx| {
-                match outcome {
-                    Ok(permissions) => view.settings.finish_tool_permission_save(Some(permissions)),
-                    Err(error) => {
-                        view.settings.finish_tool_permission_save(None);
-                        view.report_operation_error(copy::AGENT_TOOLS_SAVE_FAILED, &error, cx);
-                        view.load_tool_permissions(cx);
-                    }
+        self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, saving, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(permissions) => view.settings.finish_tool_permission_save(Some(permissions)),
+                Err(error) => {
+                    view.settings.finish_tool_permission_save(None);
+                    view.report_operation_error(copy::AGENT_TOOLS_SAVE_FAILED, &error, cx);
+                    view.load_tool_permissions(cx);
                 }
-                cx.notify();
-            },
-        );
+            }
+            cx.notify();
+        });
     }
 
     fn set_agent_choice(&mut self, choice: RepositoryAgentChoice, cx: &mut Context<Self>) {
         let saving = self.runtime.set_repository_agent_choice(self.path.clone(), choice);
-        self.spawn_tracked(
-            copy::JOB_SAVING_AGENT_ACCESS.as_str(),
-            saving,
-            cx,
-            move |view, outcome, cx| {
-                match outcome {
-                    Ok(()) => {
-                        view.settings.set_agent_choice(choice);
-                        view.load_review_settings(cx);
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::AGENT_ACCESS_SAVE_FAILED, &error, cx)
-                    }
+        self.spawn_tracked(copy::JOB_SAVING_AGENT_ACCESS, saving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(()) => {
+                    view.settings.set_agent_choice(choice);
+                    view.load_review_settings(cx);
                 }
-                cx.notify();
-            },
-        );
+                Err(error) => {
+                    view.report_operation_error(copy::AGENT_ACCESS_SAVE_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
     }
 
     fn spawn_stop_active_agent_runs(&mut self, cx: &mut Context<Self>) {
         let stopping = self.runtime.stop_active_agent_runs(self.path.clone());
-        self.spawn_tracked(
-            copy::JOB_STOPPING_AGENT_RUNS.as_str(),
-            stopping,
-            cx,
-            |view, outcome, cx| {
-                match outcome {
-                    Ok(outcome) => {
-                        view.settings.set_active_agent_runs(outcome.failed);
-                        if outcome.failed > 0 {
-                            view.messages.update(cx, |messages, cx| {
-                                messages.push_warning(copy::AGENT_ACCESS_STOP_FAILED, cx)
-                            });
-                        }
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::AGENT_ACCESS_STOP_FAILED, &error, cx)
+        self.spawn_tracked(copy::JOB_STOPPING_AGENT_RUNS, stopping, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(outcome) => {
+                    view.settings.set_active_agent_runs(outcome.failed);
+                    if outcome.failed > 0 {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_warning(copy::AGENT_ACCESS_STOP_FAILED, cx)
+                        });
                     }
                 }
-                cx.notify();
-            },
-        );
+                Err(error) => {
+                    view.report_operation_error(copy::AGENT_ACCESS_STOP_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn spawn_settings_read<T: Send + 'static>(
         &mut self,
-        job: &'static str,
+        job: ::texts::Text,
         failure: impl Into<Caption>,
         reading: RuntimeFuture<T>,
         apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,
@@ -475,7 +435,7 @@ impl RepositoryView {
 
     pub(super) fn spawn_guarded_settings_read<T: 'static>(
         &mut self,
-        job: &'static str,
+        job: ::texts::Text,
         failure: impl Into<Caption>,
         reading: impl Future<Output = Result<T>> + 'static,
         apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,

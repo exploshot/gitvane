@@ -126,7 +126,7 @@ impl RepositoryView {
             let reading =
                 self.runtime.dependency_tree(self.path.clone(), head, manifest.clone(), prepare);
             self.spawn_tracked(
-                copy::JOB_READING_DEPENDENCY_TREE.as_str(),
+                copy::JOB_READING_DEPENDENCY_TREE,
                 reading,
                 cx,
                 move |view, outcome, cx| {
@@ -141,7 +141,7 @@ impl RepositoryView {
         {
             let projecting = self.runtime.dependency_tree_projection(typing, project);
             self.spawn_tracked(
-                copy::JOB_READING_DEPENDENCY_TREE.as_str(),
+                copy::JOB_READING_DEPENDENCY_TREE,
                 projecting,
                 cx,
                 move |view, outcome, cx| {
@@ -223,7 +223,7 @@ impl RepositoryView {
         let generation = self.history_deps_mut().begin_policies();
         let reading = self.runtime.dependency_policies(&self.path);
         self.spawn_tracked(
-            copy::JOB_LOADING_DEPENDENCY_POLICIES.as_str(),
+            copy::JOB_LOADING_DEPENDENCY_POLICIES,
             reading,
             cx,
             move |view, outcome, cx| {
@@ -284,7 +284,7 @@ impl RepositoryView {
             judged,
         );
         self.spawn_tracked_if(
-            copy::JOB_LOADING_CACHED_DEPENDENCY_RELEASES.as_str(),
+            copy::JOB_LOADING_CACHED_DEPENDENCY_RELEASES,
             reading,
             cx,
             move |view| view.history_deps_mut().inventory_admits(generation),
@@ -339,7 +339,7 @@ impl RepositoryView {
             judged,
         );
         self.spawn_tracked_if(
-            copy::JOB_FETCHING_DEPENDENCY_RELEASES.as_str(),
+            copy::JOB_FETCHING_DEPENDENCY_RELEASES,
             fetching,
             cx,
             move |view| view.history_deps_mut().inventory_admits(generation),
@@ -377,7 +377,7 @@ impl RepositoryView {
         let comparing = self.runtime.dependency_compare(self.path.clone(), load.base, load.head);
         let generation = load.generation;
         self.spawn_tracked(
-            copy::JOB_COMPARING_DEPENDENCIES.as_str(),
+            copy::JOB_COMPARING_DEPENDENCIES,
             comparing,
             cx,
             move |view, outcome, cx| {
@@ -547,7 +547,7 @@ impl RepositoryView {
         let revision = self.history_deps().loaded_head().to_owned();
         let resolving = self.runtime.revision_oid(self.path.clone(), revision);
         self.spawn_tracked(
-            copy::JOB_OPENING_DEPENDENCY_FILE.as_str(),
+            copy::JOB_OPENING_DEPENDENCY_FILE,
             resolving,
             cx,
             move |view, outcome, cx| match outcome {
@@ -568,7 +568,7 @@ impl RepositoryView {
         self.dependency_config_focus_pending = true;
         let planning = self.runtime.dependency_bump_plan(self.path.clone(), head, identity, target);
         self.spawn_tracked(
-            copy::JOB_PLANNING_DEPENDENCY_BUMP.as_str(),
+            copy::JOB_PLANNING_DEPENDENCY_BUMP,
             planning,
             cx,
             move |view, outcome, cx| {
@@ -593,7 +593,7 @@ impl RepositoryView {
         let (name, from, to) = (plan.identity.name.clone(), plan.from.clone(), plan.to.clone());
         let applying = self.runtime.dependency_bump_apply(self.path.clone(), plan);
         self.spawn_tracked(
-            copy::JOB_APPLYING_DEPENDENCY_BUMP.as_str(),
+            copy::JOB_APPLYING_DEPENDENCY_BUMP,
             applying,
             cx,
             move |view, outcome, cx| {
@@ -800,12 +800,12 @@ impl RepositoryView {
             DependencyAction::SavePolicy => self.save_dependency_policy(cx),
             DependencyAction::ExtendPolicy(index) => self.change_listed_policy(
                 index,
-                (PolicyChange::Extend, copy::DEPENDENCY_POLICY_EXTEND_FAILED.as_str()),
+                (PolicyChange::Extend, copy::DEPENDENCY_POLICY_EXTEND_FAILED),
                 cx,
             ),
             DependencyAction::RemovePolicy(index) => self.change_listed_policy(
                 index,
-                (PolicyChange::Remove, copy::DEPENDENCY_POLICY_REMOVE_FAILED.as_str()),
+                (PolicyChange::Remove, copy::DEPENDENCY_POLICY_REMOVE_FAILED),
                 cx,
             ),
             DependencyAction::StepCooldown(field, delta) => {
@@ -833,7 +833,7 @@ impl RepositoryView {
             }
             DependencyAction::OpenAdvisory(index) => open_external(
                 Ok(self.history_deps().advisory_link(index)),
-                copy::DEPENDENCY_ADVISORY_OPEN_FAILED.as_str(),
+                copy::DEPENDENCY_ADVISORY_OPEN_FAILED,
                 &self.messages,
                 None,
                 cx,
@@ -894,7 +894,7 @@ impl RepositoryView {
     fn change_listed_policy(
         &mut self,
         index: usize,
-        (change, failure): (fn(PolicyGroup) -> PolicyChange, &'static str),
+        (change, failure): (fn(PolicyGroup) -> PolicyChange, ::texts::Text),
         cx: &mut Context<Self>,
     ) {
         match self.history_deps().policy_group(index) {
@@ -928,7 +928,7 @@ impl RepositoryView {
         };
         let today = epoch_day(SystemTime::now());
         let updating = self.runtime.dependency_policy_update(&self.path, change, today);
-        self.spawn_tracked(job.as_str(), updating, cx, move |view, outcome, cx| {
+        self.spawn_tracked(job, updating, cx, move |view, outcome, cx| {
             let announced = outcome.and_then(|outcome| match outcome {
                 PolicyOutcome::Saved => {
                     view.history_deps_mut().cancel_policy_form();

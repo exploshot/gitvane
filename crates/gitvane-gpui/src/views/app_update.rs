@@ -132,7 +132,7 @@ impl AppUpdates {
 
     fn cli_link_work(
         &mut self,
-        done: Option<&'static str>,
+        done: Option<::texts::Text>,
         change: impl FnOnce() -> Result<()> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -154,7 +154,7 @@ impl AppUpdates {
 
     fn apply_cli_link(
         &mut self,
-        done: Option<&'static str>,
+        done: Option<::texts::Text>,
         read: Result<(Result<()>, Option<CliLink>)>,
         cx: &mut Context<Self>,
     ) {
@@ -176,7 +176,7 @@ impl AppUpdates {
 
     fn change_cli_link(
         &mut self,
-        done: &'static str,
+        done: ::texts::Text,
         change: impl FnOnce() -> Result<()> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -262,7 +262,7 @@ impl AppUpdates {
         spawn_tracked_with(
             self.jobs.clone(),
             self.messages.clone(),
-            Some(copy::JOB_CHECKING_UPDATE.as_str()),
+            Some(copy::JOB_CHECKING_UPDATE),
             tracking,
             work,
             cx,
@@ -342,7 +342,7 @@ impl AppUpdates {
         spawn_tracked_with(
             self.jobs.clone(),
             self.messages.clone(),
-            Some(copy::JOB_DOWNLOADING_UPDATE.as_str()),
+            Some(copy::JOB_DOWNLOADING_UPDATE),
             JobTracking { canceller: Some(canceller), ..JobTracking::finished() },
             staging,
             cx,
@@ -436,7 +436,7 @@ impl AppUpdates {
 
     fn open_address(&mut self, address: &str, cx: &mut Context<Self>) {
         let url = release_address(address);
-        open_external(Ok(url), copy::UPDATE_OPEN_FAILED.as_str(), &self.messages, None, cx);
+        open_external(Ok(url), copy::UPDATE_OPEN_FAILED, &self.messages, None, cx);
     }
 
     fn status_line(&self) -> String {
@@ -472,11 +472,11 @@ impl AppUpdates {
             UpdateAction::SetUpCli => {
                 let set_up =
                     || set_up_cli_link(&current_executable()?, &cli_link_folders()).map(drop);
-                self.change_cli_link(copy::CLI_LINK_DONE.as_str(), set_up, cx);
+                self.change_cli_link(copy::CLI_LINK_DONE, set_up, cx);
             }
             UpdateAction::RemoveCli(at) => {
                 let remove = move || remove_cli_link(&at);
-                self.change_cli_link(copy::CLI_LINK_REMOVED.as_str(), remove, cx);
+                self.change_cli_link(copy::CLI_LINK_REMOVED, remove, cx);
             }
             UpdateAction::Skip => self.skip(cx),
             UpdateAction::Close => self.close_dialog(cx),

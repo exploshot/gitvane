@@ -14,6 +14,7 @@ use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{CommandKind, CommandPlan, NewPullRequestAction};
 use crate::organisms::new_pull_request_modal;
 use crate::views::open_external;
+use texts::Label;
 
 impl RepositoryView {
     pub(super) fn open_new_pull_request(
@@ -51,7 +52,7 @@ impl RepositoryView {
         let branch = head.branch.clone();
         let loading = self.runtime.offer_pull_request(self.path.clone(), head, choice);
         self.spawn_tracked(
-            copy::JOB_PREPARING_PULL_REQUEST.as_str(),
+            copy::JOB_PREPARING_PULL_REQUEST,
             loading,
             cx,
             move |view, outcome: Result<Option<PullRequestOffer>>, cx| {
@@ -142,7 +143,7 @@ impl RepositoryView {
         };
         let url = web_url.to_owned();
         self.new_pull_request.apply(&NewPullRequestAction::OpenExisting);
-        open_external(Ok(Some(url)), copy::NEW_PR_OPEN_FAILED.as_str(), &self.messages, None, cx);
+        open_external(Ok(Some(url)), copy::NEW_PR_OPEN_FAILED, &self.messages, None, cx);
     }
 
     fn search_new_pull_request_reviewers(&mut self, cx: &mut Context<Self>) {
@@ -151,7 +152,7 @@ impl RepositoryView {
         };
         let searching = self.runtime.reviewers_for(repository, query.clone());
         self.spawn_tracked(
-            copy::JOB_SEARCHING_REVIEWERS.as_str(),
+            copy::JOB_SEARCHING_REVIEWERS,
             searching,
             cx,
             move |view, outcome: Result<Vec<ProviderReviewerCandidate>>, cx| {
@@ -208,7 +209,7 @@ impl RepositoryView {
         let not_set = copy::requests_not_set(&requests.reviewers, &requests.labels);
         let creating = self.runtime.submit_pull_request(repository, new, requests);
         self.spawn_tracked(
-            copy::JOB_CREATING_PULL_REQUEST.as_str(),
+            copy::JOB_CREATING_PULL_REQUEST,
             creating,
             cx,
             move |view, outcome: Result<(PullRequestSubmission, Result<()>)>, cx| {
@@ -217,9 +218,11 @@ impl RepositoryView {
                         view.new_pull_request.settle(&submission);
                         match submission {
                             PullRequestSubmission::Opened(_) => {}
-                            PullRequestSubmission::AlreadyOpen { number, .. } => {
-                                view.warn(copy::pull_request_already_open(number), None, cx)
-                            }
+                            PullRequestSubmission::AlreadyOpen { number, .. } => view.warn(
+                                Label::sentence(move || copy::pull_request_already_open(number)),
+                                None,
+                                cx,
+                            ),
                             PullRequestSubmission::Unsure => {
                                 view.warn(copy::NEW_PR_UNSURE, None, cx)
                             }

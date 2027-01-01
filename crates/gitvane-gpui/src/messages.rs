@@ -86,11 +86,11 @@ pub fn report_syntax_failures(messages: &Entity<MessageCentre>, cx: &mut App) {
     for failure in take_syntax_failures() {
         let (summary, language) = match failure {
             SyntaxFailure::UnresolvedLanguage(language) => {
-                (copy::SYNTAX_UNRESOLVED_LANGUAGE.as_str(), language)
+                (copy::SYNTAX_UNRESOLVED_LANGUAGE, language)
             }
-            SyntaxFailure::Oversize(language) => (copy::SYNTAX_OVERSIZE.as_str(), language),
+            SyntaxFailure::Oversize(language) => (copy::SYNTAX_OVERSIZE, language),
             SyntaxFailure::UnbuildableTheme => {
-                (copy::SYNTAX_THEME_UNBUILDABLE.as_str(), copy::SYNTAX_THEME_SUBJECT.as_str())
+                (copy::SYNTAX_THEME_UNBUILDABLE, copy::SYNTAX_THEME_SUBJECT.as_str())
             }
         };
         push_note(messages, summary, Some(language.to_owned()), cx);
@@ -318,7 +318,7 @@ fn next_step_reason(error: &Error) -> Option<::texts::Text> {
 }
 
 pub(crate) struct FetchPause {
-    pub reason: Option<&'static str>,
+    pub reason: Option<Label>,
     pub next_step: ::texts::Text,
     pub hand_fetch_helps: bool,
 }
@@ -332,14 +332,14 @@ pub(crate) fn automatic_fetch_pause(error: &Error) -> FetchPause {
     let only = |next_step| FetchPause { reason: None, next_step, hand_fetch_helps: false };
     match root_cause(error) {
         newer if says_newer_writer(&newer.to_string()) => only(copy::REASON_NEWER_VERSION),
-        Error::RemoteTransport { reason } => by_hand(Some(*reason)),
+        Error::RemoteTransport { reason } => by_hand(Some(Label::from(*reason))),
         cause @ Error::Git { operation, .. } if *operation == SSH_HOST_KEY_OPERATION => {
             FetchPause {
-                reason: next_step_reason(cause).map(|text| text.as_str()),
+                reason: next_step_reason(cause).map(Label::from),
                 ..only(copy::MESSAGES_CHECK_HOST_KEY)
             }
         }
-        cause => by_hand(next_step_reason(cause).map(|text| text.as_str())),
+        cause => by_hand(next_step_reason(cause).map(Label::from)),
     }
 }
 
@@ -517,6 +517,11 @@ fn join_lines(lines: &[String]) -> String {
     escaped.join(copy::WORKTREE_PATH_LIST_SEPARATOR)
 }
 
+fn escaped(label: Label) -> Label {
+    let text = escape_control(&label);
+    if text == label.as_str() { label } else { Label::from(text) }
+}
+
 fn lines_detail(lines: &[String]) -> Option<String> {
     (!lines.is_empty()).then(|| join_lines(lines))
 }
@@ -565,7 +570,7 @@ pub struct Message {
     pub severity: MessageSeverity,
     pub at: SystemTime,
     pub summary: Label,
-    pub detail: Option<SharedString>,
+    pub detail: Option<Label>,
     pub key: Option<MessageKey>,
     pub action: Option<ToastAction>,
     pub repository: Option<SharedString>,
@@ -681,7 +686,7 @@ struct Toast {
     id: u64,
     entries: Vec<u64>,
     summary: Label,
-    details: Option<SharedString>,
+    details: Option<Label>,
     note: Option<SharedString>,
     kind: ToastKind,
     action: Option<ToastAction>,
@@ -915,7 +920,7 @@ impl MessageCentre {
         let note = Some(SharedString::from(escape_control(note)));
         let origin = MessageOrigin { note, ..MessageOrigin::operation() };
         let lines: Vec<String> = detail.lines().map(escape_control).collect();
-        let detail = Some(lines.join("\n"));
+        let detail = Some(Label::from(lines.join("\n")));
         self.publish(origin, MessageSeverity::Error, summary.into(), detail, action, cx);
     }
 
@@ -955,7 +960,7 @@ impl MessageCentre {
             (MessageSeverity::Error, self.ask_again.clone())
         };
         let origin = MessageOrigin::keyed(key, None);
-        let detail = Some(note.to_owned());
+        let detail = Some(Label::from(note));
         self.publish(origin, severity, copy::KEYCHAIN_SUMMARY.into(), detail, action, cx);
     }
 
@@ -971,7 +976,10 @@ impl MessageCentre {
             [] => {}
             [(name, error)] => self.push_severity(
                 MessageSeverity::Error,
-                copy::batch_item_failed(&summary, name),
+                {
+                    let (summary, name) = (summary.clone(), (*name).to_owned());
+                    Label::sentence(move || copy::batch_item_failed(&summary, &name))
+                },
                 Some(failure_detail(error)),
                 None,
                 cx,
@@ -983,7 +991,10 @@ impl MessageCentre {
                     .collect();
                 self.push_lines(
                     MessageSeverity::Error,
-                    copy::batch_failed(&summary, reported.len()),
+                    {
+                        let (summary, failed) = (summary.clone(), reported.len());
+                        Label::sentence(move || copy::batch_failed(&summary, failed))
+                    },
                     &lines,
                     cx,
                 );
@@ -993,7 +1004,7 @@ impl MessageCentre {
 
     pub fn push_sync_outcome(
         &mut self,
-        notice: Option<&'static str>,
+        notice: Option<::texts::Text>,
         skipped: usize,
         cx: &mut Context<Self>,
     ) {
@@ -1001,7 +1012,7 @@ impl MessageCentre {
             self.push_warning(line, cx);
         }
         if skipped > 0 {
-            self.push_warning(copy::pr_sync_skipped(skipped), cx);
+            self.push_warning(Label::sentence(move || copy::pr_sync_skipped(skipped)), cx);
         }
     }
 
@@ -1017,19 +1028,19 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        let detail = detail.map(|text| escape_control(&text));
+        let detail = detail.map(|text| escaped(text.into()));
         self.publish(MessageOrigin::operation(), severity, summary.into(), detail, action, cx);
     }
 
     pub fn push_next_step(
         &mut self,
         summary: impl Into<Label>,
-        step: String,
+        step: impl Into<Label>,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
         let origin = MessageOrigin { detail_in_body: true, ..MessageOrigin::operation() };
-        let step = Some(escape_control(&step));
+        let step = Some(escaped(step.into()));
         self.publish(origin, MessageSeverity::Error, summary.into(), step, action, cx);
     }
 
@@ -1040,7 +1051,7 @@ impl MessageCentre {
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
-        let detail = lines_detail(lines);
+        let detail = lines_detail(lines).map(Label::from);
         self.publish(MessageOrigin::operation(), severity, summary.into(), detail, None, cx);
     }
 
@@ -1049,7 +1060,7 @@ impl MessageCentre {
         origin: MessageOrigin,
         severity: MessageSeverity,
         summary: Label,
-        detail: Option<String>,
+        detail: Option<Label>,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
@@ -1061,14 +1072,12 @@ impl MessageCentre {
         }
         let note = origin.note.clone();
         let listed = match (&note, &detail) {
-            (Some(note), Some(detail)) if note.as_ref() != detail => {
-                Some(format!("{note}\n{detail}"))
+            (Some(note), Some(detail)) if &**note != detail.as_str() => {
+                Some(Label::from(format!("{note}\n{detail}")))
             }
             _ => detail.clone(),
         };
-        let details = detail
-            .filter(|detail| note.as_deref() != Some(detail.as_str()))
-            .map(SharedString::from);
+        let details = detail.filter(|detail| note.as_deref() != Some(detail.as_str()));
         let detail_in_body = origin.detail_in_body;
         let id = self.insert(severity, summary.clone(), listed, origin, action.clone());
         let toast = Toast {
@@ -1139,7 +1148,7 @@ impl MessageCentre {
         action: ToastAction,
         cx: &mut Context<Self>,
     ) {
-        let detail = detail.into().map(|detail| escape_control(&detail));
+        let detail = detail.into().map(|detail| escaped(detail.into()));
         let origin = MessageOrigin::keyed(key, None);
         self.publish(origin, MessageSeverity::Error, summary.into(), detail, Some(action), cx);
     }
@@ -1147,14 +1156,14 @@ impl MessageCentre {
     pub fn ask(
         &mut self,
         key: MessageKey,
-        summary: String,
-        detail: String,
+        summary: impl Into<Label>,
+        detail: impl Into<Label>,
         answers: ToastAction,
         cx: &mut Context<Self>,
     ) {
         self.dismiss_key(&key, cx);
         let origin = MessageOrigin { detail_in_body: true, ..MessageOrigin::keyed(key, None) };
-        let detail = Some(detail);
+        let detail = Some(detail.into());
         self.publish(origin, MessageSeverity::Warning, summary.into(), detail, Some(answers), cx);
     }
 
@@ -1169,7 +1178,7 @@ impl MessageCentre {
     ) {
         let note = Some(SharedString::from(escape_control(note)));
         let origin = MessageOrigin { note, ..MessageOrigin::keyed(key, None) };
-        let detail = Some(escape_control(detail));
+        let detail = Some(Label::from(escape_control(detail)));
         self.publish(origin, MessageSeverity::Error, summary.into(), detail, action, cx);
     }
 
@@ -1208,7 +1217,7 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let detail = detail.map(|text| escape_control(&text));
+        let detail = detail.map(|text| escaped(text.into()));
         let origin = MessageOrigin::keyed(key, repository);
         self.publish(origin, severity, summary.into(), detail, None, cx);
     }
@@ -1223,7 +1232,14 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let origin = MessageOrigin::keyed(key, repository);
-        self.publish(origin, severity, summary.into(), lines_detail(lines), action, cx);
+        self.publish(
+            origin,
+            severity,
+            summary.into(),
+            lines_detail(lines).map(Label::from),
+            action,
+            cx,
+        );
     }
 
     pub fn sync_notices(
@@ -1368,7 +1384,7 @@ impl MessageCentre {
         };
         if message.key.as_ref() != Some(&key) || message.detail.as_deref() != Some(detail.as_str())
         {
-            let detail = SharedString::from(detail);
+            let detail = Label::from(detail);
             message.key = Some(key);
             message.detail = Some(detail.clone());
             message.at = SystemTime::now();
@@ -1425,7 +1441,7 @@ impl MessageCentre {
                     MessageOrigin::keyed(key, Some(repository.clone())),
                     MessageSeverity::Error,
                     Label::from((*line).to_owned()),
-                    Some(detail),
+                    Some(detail.into()),
                     None,
                     cx,
                 );
@@ -1490,7 +1506,7 @@ impl MessageCentre {
         &mut self,
         severity: MessageSeverity,
         summary: Label,
-        detail: Option<String>,
+        detail: Option<Label>,
         origin: MessageOrigin,
         action: Option<ToastAction>,
     ) -> u64 {
@@ -1517,7 +1533,7 @@ impl MessageCentre {
             severity,
             at: SystemTime::now(),
             summary,
-            detail: detail.map(SharedString::from),
+            detail,
             key: origin.key,
             action,
             repository: origin.repository,
@@ -1562,7 +1578,7 @@ impl MessageCentre {
             self.entries.iter().find(|message| message.id == id).map(|message| {
                 match &message.detail {
                     Some(detail) => detail.clone(),
-                    None => message.summary.clone().into(),
+                    None => message.summary.clone(),
                 }
             });
         match text {
@@ -1641,7 +1657,7 @@ impl MessageCentre {
             id,
             kind: toast.kind,
             summary: toast.summary.into(),
-            details: toast.details,
+            details: toast.details.map(Into::into),
             note: toast.note,
             details_open: toast.details_open,
             detail_in_body: toast.detail_in_body,

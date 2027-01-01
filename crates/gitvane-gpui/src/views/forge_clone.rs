@@ -92,24 +92,21 @@ impl ForgeCloneView {
     pub fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
         self.browser.begin_accounts();
         let loading = self.runtime.provider_accounts();
-        self.spawn_tracked(
-            copy::JOB_LOADING_ACCOUNTS.as_str(),
-            loading,
-            cx,
-            |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, loading, cx, |view, outcome, cx| {
+            match outcome {
                 Ok(loaded) => {
                     for failure in &loaded.unavailable {
-                        view.report(copy::ACCOUNTS_LOAD_FAILED.as_str(), &failure.error, cx);
+                        view.report(copy::ACCOUNTS_LOAD_FAILED, &failure.error, cx);
                     }
                     view.browser.set_accounts(loaded.accounts, !loaded.unavailable.is_empty());
                     view.query(false, cx);
                 }
                 Err(error) => {
                     view.browser.fail_accounts();
-                    view.report(copy::ACCOUNTS_LOAD_FAILED.as_str(), &error, cx);
+                    view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx);
                 }
-            },
-        );
+            }
+        });
     }
 
     fn query(&mut self, more: bool, cx: &mut Context<Self>) {
@@ -121,7 +118,7 @@ impl ForgeCloneView {
                 let answered = keychain_answer_count();
                 let listing = self.runtime.forge_repositories(connection, query);
                 self.spawn_tracked(
-                    copy::JOB_LISTING_FORGE.as_str(),
+                    copy::JOB_LISTING_FORGE,
                     listing,
                     cx,
                     move |view, outcome, cx| match outcome {
@@ -150,29 +147,24 @@ impl ForgeCloneView {
                                     return;
                                 }
                             }
-                            view.report(copy::FORGE_LIST_FAILED.as_str(), &error, cx);
+                            view.report(copy::FORGE_LIST_FAILED, &error, cx);
                         }
                     },
                 );
             }
             Ok(None) => {}
-            Err(error) => self.report(copy::FORGE_LIST_FAILED.as_str(), &error, cx),
+            Err(error) => self.report(copy::FORGE_LIST_FAILED, &error, cx),
         }
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
         if self.browser.blocked().is_some() {
             let asking = self.runtime.ask_keychain_again();
-            self.spawn_tracked(
-                copy::JOB_LOADING_ACCOUNTS.as_str(),
-                asking,
-                cx,
-                |view, outcome, cx| {
-                    if let Err(error) = outcome {
-                        view.report(copy::ACCOUNTS_LOAD_FAILED.as_str(), &error, cx);
-                    }
-                },
-            );
+            self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, asking, cx, |view, outcome, cx| {
+                if let Err(error) = outcome {
+                    view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx);
+                }
+            });
         } else if self.browser.accounts().is_empty() {
             self.refresh_accounts(cx);
         } else {
@@ -180,7 +172,7 @@ impl ForgeCloneView {
         }
     }
 
-    fn report(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+    fn report(&self, summary: ::texts::Text, error: &Error, cx: &mut Context<Self>) {
         push_failure(&self.messages, summary, error, cx);
     }
 
@@ -196,7 +188,7 @@ impl ForgeCloneView {
     fn clone_one(&mut self, index: usize, cx: &mut Context<Self>) {
         match self.browser.request(index, &self.folder) {
             Some(Ok(request)) => self.emit_clone(vec![request], cx),
-            Some(Err(error)) => self.report(copy::FORGE_CLONE_INVALID.as_str(), &error, cx),
+            Some(Err(error)) => self.report(copy::FORGE_CLONE_INVALID, &error, cx),
             None => {}
         }
     }
@@ -207,7 +199,7 @@ impl ForgeCloneView {
                 self.emit_clone(requests, cx);
                 cx.emit(ForgeCloneEvent::Close);
             }
-            Err(error) => self.report(copy::FORGE_CLONE_INVALID.as_str(), &error, cx),
+            Err(error) => self.report(copy::FORGE_CLONE_INVALID, &error, cx),
         }
     }
 
@@ -216,7 +208,7 @@ impl ForgeCloneView {
     }
 
     fn browse(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(directory_options(copy::FORGE_BROWSE_PROMPT.as_str()));
+        let picked = cx.prompt_for_paths(directory_options(copy::FORGE_BROWSE_PROMPT));
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let paths = picked_paths(picked, &messages, cx).await;

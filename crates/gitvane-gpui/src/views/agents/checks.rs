@@ -16,7 +16,7 @@ impl AgentsView {
     pub(super) fn open_checks(&mut self, repository: String, cx: &mut Context<Self>) {
         let work = self.runs_backend.local_checks(repository.clone());
         self.checks = Some(ChecksForm::new(repository));
-        self.checks_job(copy::JOB_LOADING_CHECKS.as_str(), work, |_| {}, cx);
+        self.checks_job(copy::JOB_LOADING_CHECKS, work, |_| {}, cx);
     }
 
     fn checks_action(&mut self, action: ChecksAction, cx: &mut Context<Self>) {
@@ -32,14 +32,14 @@ impl AgentsView {
                     let repository = form.repository.clone();
                     form.pending = true;
                     let work = self.runs_backend.save_local_check(repository, definition);
-                    self.checks_job(copy::JOB_SAVING_CHECK.as_str(), work, ChecksForm::saved, cx);
+                    self.checks_job(copy::JOB_SAVING_CHECK, work, ChecksForm::saved, cx);
                 }
             }
             ChecksAction::Remove(name) if !form.pending => {
                 let repository = form.repository.clone();
                 form.pending = true;
                 let work = self.runs_backend.remove_local_check(repository, name);
-                self.checks_job(copy::JOB_REMOVING_CHECK.as_str(), work, |_| {}, cx);
+                self.checks_job(copy::JOB_REMOVING_CHECK, work, |_| {}, cx);
             }
             ChecksAction::Remove(_) => {}
         }
@@ -48,7 +48,7 @@ impl AgentsView {
 
     fn checks_job(
         &mut self,
-        label: &'static str,
+        label: ::texts::Text,
         work: RuntimeFuture<Vec<LocalCheckDefinition>>,
         done: fn(&mut ChecksForm),
         cx: &mut Context<Self>,
@@ -56,8 +56,7 @@ impl AgentsView {
         let Some(repository) = self.checks.as_ref().map(|form| form.repository.clone()) else {
             return;
         };
-        let job =
-            RunsJob::new(Some(label), copy::CHECKS_FAILED.as_str(), element_ids::CHECKS_GROUP);
+        let job = RunsJob::new(Some(label), copy::CHECKS_FAILED, element_ids::CHECKS_GROUP);
         let settle = |view: &mut Self| {
             view.checks.iter_mut().for_each(|form| form.pending = false);
         };

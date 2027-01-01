@@ -28,8 +28,8 @@ use crate::runtime::RuntimeFuture;
 
 fn saving_access_job() -> RunsJob {
     RunsJob::new(
-        Some(copy::JOB_SAVING_AGENT_ACCESS.as_str()),
-        copy::AGENT_ACCESS_SAVE_FAILED.as_str(),
+        Some(copy::JOB_SAVING_AGENT_ACCESS),
+        copy::AGENT_ACCESS_SAVE_FAILED,
         element_ids::AGENT_ACCESS_GROUP,
     )
 }

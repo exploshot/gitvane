@@ -143,24 +143,24 @@ impl RunGroup {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RunControl {
-        Pause => (copy::AGENT_RUN_CONTROL_PAUSE.as_str(), copy::JOB_PAUSING_AGENT_RUN.as_str(), "pause"),
-        Resume => (copy::AGENT_RUN_CONTROL_RESUME.as_str(), copy::JOB_RESUMING_AGENT_RUN.as_str(), "resume"),
+        Pause => (copy::AGENT_RUN_CONTROL_PAUSE.as_str(), copy::JOB_PAUSING_AGENT_RUN, "pause"),
+        Resume => (copy::AGENT_RUN_CONTROL_RESUME.as_str(), copy::JOB_RESUMING_AGENT_RUN, "resume"),
         CheckInbox => (
             copy::AGENT_RUN_CONTROL_CHECK_INBOX.as_str(),
-            copy::JOB_CHECKING_AGENT_RUN_INBOX.as_str(),
+            copy::JOB_CHECKING_AGENT_RUN_INBOX,
             "check-inbox",
         ),
-        Finish => (copy::AGENT_RUN_CONTROL_FINISH.as_str(), copy::JOB_FINISHING_AGENT_RUN.as_str(), element_ids::AGENT_RUN_FINISH_SLUG),
-        Cancel => (copy::AGENT_RUN_CONTROL_CANCEL.as_str(), copy::JOB_CANCELLING_AGENT_RUN.as_str(), "cancel"),
+        Finish => (copy::AGENT_RUN_CONTROL_FINISH.as_str(), copy::JOB_FINISHING_AGENT_RUN, element_ids::AGENT_RUN_FINISH_SLUG),
+        Cancel => (copy::AGENT_RUN_CONTROL_CANCEL.as_str(), copy::JOB_CANCELLING_AGENT_RUN, "cancel"),
         RunAgain => (
             copy::AGENT_RUN_CONTROL_RUN_AGAIN.as_str(),
-            copy::JOB_STARTING_AGENT_RUN.as_str(),
+            copy::JOB_STARTING_AGENT_RUN,
             "run-again",
         ),
-        Publish => (copy::AGENT_RUN_CONTROL_PUBLISH.as_str(), copy::JOB_PUBLISHING_AGENT_RUN.as_str(), "publish"),
+        Publish => (copy::AGENT_RUN_CONTROL_PUBLISH.as_str(), copy::JOB_PUBLISHING_AGENT_RUN, "publish"),
     }
     label: &'static str = 0;
-    job_label: &'static str = 1;
+    job_label: ::texts::Text = 1;
     slug: &'static str = 2;
 }
 

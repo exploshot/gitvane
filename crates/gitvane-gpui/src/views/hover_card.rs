@@ -167,7 +167,7 @@ pub(crate) fn spawn_token_releases<V: 'static>(
     spawn_tracked_with(
         jobs.clone(),
         messages.clone(),
-        Some(copy::JOB_FETCHING_DEPENDENCY_RELEASES.as_str()),
+        Some(copy::JOB_FETCHING_DEPENDENCY_RELEASES),
         JobTracking::finished(),
         fetching,
         cx,

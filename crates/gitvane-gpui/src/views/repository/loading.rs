@@ -365,9 +365,9 @@ impl RepositoryView {
         let tags = tags.map(|tags| tags.names);
         self.messages.update(cx, |messages, cx| {
             if truncated {
-                let notice = copy::TAGS_NOT_ALL_SHOWN.as_str();
+                let notice = copy::TAGS_NOT_ALL_SHOWN;
                 let key = MessageKey {
-                    group: notice.to_owned(),
+                    group: notice.english().to_owned(),
                     kind: MessageKind::RepositoryTagsFailed,
                     code: repository.as_ref().map(ToString::to_string),
                 };

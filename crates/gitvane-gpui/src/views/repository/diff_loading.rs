@@ -211,19 +211,14 @@ impl RepositoryView {
         let generation = self.file_gate.begin();
         self.file_content = FileState::default();
         let loading = self.runtime.file_at_revision(self.path.clone(), path, revision);
-        self.spawn_tracked(
-            copy::JOB_LOADING_FILE_VIEW.as_str(),
-            loading,
-            cx,
-            move |view, outcome, cx| {
-                if view.file_gate.admits(generation)
-                    && let Some(error) = view.file_content.settle(outcome)
-                {
-                    push_note(&view.messages, copy::FILE_VIEW_FAILED, Some(error.to_string()), cx);
-                }
-                cx.notify();
-            },
-        );
+        self.spawn_tracked(copy::JOB_LOADING_FILE_VIEW, loading, cx, move |view, outcome, cx| {
+            if view.file_gate.admits(generation)
+                && let Some(error) = view.file_content.settle(outcome)
+            {
+                push_note(&view.messages, copy::FILE_VIEW_FAILED, Some(error.to_string()), cx);
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn set_diff_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
@@ -416,12 +411,9 @@ impl RepositoryView {
             return;
         };
         let loading = self.runtime.diff_context(checkout, load.request.clone());
-        self.spawn_tracked(
-            copy::JOB_LOADING_CONTEXT.as_str(),
-            loading,
-            cx,
-            move |view, outcome, cx| view.apply_context(&load, outcome, cx),
-        );
+        self.spawn_tracked(copy::JOB_LOADING_CONTEXT, loading, cx, move |view, outcome, cx| {
+            view.apply_context(&load, outcome, cx)
+        });
     }
 
     fn apply_context(

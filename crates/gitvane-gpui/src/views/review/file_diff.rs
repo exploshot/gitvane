@@ -20,11 +20,8 @@ impl ReviewView {
         };
         let generation = self.model.diff.generation();
         let loading = self.runtime.review_file_diff(path.clone(), base, head, file, previous);
-        self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_DIFF.as_str(),
-            loading,
-            cx,
-            move |view, outcome, cx| match view.model.apply_local_diff(generation, outcome) {
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW_DIFF, loading, cx, move |view, outcome, cx| {
+            match view.model.apply_local_diff(generation, outcome) {
                 Ok(DiffEffect::Applied) => {
                     view.apply_pending_jump();
                     view.load_images(path.clone(), generation, DiffSlot::Request, cx);
@@ -38,10 +35,10 @@ impl ReviewView {
                 Ok(_) => {}
                 Err(error) => {
                     view.apply_pending_jump();
-                    view.report(copy::REVIEW_DIFF_FAILED.as_str(), &error, cx)
+                    view.report(copy::REVIEW_DIFF_FAILED, &error, cx)
                 }
-            },
-        );
+            }
+        });
     }
 
     pub(super) fn load_sources(&mut self, path: PathBuf, slot: DiffSlot, cx: &mut Context<Self>) {

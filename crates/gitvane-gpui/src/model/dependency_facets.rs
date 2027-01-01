@@ -300,6 +300,13 @@ impl FacetValue {
         }
     }
 
+    fn counts(self, subject: &FacetSubject, manifests: &[String]) -> bool {
+        match self {
+            Self::Status(status) => subject.status == status,
+            _ => self.matches(subject, manifests),
+        }
+    }
+
     fn matches(self, subject: &FacetSubject, manifests: &[String]) -> bool {
         match self {
             Self::Change(kind) => subject.change == Some(kind),
@@ -429,7 +436,7 @@ impl FacetSelection<'_> {
                             subjects
                                 .iter()
                                 .filter(|subject| {
-                                    value.matches(subject, self.manifests)
+                                    value.counts(subject, self.manifests)
                                         && self.passes(subject, Some(group))
                                 })
                                 .map(|subject| subject.package)

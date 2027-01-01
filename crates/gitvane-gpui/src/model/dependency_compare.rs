@@ -380,7 +380,31 @@ pub fn delta_body(
     let total = lines.len();
     let range = window(total);
     let first = range.start;
-    let row = |key: usize, entry: &ClassifiedDelta| DependencyDeltaRowView {
+    let shown = filter.keys(result).len();
+    let lines = lines
+        .iter()
+        .skip(range.start)
+        .take(range.len())
+        .filter_map(|line| delta_line(result, filter.profile, *line, (selected, menu), &header))
+        .collect();
+    (DependencyInventoryBody::Delta { lines, total, first, shown }, Some(summary))
+}
+
+pub fn delta_line(
+    result: &CompareResult,
+    profile: &dyn Fn(&DependencyIdentity) -> Option<DeltaProfile>,
+    line: Line,
+    (selected, menu): (Option<usize>, Option<usize>),
+    header: impl Fn(NeedGroup, usize, bool) -> DependencyGroupView,
+) -> Option<DependencyLineView> {
+    let key = match line {
+        Line::Group { group, count, collapsed } => {
+            return Some(DependencyLineView::Group(header(group, count, collapsed)));
+        }
+        Line::Row(key) => key,
+    };
+    let entry = result.deltas.get(key)?;
+    let row = DependencyDeltaRowView {
         key: PackageId::of_delta(&entry.delta),
         name: entry.delta.identity.name.clone(),
         ecosystem: ecosystem_tag(entry.delta.identity.ecosystem).as_str(),
@@ -389,7 +413,7 @@ pub fn delta_body(
         kind: entry.kind,
         from: entry.delta.from.clone(),
         to: entry.delta.to.clone(),
-        status: (filter.profile)(&entry.delta.identity).map(|profile| {
+        status: profile(&entry.delta.identity).map(|profile| {
             let (_, status) = delta_state(profile.need, profile.cell.status, &entry.delta);
             DeltaStatus { status, ..profile.cell }
         }),
@@ -401,20 +425,5 @@ pub fn delta_body(
         policy_actions: Vec::new(),
         stay_allowed: false,
     };
-    let shown = filter.keys(result).len();
-    let lines = lines
-        .iter()
-        .skip(range.start)
-        .take(range.len())
-        .filter_map(|line| match *line {
-            Line::Group { group, count, collapsed } => {
-                Some(DependencyLineView::Group(header(group, count, collapsed)))
-            }
-            Line::Row(key) => {
-                let entry = result.deltas.get(key)?;
-                Some(DependencyLineView::Delta(Box::new(row(key, entry))))
-            }
-        })
-        .collect();
-    (DependencyInventoryBody::Delta { lines, total, first, shown }, Some(summary))
+    Some(DependencyLineView::Delta(Box::new(row)))
 }

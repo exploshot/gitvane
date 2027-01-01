@@ -41,7 +41,7 @@ use shared_types::{
 use super::dependency_compare::{
     CompareResult, DeltaFilter, DeltaProfile, DeltaStatus, DependencyCompareSummary,
     DependencyDeltaDetailView, DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body,
-    delta_detail,
+    delta_detail, delta_line,
 };
 use super::dependency_explore::{ExploreData, ExploreState, ExploreView, LocationKind, NodeState};
 use super::dependency_facets::{
@@ -3649,6 +3649,27 @@ impl DependencyInsightsModel {
             })
             .collect();
         DependencyInventoryBody::Rows { lines, total, first, shown }
+    }
+
+    pub fn line_source(
+        &self,
+    ) -> impl Fn(&Self, usize) -> Option<DependencyLineView> + 'static + use<> {
+        let compared = self.compare_lines().filter(|_| self.inventory.compare);
+        move |model: &Self, index: usize| match &compared {
+            Some(lines) => model.compared_line(*lines.get(index)?),
+            None => model.inventory_line(index),
+        }
+    }
+
+    fn compared_line(&self, line: Line) -> Option<DependencyLineView> {
+        let state = &self.inventory;
+        let result = state.result()?;
+        let profile = |identity: &DependencyIdentity| head_profile(&state.load, identity);
+        let header = |group, count, collapsed| state.group_view(group, count, collapsed);
+        let marked = (state.compare_selected, state.menu);
+        let mut built = delta_line(result, &profile, line, marked, header)?;
+        self.offer_delta_policies(result, std::slice::from_mut(&mut built));
+        Some(built)
     }
 
     pub fn inventory_line(&self, index: usize) -> Option<DependencyLineView> {

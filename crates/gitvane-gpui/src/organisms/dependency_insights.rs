@@ -109,15 +109,12 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             copy::DEPENDENCY_COMPARE_SAME_REF.as_str(),
             copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL.as_str(),
         ),
-        DependencyInventoryBody::Delta { lines, .. } => {
-            let (total, lines) = (lines.len(), lines.clone());
-            table_body(
-                dependency_table_header(true, false, props.view.sort, on_action),
-                props.scroll,
-                (total, Rc::new(move |index: usize, _: &mut App| lines.get(index).cloned())),
-                on_action,
-            )
-        }
+        DependencyInventoryBody::Delta { total, .. } => table_body(
+            dependency_table_header(true, false, props.view.sort, on_action),
+            props.scroll,
+            (*total, Rc::clone(&props.line)),
+            on_action,
+        ),
         DependencyInventoryBody::Rows { total, .. } => table_body(
             rows_header(props.view, on_action),
             props.scroll,

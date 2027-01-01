@@ -1669,6 +1669,32 @@ fn compare_rows_follow_the_chosen_column() {
 }
 
 #[test]
+fn a_comparison_builds_only_the_rows_the_list_asks_for() {
+    let delta = |name: &str| DependencyDelta {
+        identity: DependencyIdentity { name: name.to_owned(), ..root_identity() },
+        section: None,
+        from: Some("1.0.0".to_owned()),
+        to: Some("2.0.0".to_owned()),
+        introduced: Vec::new(),
+        fixed: Vec::new(),
+        license: None,
+    };
+    let model = compared(vec![delta("a"), delta("b")]);
+    let DependencyInventoryBody::Delta { lines, total, .. } = model.inventory_view(|_| 0..0).body
+    else {
+        panic!("compare rows");
+    };
+    assert!(lines.is_empty() && total >= 2);
+    let DependencyInventoryBody::Delta { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("compare rows");
+    };
+    let source = model.line_source();
+    let asked: Vec<_> = (0..total).filter_map(|index| source(&model, index)).collect();
+    assert_eq!(asked, lines);
+}
+
+#[test]
 fn a_custom_expiry_date_keeps_the_limits_of_the_policy_form() {
     let mut model = DependencyInsightsModel::default();
     let load = model.begin_inventory();

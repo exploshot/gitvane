@@ -75,9 +75,7 @@ fn a_stale_generation_is_discarded() {
     let first = model.begin(&[MANIFEST.to_owned()]).expect("load");
     let second = model.begin(&[MANIFEST.to_owned()]).expect("load");
     assert!(!model.apply(first.generation, summary(None)));
-    assert!(model.changed_rows().is_empty());
     assert!(model.apply(second.generation, summary(Some(DependencyInsightStatus::Clear))));
-    assert!(!model.changed_rows().is_empty());
 }
 
 fn manifest_insight() -> DependencyInsight {

@@ -423,7 +423,6 @@ pub struct DependencyInsightsModel {
     working: bool,
     generation: u64,
     summary: Option<DependencyDiffSummary>,
-    loading: bool,
     summary_failure_reported: bool,
     detail_failure_reported: bool,
     detail_generation: u64,
@@ -822,7 +821,6 @@ impl DependencyInsightsModel {
         self.scope = scope;
         self.working = false;
         self.summary = None;
-        self.loading = false;
         self.summary_failure_reported = false;
         self.reset_detail();
     }
@@ -1003,7 +1001,6 @@ impl DependencyInsightsModel {
 
     fn begin_paths(&mut self, changed: &[String]) -> Option<(u64, Vec<String>)> {
         self.summary = None;
-        self.loading = false;
         self.summary_failure_reported = false;
         self.generation += 1;
         let mut paths: Vec<String> =
@@ -1013,7 +1010,6 @@ impl DependencyInsightsModel {
         if paths.is_empty() {
             return None;
         }
-        self.loading = true;
         Some((self.generation, paths))
     }
 
@@ -1022,7 +1018,6 @@ impl DependencyInsightsModel {
             return false;
         }
         self.summary = Some(summary);
-        self.loading = false;
         true
     }
 
@@ -1031,7 +1026,6 @@ impl DependencyInsightsModel {
             return false;
         }
         self.summary = None;
-        self.loading = false;
         !std::mem::replace(&mut self.summary_failure_reported, true)
     }
 
@@ -1058,10 +1052,6 @@ impl DependencyInsightsModel {
         }
     }
 
-    pub fn is_loading(&self) -> bool {
-        self.loading
-    }
-
     pub fn take_failure_report(&mut self) -> Option<Vec<String>> {
         let summary = self.summary.as_ref()?;
         if self.summary_failure_reported {
@@ -1070,10 +1060,6 @@ impl DependencyInsightsModel {
         let lines = failure_report(summary)?;
         self.summary_failure_reported = true;
         Some(lines)
-    }
-
-    pub fn changed_rows(&self) -> Vec<DependencyRowView> {
-        self.summary.iter().flat_map(summary_rows).collect()
     }
 
     pub fn detail_view(&self, selected: &str) -> Option<DependencyDetailView> {

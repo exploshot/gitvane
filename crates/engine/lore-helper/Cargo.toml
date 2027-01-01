@@ -43,6 +43,9 @@ debug = "line-tables-only"
 [profile.release]
 strip = "symbols"
 
+[profile.release.package.lore-revision]
+codegen-units = 64
+
 [[test]]
 name = "repository"
 path = "tests/repository.rs"

@@ -337,8 +337,8 @@ const LORE_HELPER_LICENCES = 'THIRD_PARTY_LICENSES'
 const LORE_HELPER_NOTICES = 'LORE_HELPER_LICENSES'
 const LORE_HELPER_NOTICES_TOOL = 'tools/ci/lore_helper_notices.py'
 const LORE_HELPER_STEP = 'lore-helper-release'
-// more rustc threads do not fit lore-revision into an 11.4 GB engine
-const LORE_HELPER_RELEASE_JOBS = 3
+// more rustc threads do not fit lore-revision into an 11.4 GB engine: 9.3 GB at 2
+const LORE_HELPER_RELEASE_JOBS = 2
 const LORE_HELPER_VOLUME = `${CARGO_CACHE_PREFIX}-lore-helper`
 const LORE_HELPER_MACOS_TARGET = 'aarch64-apple-darwin'
 const LORE_HELPER_LINUX_PLATFORMS: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'linux/amd64', 'aarch64-unknown-linux-gnu': 'linux/arm64' }

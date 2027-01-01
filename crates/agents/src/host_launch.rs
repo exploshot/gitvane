@@ -136,6 +136,7 @@ pub async fn host_cli_environment(
     spec: &mut GuestCommandSpec,
     worktree: &Path,
     key_run: Option<&HostKeyRunCredential>,
+    cancel: &git_engine::CloneCancelHandle,
 ) -> Result<Vec<(OsString, OsString)>> {
     if !worktree.is_absolute() {
         return Err(rejected(AgentToolingRejection::ProtocolRejected));
@@ -193,7 +194,7 @@ pub async fn host_cli_environment(
         worktree.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).into_os_string(),
     ));
     environment.push((OsString::from(GIT_WORK_TREE_ENV), worktree.as_os_str().to_owned()));
-    git_engine::stage_microvm_worktree_gitdir(worktree)?;
+    git_engine::stage_microvm_worktree_gitdir(worktree, cancel)?;
     let guest_roots = codex_writable_roots(Path::new(SHARE_MOUNT_POINT))?;
     for argument in spec.arguments.iter_mut().filter(|argument| **argument == guest_roots) {
         *argument = codex_writable_roots(worktree)?;

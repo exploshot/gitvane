@@ -56,7 +56,7 @@ use agents::{
     RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
     WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
 };
-use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
+use git_engine::{AgentWorktreeIdentity, CloneCancelHandle, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
@@ -97,6 +97,7 @@ use crate::process_identity;
 
 struct RejectRunStartFence {
     run_id: AgentRunId,
+    cancel: CloneCancelHandle,
 }
 
 impl RunStartFence for RejectRunStartFence {
@@ -107,6 +108,10 @@ impl RunStartFence for RejectRunStartFence {
                 attempt: RECOVERY_ATTEMPT,
             },
         })
+    }
+
+    fn cancel_handle(&self) -> CloneCancelHandle {
+        self.cancel.clone()
     }
 }
 
@@ -1100,6 +1105,7 @@ fn outside_worktree_hardlink_refused() {
         &fixture.worktree,
         &checkout,
         RepositoryLeaseFence::new(FENCE).expect("fence"),
+        &CloneCancelHandle::new(),
     );
     assert!(matches!(
         result,
@@ -2840,8 +2846,11 @@ const GUEST_SETUP_STAGE_TEST_SUFFIX: &str = "69-1";
 fn exited_host_removes_abandoned_guest_setup_merge() {
     let fixture = Fixture::new(None);
     let guest = fixture.worktree.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    git_engine::stage_microvm_worktree_gitdir(&fixture.worktree.canonical_path)
-        .expect("guest directory");
+    git_engine::stage_microvm_worktree_gitdir(
+        &fixture.worktree.canonical_path,
+        &CloneCancelHandle::new(),
+    )
+    .expect("guest directory");
     let stage = fixture.worktree.canonical_path.join(format!(
         "{}{}",
         git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
@@ -2905,7 +2914,8 @@ async fn fenced_owner_cannot_launch_after_preparing_record() {
     let run_id = fixture.spec.description().run_id;
     let (_lease, worktree_handle) = contained_service(&fixture);
     let mut context = fixture.context(worktree_handle);
-    context.launch_fence = Arc::new(RejectRunStartFence { run_id });
+    context.launch_fence =
+        Arc::new(RejectRunStartFence { run_id, cancel: CloneCancelHandle::new() });
     context.launch.profile.arguments = vec![CODEX_GUEST_OVERRIDE.to_owned()];
     let runner = fixture.runner(
         fixture.artifacts.clone().with_layers(vec![fixture.cli_layer()]),
@@ -2921,6 +2931,28 @@ async fn fenced_owner_cannot_launch_after_preparing_record() {
     assert!(!log.is_empty());
     assert!(!log.contains(&"launch"));
     assert_eq!(fixture.signals.records.lock().expect("records").len(), 1);
+}
+
+#[tokio::test]
+async fn a_cancelled_run_stops_its_repository_copy_and_leaves_the_worktree_empty() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let mut context = fixture.context(worktree_handle);
+    let cancel = CloneCancelHandle::new();
+    cancel.cancel();
+    context.launch_fence = Arc::new(RejectRunStartFence { run_id, cancel });
+    context.launch.profile.arguments = vec![CODEX_GUEST_OVERRIDE.to_owned()];
+    let runner = fixture.runner(
+        fixture.artifacts.clone().with_layers(vec![fixture.cli_layer()]),
+        fixture.services.clone(),
+    );
+    let error = runner.start(context).await.err().expect("cancelled copy");
+    assert!(matches!(error, Error::AgentTooling { reason: AgentToolingRejection::Cancelled }));
+    let worktree = &fixture.worktree.canonical_path;
+    assert!(!worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+    assert!(!worktree.join(git_engine::MICROVM_MOUNT_NONCE_FILE).exists());
+    assert!(!fixture.signals.log.lock().expect("log").contains(&"launch"));
 }
 
 fn persisted_worktree_identity(identity: &AgentWorktreeIdentity) -> String {
@@ -2982,7 +3014,8 @@ fn native_recovery_imports_guest_commit_before_reclaiming_scratch() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let path = &fixture.worktree.canonical_path;
-    git_engine::stage_microvm_worktree_gitdir(path).expect("stage guest gitdir");
+    git_engine::stage_microvm_worktree_gitdir(path, &CloneCancelHandle::new())
+        .expect("stage guest gitdir");
     let staged = path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
     fs::write(staged.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n")
         .expect("guest bare config");

@@ -273,6 +273,10 @@ impl RunStartFence for LocalRunStartFence {
         checked.map_err(map)?;
         released.map_err(map)
     }
+
+    fn cancel_handle(&self) -> CloneCancelHandle {
+        self.cancel.clone()
+    }
 }
 
 fn continue_preparing(cancel: &CloneCancelHandle) -> Result<()> {

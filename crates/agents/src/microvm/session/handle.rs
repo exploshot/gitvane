@@ -68,7 +68,12 @@ impl MicroVmSession {
         let preflight_id = spec.description.session_id.clone();
         let (preflight_services, preflight_runtime) = (services.clone(), runtime.clone());
         let (mut guard, mut spec, verified) = tokio::task::spawn_blocking(move || {
-            let share = WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence)?;
+            let cancel = match &spec.launch_fence {
+                Some(fence) => fence.cancel_handle(),
+                None => git_engine::CloneCancelHandle::new(),
+            };
+            let share =
+                WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence, &cancel)?;
             let mut guard = StartupGuard::new(&spec, preflight_services, preflight_runtime, share);
             let verified = (|| {
                 guard.services.backend.verify_artifacts(&spec)?;

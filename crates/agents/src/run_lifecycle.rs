@@ -7,9 +7,9 @@ use crate::{
     WorkerTiming, WorktreeHandle,
 };
 use git_engine::{
-    AgentWorktreeIdentity, agent_worktree_path, create_agent_worktree, identify_agent_worktree,
-    inspect_agent_worktree, refuse_filtered_agent_worktree, remove_clean_agent_worktree,
-    repository_identity,
+    AgentWorktreeIdentity, CloneCancelHandle, agent_worktree_path, create_agent_worktree,
+    identify_agent_worktree, inspect_agent_worktree, refuse_filtered_agent_worktree,
+    remove_clean_agent_worktree, repository_identity,
 };
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage,
@@ -643,6 +643,7 @@ pub struct RunContext {
 
 pub trait RunStartFence: Send + Sync {
     fn publish(&self, operation: &mut dyn FnMut() -> Result<()>) -> Result<()>;
+    fn cancel_handle(&self) -> CloneCancelHandle;
 }
 
 pub struct AgentEnvironmentRun {

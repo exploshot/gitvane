@@ -13,7 +13,7 @@ use agents::microvm::task_protocol::{
 use agents::{GuestCommandSpec, GuestStdinMode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
+use git_engine::{AgentWorktreeIdentity, CloneCancelHandle, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Index, IndexAddOption, Repository, Signature};
 use rustix::fs::{Mode, OFlags, RawMode, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
@@ -129,7 +129,8 @@ impl Fixture {
     }
 
     fn share(&self) -> WorktreeShare {
-        WorktreeShare::prepare(&self.identity, &self.checkout, fence()).expect("worktree share")
+        WorktreeShare::prepare(&self.identity, &self.checkout, fence(), &CloneCancelHandle::new())
+            .expect("worktree share")
     }
 
     fn transfer_directory(&self) -> io::Result<File> {
@@ -196,8 +197,11 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
     assert!(staged.is_dir());
     assert!(fs::read_dir(&staged).expect("staged entries").count() > 0);
     assert_eq!(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-            .expect("guest gitdir path"),
+        git_engine::stage_microvm_worktree_gitdir(
+            &fixture.identity.canonical_path,
+            &CloneCancelHandle::new()
+        )
+        .expect("guest gitdir path"),
         PathBuf::from(GUEST_GIT_DIRECTORY)
     );
     let guest_root = tempfile::tempdir().expect("guest root");
@@ -303,7 +307,10 @@ fn stage_refuses_a_reused_guest_with_an_advanced_head() {
     let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
     advance_staged_guest(&staged);
     assert_unsafe(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        git_engine::stage_microvm_worktree_gitdir(
+            &fixture.identity.canonical_path,
+            &CloneCancelHandle::new(),
+        ),
         MicroVmStage::Artifact,
     );
     assert!(staged.exists());
@@ -321,7 +328,10 @@ fn stage_refuses_a_reused_guest_with_hooks() {
     fs::set_permissions(&hook, fs::Permissions::from_mode(EXECUTABLE_MODE))
         .expect("executable guest hook");
     assert_unsafe(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        git_engine::stage_microvm_worktree_gitdir(
+            &fixture.identity.canonical_path,
+            &CloneCancelHandle::new(),
+        ),
         MicroVmStage::Artifact,
     );
     assert!(hook.exists());
@@ -473,8 +483,11 @@ fn stage_recovers_a_reconcile_interrupted_after_head_update() {
         fs::read(host.path().join(RECONCILE_JOURNAL).join("head")).expect("original head")
     );
     assert_eq!(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-            .expect("recover and restage"),
+        git_engine::stage_microvm_worktree_gitdir(
+            &fixture.identity.canonical_path,
+            &CloneCancelHandle::new()
+        )
+        .expect("recover and restage"),
         PathBuf::from(GUEST_GIT_DIRECTORY)
     );
     let host = Repository::open(&fixture.identity.canonical_path).expect("recovered host");
@@ -492,8 +505,11 @@ fn stage_finishes_a_committed_reconcile_before_restaging() {
     let journal = host.path().join(RECONCILE_JOURNAL);
     fs::create_dir(&journal).expect("reconcile journal");
     fs::write(journal.join(RECONCILE_COMPLETE), b"complete\n").expect("completion marker");
-    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-        .expect("finish cleanup and restage");
+    git_engine::stage_microvm_worktree_gitdir(
+        &fixture.identity.canonical_path,
+        &CloneCancelHandle::new(),
+    )
+    .expect("finish cleanup and restage");
     assert!(!journal.exists());
     assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
 }
@@ -514,15 +530,21 @@ fn stage_recovers_a_baseline_orphaned_before_guest_install() {
     let baseline = orphan_stage_index_baseline(&fixture);
     let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
     assert_eq!(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-            .expect("recover orphaned baseline and restage"),
+        git_engine::stage_microvm_worktree_gitdir(
+            &fixture.identity.canonical_path,
+            &CloneCancelHandle::new()
+        )
+        .expect("recover orphaned baseline and restage"),
         PathBuf::from(GUEST_GIT_DIRECTORY)
     );
     assert!(staged.is_dir());
     assert!(baseline.is_file());
     assert_eq!(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-            .expect("restaged guest is reusable"),
+        git_engine::stage_microvm_worktree_gitdir(
+            &fixture.identity.canonical_path,
+            &CloneCancelHandle::new()
+        )
+        .expect("restaged guest is reusable"),
         PathBuf::from(GUEST_GIT_DIRECTORY)
     );
 }
@@ -534,7 +556,10 @@ fn stage_preserves_unmarked_temporary_repository() {
     fs::create_dir(&pending).expect("foreign directory");
     fs::write(pending.join("user-data"), b"preserve").expect("foreign data");
     assert_unsafe(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        git_engine::stage_microvm_worktree_gitdir(
+            &fixture.identity.canonical_path,
+            &CloneCancelHandle::new(),
+        ),
         MicroVmStage::Artifact,
     );
     assert_eq!(fs::read(pending.join("user-data")).expect("foreign data retained"), b"preserve");
@@ -617,7 +642,12 @@ fn symlinked_mount_challenge_is_refused_before_boot() {
     fs::write(&outside, stale).expect("outside challenge");
     symlink(&outside, &challenge).expect("symlinked challenge");
     assert_unsafe(
-        WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
+        WorktreeShare::prepare(
+            &fixture.identity,
+            &fixture.checkout,
+            fence(),
+            &CloneCancelHandle::new(),
+        ),
         MicroVmStage::Preflight,
     );
     assert!(fs::symlink_metadata(&challenge).expect("symlink retained").file_type().is_symlink());
@@ -638,7 +668,7 @@ fn overlapping_active_checkout_is_refused() {
     for active in cases {
         tested += 1;
         assert_unsafe(
-            WorktreeShare::prepare(&fixture.identity, &active, fence()),
+            WorktreeShare::prepare(&fixture.identity, &active, fence(), &CloneCancelHandle::new()),
             MicroVmStage::Preflight,
         );
     }
@@ -653,7 +683,12 @@ fn symlinked_root_and_intermediate_component_are_refused() {
     fs::rename(&original, &renamed).expect("rename worktree");
     symlink(&renamed, &original).expect("root symlink");
     assert_unsafe(
-        WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
+        WorktreeShare::prepare(
+            &fixture.identity,
+            &fixture.checkout,
+            fence(),
+            &CloneCancelHandle::new(),
+        ),
         MicroVmStage::Preflight,
     );
     fs::remove_file(&original).expect("remove symlink");
@@ -663,7 +698,12 @@ fn symlinked_root_and_intermediate_component_are_refused() {
     fs::rename(parent, &renamed_parent).expect("rename parent");
     symlink(&renamed_parent, parent).expect("parent symlink");
     assert_unsafe(
-        WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
+        WorktreeShare::prepare(
+            &fixture.identity,
+            &fixture.checkout,
+            fence(),
+            &CloneCancelHandle::new(),
+        ),
         MicroVmStage::Preflight,
     );
 }

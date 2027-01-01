@@ -237,6 +237,7 @@ async fn account_sign_in_run_is_prepared_up_to_the_guest_start() {
         &identity,
         Path::new(&checkout),
         RepositoryLeaseFence::new(1).expect("fence"),
+        &git_engine::CloneCancelHandle::new(),
     )
     .expect("worktree share");
     drop(share);

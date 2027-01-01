@@ -637,6 +637,7 @@ impl AgentRunner for HostRunner {
                             &mut command,
                             &directory,
                             host_key.as_ref(),
+                            &launch_fence.cancel_handle(),
                         )
                         .await?;
                         environment.extend(server_environment);

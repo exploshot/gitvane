@@ -22,7 +22,7 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 18] = [
     ("managed_review_commits.rs", 1),
     ("stack_push.rs", 1),
     ("local_pull_request_merge.rs", 2),
-    ("agent_snapshot.rs", 1),
+    ("agent_snapshot.rs", 2),
     ("submodule_removal.rs", 4),
     ("merge_cleanup/checks.rs", 1),
     ("own_commits.rs", 1),

@@ -9,4 +9,8 @@ impl RunStartFence for AllowRunStartFence {
     ) -> shared_errors::Result<()> {
         operation()
     }
+
+    fn cancel_handle(&self) -> git_engine::CloneCancelHandle {
+        git_engine::CloneCancelHandle::new()
+    }
 }

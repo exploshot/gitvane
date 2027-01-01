@@ -2,13 +2,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use git2::{Index, Repository, Signature};
-use shared_errors::{Error, MicroVmRefusal};
+use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal};
 use shared_types::{AgentRunId, WorktreeId};
 use tempfile::TempDir;
 
 use git_engine::{
-    MICROVM_WORKTREE_GIT_DIRECTORY, discard_unstarted_microvm_worktree_gitdir,
-    stage_microvm_worktree_gitdir,
+    CloneCancelHandle, MICROVM_WORKTREE_GIT_DIRECTORY, discard_unstarted_microvm_worktree_gitdir,
+    reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
 };
 
 const AUTHOR: &str = "Snapshot Test";
@@ -26,6 +26,9 @@ const CASE_INDEX_STAGE: i32 = 0;
 const GUEST_WORKTREE_ROOT: &str = "/worktree";
 const INDEX_FILE: &str = "index";
 const CHECKSUM: [u8; 20] = [0; 20];
+const LONG_HISTORY_COMMITS: i64 = 300;
+const MAX_GUEST_FILES: usize = 20;
+const BARE_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
 
 fn case_insensitive_worktree() -> (TempDir, PathBuf, Vec<Vec<u8>>) {
     let root = tempfile::tempdir().expect("temporary root");
@@ -82,12 +85,18 @@ fn assert_case_insensitive_index(worktree: &Path) -> Vec<Vec<u8>> {
 fn case_insensitive_host_index_stages_reuses_and_discards_guest_gitdir() {
     let (_root, worktree, byte_order) = case_insensitive_worktree();
     let guest_path = PathBuf::from(GUEST_WORKTREE_ROOT).join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    assert_eq!(stage_microvm_worktree_gitdir(&worktree).expect("stage guest"), guest_path);
+    assert_eq!(
+        stage_microvm_worktree_gitdir(&worktree, &CloneCancelHandle::new()).expect("stage guest"),
+        guest_path
+    );
     let staged = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
     let guest_index = Index::open(&staged.join(INDEX_FILE)).expect("guest index");
     let guest_paths: Vec<_> = guest_index.iter().map(|entry| entry.path).collect();
     assert_eq!(guest_paths, byte_order);
-    assert_eq!(stage_microvm_worktree_gitdir(&worktree).expect("reuse guest"), guest_path);
+    assert_eq!(
+        stage_microvm_worktree_gitdir(&worktree, &CloneCancelHandle::new()).expect("reuse guest"),
+        guest_path
+    );
     discard_unstarted_microvm_worktree_gitdir(&worktree).expect("discard guest");
     assert!(!staged.exists());
 }
@@ -95,7 +104,7 @@ fn case_insensitive_host_index_stages_reuses_and_discards_guest_gitdir() {
 #[test]
 fn case_insensitive_host_index_change_is_refused_after_staging() {
     let (_root, worktree, _) = case_insensitive_worktree();
-    stage_microvm_worktree_gitdir(&worktree).expect("stage guest");
+    stage_microvm_worktree_gitdir(&worktree, &CloneCancelHandle::new()).expect("stage guest");
     let repo = Repository::open(&worktree).expect("linked repository");
     let original = repo
         .index()
@@ -111,7 +120,8 @@ fn case_insensitive_host_index_change_is_refused_after_staging() {
         index.get_path(Path::new(CASE_CHANGED_PATH), CASE_INDEX_STAGE).expect("changed entry").id;
     assert_ne!(original, changed);
     assert_case_insensitive_index(&worktree);
-    let error = stage_microvm_worktree_gitdir(&worktree).expect_err("changed index refused");
+    let error = stage_microvm_worktree_gitdir(&worktree, &CloneCancelHandle::new())
+        .expect_err("changed index refused");
     assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. }));
     let error = discard_unstarted_microvm_worktree_gitdir(&worktree)
         .expect_err("changed index discard refused");
@@ -121,7 +131,7 @@ fn case_insensitive_host_index_change_is_refused_after_staging() {
 #[test]
 fn a_guest_index_that_needs_another_file_or_tree_is_refused() {
     let (_root, worktree, _) = case_insensitive_worktree();
-    stage_microvm_worktree_gitdir(&worktree).expect("stage guest");
+    stage_microvm_worktree_gitdir(&worktree, &CloneCancelHandle::new()).expect("stage guest");
     let file = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY).join(INDEX_FILE);
     let index = fs::read(&file).expect("guest index");
     let entries = &index[..index.len() - CHECKSUM.len()];
@@ -145,7 +155,7 @@ fn committed(repo: &Repository, parent: git2::Oid, author: &str, seconds: i64) -
 #[test]
 fn oversized_guest_reflog_is_skipped_without_refusing_the_harvest() {
     let (_root, worktree, _) = case_insensitive_worktree();
-    git_engine::stage_microvm_worktree_gitdir(&worktree).expect("stage");
+    git_engine::stage_microvm_worktree_gitdir(&worktree, &CloneCancelHandle::new()).expect("stage");
     let logs = worktree.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).join("logs");
     fs::create_dir_all(&logs).expect("logs");
     fs::write(logs.join("HEAD"), vec![b'\n'; 20_000]).expect("oversized reflog");
@@ -180,4 +190,72 @@ fn only_commits_of_the_run_identity_since_its_start_count_as_created() {
 
     assert_eq!(created(false), [written.to_string()]);
     assert!(created(true).is_empty());
+}
+
+fn files_below(directory: &Path) -> usize {
+    fs::read_dir(directory)
+        .expect("guest directory")
+        .map(|entry| entry.expect("guest entry").path())
+        .map(|path| if path.is_dir() { files_below(&path) } else { 1 })
+        .sum()
+}
+
+#[test]
+fn a_long_history_reaches_the_guest_as_a_few_files_and_its_new_commit_comes_back() {
+    let (_root, worktree, _) = case_insensitive_worktree();
+    let repo = Repository::open(&worktree).expect("linked repository");
+    let first = repo.head().expect("head").target().expect("first commit");
+    let head = (1..=LONG_HISTORY_COMMITS)
+        .fold(first, |parent, seconds| committed(&repo, parent, EMAIL, seconds));
+    repo.set_head_detached(head).expect("long history");
+    let unreachable = committed(&repo, head, EMAIL, LONG_HISTORY_COMMITS + 1);
+    let secret = repo.blob(b"never committed\n").expect("unreachable blob");
+
+    stage_microvm_worktree_gitdir(&worktree, &CloneCancelHandle::new()).expect("stage guest");
+
+    let staged = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    assert!(files_below(&staged) <= MAX_GUEST_FILES, "{} files", files_below(&staged));
+    fs::write(staged.join("config"), BARE_CONFIG).expect("bare guest config");
+    let guest = Repository::open_bare(&staged).expect("guest repository");
+    let objects = guest.odb().expect("guest objects");
+    assert!(objects.exists(head));
+    assert!(!objects.exists(unreachable) && !objects.exists(secret) && !objects.exists(first));
+    assert!(guest.is_shallow());
+    let mut walk = guest.revwalk().expect("guest history");
+    walk.push_head().expect("guest head");
+    let commits = walk.collect::<Result<Vec<_>, _>>().expect("readable guest history").len();
+    assert!(commits > 1 && commits < LONG_HISTORY_COMMITS as usize);
+
+    let blob = guest.blob(b"from the guest\n").expect("guest blob");
+    let parent = guest.find_commit(head).expect("guest parent");
+    let parent_tree = parent.tree().expect("parent tree");
+    let mut tree = guest.treebuilder(Some(&parent_tree)).expect("guest tree");
+    tree.insert("guest-file", blob, 0o100644).expect("guest entry");
+    let tree = guest.find_tree(tree.write().expect("tree id")).expect("guest tree");
+    let author = Signature::now(AUTHOR, EMAIL).expect("guest author");
+    let created = guest
+        .commit(Some("HEAD"), &author, &author, "guest", &tree, &[&parent])
+        .expect("guest commit");
+
+    reconcile_microvm_worktree_gitdir(&worktree).expect("harvest");
+
+    let host = Repository::open(&worktree).expect("host repository");
+    assert_eq!(host.head().expect("host head").target(), Some(created));
+    assert_eq!(host.find_blob(blob).expect("harvested blob").content(), b"from the guest\n");
+    assert!(host.graph_descendant_of(created, first).expect("whole host history"));
+    assert!(!host.is_shallow());
+}
+
+#[test]
+fn a_cancelled_stage_leaves_nothing_behind() {
+    let (_root, worktree, _) = case_insensitive_worktree();
+    let before = files_below(&worktree);
+    let cancel = CloneCancelHandle::new();
+    cancel.cancel();
+
+    let error = stage_microvm_worktree_gitdir(&worktree, &cancel).expect_err("cancelled stage");
+
+    assert!(matches!(error, Error::AgentTooling { reason: AgentToolingRejection::Cancelled }));
+    assert_eq!(files_below(&worktree), before);
+    stage_microvm_worktree_gitdir(&worktree, &CloneCancelHandle::new()).expect("stage again");
 }

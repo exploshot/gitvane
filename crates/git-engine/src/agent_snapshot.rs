@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 #[cfg(unix)]
@@ -8,11 +8,13 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use git2::{Index, ObjectType, Oid, Repository, RepositoryInitOptions};
+use git2::{Index, Indexer, ObjectType, Odb, Oid, Repository, RepositoryInitOptions};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 
+use crate::CloneCancelHandle;
 use crate::own_commits::carry_created_commits;
+use crate::purge_repack::{recorded_parents, settle_pack};
 use crate::repository::{open_admitted_linked_worktree, open_admitted_linked_worktree_for_write};
 use crate::status::is_plain_index;
 
@@ -42,7 +44,13 @@ const STAGE_PENDING_BYTES: &[u8] = b"pending\n";
 const COMMONDIR_FILE: &str = "commondir";
 const GITDIR_FILE: &str = "gitdir";
 const HOOKS_DIRECTORY: &str = "hooks";
-const NEUTRAL_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
+const NEUTRAL_CONFIG: &str =
+    "[core]\n\trepositoryformatversion = 0\n\tbare = true\n[pack]\n\twindow = 0\n";
+const OBJECTS_DIRECTORY: &str = "objects";
+const PACK_DIRECTORY: &str = "objects/pack";
+const PACK_MODE: u32 = 0o444;
+const SHALLOW_FILE: &str = "shallow";
+const GUEST_HISTORY_DEPTH: usize = 200;
 pub(crate) const GUEST_AGENT_EMAIL: &str = "gitvane-agent@localhost";
 const UNCARRIED_COMMITS: &str = "the commits of a sandboxed run could not be noted";
 macro_rules! agent_author_name {
@@ -77,7 +85,10 @@ enum PendingMarker {
     Complete,
 }
 
-pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
+pub fn stage_microvm_worktree_gitdir(
+    worktree: &Path,
+    cancel: &CloneCancelHandle,
+) -> Result<PathBuf> {
     let guest_path = PathBuf::from(MICROVM_WORKTREE_PATH).join(MICROVM_WORKTREE_GIT_DIRECTORY);
     let mut source = open_admitted_linked_worktree(worktree, STAGE_WORKTREE_OPERATION)
         .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
@@ -135,7 +146,7 @@ pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused)),
     }
-    copy_graph(&source, &guest, head.id(), MicroVmStage::Artifact)?;
+    copy_recent_history(&source, &guest, head.id(), cancel)?;
     guest
         .set_head_detached(head.id())
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
@@ -403,15 +414,8 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?
             .peel_to_commit()
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
-        if guest_head.id() != host_head.id()
-            && !guest
-                .graph_descendant_of(guest_head.id(), host_head.id())
-                .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?
-        {
-            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
-        }
-        copy_graph(&guest, &host, guest_head.id(), MicroVmStage::Reconcile)?;
         require_plain_guest_index(&host, &directory, MicroVmStage::Reconcile)?;
+        copy_new_history(&guest, &host, guest_head.id(), &host_head)?;
         let mut imported_index = prepare_index(&guest, &host, MicroVmStage::Reconcile)?;
         host.set_head_detached(guest_head.id())
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
@@ -624,10 +628,7 @@ fn prepare_index(
     let index = source.index().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
     let mut imported =
         destination.index().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
-    let source_objects =
-        source.odb().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
-    let destination_objects =
-        destination.odb().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    let objects = destination.odb().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
     imported.clear().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
     for entry in index.iter() {
         let path = Path::new(
@@ -642,15 +643,10 @@ fn prepare_index(
             return Err(refused(stage, MicroVmRefusal::HarvestRefused));
         }
         if entry.mode != GITLINK_FILEMODE as u32 {
-            let object = source_objects
-                .read(entry.id)
+            let (_, kind) = objects
+                .read_header(entry.id)
                 .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
-            if object.kind() != ObjectType::Blob
-                || destination_objects
-                    .write(object.kind(), object.data())
-                    .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?
-                    != entry.id
-            {
+            if kind != ObjectType::Blob {
                 return Err(refused(stage, MicroVmRefusal::HarvestRefused));
             }
         }
@@ -681,61 +677,177 @@ fn indexes_match(host: &Index, guest: &Index) -> bool {
     entries.is_empty()
 }
 
-fn copy_graph(
+fn copy_recent_history(
     source: &Repository,
-    destination: &Repository,
-    root: Oid,
+    guest: &Repository,
+    head: Oid,
+    cancel: &CloneCancelHandle,
+) -> Result<()> {
+    let stage = MicroVmStage::Artifact;
+    let failed = |_: git2::Error| refused(stage, MicroVmRefusal::HarvestRefused);
+    let host_objects =
+        Odb::open_ext(&source.commondir().join(OBJECTS_DIRECTORY), source.object_format())
+            .map_err(failed)?;
+    let reader = Repository::open_bare(guest.path()).map_err(failed)?;
+    reader.set_odb(&host_objects).map_err(failed)?;
+    let mut selection = Selection::new(&reader, cancel, stage);
+    let cut = selection.add_commits(head, GUEST_HISTORY_DEPTH, &|_| Ok(false))?;
+    selection.add_index(&source.index().map_err(failed)?);
+    selection.write_pack(guest)?;
+    let boundary: BTreeSet<String> = cut.iter().map(|(commit, _)| format!("{commit}\n")).collect();
+    if boundary.is_empty() {
+        return Ok(());
+    }
+    fs::write(guest.path().join(SHALLOW_FILE), boundary.into_iter().collect::<String>())
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
+}
+
+fn copy_new_history(
+    guest: &Repository,
+    host: &Repository,
+    head: Oid,
+    base: &git2::Commit<'_>,
+) -> Result<()> {
+    let stage = MicroVmStage::Reconcile;
+    let failed = |_: git2::Error| refused(stage, MicroVmRefusal::HarvestRefused);
+    let cancel = CloneCancelHandle::new();
+    let host_objects = host.odb().map_err(failed)?;
+    let mut held = Selection::new(host, &cancel, stage);
+    held.add_trees(vec![base.tree_id()])?;
+    let mut selection = Selection::new(guest, &cancel, stage);
+    selection.visited = held.visited;
+    let links = selection.add_commits(head, usize::MAX, &|commit| {
+        Ok(commit == base.id()
+            || host_objects.exists(commit)
+                && host.graph_descendant_of(base.id(), commit).map_err(failed)?)
+    })?;
+    if head != base.id() && !links.iter().any(|(_, parent)| *parent == base.id()) {
+        return Err(refused(stage, MicroVmRefusal::HarvestRefused));
+    }
+    selection.add_index(&guest.index().map_err(failed)?);
+    selection.write_pack(host)
+}
+
+struct Selection<'a> {
+    source: &'a Repository,
+    cancel: &'a CloneCancelHandle,
     stage: MicroVmStage,
-) -> Result<usize> {
-    let source_odb = source.odb().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
-    let destination_odb =
-        destination.odb().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
-    let mut pending = vec![root];
-    let mut visited = HashSet::new();
-    while let Some(oid) = pending.pop() {
-        if !visited.insert(oid) {
-            continue;
+    visited: HashSet<Oid>,
+    objects: Vec<Oid>,
+}
+
+impl<'a> Selection<'a> {
+    fn new(source: &'a Repository, cancel: &'a CloneCancelHandle, stage: MicroVmStage) -> Self {
+        Self { source, cancel, stage, visited: HashSet::new(), objects: Vec::new() }
+    }
+
+    fn failed<E>(&self) -> impl Fn(E) -> Error + use<E> {
+        let stage = self.stage;
+        move |_| refused(stage, MicroVmRefusal::HarvestRefused)
+    }
+
+    fn checkpoint(&self) -> Result<()> {
+        if self.cancel.is_cancelled() {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::Cancelled });
         }
-        let data =
-            source_odb.read(oid).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
-        let written = destination_odb
-            .write(data.kind(), data.data())
-            .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
-        if written != oid {
-            return Err(refused(stage, MicroVmRefusal::HarvestRefused));
+        Ok(())
+    }
+
+    fn add(&mut self, oid: Oid) -> bool {
+        let is_new = self.visited.insert(oid);
+        if is_new {
+            self.objects.push(oid);
         }
-        let object = destination
-            .find_object(oid, None)
-            .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
-        match data.kind() {
-            ObjectType::Commit => {
-                let commit = object
-                    .as_commit()
-                    .ok_or_else(|| refused(stage, MicroVmRefusal::HarvestRefused))?;
-                pending.push(commit.tree_id());
-                pending.extend(commit.parent_ids());
+        is_new
+    }
+
+    fn add_commits(
+        &mut self,
+        head: Oid,
+        depth: usize,
+        is_held: &dyn Fn(Oid) -> Result<bool>,
+    ) -> Result<Vec<(Oid, Oid)>> {
+        let mut links = Vec::new();
+        let mut trees = Vec::new();
+        let mut level = vec![head];
+        for _ in 0..depth {
+            let mut parents = Vec::new();
+            for oid in level {
+                if self.visited.contains(&oid) || is_held(oid)? {
+                    continue;
+                }
+                self.add(oid);
+                trees.push(self.source.find_commit(oid).map_err(self.failed())?.tree_id());
+                for parent in recorded_parents(self.source, oid).map_err(self.failed())? {
+                    links.push((oid, parent));
+                    parents.push(parent);
+                }
             }
-            ObjectType::Tree => {
-                let tree = object
-                    .as_tree()
-                    .ok_or_else(|| refused(stage, MicroVmRefusal::HarvestRefused))?;
-                pending.extend(
-                    tree.iter()
-                        .filter(|entry| entry.filemode() != GITLINK_FILEMODE)
-                        .map(|entry| entry.id()),
-                );
+            if parents.is_empty() {
+                break;
             }
-            ObjectType::Tag => {
-                let tag = object
-                    .as_tag()
-                    .ok_or_else(|| refused(stage, MicroVmRefusal::HarvestRefused))?;
-                pending.push(tag.target_id());
+            level = parents;
+        }
+        links.retain(|(_, parent)| !self.visited.contains(parent));
+        self.add_trees(trees)?;
+        Ok(links)
+    }
+
+    fn add_trees(&mut self, mut pending: Vec<Oid>) -> Result<()> {
+        let objects = self.source.odb().map_err(self.failed())?;
+        while let Some(oid) = pending.pop() {
+            self.checkpoint()?;
+            if !self.add(oid) {
+                continue;
             }
-            ObjectType::Blob => {}
-            _ => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+            for entry in self.source.find_tree(oid).map_err(self.failed())?.iter() {
+                let id = entry.id();
+                let is_expected = match entry.kind() {
+                    Some(ObjectType::Tree) => {
+                        pending.push(id);
+                        true
+                    }
+                    Some(ObjectType::Blob) => {
+                        !self.add(id)
+                            || objects.read_header(id).map_err(self.failed())?.1 == ObjectType::Blob
+                    }
+                    kind => kind == Some(ObjectType::Commit),
+                };
+                if !is_expected {
+                    return Err(refused(self.stage, MicroVmRefusal::HarvestRefused));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn add_index(&mut self, index: &Index) {
+        for entry in index.iter().filter(|entry| entry.mode != GITLINK_FILEMODE as u32) {
+            self.add(entry.id);
         }
     }
-    Ok(visited.len())
+
+    fn write_pack(&self, destination: &Repository) -> Result<()> {
+        if self.objects.is_empty() {
+            return Ok(());
+        }
+        let mut pack = self.source.packbuilder().map_err(self.failed())?;
+        for oid in &self.objects {
+            self.checkpoint()?;
+            pack.insert_object(*oid, None).map_err(self.failed())?;
+        }
+        let directory = destination.commondir().join(PACK_DIRECTORY);
+        fs::create_dir_all(&directory).map_err(self.failed())?;
+        let format = destination.object_format();
+        let mut indexer =
+            Indexer::new_ext(None, &directory, PACK_MODE, false, format).map_err(self.failed())?;
+        let written =
+            pack.foreach(|bytes| !self.cancel.is_cancelled() && indexer.write_all(bytes).is_ok());
+        self.checkpoint()?;
+        written.map_err(self.failed())?;
+        let name = indexer.commit().map_err(self.failed())?;
+        settle_pack(destination, &directory.join(format!("pack-{name}"))).map_err(self.failed())
+    }
 }
 
 fn inspect_guest_tree(root: &Path) -> Result<()> {

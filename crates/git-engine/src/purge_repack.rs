@@ -876,7 +876,7 @@ impl<'repo> Walker<'repo> {
     }
 }
 
-fn recorded_parents(repo: &Repository, oid: Oid) -> Result<Vec<Oid>, Error> {
+pub(crate) fn recorded_parents(repo: &Repository, oid: Oid) -> Result<Vec<Oid>, Error> {
     let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
     let commit = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
     let mut parents = Vec::new();

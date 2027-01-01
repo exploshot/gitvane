@@ -1,7 +1,7 @@
 use crate::RepositoryLeaseFence;
 use git_engine::{
-    AgentWorktreeIdentity, discard_unstarted_microvm_worktree_gitdir, inspect_agent_worktree,
-    stage_microvm_worktree_gitdir,
+    AgentWorktreeIdentity, CloneCancelHandle, discard_unstarted_microvm_worktree_gitdir,
+    inspect_agent_worktree, stage_microvm_worktree_gitdir,
 };
 use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, RawMode, fchmod, open, openat, statat, unlinkat,
@@ -97,6 +97,7 @@ impl WorktreeShare {
         identity: &AgentWorktreeIdentity,
         active_checkout: &Path,
         fence: RepositoryLeaseFence,
+        cancel: &CloneCancelHandle,
     ) -> Result<Self> {
         let directory = open_directory(&identity.canonical_path, MicroVmStage::Preflight)?;
         validate_owner(identity, active_checkout, MicroVmStage::Preflight)?;
@@ -132,7 +133,7 @@ impl WorktreeShare {
         if let Err(error) = share.create_mount_nonce() {
             return Err(cleanup_error(error, share.clear_mount_identity()));
         }
-        if let Err(error) = stage_microvm_worktree_gitdir(&identity.canonical_path) {
+        if let Err(error) = stage_microvm_worktree_gitdir(&identity.canonical_path, cancel) {
             return Err(cleanup_error(error, share.clear_mount_identity()));
         }
         share.directories = match share.scan(MicroVmStage::Mount) {

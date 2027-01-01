@@ -2,6 +2,7 @@ use agents::{
     CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, GuestCommandSpec, GuestStdinMode, HostKeyLease,
     HostKeyRunCredential, host_cli_environment,
 };
+use git_engine::CloneCancelHandle;
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use std::collections::BTreeSet;
@@ -66,8 +67,9 @@ async fn host_cli_environment_carries_no_key_and_only_allowed_names() {
         ("ANTHROPIC_API_KEY".to_owned(), "leaked-key".to_owned()),
         ("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), "acct-1".to_owned()),
     ]);
-    let environment =
-        host_cli_environment(&mut spec, &worktree, None).await.expect("host cli environment");
+    let environment = host_cli_environment(&mut spec, &worktree, None, &CloneCancelHandle::new())
+        .await
+        .expect("host cli environment");
     let mut expected: BTreeSet<_> = std::env::vars_os()
         .map(|(name, _)| name.into_string().expect("environment name"))
         .filter(|name| INHERITED_NAMES.contains(&name.as_str()) || name.starts_with("LC_"))
@@ -81,7 +83,11 @@ async fn host_cli_environment_carries_no_key_and_only_allowed_names() {
     assert_eq!(environment.len(), actual.len(), "duplicate environment names");
     assert_eq!(actual, expected);
     let mut bare_spec = spec_with_environment(Vec::new());
-    assert!(host_cli_environment(&mut bare_spec, &worktree, None).await.is_err());
+    assert!(
+        host_cli_environment(&mut bare_spec, &worktree, None, &CloneCancelHandle::new())
+            .await
+            .is_err()
+    );
 }
 
 fn credential(root: &Path, base: &str, value: &str) -> HostKeyRunCredential {
@@ -151,9 +157,10 @@ async fn claude_key_run_keeps_value_in_environment_and_uses_private_config() {
     let config_root = tempfile::tempdir().expect("config root");
     let credential = credential(config_root.path(), BASE_URL, RUN_VALUE);
     let mut spec = spec_with_environment(Vec::new());
-    let environment = host_cli_environment(&mut spec, &worktree, Some(&credential))
-        .await
-        .expect("Claude key environment");
+    let environment =
+        host_cli_environment(&mut spec, &worktree, Some(&credential), &CloneCancelHandle::new())
+            .await
+            .expect("Claude key environment");
     assert_key_environment(&environment, &credential, "ANTHROPIC_API_KEY", CLAUDE_CONFIG_DIR_KEY);
     assert!(environment.contains(&("ANTHROPIC_BASE_URL".into(), BASE_URL.into())));
     assert_eq!(spec.arguments.first().map(String::as_str), Some("--settings"));
@@ -169,9 +176,10 @@ async fn codex_key_run_keeps_value_in_environment_and_url_in_provider_arguments(
     let mut spec = spec_with_environment(Vec::new());
     spec.program = "/bin/codex";
     spec.arguments = vec!["exec".to_owned(), "-".to_owned()];
-    let environment = host_cli_environment(&mut spec, &worktree, Some(&credential))
-        .await
-        .expect("Codex key environment");
+    let environment =
+        host_cli_environment(&mut spec, &worktree, Some(&credential), &CloneCancelHandle::new())
+            .await
+            .expect("Codex key environment");
     assert_key_environment(&environment, &credential, "OPENAI_API_KEY", CODEX_HOME_KEY);
     assert_eq!(
         spec.arguments,
@@ -236,7 +244,7 @@ async fn host_run_refusals_leave_git_directory_and_arguments_untouched() {
         spec.program = program;
         let key_run = if key_run { Some(&credential) } else { None };
         assert!(
-            matches!(host_cli_environment(&mut spec, &worktree, key_run).await,
+            matches!(host_cli_environment(&mut spec, &worktree, key_run, &CloneCancelHandle::new()).await,
             Err(Error::AgentTooling { reason: actual }) if actual == reason),
             "{program}: {reason}"
         );
@@ -270,7 +278,13 @@ async fn host_key_run_refuses_a_nonprivate_or_worktree_config_directory() {
         }
         let mut spec = spec_with_environment(Vec::new());
         assert!(matches!(
-            host_cli_environment(&mut spec, &worktree, Some(&credential)).await,
+            host_cli_environment(
+                &mut spec,
+                &worktree,
+                Some(&credential),
+                &CloneCancelHandle::new()
+            )
+            .await,
             Err(Error::AgentTooling {
                 reason: AgentToolingRejection::HostKeyConfigurationRejected
             })

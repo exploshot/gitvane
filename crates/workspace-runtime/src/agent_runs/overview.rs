@@ -108,9 +108,11 @@ impl RunServices {
                 }
             };
             for record in page.rows {
-                let taken = is_automatic_review(&record.task_ref).and_then(|review| {
-                    if review { Ok(()) } else { self.take_over_waiting(&record) }
-                });
+                let taken = match is_automatic_review(&record.task_ref) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => self.take_over_waiting(&record).await,
+                    Err(error) => Err(error),
+                };
                 if let Err(error) = taken {
                     tracing::warn!(%error, "a waiting agent run could not be taken over");
                 }
@@ -122,7 +124,7 @@ impl RunServices {
         }
     }
 
-    pub(crate) fn take_over_waiting(&self, record: &AgentRunRecord) -> Result<()> {
+    pub(crate) async fn take_over_waiting(&self, record: &AgentRunRecord) -> Result<()> {
         let Some(own) = &self.command_run_ids else { return Ok(()) };
         let run_id = record.run.run_id;
         if !is_waiting(record.run.state)
@@ -135,7 +137,7 @@ impl RunServices {
             tracing::info!(%error, %run_id, "a waiting agent run is skipped");
             return Ok(());
         }
-        if !self.is_left_behind(record) {
+        if !self.is_left_behind(record).await {
             return Ok(());
         }
         own.lock().map_err(|_| persistence())?.insert(run_id);

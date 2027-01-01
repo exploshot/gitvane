@@ -1,6 +1,5 @@
 use super::flow_local_tasks::{
-    admit_cleanup_execution, apply_transition, queued_record, seed_queued_run,
-    seed_queued_run_with_input,
+    admit_cleanup_execution, apply_transition, seed_queued_run, seed_queued_run_with_input,
 };
 use super::run_guards::{guest_runner, hold_run_lease_as, stored};
 use super::*;
@@ -34,7 +33,7 @@ use shared_types::microvm::{GuestExit, SessionDescription, TeardownReport};
 use std::any::Any;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use store::account_disk::{AccountDisk, FIRST_SIGN_IN};
 use store::{AccountRegistryMutation, MicroVmRecord};
 use workspace_runtime::agent_run_accounts::model_family;
@@ -727,38 +726,16 @@ async fn a_waiting_run_ends_only_after_the_app_that_holds_it_is_gone() {
 }
 
 #[tokio::test]
-async fn a_run_without_an_owner_queued_before_this_process_is_taken_over() {
+async fn a_run_nobody_held_is_taken_over_only_without_another_process() {
     let (fixture, services, _host) = guest_fixture().await;
-    let run_id = waiting_antigravity_run(&fixture).await.run.run_id;
+    let queued = waiting_antigravity_run(&fixture).await;
+    let run_id = queued.run.run_id;
     let second = services.with_owned_command_runs();
-    let _other = living_peer(&fixture);
-
-    second.overview(None).await.expect("queued by an older run of GitVane");
-    ends_as_left_behind(&fixture, run_id).await;
-}
-
-fn living_peer(fixture: &Fixture) -> std::fs::File {
     let peers = fixture.store.database_path().with_extension("peers");
     std::fs::create_dir_all(&peers).expect("peers");
     std::fs::write(peers.join("1.json"), b"{}").expect("peer record");
     let other = std::fs::File::create(peers.join("1.lock")).expect("peer lock");
     rustix::fs::flock(&other, rustix::fs::FlockOperation::LockShared).expect("living peer");
-    other
-}
-
-#[tokio::test]
-async fn a_run_nobody_held_is_taken_over_only_without_another_process() {
-    let (fixture, services, _host) = guest_fixture().await;
-    let path = fixture.path.to_str().expect("path UTF-8");
-    let input = pinned_request(&fixture).input.with_selected_cli(AgentCli::Antigravity);
-    let mut queued = queued_record(&fixture, path, RunKind::LocalTask, "waiting task", Some(input));
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock");
-    let now = i64::try_from(elapsed.as_millis()).expect("milliseconds");
-    (queued.run.created_at_ms, queued.run.updated_at_ms) = (now, now);
-    fixture.store.insert_agent_run(queued.clone()).await.expect("queued run");
-    let run_id = queued.run.run_id;
-    let second = services.with_owned_command_runs();
-    let other = living_peer(&fixture);
 
     second.overview(None).await.expect("another process is running");
     assert_eq!(stored(&fixture, run_id).await.run, queued.run);

@@ -146,7 +146,8 @@ impl ReviewRuns for RunServices {
                 if !matches!(state, RunState::Queued | RunState::WaitingForAccount) {
                     worked += QUEUED_POLL;
                 } else if waited < WAIT_LIMIT {
-                    self.take_over_waiting(&self.review_store().get_agent_run(run_id).await?)?;
+                    let waiting = self.review_store().get_agent_run(run_id).await?;
+                    self.take_over_waiting(&waiting).await?;
                     waited += QUEUED_POLL;
                 } else {
                     return Err(rejected(AutomaticReviewRejection::WaitedTooLong));

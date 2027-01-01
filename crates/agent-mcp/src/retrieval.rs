@@ -1,4 +1,5 @@
 use crate::broker::{ReadCheckpoint, ToolReadSource};
+use crate::rejected;
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_tooling::{
     BlobOid, BlobReadRequest, CodeGrepRequest, CodeSearchRequest, CodeTreeEntry, CodeTreeRequest,
@@ -23,10 +24,6 @@ const ENTRY_OVERHEAD_BYTES: usize = 512;
 const INDEX_WAIT: Duration = Duration::from_secs(12);
 const BLOB_KIND: &str = "blob";
 const LINE_TERMINATOR: char = '\n';
-
-fn rejected(reason: AgentToolingRejection) -> Error {
-    Error::AgentTooling { reason }
-}
 
 fn range_rejected() -> Error {
     rejected(AgentToolingRejection::RangeRejected)

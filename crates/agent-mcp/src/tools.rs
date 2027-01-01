@@ -2,6 +2,7 @@ use crate::broker::{
     ReadCheckpoint, ToolBroker, ToolReadSource, dispatch_permitted_call, dispatch_tool_call,
 };
 use crate::inbox::{BusDoorbell, BusInbox};
+use crate::rejected;
 use crate::server::ToolExecutor;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -20,10 +21,6 @@ use workspace_runtime::waiting_tool_calls::ToolCallPermit;
 
 const NO_HEAD: &str = "repository has no HEAD commit";
 const STALE_BASE: &str = "proposal base differs from HEAD";
-
-fn rejected(reason: AgentToolingRejection) -> Error {
-    Error::AgentTooling { reason }
-}
 
 fn head_oid(status: &RepositoryStatus) -> Result<&str> {
     status.head_sha.as_deref().ok_or_else(|| Error::Validation { reason: NO_HEAD.to_owned() })

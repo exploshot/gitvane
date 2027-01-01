@@ -5,6 +5,7 @@ use crate::relay::{
     RelaySender,
 };
 use crate::rpc::success as json_rpc_success;
+use crate::{now_ms, rejected};
 use agents::microvm::protocol::HOST_NONCE_BYTES;
 use agents::microvm::session::McpHostChannel;
 use agents::{RepositoryLeaseFence, RunClock};
@@ -283,14 +284,6 @@ impl<'de> DeserializeSeed<'de> for RawValueSeed<'_> {
     }
 }
 
-fn rejected(reason: AgentToolingRejection) -> Error {
-    Error::AgentTooling { reason }
-}
-
-fn now_ms() -> Result<i64> {
-    workspace_runtime::unix_millis::now().map_err(|_| rejected(AgentToolingRejection::StaleGrant))
-}
-
 fn named_bus_tool(name: &str) -> Option<BusMcpTool> {
     BusMcpTool::ALL.into_iter().find(|tool| tool.name() == name)
 }
@@ -447,16 +440,6 @@ pub trait ToolAudit: Send + Sync {
         &self,
         run_id: AgentRunId,
     ) -> impl Future<Output = Result<Vec<ToolCallRecord>>> + Send;
-}
-
-impl ToolAudit for SqlStore {
-    async fn append(&self, record: &ToolCallRecord) -> Result<()> {
-        append_tool_call(self, record).await
-    }
-
-    async fn recorded(&self, run_id: AgentRunId) -> Result<Vec<ToolCallRecord>> {
-        list_tool_calls(self, &run_id).await
-    }
 }
 
 impl ToolAudit for Arc<SqlStore> {

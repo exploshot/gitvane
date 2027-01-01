@@ -12,3 +12,12 @@ pub use broker::{ToolBroker, ToolReadSource, WorkspaceToolReadSource, dispatch_t
 pub use relay::{RelayAuthenticator, RelayChannel, ToolContext};
 pub use server::{GitVaneToolServer, RunToolAuthorization, ToolAudit, ToolAuthority, ToolExecutor};
 pub use tools::GrantedToolExecutor;
+
+fn rejected(reason: shared_errors::AgentToolingRejection) -> shared_errors::Error {
+    shared_errors::Error::AgentTooling { reason }
+}
+
+fn now_ms() -> shared_errors::Result<i64> {
+    workspace_runtime::unix_millis::now()
+        .map_err(|_| rejected(shared_errors::AgentToolingRejection::StaleGrant))
+}

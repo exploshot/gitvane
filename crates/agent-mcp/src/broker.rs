@@ -1,7 +1,8 @@
 use crate::server::CODE_NOTE_TOOL;
+use crate::{now_ms, rejected};
 use agents::RepositoryLeaseFence;
 use git_engine::GitEnvironmentPolicy;
-use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_errors::{AgentToolingRejection, Result};
 use shared_types::agent_tooling::{
     GitVaneTool, RunToolGrant, ToolCallInput, ToolCallOutput, ToolDecision, ToolDecisionSource,
 };
@@ -61,14 +62,6 @@ fn attached_notes(
         }
     };
     notes.attached(vault, &document, path).map(Some)
-}
-
-fn rejected(reason: AgentToolingRejection) -> Error {
-    Error::AgentTooling { reason }
-}
-
-fn now_ms() -> Result<i64> {
-    workspace_runtime::unix_millis::now().map_err(|_| rejected(AgentToolingRejection::StaleGrant))
 }
 
 #[derive(Clone)]

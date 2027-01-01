@@ -113,6 +113,21 @@ impl<S: ToolReadSource> BusInbox<S> {
         })
     }
 
+    async fn delivery_recipient(
+        &self,
+        grant: &RunToolGrant,
+        delivery_id: &BusDeliveryId,
+    ) -> Result<BusPrincipalId> {
+        self.bus
+            .run_inbox_delivery_recipient(
+                grant.run_id(),
+                self.binding.owner_instance.clone(),
+                grant.fence(),
+                delivery_id,
+            )
+            .await
+    }
+
     pub async fn execute(
         &self,
         grant: &RunToolGrant,
@@ -143,15 +158,7 @@ impl<S: ToolReadSource> BusInbox<S> {
             }
             BusMcpTool::InboxRead => {
                 let request: McpInboxReadRequest = decode(arguments)?;
-                let recipient = self
-                    .bus
-                    .run_inbox_delivery_recipient(
-                        grant.run_id(),
-                        self.binding.owner_instance.clone(),
-                        grant.fence(),
-                        &request.delivery_id,
-                    )
-                    .await?;
+                let recipient = self.delivery_recipient(grant, &request.delivery_id).await?;
                 if self
                     .bus
                     .delivery_body_bytes(recipient.clone(), request.delivery_id.clone())
@@ -195,15 +202,7 @@ impl<S: ToolReadSource> BusInbox<S> {
             }
             BusMcpTool::InboxAck => {
                 let request: McpInboxAckRequest = decode(arguments)?;
-                let recipient = self
-                    .bus
-                    .run_inbox_delivery_recipient(
-                        grant.run_id(),
-                        self.binding.owner_instance.clone(),
-                        grant.fence(),
-                        &request.delivery_id,
-                    )
-                    .await?;
+                let recipient = self.delivery_recipient(grant, &request.delivery_id).await?;
                 self.bus
                     .ack(
                         recipient,

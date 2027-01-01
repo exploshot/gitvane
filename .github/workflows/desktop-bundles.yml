@@ -35,6 +35,8 @@ jobs:
       linux-cli: ${{ steps.store.outputs.linux-cli }}
       macos-app: ${{ steps.store.outputs.macos-app }}
       macos-daemons-aarch64: ${{ steps.store.outputs.macos-daemons-aarch64 }}
+      lore-helper-linux: ${{ steps.store.outputs.lore-helper-linux }}
+      lore-helper-macos: ${{ steps.store.outputs.lore-helper-macos }}
     strategy:
       fail-fast: false
       matrix:
@@ -43,6 +45,10 @@ jobs:
             platform: linux/amd64
           - parts: macos-daemons-aarch64 linux-cli
             platform: linux/arm64
+          - parts: lore-helper-linux
+            platform: linux/amd64
+          - parts: lore-helper-macos
+            platform: linux/amd64
     timeout-minutes: 30
     environment: ci
     env: &part-env
@@ -74,7 +80,7 @@ jobs:
           "$tools/dagger" version
 
       - name: Fetch pinned macOS SDK
-        if: matrix.parts == 'macos-app'
+        if: matrix.parts == 'macos-app' || matrix.parts == 'lore-helper-macos'
         env:
           https_proxy: http://127.0.0.1:1055
           no_proxy: ''
@@ -189,9 +195,11 @@ jobs:
           APP_DIGEST: ${{ needs.bundle.outputs.macos-app }}
           DAEMONS_DIGEST: ${{ needs.daemons-x86.outputs.macos-daemons-x86_64 }}
           AARCH64_DIGEST: ${{ needs.bundle.outputs.macos-daemons-aarch64 }}
+          LORE_DIGEST: ${{ needs.bundle.outputs.lore-helper-macos }}
         run: |
           set -euo pipefail
-          test -n "$APP_DIGEST" && test -n "$DAEMONS_DIGEST" && test -n "$AARCH64_DIGEST" || { echo '::error::a macOS part was not built' >&2; exit 1; }
+          test -n "$APP_DIGEST" && test -n "$DAEMONS_DIGEST" && test -n "$AARCH64_DIGEST" && test -n "$LORE_DIGEST" || { echo '::error::a macOS part was not built' >&2; exit 1; }
+          python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$LORE_DIGEST" --directory dist/gpui-bundle-lore-helper-macos
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$APP_DIGEST" --directory dist/gpui-bundle-macos-app
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$DAEMONS_DIGEST" --directory dist/gpui-bundle-macos-daemons
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$AARCH64_DIGEST" --directory dist/gpui-bundle-macos-daemons-aarch64
@@ -209,7 +217,7 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/desktop-bundles.override.mk"' > "$RUNNER_TEMP/desktop-bundles.override.mk"
-          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET=macos GPUI_BUNDLE_APP=dist/gpui-bundle-macos-app GPUI_BUNDLE_DAEMONS=dist/gpui-bundle-macos-daemons
+          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET=macos GPUI_BUNDLE_APP=dist/gpui-bundle-macos-app GPUI_BUNDLE_DAEMONS=dist/gpui-bundle-macos-daemons GPUI_BUNDLE_LORE=dist/gpui-bundle-lore-helper-macos
           test "$(cat dist/gpui-bundle-macos/source-revision.txt)" = "$GITHUB_SHA"
           (cd dist/gpui-bundle-macos && sha256sum -c SHA256SUMS)
 
@@ -254,9 +262,11 @@ jobs:
           APP_DIGEST: ${{ needs.linux-app.outputs.linux-app }}
           CLI_DIGEST: ${{ needs.bundle.outputs.linux-cli }}
           DAEMONS_DIGEST: ${{ needs.daemons-x86.outputs.macos-daemons-x86_64 }}
+          LORE_DIGEST: ${{ needs.bundle.outputs.lore-helper-linux }}
         run: |
           set -euo pipefail
-          test -n "$APP_DIGEST" && test -n "$CLI_DIGEST" && test -n "$DAEMONS_DIGEST" || { echo '::error::a Linux part was not built' >&2; exit 1; }
+          test -n "$APP_DIGEST" && test -n "$CLI_DIGEST" && test -n "$DAEMONS_DIGEST" && test -n "$LORE_DIGEST" || { echo '::error::a Linux part was not built' >&2; exit 1; }
+          python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$LORE_DIGEST" --directory dist/gpui-bundle-lore-helper-linux
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$APP_DIGEST" --directory dist/gpui-bundle-linux-app
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$CLI_DIGEST" --directory dist/gpui-bundle-linux-cli
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$DAEMONS_DIGEST" --directory dist/gpui-bundle-macos-daemons
@@ -270,7 +280,7 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/desktop-bundles.override.mk"' > "$RUNNER_TEMP/desktop-bundles.override.mk"
-          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET=linux GPUI_BUNDLE_APP=dist/gpui-bundle-linux-app GPUI_BUNDLE_CLI=dist/gpui-bundle-linux-cli GPUI_BUNDLE_DAEMONS=dist/gpui-bundle-macos-daemons
+          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET=linux GPUI_BUNDLE_APP=dist/gpui-bundle-linux-app GPUI_BUNDLE_CLI=dist/gpui-bundle-linux-cli GPUI_BUNDLE_DAEMONS=dist/gpui-bundle-macos-daemons GPUI_BUNDLE_LORE=dist/gpui-bundle-lore-helper-linux
           test "$(cat dist/gpui-bundle-linux/source-revision.txt)" = "$GITHUB_SHA"
           (cd dist/gpui-bundle-linux && sha256sum -c SHA256SUMS)
 

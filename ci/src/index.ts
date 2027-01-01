@@ -337,6 +337,8 @@ const LORE_HELPER_LICENCES = 'THIRD_PARTY_LICENSES'
 const LORE_HELPER_NOTICES = 'LORE_HELPER_LICENSES'
 const LORE_HELPER_NOTICES_TOOL = 'tools/ci/lore_helper_notices.py'
 const LORE_HELPER_STEP = 'lore-helper-release'
+// more rustc threads do not fit lore-revision into an 11.4 GB engine
+const LORE_HELPER_RELEASE_JOBS = 3
 const LORE_HELPER_VOLUME = `${CARGO_CACHE_PREFIX}-lore-helper`
 const LORE_HELPER_MACOS_TARGET = 'aarch64-apple-darwin'
 const LORE_HELPER_LINUX_PLATFORMS: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'linux/amd64', 'aarch64-unknown-linux-gnu': 'linux/arm64' }
@@ -1843,10 +1845,21 @@ cargo test --locked -- --nocapture; passed tests`])
 
   @func()
   async loreHelperBinary(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, macosSdk?: Directory): Promise<Directory> {
-    return this.loreHelperReleased(source, target, (await this.probedReleaseSizing(source)).cargoJobs, macosSdk)
+    return this.loreHelperReleased(source, target, macosSdk)
   }
 
-  private async loreHelperReleased(source: Directory, target: string, cargoJobs: number, macosSdk?: Directory): Promise<Directory> {
+  @func()
+  async gpuiLoreHelper(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, sourceRevision: string, macosSdk?: Directory): Promise<Directory> {
+    return this.gpuiLoreHelperBody(source, target, sourceRevision, macosSdk)
+  }
+
+  private async gpuiLoreHelperBody(source: Directory, target: string, sourceRevision: string, macosSdk?: Directory): Promise<Directory> {
+    this.requireSourceRevision(sourceRevision)
+    return (await this.loreHelperReleased(source, target, macosSdk)).withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+  }
+
+  private async loreHelperReleased(source: Directory, target: string, macosSdk?: Directory): Promise<Directory> {
+    const { cargoJobs } = await this.probedReleaseSizing(source, LORE_HELPER_RELEASE_JOBS)
     const volume = `${LORE_HELPER_VOLUME}-${target}`
     const platform = LORE_HELPER_LINUX_PLATFORMS[target]
     if (platform === undefined && (target !== LORE_HELPER_MACOS_TARGET || macosSdk === undefined)) throw new Error(LORE_HELPER_TARGET_UNSUPPORTED)
@@ -2069,7 +2082,7 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
   ): Promise<Directory> {
     const app = await this.gpuiMacosAppBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
     const daemons = await this.gpuiMacosDaemonsBody(source, sourceRevision)
-    return this.gpuiMacosJoined(source, app, daemons, sourceRevision)
+    return this.gpuiMacosJoined(source, app, daemons, sourceRevision, undefined, macosSdk)
   }
 
   @func()
@@ -2121,13 +2134,10 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@RELEASE_TAG@/${releaseTag}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
     ]
     await timedStep(GPUI_BINARY_STEP, () => builder.sync())
-    const lore = await this.loreHelperReleased(source, LORE_HELPER_MACOS_TARGET, cargoJobs, macosSdk)
     return this.gpuiReleaseOutput(builder, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
       .withDirectory(GPUI_CLI_DIRECTORY, builder.withExec(['sh', '-ec', cliSchemaFromSource(GPUI_MACOS_OUTPUT)]).directory(GPUI_MACOS_OUTPUT), { include: [CLI_SCHEMA_FILE] })
       .withFile(`${MACOS_APP_DAEMON_DIRECTORY}/${DAEMON_BINARY}`, builder.file(`${GPUI_MACOS_OUTPUT}/${DAEMON_BINARY}`))
       .withDirectory(`${MACOS_APP_CONTENTS}/Resources`, withNotices(dag.directory(), source))
-      .withFile(`${MACOS_APP_CONTENTS}/MacOS/${LORE_HELPER_BINARY}`, lore.file(LORE_HELPER_BINARY))
-      .withFile(`${MACOS_APP_CONTENTS}/Resources/${LORE_HELPER_NOTICES}`, lore.file(LORE_HELPER_NOTICES))
   }
 
   @func()
@@ -2152,9 +2162,12 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
     return daemons
   }
 
-  private async gpuiMacosJoined(source: Directory, app: Directory, daemons: Directory, sourceRevision: string): Promise<Directory> {
-    await this.requirePartRevisions([app, daemons], sourceRevision, MACOS_PART_REVISION_MISMATCH)
+  private async gpuiMacosJoined(source: Directory, app: Directory, daemons: Directory, sourceRevision: string, lore?: Directory, macosSdk?: Directory): Promise<Directory> {
+    const helper = lore ?? await this.gpuiLoreHelperBody(source, LORE_HELPER_MACOS_TARGET, sourceRevision, macosSdk)
+    await this.requirePartRevisions([app, daemons, helper], sourceRevision, MACOS_PART_REVISION_MISMATCH)
     let packaged = app.withoutDirectory(MACOS_APP_DAEMON_DIRECTORY)
+      .withFile(`${MACOS_APP_CONTENTS}/MacOS/${LORE_HELPER_BINARY}`, helper.file(LORE_HELPER_BINARY), { permissions: 0o755 })
+      .withFile(`${MACOS_APP_CONTENTS}/Resources/${LORE_HELPER_NOTICES}`, helper.file(LORE_HELPER_NOTICES))
     for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
       const bundle = daemonTarget === DAEMON_MACOS_TARGET
         ? await this.macosDaemonBundleBody(source, app, daemons)
@@ -2182,6 +2195,17 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
   }
 
   @func()
+  async gpuiLinuxApp(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    sourceRevision: string,
+    accountRelayUrl: string = '',
+    releaseTag: string = '',
+  ): Promise<Directory> {
+    await this.fetchCargoRegistry(source)
+    return this.gpuiLinuxAppBody(source, sourceRevision, accountRelayUrl, releaseTag)
+  }
+
+  @func()
   async gpuiLinuxReleaseBinary(
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     sourceRevision: string,
@@ -2189,6 +2213,19 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
     releaseTag: string = '',
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
+    const app = await this.gpuiLinuxAppBody(source, sourceRevision, accountRelayUrl, releaseTag)
+    return this.gpuiLinuxJoined(source, app, sourceRevision)
+  }
+
+  private async gpuiLinuxJoined(source: Directory, app: Directory, sourceRevision: string, lore?: Directory): Promise<Directory> {
+    const helper = lore ?? await this.gpuiLoreHelperBody(source, GPUI_LINUX_TARGET, sourceRevision)
+    await this.requirePartRevisions([app, helper], sourceRevision, LINUX_PART_REVISION_MISMATCH)
+    return app
+      .withFile(`${LINUX_SHARE_DIRECTORY}/doc/gitvane/${LORE_HELPER_NOTICES}`, helper.file(LORE_HELPER_NOTICES))
+      .withFile(LORE_HELPER_BINARY, helper.file(LORE_HELPER_BINARY), { permissions: 0o755 })
+  }
+
+  private async gpuiLinuxAppBody(source: Directory, sourceRevision: string, accountRelayUrl: string, releaseTag: string): Promise<Directory> {
     this.requireSourceRevision(sourceRevision)
     const { cargoJobs, linkJobs } = await this.probedReleaseSizing(source)
     const architecture = CLI_LINUX_ARCHITECTURES[GPUI_LINUX_TARGET]
@@ -2207,11 +2244,9 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
       timedStep(GPUI_BINARY_STEP, () => builder.sync()),
       timedStep(SIDECAR_STEP, () => sidecars.sync()),
     ])
-    const lore = await this.loreHelperReleased(source, GPUI_LINUX_TARGET, cargoJobs)
     const bundled = this.gpuiReleaseOutput(builder, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
       .withFile(GPUI_PACKAGE, builder.file(`${GPUI_LINUX_OUTPUT}/${GPUI_PACKAGE}`))
-      .withDirectory(`${LINUX_SHARE_DIRECTORY}/doc/gitvane`, withNotices(dag.directory(), source).withFile(LORE_HELPER_NOTICES, lore.file(LORE_HELPER_NOTICES)))
-      .withFile(LORE_HELPER_BINARY, lore.file(LORE_HELPER_BINARY))
+      .withDirectory(`${LINUX_SHARE_DIRECTORY}/doc/gitvane`, withNotices(dag.directory(), source))
       .withDirectory(SIDECAR_PART, sidecars)
     await timedStep(PACKAGE_STEP, () => bundled.sync())
     return bundled
@@ -2250,15 +2285,16 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
     app?: Directory,
     cli?: Directory,
     daemons?: Directory,
+    lore?: Directory,
   ): Promise<Directory> {
-    if ((app === undefined) !== (cli === undefined) || (app === undefined) !== (daemons === undefined)) throw new Error(LINUX_PARTS_INCOMPLETE)
+    if ((app === undefined) !== (cli === undefined) || (app === undefined) !== (daemons === undefined) || (app === undefined && lore !== undefined)) throw new Error(LINUX_PARTS_INCOMPLETE)
     this.requireSourceRevision(sourceRevision)
     let release: Directory
     let staticCli: Directory
     let daemon: Directory
     if (app !== undefined && cli !== undefined && daemons !== undefined) {
       await this.requirePartRevisions([app, cli, daemons], sourceRevision, LINUX_PART_REVISION_MISMATCH)
-      release = app
+      release = await this.gpuiLinuxJoined(source, app, sourceRevision, lore)
       staticCli = cli
       daemon = daemons.directory(MUSL_TARGET_X86_64)
     } else {
@@ -2361,16 +2397,17 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
     app?: Directory,
     daemons?: Directory,
     releaseTag: string = '',
+    lore?: Directory,
   ): Promise<Directory> {
     if (certificate !== undefined && certificatePassword === undefined) throw new Error('Apple certificate password is required')
     if (appStoreConnectApiKey !== undefined && certificate === undefined) throw new Error('Apple notarization requires a signing certificate')
     const codesign = MACOS_CODESIGN_BUILDS[await dag.defaultPlatform()]
     if (codesign === undefined) throw new Error(MACOS_CODESIGN_PLATFORM_UNSUPPORTED)
-    if ((app === undefined) !== (daemons === undefined)) throw new Error(MACOS_PARTS_INCOMPLETE)
+    if ((app === undefined) !== (daemons === undefined) || (app === undefined && lore !== undefined)) throw new Error(MACOS_PARTS_INCOMPLETE)
     this.requireSourceRevision(sourceRevision)
     let binary: Directory
     if (app !== undefined && daemons !== undefined) {
-      binary = await this.gpuiMacosJoined(source, app, daemons, sourceRevision)
+      binary = await this.gpuiMacosJoined(source, app, daemons, sourceRevision, lore, macosSdk)
     } else {
       if (macosSdk === undefined) throw new Error(MACOS_SDK_REQUIRED)
       await this.fetchCargoRegistry(source)

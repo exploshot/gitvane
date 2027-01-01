@@ -664,10 +664,11 @@ GPUI_BUNDLE_TARGET ?= linux
 GPUI_BUNDLE_APP ?=
 GPUI_BUNDLE_DAEMONS ?=
 GPUI_BUNDLE_CLI ?=
+GPUI_BUNDLE_LORE ?=
 
 gpui-bundle:
 	@set -eu; \
-	case "$(GPUI_BUNDLE_TARGET)" in linux|linux-app|linux-cli|macos|macos-app|macos-daemons|macos-daemons-x86_64|macos-daemons-aarch64) ;; *) echo 'gpui-bundle: GPUI_BUNDLE_TARGET must be linux, linux-app, linux-cli, macos, macos-app, macos-daemons, macos-daemons-x86_64 or macos-daemons-aarch64' >&2; exit 1;; esac; \
+	case "$(GPUI_BUNDLE_TARGET)" in linux|linux-app|linux-cli|macos|macos-app|macos-daemons|macos-daemons-x86_64|macos-daemons-aarch64|lore-helper-linux|lore-helper-macos) ;; *) echo 'gpui-bundle: GPUI_BUNDLE_TARGET must be linux, linux-app, linux-cli, macos, macos-app, macos-daemons, macos-daemons-x86_64, macos-daemons-aarch64, lore-helper-linux or lore-helper-macos' >&2; exit 1;; esac; \
 	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-bundle: source tree must be clean for commit provenance' >&2; exit 1; }; \
 	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
 	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-bundle: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
@@ -679,9 +680,14 @@ gpui-bundle:
 	case "$(GPUI_BUNDLE_TARGET)" in \
 	linux) \
 		if [ -n "$(GPUI_BUNDLE_APP)$(GPUI_BUNDLE_CLI)$(GPUI_BUNDLE_DAEMONS)" ]; then set -- --app="$(GPUI_BUNDLE_APP)" --cli="$(GPUI_BUNDLE_CLI)" --daemons="$(GPUI_BUNDLE_DAEMONS)"; else set --; fi; \
+		if [ -n "$(GPUI_BUNDLE_LORE)" ]; then set -- "$$@" --lore="$(GPUI_BUNDLE_LORE)"; fi; \
 		$(DAGGER_RUN) gpui-linux-deb --source=. "$$@" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
+	lore-helper-linux) \
+		$(DAGGER_RUN) gpui-lore-helper --source=. --target=x86_64-unknown-linux-gnu --source-revision="$$revision" export --path="$$temporary/bundle";; \
+	lore-helper-macos) \
+		$(GPUI_MACOS_PREPARE) $(DAGGER_RUN) gpui-lore-helper --source=. --target=aarch64-apple-darwin --macos-sdk="$$sdk" --source-revision="$$revision" export --path="$$temporary/bundle";; \
 	linux-app) \
-		$(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
+		$(DAGGER_RUN) gpui-linux-app --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
 	linux-cli) \
 		$(DAGGER_RUN) gpui-linux-cli --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
 	macos-app) \
@@ -691,6 +697,7 @@ gpui-bundle:
 		$(DAGGER_RUN) gpui-macos-daemons --source=. "$$@" --source-revision="$$revision" export --path="$$temporary/bundle";; \
 	macos) \
 		if [ -n "$(GPUI_BUNDLE_APP)$(GPUI_BUNDLE_DAEMONS)" ]; then set -- --app="$(GPUI_BUNDLE_APP)" --daemons="$(GPUI_BUNDLE_DAEMONS)"; \
+			if [ -n "$(GPUI_BUNDLE_LORE)" ]; then set -- "$$@" --lore="$(GPUI_BUNDLE_LORE)"; else $(GPUI_MACOS_PREPARE) set -- "$$@" --macos-sdk="$$sdk"; fi; \
 		else $(GPUI_MACOS_PREPARE) set -- --macos-sdk="$$sdk" $(RELEASE_TAG_ARG); fi; \
 		secrets=''; \
 		if [ -n "$${APPLE_CERTIFICATE:-}" ]; then secrets='--certificate=env:APPLE_CERTIFICATE --certificate-password=env:APPLE_CERTIFICATE_PASSWORD'; \

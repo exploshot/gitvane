@@ -121,7 +121,8 @@ class WorkflowRunnerTests(unittest.TestCase):
             placed.update(built)
         self.assertEqual(placed, {'macos-app': 'linux/amd64', 'linux-app': 'linux/amd64',
                                   'macos-daemons-x86_64': 'linux/amd64',
-                                  'macos-daemons-aarch64': 'linux/arm64', 'linux-cli': 'linux/arm64'})
+                                  'macos-daemons-aarch64': 'linux/arm64', 'linux-cli': 'linux/arm64',
+                                  'lore-helper-linux': 'linux/amd64', 'lore-helper-macos': 'linux/amd64'})
         self.assertEqual([parts[name].get('needs') for name in parts], [None, None, ['linux-app']])
         for joined in ('macos', 'linux'):
             self.assertEqual(jobs[joined]['needs'], list(parts))

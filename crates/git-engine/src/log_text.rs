@@ -39,6 +39,7 @@ const HEXADECIMAL: u32 = 16;
 const DESCRIBE_OPENING: &[u8] = b"(describe";
 const DESCRIBE_CLOSING: u8 = b')';
 const DESCRIBE_LIMIT: usize = 8;
+const DESCRIBE_PATTERN_LIMIT: usize = 16;
 const PERSON_DATES: [(u8, &str); 7] = [
     (b'd', "default"),
     (b'D', "rfc"),
@@ -477,7 +478,8 @@ impl<'a> DescribeRequest<'a> {
                 _ => return None,
             }
         }
-        Some(request)
+        let patterns = request.matching.len() + request.excluding.len();
+        (patterns <= DESCRIBE_PATTERN_LIMIT).then_some(request)
     }
 }
 

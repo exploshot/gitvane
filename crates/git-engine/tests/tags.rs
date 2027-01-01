@@ -520,13 +520,20 @@ fn describe_uses_every_ref_or_the_tag_that_contains_a_commit() {
     let named = |name: &str| git_engine::DescribeOutcome::Described(name.to_owned());
     let spec = git_engine::DescribeSpec::default();
     let all = git_engine::DescribeSpec { all: true, ..spec.clone() };
-    assert_eq!(run(side.id(), all), named("heads/topic"));
+    assert_eq!(run(side.id(), all.clone()), named("heads/topic"));
     let contains = git_engine::DescribeSpec { contains: true, ..spec.clone() };
     assert_eq!(run(tip.id(), contains.clone()), named("v2^0"));
     assert_eq!(run(main.id(), contains.clone()), named("v2~2"));
     assert_eq!(run(side.id(), contains.clone()), named("v2~1^2"));
-    assert_eq!(run(root.id(), contains), named("v2~3"));
+    assert_eq!(run(root.id(), contains.clone()), named("v2~3"));
     let none = git_engine::DescribeSpec { candidates: Some(0), ..spec };
     assert!(matches!(run(merge.id(), none), git_engine::DescribeOutcome::Refused(reason)
         if reason.starts_with("no tag exactly matches")));
+    let object =
+        fixture.repo.tag("v3", main.as_object(), &tagger, ANNOTATION_MESSAGE, false).unwrap();
+    fixture.repo.reference("refs/keep/old", object, true, "keep").unwrap();
+    fixture.repo.tag_delete("v3").unwrap();
+    assert_eq!(run(main.id(), all), named("tags/v3"));
+    fixture.repo.reference("refs/v2", tip.id(), true, "shadow").unwrap();
+    assert_eq!(run(tip.id(), contains), named("tags/v2^0"));
 }

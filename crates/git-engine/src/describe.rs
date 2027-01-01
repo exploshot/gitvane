@@ -62,7 +62,8 @@ pub(crate) struct TagRef {
     pub(crate) path: String,
     pub(crate) commit: Oid,
     pub(crate) is_tag: bool,
-    pub(crate) tagged: Option<i64>,
+    pub(crate) annotated: bool,
+    pub(crate) date: i64,
     matchable: bool,
     label: String,
 }
@@ -221,24 +222,24 @@ pub(crate) fn load_tags(
                 None => (full.to_vec(), false),
             };
         let is_tag = full.starts_with(TAGS);
-        let annotation = object.as_tag().filter(|_| is_tag).map(|tag| {
+        let annotation = object.as_tag().map(|tag| {
             let name = String::from_utf8_lossy(tag.name_bytes()).into_owned();
             (name, tag.tagger().map_or(0, |tagger| tagger.when().seconds()))
         });
-        let (label, tagged) = match annotation {
-            Some((name, date)) if all => (format!("tags/{name}"), Some(date)),
-            Some((name, date)) => (name, Some(date)),
-            None if all => (path.clone(), None),
-            None => (String::from_utf8_lossy(&short).into_owned(), None),
-        };
         while let Some(tag) = object.as_tag() {
             let Some(next) = optional_config(tag.target(), DESCRIBE_OPERATION)? else { break };
             object = next;
         }
-        if object.kind() == Some(ObjectType::Commit) {
-            let commit = object.id();
-            tags.push(TagRef { short, path, commit, is_tag, tagged, matchable, label });
-        }
+        let Some(found) = object.as_commit() else { continue };
+        let annotated = annotation.is_some();
+        let (label, date) = match annotation {
+            Some((name, date)) if all => (format!("tags/{name}"), date),
+            Some(named) => named,
+            None if all => (path.clone(), found.time().seconds()),
+            None => (String::from_utf8_lossy(&short).into_owned(), found.time().seconds()),
+        };
+        let commit = found.id();
+        tags.push(TagRef { short, path, commit, is_tag, annotated, date, matchable, label });
     }
     tags.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(tags)
@@ -259,7 +260,8 @@ fn names_by_commit<'a>(tags: &'a [TagRef], spec: &DescribeSpec) -> HashMap<Oid, 
     let mut names: HashMap<Oid, &TagRef> = HashMap::new();
     for tag in tags.iter().filter(|tag| selected(tag, spec)) {
         let held = names.entry(tag.commit).or_insert(tag);
-        if (tag.tagged, tag.is_tag) > (held.tagged, held.is_tag) {
+        let rank = |found: &TagRef| (found.annotated.then_some(found.date), found.is_tag);
+        if rank(tag) > rank(held) {
             *held = tag;
         }
     }
@@ -300,7 +302,7 @@ pub(crate) fn name_commit(
             unique_abbreviation(&odb, oid, length)?
         )))
     };
-    let usable = |tag: &TagRef| spec.all || spec.tags || tag.tagged.is_some();
+    let usable = |tag: &TagRef| spec.all || spec.tags || tag.annotated;
     if let Some(tag) = names.get(&oid).filter(|tag| usable(tag)) {
         return if spec.long {
             suffixed(&tag.label, 0)

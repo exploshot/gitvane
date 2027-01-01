@@ -4,7 +4,8 @@ use std::rc::Rc;
 use git2::{Oid, Repository};
 use shared_errors::Error;
 
-use crate::describe::{TagRef, describe_error};
+use crate::describe::{DESCRIBE_OPERATION, TagRef, describe_error};
+use crate::git_environment::optional_config;
 use crate::history_topology::{CommitGraphFile, ReplaceMap, Topology};
 
 const MERGE_WEIGHT: u64 = 65_535;
@@ -89,26 +90,33 @@ pub(crate) fn containing_name(
     let mut starts = Vec::with_capacity(tips.len());
     for tip in tips {
         checkpoint()?;
-        let committed = load(tip.commit)?.timestamp;
-        if committed >= cutoff {
-            let date = match tip.tagged {
-                Some(tagged) => tagged,
-                None => committed,
-            };
-            starts.push((!tip.is_tag, date, *tip));
+        if load(tip.commit)?.timestamp >= cutoff {
+            starts.push(*tip);
         }
     }
-    starts.sort_by_key(|(not_tag, date, _)| (*not_tag, *date));
+    starts.sort_by_key(|tip| (!tip.is_tag, tip.date));
     let mut names = HashMap::new();
-    for (not_tag, date, tip) in starts {
+    for tip in starts {
         let base = match (all, tip.path.strip_prefix(HEADS)) {
-            (false, _) => String::from_utf8_lossy(&tip.short).into_owned(),
+            (false, _) => {
+                let short = String::from_utf8_lossy(&tip.short).into_owned();
+                let shadow = repo.find_reference(&format!("refs/{short}"));
+                match optional_config(shadow, DESCRIBE_OPERATION)? {
+                    Some(_) => tip.path.clone(),
+                    None => short,
+                }
+            }
             (true, Some(branch)) => branch.to_owned(),
             (true, None) => tip.path.clone(),
         };
-        let peeled = tip.tagged.is_some();
-        let from_tag = !not_tag;
-        let name = Name { base: base.into(), peeled, date, generation: 0, distance: 0, from_tag };
+        let name = Name {
+            base: base.into(),
+            peeled: tip.annotated,
+            date: tip.date,
+            generation: 0,
+            distance: 0,
+            from_tag: tip.is_tag,
+        };
         if !keep(&mut names, tip.commit, name) {
             continue;
         }

@@ -141,6 +141,8 @@ fn gv_archive_expands_export_subst_and_keeps_unknown_placeholders() {
     let fixture = repository();
     crate::common::commit_file(&fixture, ".gitattributes", "*.version export-subst\n");
     crate::common::commit_file(&fixture, "a.version", "id=$Format:%H|%an|%s|%%$ $Format:open\n");
+    let crowded = format!("%(describe:{}tags)", "exclude=x,".repeat(17));
+    crate::common::commit_file(&fixture, "c.version", &format!("$Format:{crowded}$\n"));
     crate::common::commit_file(
         &fixture,
         "b.version",
@@ -167,6 +169,7 @@ fn gv_archive_expands_export_subst_and_keeps_unknown_placeholders() {
     for expected in [
         format!("id={}|{author}|{subject}|% $Format:open\n", head.id()),
         format!("names=HEAD -> {branch}, tag: v1.0\n"),
+        format!("{crowded}\n"),
         "describe=v1.0\nkept=%q %(describe:contains)\nnone=\nout=\nany=v1.0\n".to_owned(),
     ] {
         assert!(written.contains(&expected), "{expected}: {written}");

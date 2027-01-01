@@ -39,6 +39,12 @@ pub enum JujutsuExchange<'a> {
     Released { remote: &'a str, name: &'a str },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JujutsuLease {
+    pub expected: String,
+    pub default_branch_known: bool,
+}
+
 impl JujutsuBookmarkChange {
     pub(crate) fn revision(&self) -> Option<&str> {
         match self {
@@ -76,10 +82,20 @@ impl JujutsuBookmarkChange {
                     return Err(refused(JujutsuRefusal::BookmarkConflicted, from));
                 }
                 require_free(changed, to)?;
+                if beside_git {
+                    require_place_in_git(changed, from, to)?;
+                }
                 untrack(changed, from);
-                changed.set_local_bookmark_target(RefName::new(from), RefTarget::absent());
-                put(changed, to, target, beside_git)?;
-                put(changed, from, RefTarget::absent(), beside_git)?;
+                let point = |changed: &mut MutableRepo, old, new| {
+                    changed.set_local_bookmark_target(RefName::new(from), old);
+                    changed.set_local_bookmark_target(RefName::new(to), new);
+                    if beside_git { export_references(changed) } else { Ok(Vec::new()) }
+                };
+                let failed = point(changed, RefTarget::absent(), target.clone())?;
+                if failed.iter().any(|name| name == from || name == to) {
+                    point(changed, target, RefTarget::absent())?;
+                    return Err(refused(JujutsuRefusal::BookmarkNotInGit, to));
+                }
                 format!("rename bookmark {from} to {to}")
             }
             Self::Delete { name, expected } => {
@@ -138,7 +154,7 @@ impl JujutsuRepository {
         source: &str,
         remote: &str,
         destination: &str,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<Option<JujutsuLease>, Error> {
         contained(async {
             let source = short(source);
             let view = self.repo.view();
@@ -158,19 +174,21 @@ impl JujutsuRepository {
             let destination = short(destination);
             let symbol = RefName::new(destination).to_remote_symbol(RemoteName::new(remote));
             let held = view.get_remote_bookmark(symbol);
-            let (true, Some(theirs), Some(default)) =
-                (held.is_tracked(), held.target.as_normal(), self.default_branch(symbol.remote)?)
-            else {
+            let (true, Some(theirs)) = (held.is_tracked(), held.target.as_normal()) else {
                 return Ok(None);
             };
+            let default = self.default_branch(symbol.remote)?;
             if destination != source
                 || TRUNKS.contains(&destination)
-                || default == destination
+                || default.as_deref() == Some(destination)
                 || !self.only_rewrites(theirs, &tip).await?
             {
                 return Ok(None);
             }
-            Ok(Some(theirs.hex()))
+            Ok(Some(JujutsuLease {
+                expected: theirs.hex(),
+                default_branch_known: default.is_some(),
+            }))
         })
     }
 
@@ -285,6 +303,20 @@ fn present(changed: &MutableRepo, name: &str) -> Result<RefTarget, Error> {
 fn require_free(changed: &MutableRepo, name: &str) -> Result<(), Error> {
     if changed.get_local_bookmark(RefName::new(name)).is_present() {
         return Err(not_changed(name, EXISTS));
+    }
+    Ok(())
+}
+
+fn require_place_in_git(changed: &MutableRepo, from: &str, to: &str) -> Result<(), Error> {
+    let below = |name: &str, other: &str| {
+        name.strip_prefix(other).is_some_and(|rest| rest.starts_with('/'))
+    };
+    let taken = changed.view().local_bookmarks().any(|(name, _)| {
+        let name = name.as_str();
+        name != from && (below(name, to) || below(to, name))
+    });
+    if taken {
+        return Err(refused(JujutsuRefusal::BookmarkNotInGit, to));
     }
     Ok(())
 }

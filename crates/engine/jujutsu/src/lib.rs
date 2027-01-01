@@ -14,7 +14,7 @@ mod working_copy;
 
 use shared_errors::Error;
 
-pub use bookmarks::{JujutsuBookmarkChange, JujutsuExchange};
+pub use bookmarks::{JujutsuBookmarkChange, JujutsuExchange, JujutsuLease};
 pub use change::{JujutsuChange, JujutsuChanged};
 pub use comparison::{JujutsuChangedFile, JujutsuComparison, JujutsuFileContents, MAX_FILE_BYTES};
 pub use history::{JujutsuHistory, JujutsuRevision, WORKING_COPY_REVISION};

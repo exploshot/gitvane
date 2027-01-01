@@ -100,6 +100,12 @@ pub(crate) fn write(
         }
         _ => None,
     };
+    if let JujutsuChange::Bookmark(
+        JujutsuBookmarkChange::Create { name, .. } | JujutsuBookmarkChange::Rename { to: name, .. },
+    ) = &change
+    {
+        engine_git::validated_branch_name(name)?;
+    }
     let identity = match &change {
         JujutsuChange::Commit { author, .. } => Some(author.clone()),
         _ => engine_git::get_commit_identity(repository_str(admission)?, environment)?,

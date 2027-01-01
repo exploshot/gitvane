@@ -122,6 +122,28 @@ fn a_bookmark_that_exists_moved_or_has_no_git_name_stays_as_it_is() {
 }
 
 #[test]
+fn a_bookmark_keeps_its_name_when_git_cannot_take_the_new_one() {
+    for refused in ["feature", "a b"] {
+        let mut fixture = Fixture::beside_git();
+        fixture.write(NOTE, "one\n");
+        let first = fixture.commit("First").id().hex();
+        let root = fixture.root();
+        create(root, "old", &first).unwrap();
+        create(root, "feature/x", &first).unwrap();
+        let (from, to) = ("old".to_owned(), refused.to_owned());
+        assert!(matches!(
+            write(root, JujutsuBookmarkChange::Rename { from, to }),
+            Err(Error::Jujutsu { refusal: JujutsuRefusal::BookmarkNotInGit, .. })
+        ));
+        create(root, "later", &first).unwrap();
+        let held = ["feature/x", "later", "old"].map(|name| (name.to_owned(), first.clone()));
+        assert_eq!(bookmarks(root), held);
+        let reference = root.join(".git/refs/heads/old");
+        assert_eq!(std::fs::read_to_string(reference).unwrap().trim(), first);
+    }
+}
+
+#[test]
 fn a_followed_bookmark_takes_a_name_below_its_old_one_and_follows_nothing_more() {
     let mut fixture = Fixture::beside_git();
     fixture.write(NOTE, "one\n");

@@ -18,6 +18,7 @@ const NOTE: &str = "note";
 const ORIGIN: &str = "origin";
 const TOPIC: &str = "topic";
 const TOPIC_REFERENCE: &str = "refs/heads/topic";
+const REMOTE_HEAD: &str = "refs/remotes/origin/HEAD";
 const TRACKED_MAIN: &str = "refs/remotes/origin/main";
 const TRACKED_TOPIC: &str = "refs/remotes/origin/topic";
 
@@ -44,8 +45,9 @@ impl Exchanged {
             .unwrap()
             .push(&[format!("{trunk}:refs/heads/main")], None)
             .unwrap();
+        remote.set_head("refs/heads/main").unwrap();
         git.reference(TRACKED_MAIN, trunk, true, ORIGIN).unwrap();
-        git.reference_symbolic("refs/remotes/origin/HEAD", TRACKED_MAIN, true, ORIGIN).unwrap();
+        git.reference_symbolic(REMOTE_HEAD, TRACKED_MAIN, true, ORIGIN).unwrap();
         let opened = Opened::new(fixture.root());
         let exchanged = Self { opened, git, remote, _fixture: fixture, _directory: directory };
         exchanged.create("@-").await;
@@ -167,6 +169,14 @@ async fn a_rewritten_branch_replaces_only_the_remote_commit_seen_last() {
     let root = exchanged.git.workdir().unwrap();
     let both = [TOPIC_REFERENCE, TRACKED_TOPIC].map(|name| (name.to_owned(), again.to_string()));
     assert_eq!(in_jujutsu(root), both);
+
+    exchanged.git.find_reference(REMOTE_HEAD).unwrap().delete().unwrap();
+    let newest = exchanged.amend("Newest").await;
+    exchanged.remote.set_head(TOPIC_REFERENCE).unwrap();
+    let refused = exchanged.push().await;
+    assert!(matches!(refused, Err(Error::PushNonFastForward { .. })), "{refused:?}");
+    exchanged.remote.set_head("refs/heads/main").unwrap();
+    assert_eq!(exchanged.push().await.unwrap(), newest);
 
     let theirs = exchanged.someone_pushes("theirs\n");
     exchanged.amend("Once more").await;

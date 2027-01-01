@@ -297,6 +297,7 @@ where
                 &admission,
                 operation,
                 environment,
+                credentials.as_ref(),
                 LazyPublication::new(gate.as_ref(), Arc::clone(&publication_admission))
                     .try_only(unattended),
             )? {

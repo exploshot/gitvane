@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use engine_git::{GitEnvironmentPolicy, TransportCheckpointPhase};
-use engine_jujutsu::{Checkpoint, JujutsuChange, JujutsuExchange, JujutsuRepository};
+use engine_git::{CredentialSource, GitEnvironmentPolicy, TransportCheckpointPhase};
+use engine_jujutsu::{Checkpoint, JujutsuChange, JujutsuExchange, JujutsuLease, JujutsuRepository};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullRefusalReason, PullRequest, PullStatus, PushOutcome, PushWarning,
@@ -37,6 +37,7 @@ pub(crate) fn prepared(
     admission: &RepositoryAdmission,
     operation: TransportOperation,
     environment: GitEnvironmentPolicy,
+    credentials: &dyn CredentialSource,
     publication: LazyPublication<'_>,
 ) -> Result<Prepared, Error> {
     match admission.require_without_jujutsu() {
@@ -73,10 +74,20 @@ pub(crate) fn prepared(
         TransportOperation::PushRefspec { mut request } => {
             let (remote, destination) = (&request.remote_name, &request.destination_branch);
             let names = [request.source_branch.as_str(), remote, destination];
-            let expected = expected_before_push(root, publication, names)?;
+            let lease = expected_before_push(root, publication, names)?;
             let exchange = pushed(remote, destination);
-            if request.expected_remote_oid.is_none() {
-                request.expected_remote_oid = expected;
+            if request.expected_remote_oid.is_none()
+                && let Some(lease) = lease
+                && (lease.default_branch_known
+                    || engine_git::is_remote_default_branch(
+                        path_of(root)?,
+                        remote,
+                        destination,
+                        credentials,
+                        environment,
+                    )? == Some(false))
+            {
+                request.expected_remote_oid = Some(lease.expected);
             }
             (TransportOperation::PushRefspec { request }, exchange)
         }
@@ -227,7 +238,7 @@ fn expected_before_push(
     root: &Path,
     publication: LazyPublication<'_>,
     [source, remote, destination]: [&str; 3],
-) -> Result<Option<String>, Error> {
+) -> Result<Option<JujutsuLease>, Error> {
     publication.enter_for(TransportCheckpointPhase::PushBeforeUpload)?;
     let expected = JujutsuRepository::open_to_write(root, None)
         .and_then(|repository| repository.exchange_references(JujutsuExchange::Everything))

@@ -2981,6 +2981,25 @@ pub fn remote_tip(
         .ok_or(Error::GitRefNotFound { operation: OP_LIST_REMOTE_HEADS, git_ref: branch_ref })
 }
 
+pub fn is_remote_default_branch(
+    repo_path: &str,
+    remote_name: &str,
+    branch_name: &str,
+    source: &dyn CredentialSource,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<bool>, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let remote_name = validated_remote_name(remote_name)?;
+    let (branch_ref, _) = deletion_target(branch_name)?;
+    let url =
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
+    let context =
+        SshContext { remote_name: Some(&remote_name), ..SshContext::new(&repo, environment) };
+    let (mut remote, session, _) =
+        advertise(&repo, &url, &branch_ref, RemoteIntent::Push, source, context)?;
+    remote_default_branch(&mut remote, &session, &branch_ref)
+}
+
 pub fn remote_refs(
     repo_path: &str,
     remote_name: &str,

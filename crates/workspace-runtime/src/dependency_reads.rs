@@ -9,8 +9,8 @@ use dependency_insights::inventory::{LockInventory, inventory_with_direct};
 use dependency_insights::license_diff::package_concerns;
 use dependency_insights::license_source::license_sources;
 use dependency_insights::locate::{
-    apply_lockfile_licenses, local_cargo_licenses, local_cargo_row_licenses, lockfile_location,
-    span_location,
+    apply_lockfile_licenses, local_cargo_licenses, local_cargo_row_licenses, local_node_licenses,
+    lockfile_location, span_location,
 };
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
@@ -307,6 +307,8 @@ pub fn read_inventory(
                     .filter_map(|node| node.lockfile.clone()),
             )?;
             read.notices.extend(apply_lockfile_licenses(&mut read.inventory, &lockfiles));
+            let root = git_engine::discover_repository_root(std::path::Path::new(path), false)?;
+            read.notices.extend(local_node_licenses(&mut read.inventory, &root, checkpoint)?);
             let sources = index.documents(path, &entry, license_sources().map(str::to_owned))?;
             let nodes = read.inventory.nodes.iter().map(|node| {
                 (&node.identity, node.resolved_version.as_str(), node.license.as_deref())

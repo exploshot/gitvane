@@ -18,6 +18,7 @@ const FUTURE_RELEASE_TOLERANCE_SECONDS: i64 = 3_600;
 const MAX_RELEASE_RECORDS: usize = 20_000;
 const INVALID_NUGET_METADATA: &str = "invalid NuGet metadata";
 const INVALID_PYPI_METADATA: &str = "invalid PyPI metadata";
+const PYPI_NO_LICENSE: &str = "UNKNOWN";
 const INVALID_MAVEN_METADATA: &str = "invalid Maven metadata";
 const DATE_VERSION_FLOOR: u64 = 19_000_000;
 const INVALID_GO_METADATA: &str = "invalid Go proxy metadata";
@@ -97,6 +98,8 @@ struct PythonInfo {
     name: String,
     version: String,
     license_expression: Option<String>,
+    #[serde(default)]
+    license: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -345,7 +348,11 @@ pub(super) fn parse(
             {
                 return Err(invalid(ecosystem, POPULATION_MISMATCH));
             }
-            if let Some(license) = project.info.license_expression
+            let written = project.info.license.as_ref().and_then(serde_json::Value::as_str);
+            let written = written
+                .filter(|text| *text != PYPI_NO_LICENSE && license_within_cap(text))
+                .map(str::to_owned);
+            if let Some(license) = project.info.license_expression.or(written)
                 && let Some(version) = ecosystem.version(&project.info.version)
             {
                 licenses.insert(version, license);

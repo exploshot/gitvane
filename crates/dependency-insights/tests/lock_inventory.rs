@@ -499,3 +499,69 @@ fn npm_v1_alias_keeps_its_subtree() {
     assert_eq!(deep.len(), 1);
     assert_eq!(deep[0].identity.name, "z");
 }
+
+const SHRINKWRAP: &str = r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"left":"1.0.0"}},"node_modules/left":{"version":"1.0.0","license":"MIT","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz"}}}"#;
+
+#[test]
+fn npm_shrinkwrap_licences_are_read_like_package_lock() {
+    let documents = BTreeMap::from([
+        ("package.json".to_owned(), br#"{"dependencies":{"left":"1.0.0"}}"#.to_vec()),
+        ("npm-shrinkwrap.json".to_owned(), SHRINKWRAP.as_bytes().to_vec()),
+    ]);
+    let mut result = inventory(documents.clone(), &[Ecosystem::Npm], OID).expect("shrinkwrap");
+    assert_eq!(dependency_insights::locate::apply_lockfile_licenses(&mut result, &documents), None);
+    assert_eq!(result.nodes.len(), 1);
+    assert_eq!(result.nodes[0].license.as_deref(), Some("MIT"));
+}
+
+const PNPM_INSTALLED_LOCK: &str = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      left:\n        specifier: 1.0.0\n        version: 1.0.0\n      '@scope/peered':\n        specifier: 2.0.0\n        version: 2.0.0\n      linked:\n        specifier: 1.0.0\n        version: 1.0.0\n      stale:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  left@1.0.0:\n    resolution: {integrity: sha512-left}\n  '@scope/peered@2.0.0':\n    resolution: {integrity: sha512-peered}\n  linked@1.0.0:\n    resolution: {integrity: sha512-linked}\n  stale@1.0.0:\n    resolution: {integrity: sha512-stale}\nsnapshots:\n  left@1.0.0: {}\n  '@scope/peered@2.0.0': {}\n  linked@1.0.0: {}\n  stale@1.0.0: {}\n";
+
+#[test]
+fn pnpm_licences_come_from_installed_packages_inside_the_repository() {
+    let repository = tempfile::tempdir().expect("repository");
+    let outside = tempfile::tempdir().expect("outside");
+    let install = |folder: &std::path::Path, name: &str, version: &str, license: &str| {
+        std::fs::create_dir_all(folder).expect("package folder");
+        let manifest =
+            format!(r#"{{"name":"{name}","version":"{version}","license":"{license}"}}"#);
+        std::fs::write(folder.join("package.json"), manifest).expect("package manifest");
+    };
+    let store = repository.path().join("web/node_modules/.pnpm");
+    install(&store.join("left@1.0.0/node_modules/left"), "left", "1.0.0", "MIT");
+    let peered = store.join("@scope+peered@2.0.0_react@18.0.0/node_modules/@scope/peered");
+    install(&peered, "@scope/peered", "2.0.0", "Apache-2.0");
+    install(&store.join("stale@1.0.0/node_modules/stale"), "stale", "0.9.0", "ISC");
+    install(outside.path(), "linked", "1.0.0", "GPL-3.0-only");
+    std::os::unix::fs::symlink(outside.path(), repository.path().join("web/node_modules/linked"))
+        .expect("link");
+    let documents = BTreeMap::from([
+        (
+            "web/package.json".to_owned(),
+            br#"{"dependencies":{"left":"1.0.0","@scope/peered":"2.0.0","linked":"1.0.0","stale":"1.0.0"}}"#
+                .to_vec(),
+        ),
+        ("web/pnpm-lock.yaml".to_owned(), PNPM_INSTALLED_LOCK.as_bytes().to_vec()),
+    ]);
+    let mut result = inventory(documents, &[Ecosystem::Npm], OID).expect("pnpm lockfile");
+    let notice = dependency_insights::locate::local_node_licenses(
+        &mut result,
+        repository.path(),
+        &|| Ok(()),
+    )
+    .expect("installed licences");
+    assert_eq!(notice, None);
+    let licences: BTreeMap<&str, Option<&str>> = result
+        .nodes
+        .iter()
+        .map(|node| (node.identity.name.as_str(), node.license.as_deref()))
+        .collect();
+    assert_eq!(
+        licences,
+        BTreeMap::from([
+            ("@scope/peered", Some("Apache-2.0")),
+            ("left", Some("MIT")),
+            ("linked", None),
+            ("stale", None),
+        ])
+    );
+}

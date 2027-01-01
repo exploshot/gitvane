@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::*;
+use shared_types::license_within_cap;
 
 use crate::revision::{
     ancestors, check_declaration, constrained, declared_row, directory, identified, invalid_at,
@@ -20,6 +21,9 @@ const EMBEDDED_CONFIGURATION: [&str; 2] = ["vcpkg-configuration", "configuration
 const MINIMUM_KEY: &str = "version>=";
 const DEPENDENCIES: &str = "dependencies";
 const OVERRIDES: &str = "overrides";
+const OVERLAY_PORTS: &str = "overlay-ports";
+const PORT_NAME: &str = "name";
+const PORT_LICENSE: &str = "license";
 const INDIRECT: &str = "indirect";
 const RANGE_MARK: char = '[';
 const INVALID_REFERENCE: &str = "invalid Conan reference";
@@ -232,14 +236,51 @@ fn source_of(configured: Option<&Result<Value>>, name: &str) -> PackageSource {
     }
 }
 
-fn configuration(documents: &Documents, path: &str, manifest: &Value) -> Option<Result<Value>> {
+fn configuration<'a>(
+    documents: &Documents,
+    path: &'a str,
+    manifest: &Value,
+) -> Option<(&'a str, Result<Value>)> {
     match EMBEDDED_CONFIGURATION.iter().find_map(|key| manifest.get(key)) {
-        Some(embedded) => Some(Ok(embedded.clone())),
+        Some(embedded) => Some((directory(path), Ok(embedded.clone()))),
         None => ancestors(path).into_iter().find_map(|root| {
             let file = join(root, VCPKG_CONFIGURATION);
-            documents.get(&file).map(|bytes| object(&file, bytes))
+            documents.get(&file).map(|bytes| (root, object(&file, bytes)))
         }),
     }
+}
+
+fn below(base: &str, relative: &str) -> Option<String> {
+    let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn overlay_port(documents: &Documents, base: &str, overlay: &str, name: &str) -> Option<Value> {
+    let folder = below(base, overlay)?;
+    [folder.clone(), join(&folder, name)].into_iter().find_map(|port| {
+        let file = join(&port, VCPKG_MANIFEST);
+        let manifest = object(&file, documents.get(&file)?).ok()?;
+        (manifest.get(PORT_NAME).and_then(Value::as_str) == Some(name)).then_some(manifest)
+    })
+}
+
+fn port_license(documents: &Documents, base: &str, config: &Value, name: &str) -> Option<String> {
+    let overlays = config.get(OVERLAY_PORTS)?.as_array()?;
+    let port = overlays
+        .iter()
+        .filter_map(Value::as_str)
+        .find_map(|overlay| overlay_port(documents, base, overlay, name))?;
+    let license = port.get(PORT_LICENSE)?.as_str()?;
+    license_within_cap(license).then(|| license.to_owned())
 }
 
 fn list<'a>(path: &str, value: &'a Value, key: &str) -> Result<&'a [Value]> {
@@ -263,6 +304,7 @@ fn pinned(entry: &Value) -> Option<(&str, String)> {
 fn vcpkg(documents: &Documents, path: &str, bytes: &[u8]) -> Result<Vec<DependencyInsight>> {
     let manifest = object(path, bytes)?;
     let configured = configuration(documents, path, &manifest);
+    let source = |name: &str| source_of(configured.as_ref().map(|(_, config)| config), name);
     let mut overrides = BTreeMap::new();
     for entry in list(path, &manifest, OVERRIDES)? {
         let (name, version) = pinned(entry).ok_or_else(|| invalid_at(path, INVALID_DOCUMENT))?;
@@ -289,14 +331,19 @@ fn vcpkg(documents: &Documents, path: &str, bytes: &[u8]) -> Result<Vec<Dependen
                 (None, None) => Requirement::Any,
             };
             declared.insert(name);
-            let identity = (Ecosystem::Vcpkg, name, source_of(configured.as_ref(), name));
+            let identity = (Ecosystem::Vcpkg, name, source(name));
             let version = pinned.map(|version| (version, path));
             found.push(identity, (&requirement.written(), section), version)?;
         }
     }
     for (name, version) in overrides.iter().filter(|(name, _)| !declared.contains(*name)) {
-        let identity = (Ecosystem::Vcpkg, *name, source_of(configured.as_ref(), name));
+        let identity = (Ecosystem::Vcpkg, *name, source(name));
         found.push(identity, (version, OVERRIDES), Some((version, path)))?;
+    }
+    if let Some((base, Ok(config))) = &configured {
+        for row in &mut found.rows {
+            row.releases.license = port_license(documents, base, config, &row.identity.name);
+        }
     }
     Ok(found.rows)
 }

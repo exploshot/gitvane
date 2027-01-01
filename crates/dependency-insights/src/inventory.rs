@@ -186,7 +186,7 @@ fn listed_node(row: &DependencyInsight) -> Option<DependencyNode> {
         manifest: identity.manifest_path.clone(),
         lockfile,
         span: None,
-        license: None,
+        license: row.releases.license.clone(),
     })
 }
 

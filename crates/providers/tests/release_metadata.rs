@@ -666,3 +666,45 @@ async fn pre_one_breaking_upgrades_are_flagged_for_both_ecosystems() {
     }
     assert!(observed >= MIN_PRIVATE_POPULATION);
 }
+
+#[tokio::test]
+async fn pypi_takes_the_licence_field_when_there_is_no_expression() {
+    let identity = DependencyIdentity {
+        ecosystem: Ecosystem::PyPi,
+        name: "requests".to_owned(),
+        ..release_fixture(Ecosystem::Npm).0
+    };
+    let long = "permission ".repeat(40);
+    let cases = [
+        (None, Some("Apache-2.0"), Some("Apache-2.0")),
+        (None, Some("Apache 2.0"), Some("Apache 2.0")),
+        (Some("MIT"), Some("BSD"), Some("MIT")),
+        (None, Some(long.as_str()), None),
+        (None, Some("line one\nline two"), None),
+        (None, Some("UNKNOWN"), None),
+        (None, None, None),
+    ];
+    let mut observed = 0;
+    for (expression, free, expected) in cases {
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "info": {"name": "requests", "version": "1.0.0",
+                     "license_expression": expression, "license": free},
+            "releases": {"1.0.0": [{"yanked": false}]}
+        }))
+        .expect("payload");
+        let http = FakeHttp::response(StatusCode::OK, &payload, HeaderMap::new(), None);
+        let value = lookup_release(
+            &online_settings(),
+            &identity,
+            "",
+            TEST_INSTALLED,
+            false,
+            &RegistryReleaseTransport::new(http),
+        )
+        .await
+        .expect("pypi release");
+        assert_eq!(value.license.as_deref(), expected, "{free:?}");
+        observed += 1;
+    }
+    assert_eq!(observed, 7);
+}

@@ -85,3 +85,29 @@ fn conan_and_vcpkg_files_give_versions_only_where_they_name_one() {
     let analysed = analyze(&documents(), &ecosystems).expect("analyze");
     assert_eq!(reject_notices(analysed).expect("a recipe does not block").len(), 6);
 }
+
+#[test]
+fn vcpkg_overlay_ports_in_the_repository_name_the_licence() {
+    let documents: BTreeMap<String, Vec<u8>> = [
+        ("app/vcpkg.json", r#"{"dependencies": ["zlib", "curl", "fmt"]}"#),
+        ("app/vcpkg-configuration.json", r#"{"overlay-ports": ["./ports", "../extra/curl"]}"#),
+        ("app/ports/zlib/vcpkg.json", r#"{"name": "zlib", "version": "1.3", "license": "Zlib"}"#),
+        ("extra/curl/vcpkg.json", r#"{"name": "curl", "version": "8.0.0", "license": "curl"}"#),
+        ("other/fmt/vcpkg.json", r#"{"name": "fmt", "version": "10.0.0", "license": "MIT"}"#),
+    ]
+    .into_iter()
+    .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()))
+    .collect();
+    let read = inventory_with_direct(documents, &[Ecosystem::Vcpkg], "rev").expect("inventory");
+    let licences: BTreeMap<&str, Option<&str>> = read
+        .inventory
+        .nodes
+        .iter()
+        .filter(|node| node.manifest == "app/vcpkg.json")
+        .map(|node| (node.identity.name.as_str(), node.license.as_deref()))
+        .collect();
+    assert_eq!(
+        licences,
+        BTreeMap::from([("curl", Some("curl")), ("fmt", None), ("zlib", Some("Zlib"))])
+    );
+}

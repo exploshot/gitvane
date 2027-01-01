@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
@@ -6,6 +7,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use rustix::fs::{Dir, FileType, Mode, OFlags, open, openat};
+use rustix::io::Errno;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::{DependencyLocation, license_within_cap};
 use shared_types::dependency_insights::{
@@ -13,12 +15,18 @@ use shared_types::dependency_insights::{
     GO_MANIFEST, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_VERSION_BYTES, PackageSource, SourceSpan,
 };
 
+use crate::npm::SHRINKWRAP_LOCK;
 use crate::python::{POETRY_LOCK, UV_LOCK};
+use crate::revision::directory;
 
 const CARGO_LOCKFILE: &str = "Cargo.lock";
 const NPM_LOCKFILE: &str = "package-lock.json";
 const PNPM_LOCKFILE: &str = "pnpm-lock.yaml";
 const NODE_MODULES: &str = "node_modules/";
+const MODULES_FOLDER: &str = "node_modules";
+const PNPM_STORE: &str = ".pnpm";
+const PACKAGE_MANIFEST: &str = "package.json";
+const MAX_PACKAGE_NAME_PARTS: usize = 2;
 const NUGET_LOCKFILE: &str = "packages.lock.json";
 const NPM_PACKAGES: &str = "packages";
 const NPM_VERSION_LOOKAHEAD: usize = 6;
@@ -143,9 +151,20 @@ fn cargo_license(registry: &OwnedFd, name: &str, version: &str) -> io::Result<St
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
     let package = openat(registry, format!("{name}-{version}"), DIRECTORY_FLAGS, Mode::empty())?;
+    let text = read_document(&package, "Cargo.toml")?;
+    let document: toml::Value =
+        toml::from_str(&text).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    match document.get("package").and_then(|package| package.get("license")) {
+        None => Err(io::Error::from(io::ErrorKind::NotFound)),
+        Some(toml::Value::String(license)) if license_within_cap(license) => Ok(license.clone()),
+        _ => Err(io::Error::from(io::ErrorKind::InvalidData)),
+    }
+}
+
+fn read_document(folder: &OwnedFd, name: &str) -> io::Result<String> {
     let manifest = openat(
-        &package,
-        "Cargo.toml",
+        folder,
+        name,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
@@ -160,13 +179,124 @@ fn cargo_license(registry: &OwnedFd, name: &str, version: &str) -> io::Result<St
     if text.len() as u64 > limit {
         return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
-    let document: toml::Value =
-        toml::from_str(&text).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    match document.get("package").and_then(|package| package.get("license")) {
-        None => Err(io::Error::from(io::ErrorKind::NotFound)),
-        Some(toml::Value::String(license)) if license_within_cap(license) => Ok(license.clone()),
-        _ => Err(io::Error::from(io::ErrorKind::InvalidData)),
+    Ok(text)
+}
+
+struct InstalledModules {
+    modules: OwnedFd,
+    store: Option<(OwnedFd, BTreeSet<String>)>,
+}
+
+fn descend<'a>(
+    from: &OwnedFd,
+    names: impl Iterator<Item = &'a str>,
+) -> io::Result<Option<OwnedFd>> {
+    let mut current = from.try_clone()?;
+    for name in names {
+        current = match openat(&current, name, DIRECTORY_FLAGS, Mode::empty()) {
+            Ok(next) => next,
+            Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
     }
+    Ok(Some(current))
+}
+
+impl InstalledModules {
+    fn open(repository: &Path, folder: &str) -> io::Result<Option<Self>> {
+        let root = open(repository, DIRECTORY_FLAGS, Mode::empty())?;
+        let below = folder.split('/').filter(|part| !part.is_empty()).chain([MODULES_FOLDER]);
+        let Some(modules) = descend(&root, below)? else { return Ok(None) };
+        let store = match descend(&modules, std::iter::once(PNPM_STORE))? {
+            Some(store) => {
+                let mut folders = BTreeSet::new();
+                for entry in Dir::read_from(&store)?.take(MAX_DEPENDENCY_INSIGHTS) {
+                    folders.insert(entry?.file_name().to_string_lossy().into_owned());
+                }
+                Some((store, folders))
+            }
+            None => None,
+        };
+        Ok(Some(Self { modules, store }))
+    }
+
+    fn package(&self, name: &str, version: &str) -> io::Result<Option<OwnedFd>> {
+        if let Some((store, folders)) = &self.store {
+            let exact = format!("{}@{version}", name.replace('/', "+"));
+            let peers = format!("{exact}_");
+            let folder = folders.get(&exact).or_else(|| {
+                folders.range(peers.clone()..).next().filter(|found| found.starts_with(&peers))
+            });
+            if let Some(folder) = folder {
+                let below = [folder.as_str(), MODULES_FOLDER].into_iter().chain(name.split('/'));
+                if let Some(package) = descend(store, below)? {
+                    return Ok(Some(package));
+                }
+            }
+        }
+        descend(&self.modules, name.split('/'))
+    }
+
+    fn license(&self, name: &str, version: &str) -> io::Result<Option<String>> {
+        if name.split('/').count() > MAX_PACKAGE_NAME_PARTS
+            || name.split('/').any(|part| part.is_empty() || part.starts_with('.'))
+            || semver::Version::parse(version).is_err()
+        {
+            return Ok(None);
+        }
+        let Some(package) = self.package(name, version)? else { return Ok(None) };
+        let text = read_document(&package, PACKAGE_MANIFEST)?;
+        let manifest: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let field = |key: &str| manifest.get(key).and_then(serde_json::Value::as_str);
+        if field("name") != Some(name) || field("version") != Some(version) {
+            return Ok(None);
+        }
+        match field("license") {
+            Some(license) if !license_within_cap(license) => {
+                Err(io::Error::from(io::ErrorKind::InvalidData))
+            }
+            license => Ok(license.map(str::to_owned)),
+        }
+    }
+}
+
+pub fn local_node_licenses(
+    inventory: &mut DependencyInventory,
+    repository: &Path,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<Option<DependencyNotice>> {
+    let mut installed = BTreeMap::new();
+    let (mut failed, mut detail) = (0, String::new());
+    for node in &mut inventory.nodes {
+        let Some(lockfile) = &node.lockfile else { continue };
+        if node.identity.ecosystem != Ecosystem::Npm
+            || node.identity.source != PackageSource::Registry
+            || node.license.is_some()
+        {
+            continue;
+        }
+        checkpoint()?;
+        let folder = directory(lockfile);
+        let modules = match installed.entry(folder.to_owned()) {
+            Entry::Occupied(slot) => slot.into_mut(),
+            Entry::Vacant(slot) => slot.insert(InstalledModules::open(repository, folder)),
+        };
+        let found = match modules {
+            Ok(Some(modules)) => modules.license(&node.identity.name, &node.resolved_version),
+            Ok(None) => Ok(None),
+            Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
+        };
+        match found {
+            Ok(license) => node.license = license,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                failed += 1;
+                detail = error.to_string();
+            }
+        }
+    }
+    Ok((failed > 0).then_some(DependencyNotice::UnreadableLicenses { packages: failed, detail }))
 }
 
 fn basename(path: &str) -> &str {
@@ -186,7 +316,9 @@ pub fn lockfile_licenses(
     documents: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BTreeMap<LicenseKey, String>> {
     let mut licences = BTreeMap::new();
-    for (path, bytes) in documents.iter().filter(|(path, _)| basename(path) == NPM_LOCKFILE) {
+    let npm_locks = [NPM_LOCKFILE, SHRINKWRAP_LOCK];
+    let locks = documents.iter().filter(|(path, _)| npm_locks.contains(&basename(path)));
+    for (path, bytes) in locks {
         let document: serde_json::Value =
             serde_json::from_slice(bytes).map_err(|error| parse_failed(path, error.to_string()))?;
         let Some(packages) = document.get(NPM_PACKAGES).and_then(serde_json::Value::as_object)

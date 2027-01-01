@@ -575,15 +575,7 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool, discovered: bool) {
         )
         .unwrap(),
     );
-    let listener = UnixListener::bind(runtime.join(DAEMON_SOCKET_NAME)).unwrap();
-    let serving = tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let server = Arc::clone(&server);
-            tokio::spawn(async move {
-                let _ = server.serve_private_stream(stream).await;
-            });
-        }
-    });
+    let serving = crate::common::serve_private(server, runtime.join(DAEMON_SOCKET_NAME));
 
     let dry_command = daemon_hygiene_command(
         remote,

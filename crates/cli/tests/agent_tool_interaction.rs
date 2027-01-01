@@ -1,14 +1,14 @@
 use crate::common;
 use gitvane_cli::commands::agent_tool::{ToolCommand, run_with_service};
 use gitvane_cli::target::Local;
-use gitvane_core::agent_tooling::tooling_service;
+use gitvane_core::agent_tooling::{SharedToolingService, tooling_service};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, RunGroupId, RunKind};
 use shared_types::agent_tooling::{
     GitVaneTool, ToolApproval, ToolApprovalScope, ToolCallRecord, ToolCallRecordInput,
     ToolDecision, ToolDecisionSource,
 };
 use std::sync::Arc;
-use store::open_app_sql_store;
+use store::{SqlStore, open_app_sql_store};
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -24,20 +24,18 @@ const AUDIT_SERVER: &str = "gitvane-mcp-server";
 const AUDIT_TOOL: &str = "commit_diff";
 const INITIAL_REVISION: u64 = 0;
 
+fn open_tooling(fixture: &common::Fixture) -> (Local, Arc<SqlStore>, SharedToolingService) {
+    let path = &fixture.path;
+    let local = Local::open(path.clone(), path.clone(), path.clone(), false, false, None).unwrap();
+    let store = Arc::new(open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap());
+    let service = tooling_service(local.scope(), Arc::clone(&store));
+    (local, store, service)
+}
+
 #[tokio::test]
 async fn approval_scope_round_trips_through_shared_service() {
     let fixture = common::repository();
-    let local = Local::open(
-        fixture.path.clone(),
-        fixture.path.clone(),
-        fixture.path.clone(),
-        false,
-        false,
-        None,
-    )
-    .unwrap();
-    let store = Arc::new(open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap());
-    let service = tooling_service(local.scope(), store);
+    let (_local, _store, service) = open_tooling(&fixture);
     let path = fixture.path.to_str().unwrap();
     let set = run_with_service(
         ToolCommand::Scope { set: Some(gitvane_cli::commands::agent_tool::ScopeValue::PerRun) },
@@ -56,17 +54,7 @@ async fn approval_scope_round_trips_through_shared_service() {
 #[tokio::test]
 async fn grant_approval_rejects_invalid_tools_before_touching_store() {
     let fixture = common::repository();
-    let local = Local::open(
-        fixture.path.clone(),
-        fixture.path.clone(),
-        fixture.path.clone(),
-        false,
-        false,
-        None,
-    )
-    .unwrap();
-    let store = Arc::new(open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap());
-    let service = tooling_service(local.scope(), store);
+    let (_local, _store, service) = open_tooling(&fixture);
     let failure = run_with_service(
         ToolCommand::GrantApprove {
             run_id: RUN_ID.to_owned(),
@@ -83,17 +71,7 @@ async fn grant_approval_rejects_invalid_tools_before_touching_store() {
 #[tokio::test]
 async fn tool_calls_return_typed_denial_audit_for_admitted_run() {
     let fixture = common::repository();
-    let local = Local::open(
-        fixture.path.clone(),
-        fixture.path.clone(),
-        fixture.path.clone(),
-        false,
-        false,
-        None,
-    )
-    .unwrap();
-    let store = Arc::new(open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap());
-    let service = tooling_service(local.scope(), Arc::clone(&store));
+    let (local, store, service) = open_tooling(&fixture);
     let run_id = AgentRunId::try_from(RUN_ID.to_owned()).unwrap();
     let repository_id = local.admission().unwrap().common().to_str().unwrap().to_owned();
     store
@@ -145,17 +123,7 @@ async fn tool_calls_return_typed_denial_audit_for_admitted_run() {
 #[tokio::test]
 async fn saved_approvals_are_listed_and_taken_back() {
     let fixture = common::repository();
-    let local = Local::open(
-        fixture.path.clone(),
-        fixture.path.clone(),
-        fixture.path.clone(),
-        false,
-        false,
-        None,
-    )
-    .unwrap();
-    let store = Arc::new(open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap());
-    let service = tooling_service(local.scope(), Arc::clone(&store));
+    let (_local, store, service) = open_tooling(&fixture);
     let path = fixture.path.to_str().unwrap();
     store::set_tool_approval_scope(&store, ToolApprovalScope::Global).await.unwrap();
     store::set_tool_approval_policy_digest(&store, OTHER_REPOSITORY, DIGEST).await.unwrap();

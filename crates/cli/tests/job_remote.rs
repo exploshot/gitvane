@@ -11,7 +11,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::Arc;
-use tokio::net::UnixListener;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 use workspace_runtime::repository_operation::{
@@ -79,15 +78,7 @@ async fn another_gv_process_resolves_a_real_daemon_job_after_its_session_closes(
         )
         .unwrap(),
     );
-    let listener = UnixListener::bind(runtime.join("gitvane.sock")).unwrap();
-    let serving = tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let server = Arc::clone(&server);
-            tokio::spawn(async move {
-                let _ = server.serve_private_stream(stream).await;
-            });
-        }
-    });
+    let serving = crate::common::serve_private(server, runtime.join("gitvane.sock"));
     let stream = tokio::net::UnixStream::connect(runtime.join("gitvane.sock")).await.unwrap();
     let client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
         stream,

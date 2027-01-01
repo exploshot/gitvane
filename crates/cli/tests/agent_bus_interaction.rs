@@ -55,8 +55,7 @@ fn invoke_scoped(root: &Path, repository: &Path, args: &[&str], json_output: boo
     command.args(["agent", "bus"]).args(args).output().expect("scoped gv output")
 }
 
-fn scoped_json_success(root: &Path, repository: &Path, args: &[&str], command: &str) -> Value {
-    let output = invoke_scoped(root, repository, args, true);
+fn success_result(output: Output, command: &str) -> Value {
     assert!(
         output.status.success(),
         "stdout: {} stderr: {}",
@@ -64,10 +63,15 @@ fn scoped_json_success(root: &Path, repository: &Path, args: &[&str], command: &
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stderr.is_empty());
-    let reply: Value = serde_json::from_slice(&output.stdout).expect("scoped JSON reply");
+    let reply: Value = serde_json::from_slice(&output.stdout).expect("JSON reply");
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["command"], command);
     reply["result"].clone()
+}
+
+fn scoped_json_success(root: &Path, repository: &Path, args: &[&str], command: &str) -> Value {
+    let output = invoke_scoped(root, repository, args, true);
+    success_result(output, command)
 }
 
 fn scoped_run_record(run_id: AgentRunId, repository_id: String) -> store::AgentRunRecord {
@@ -133,17 +137,7 @@ async fn scoped_bus_fixture() -> ScopedBusFixture {
 
 fn json_success(root: &Path, args: &[&str], command: &str) -> Value {
     let output = invoke(root, args, true);
-    assert!(
-        output.status.success(),
-        "stdout: {} stderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(output.stderr.is_empty());
-    let reply: Value = serde_json::from_slice(&output.stdout).expect("JSON reply");
-    assert_eq!(reply["status"], "success");
-    assert_eq!(reply["command"], command);
-    reply["result"].clone()
+    success_result(output, command)
 }
 
 #[tokio::test]

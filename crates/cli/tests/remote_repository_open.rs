@@ -10,7 +10,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
 use workspace_runtime::jobs::GitScheduler;
@@ -76,15 +75,7 @@ fn serve(fixture: &common::Fixture) -> (tempfile::TempDir, JoinHandle<()>) {
         )
         .unwrap(),
     );
-    let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).unwrap();
-    let serving = tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let server = Arc::clone(&server);
-            tokio::spawn(async move {
-                let _ = server.serve_private_stream(stream).await;
-            });
-        }
-    });
+    let serving = crate::common::serve_private(server, runtime.path().join("gitvane.sock"));
     (runtime, serving)
 }
 

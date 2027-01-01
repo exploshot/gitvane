@@ -138,6 +138,38 @@ pub fn commit_index(repo: &git2::Repository, message: &str) -> git2::Oid {
     test_support::commit_staged_to(repo, Some("HEAD"), &parents, message, &signature())
 }
 
+pub fn create_topic_branch(fixture: &Fixture, content: &str) -> git2::Oid {
+    test_support::write_and_stage(&fixture.repo, TRACKED, content);
+    let (repo, head) = (&fixture.repo, [fixture.head]);
+    let topic = test_support::commit_staged_to(repo, None, &head, "topic", &signature());
+    repo.branch("topic", &repo.find_commit(topic).unwrap(), false).unwrap();
+    let head_commit = repo.find_object(fixture.head, None).unwrap();
+    repo.reset(&head_commit, git2::ResetType::Hard, None).unwrap();
+    topic
+}
+
+#[cfg(unix)]
+pub fn serve_private<H>(
+    server: std::sync::Arc<providers_remote::RemoteServer<H>>,
+    socket: impl AsRef<Path>,
+) -> tokio::task::JoinHandle<()>
+where
+    H: providers_remote::ReadHandler<
+            Operation = workspace_runtime::repository_operation::RepositoryOperation,
+            Output = workspace_runtime::repository_operation::RepositoryResult,
+        >,
+{
+    let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let server = std::sync::Arc::clone(&server);
+            tokio::spawn(async move {
+                let _ = server.serve_private_stream(stream).await;
+            });
+        }
+    })
+}
+
 pub fn commit_on(
     repo: &git2::Repository,
     reference: &str,

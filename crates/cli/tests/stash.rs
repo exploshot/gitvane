@@ -117,34 +117,29 @@ fn stash_save_reverts_the_working_tree_and_records_a_reflog_entry() {
     assert_eq!(reflog.len(), 1);
 }
 
-#[test]
-fn stash_apply_reapplies_the_change_without_removing_the_stash() {
+fn assert_reapplies(command: &str, operation: &str, remaining: usize) {
     let fixture = configured();
     dirty(&fixture, DIRTY_CONTENT);
     save(&fixture, "wip");
 
-    let reply = json_ok(&fixture.path, ["stash", "apply", "0"], "stash.apply", "applyStash");
+    let reply =
+        json_ok(&fixture.path, ["stash", command, "0"], &format!("stash.{command}"), operation);
     let changed = reply["result"]["data"]["changedPaths"].as_array().unwrap();
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["path"], TRACKED);
     assert_eq!(changed[0]["worktreeStatus"], "modified");
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT.as_bytes());
-    assert_eq!(stash_count(&fixture), 1);
+    assert_eq!(stash_count(&fixture), remaining);
+}
+
+#[test]
+fn stash_apply_reapplies_the_change_without_removing_the_stash() {
+    assert_reapplies("apply", "applyStash", 1);
 }
 
 #[test]
 fn stash_pop_reapplies_the_change_and_removes_the_stash() {
-    let fixture = configured();
-    dirty(&fixture, DIRTY_CONTENT);
-    save(&fixture, "wip");
-
-    let reply = json_ok(&fixture.path, ["stash", "pop", "0"], "stash.pop", "popStash");
-    let changed = reply["result"]["data"]["changedPaths"].as_array().unwrap();
-    assert_eq!(changed.len(), 1);
-    assert_eq!(changed[0]["path"], TRACKED);
-    assert_eq!(changed[0]["worktreeStatus"], "modified");
-    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT.as_bytes());
-    assert_eq!(stash_count(&fixture), 0);
+    assert_reapplies("pop", "popStash", 0);
 }
 
 #[test]

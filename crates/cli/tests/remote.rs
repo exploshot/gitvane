@@ -12,11 +12,11 @@ fn config_and_tracking(repository: &std::path::Path) -> (Vec<u8>, Vec<u8>) {
     (config.stdout, tracking.stdout)
 }
 
-#[test]
-fn remote_add_matches_git_config_and_output() {
-    let actual = common::repository();
-    let stock = common::repository();
-    let arguments = ["remote", "add", "origin", "https://example.invalid/project.git"];
+fn assert_matches_stock<const N: usize>(
+    actual: &common::Fixture,
+    stock: &common::Fixture,
+    arguments: [&str; N],
+) {
     let expected = git_in(&stock.path, &arguments);
     let observed = gv_in(&actual.path, arguments);
     assert!(expected.status.success());
@@ -24,6 +24,14 @@ fn remote_add_matches_git_config_and_output() {
     assert_eq!(observed.stdout, expected.stdout);
     assert_eq!(observed.stderr, expected.stderr);
     assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+}
+
+#[test]
+fn remote_add_matches_git_config_and_output() {
+    let actual = common::repository();
+    let stock = common::repository();
+    let arguments = ["remote", "add", "origin", "https://example.invalid/project.git"];
+    assert_matches_stock(&actual, &stock, arguments);
 }
 
 #[test]
@@ -35,13 +43,7 @@ fn remote_remove_matches_git_config_tracking_and_output() {
         fixture.repo.reference("refs/remotes/origin/main", fixture.head, false, "fixture").unwrap();
     }
     let arguments = ["remote", "remove", "origin"];
-    let expected = git_in(&stock.path, &arguments);
-    let observed = gv_in(&actual.path, arguments);
-    assert!(expected.status.success());
-    assert_eq!(observed.status.code(), expected.status.code());
-    assert_eq!(observed.stdout, expected.stdout);
-    assert_eq!(observed.stderr, expected.stderr);
-    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+    assert_matches_stock(&actual, &stock, arguments);
 }
 
 #[test]
@@ -57,13 +59,7 @@ fn remote_rename_matches_git_config_tracking_and_output() {
         config.set_str("remote.origin.pushurl", "https://example.invalid/push.git").unwrap();
     }
     let arguments = ["remote", "rename", "origin", "upstream"];
-    let expected = git_in(&stock.path, &arguments);
-    let observed = gv_in(&actual.path, arguments);
-    assert!(expected.status.success());
-    assert_eq!(observed.status.code(), expected.status.code());
-    assert_eq!(observed.stdout, expected.stdout);
-    assert_eq!(observed.stderr, expected.stderr);
-    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+    assert_matches_stock(&actual, &stock, arguments);
 }
 
 #[test]
@@ -74,13 +70,7 @@ fn remote_set_url_matches_git_config_and_output() {
         fixture.repo.remote("origin", "https://example.invalid/project.git").unwrap();
     }
     let arguments = ["remote", "set-url", "origin", "https://example.invalid/moved.git"];
-    let expected = git_in(&stock.path, &arguments);
-    let observed = gv_in(&actual.path, arguments);
-    assert!(expected.status.success());
-    assert_eq!(observed.status.code(), expected.status.code());
-    assert_eq!(observed.stdout, expected.stdout);
-    assert_eq!(observed.stderr, expected.stderr);
-    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+    assert_matches_stock(&actual, &stock, arguments);
 }
 
 #[test]
@@ -147,13 +137,7 @@ fn remote_add_stores_literal_url_despite_instead_of() {
             .unwrap();
     }
     let arguments = ["remote", "add", "origin", "alias:project.git"];
-    let expected = git_in(&stock.path, &arguments);
-    let observed = gv_in(&actual.path, arguments);
-    assert!(expected.status.success());
-    assert_eq!(observed.status.code(), expected.status.code());
-    assert_eq!(observed.stdout, expected.stdout);
-    assert_eq!(observed.stderr, expected.stderr);
-    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+    assert_matches_stock(&actual, &stock, arguments);
     assert_eq!(
         actual.repo.config().unwrap().get_string("remote.origin.url").unwrap(),
         "alias:project.git"

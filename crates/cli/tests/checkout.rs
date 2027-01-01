@@ -19,25 +19,10 @@ const TERMINATED_EXIT: i32 = 143;
 const FILTER_START_LIMIT: Duration = Duration::from_secs(30);
 const FILTER_POLL: Duration = Duration::from_millis(20);
 
-fn create_topic_branch(fixture: &Fixture) -> git2::Oid {
-    test_support::write_and_stage(&fixture.repo, TRACKED, TOPIC_CONTENT);
-    let topic_oid = test_support::commit_staged_to(
-        &fixture.repo,
-        None,
-        &[fixture.head],
-        "topic",
-        &common::signature(),
-    );
-    fixture.repo.branch("topic", &fixture.repo.find_commit(topic_oid).unwrap(), false).unwrap();
-    let head_commit = fixture.repo.find_object(fixture.head, None).unwrap();
-    fixture.repo.reset(&head_commit, git2::ResetType::Hard, None).unwrap();
-    topic_oid
-}
-
 #[test]
 fn checkout_switches_head_and_rewrites_the_tracked_file() {
     let fixture = common::repository();
-    let topic_oid = create_topic_branch(&fixture);
+    let topic_oid = common::create_topic_branch(&fixture, TOPIC_CONTENT);
 
     let reply = json_ok(&fixture.path, ["checkout", "topic"], "checkout", "checkout");
     assert_eq!(reply["result"]["data"]["headOid"], topic_oid.to_string());
@@ -55,7 +40,7 @@ fn checkout_topic(fixture: &Fixture) {
 #[test]
 fn dirty_worktree_blocks_detached_checkout_and_preserves_head() {
     let fixture = common::repository();
-    create_topic_branch(&fixture);
+    common::create_topic_branch(&fixture, TOPIC_CONTENT);
     checkout_topic(&fixture);
     std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
     let head_before = fixture.repo.head().unwrap().target();
@@ -73,7 +58,7 @@ fn dirty_worktree_blocks_detached_checkout_and_preserves_head() {
 fn checkout_over_conflicting_dirty_changes_is_refused_and_preserves_state() {
     let fixture = common::repository();
     let starting_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_string();
-    create_topic_branch(&fixture);
+    common::create_topic_branch(&fixture, TOPIC_CONTENT);
     std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
     let head_before = fixture.repo.head().unwrap().target();
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
@@ -93,7 +78,7 @@ fn checkout_over_conflicting_dirty_changes_is_refused_and_preserves_state() {
 #[test]
 fn checkout_commit_detaches_head_and_ignores_an_oid_shaped_branch() {
     let fixture = common::repository();
-    let topic_oid = create_topic_branch(&fixture);
+    let topic_oid = common::create_topic_branch(&fixture, TOPIC_CONTENT);
     let target = fixture.head.to_string();
     let topic = fixture.repo.find_commit(topic_oid).unwrap();
     fixture.repo.branch(&target, &topic, false).unwrap();
@@ -135,7 +120,7 @@ fn assert_dirty_checkout_commit_refused(fixture: &Fixture) {
 #[test]
 fn checkout_commit_refuses_staged_tracked_changes() {
     let fixture = common::repository();
-    create_topic_branch(&fixture);
+    common::create_topic_branch(&fixture, TOPIC_CONTENT);
     checkout_topic(&fixture);
     std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
     stage(&fixture.repo, TRACKED);
@@ -178,7 +163,7 @@ fn terminate_checkout_during_filter(fixture: &Fixture, filtered: &str, during: i
 #[test]
 fn a_terminated_checkout_releases_the_index_and_keeps_the_files() {
     let fixture = common::repository();
-    create_topic_branch(&fixture);
+    common::create_topic_branch(&fixture, TOPIC_CONTENT);
     terminate_checkout_during_filter(&fixture, "*", || ());
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), INITIAL_CONTENT.as_bytes());
 }
@@ -224,7 +209,7 @@ fn a_terminated_checkout_puts_every_file_back_before_the_process_ends() {
 #[test]
 fn a_checkout_that_finishes_after_the_signal_reports_success() {
     let fixture = common::repository();
-    let topic = create_topic_branch(&fixture);
+    let topic = common::create_topic_branch(&fixture, TOPIC_CONTENT);
     fixture.repo.remote("origin", "https://example.test/repository.git").unwrap();
     fixture.repo.reference("refs/remotes/origin/later", topic, false, "fixture").unwrap();
     let git_directory = fixture.path.join(".git");

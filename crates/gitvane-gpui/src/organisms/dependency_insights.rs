@@ -264,6 +264,9 @@ pub fn dependency_inventory_panel(
         .min_h_0()
         .child(toolbar)
         .child(bar(theme::CHIP_PADDING_X_PX).child(dependency_chips(view, on_action)))
+        .children(view.licence_rules_unread.then(|| {
+            bar(theme::CHIP_PADDING_X_PX).child(muted_text(copy::DEPENDENCY_LICENCE_RULES_UNREAD))
+        }))
         .child(
             div()
                 .flex()

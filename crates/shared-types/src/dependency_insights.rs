@@ -782,6 +782,7 @@ pub enum DependencyNotice {
     UnreadableLockfile { manifest: String, lockfile: String, detail: String },
     UnreadableManifest { manifest: String, detail: String },
     UnreadableLicenses { packages: usize, detail: String },
+    UnreadableLicenseRules { detail: String },
 }
 
 impl DependencyNotice {

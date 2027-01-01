@@ -106,6 +106,7 @@ pub enum UsagesView {
     #[default]
     Absent,
     Loading,
+    VersionUnclear,
     Found {
         groups: Vec<UsageGroupView>,
         total: usize,
@@ -422,6 +423,7 @@ impl ExploreState {
             tree_truncated: self.rows_capped
                 || self.tree.as_ref().is_some_and(|tree| tree.truncated),
             usages: match &self.usages {
+                Some(report) if report.version_unclear => UsagesView::VersionUnclear,
                 Some(report) => UsagesView::Found {
                     groups: usage_groups(report, self.all_usages),
                     total: report.usages.len(),

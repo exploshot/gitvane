@@ -5,6 +5,7 @@ dependency-why-title = Locked versions
 dependency-locate-title = Dependency locations
 dependency-usages-title = Dependency usages
 dependency-usages-not-declared = Your code does not use this version directly
+dependency-usages-version-unclear = Version not clear
 dependency-usages-skipped = Files not read (too large or not text): {$count}
 dependency-header-name = NAME
 dependency-header-version = VERSION

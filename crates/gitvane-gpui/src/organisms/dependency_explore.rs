@@ -186,6 +186,11 @@ pub(super) fn dependency_usage_section(
             vec![skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH).into_any_element()],
             None,
         )),
+        UsagesView::VersionUnclear => Some(section(
+            copy::DEPENDENCY_USAGES_TITLE.as_str(),
+            Vec::new(),
+            Some(copy::DEPENDENCY_USAGES_VERSION_UNCLEAR.as_str()),
+        )),
         UsagesView::Found { groups, total, truncated, skipped, not_declared } => Some(section(
             &copy::dependency_usages_heading(*total),
             groups

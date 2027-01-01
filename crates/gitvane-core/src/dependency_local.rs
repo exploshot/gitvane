@@ -534,10 +534,7 @@ async fn summarize(paths: &[String], read: SummaryRead) -> Result<DependencyDiff
     let license_concerns = match judged_rows(&insights, &documents) {
         Ok(concerns) => concerns,
         Err(error) => {
-            notices.push(DependencyNotice::UnreadableLicenses {
-                packages: insights.len(),
-                detail: error.to_string(),
-            });
+            notices.push(DependencyNotice::UnreadableLicenseRules { detail: error.to_string() });
             Vec::new()
         }
     };
@@ -647,7 +644,8 @@ pub fn require_readable(notices: &[DependencyNotice]) -> Result<()> {
         }
         DependencyNotice::AmbiguousLockfiles { .. }
         | DependencyNotice::UnreadableLockfile { .. }
-        | DependencyNotice::UnreadableLicenses { .. } => None,
+        | DependencyNotice::UnreadableLicenses { .. }
+        | DependencyNotice::UnreadableLicenseRules { .. } => None,
     });
     match unreadable {
         Some((manifest, detail)) => Err(revision::invalid_at(manifest, detail)),

@@ -199,6 +199,18 @@ fn manifest_section(
     )
 }
 
+fn licence_section(facts: &PackageFactsView) -> Option<Div> {
+    let named = facts.licence_problem.as_ref().or(facts.license.as_ref());
+    let note = facts
+        .licence_note
+        .iter()
+        .map(|note| muted_text(SharedString::from(note.clone())).into_any_element());
+    listed_section(
+        copy::DEPENDENCY_LICENSE_TITLE.as_str(),
+        named.into_iter().map(|named| line(named)).chain(note).collect(),
+    )
+}
+
 fn policy_editor(
     facts: &PackageFactsView,
     host: PolicyHost<'_>,
@@ -267,14 +279,16 @@ pub fn dependency_package_facts(
         .into_iter()
         .chain(facts.why.iter().map(|entry| line(entry)))
         .chain(origin);
-    let license = facts.license.iter().map(|license| line(license));
-    let problem = facts.licence_problem.iter().map(|problem| line(problem));
+    let (wrong, plain) = match facts.licence_problem {
+        Some(_) => (licence_section(facts), None),
+        None => (None, licence_section(facts)),
+    };
     v_flex()
         .children(listed_section(
             &copy::dependency_advisories_heading(facts.advisories.len()),
             advisories.collect(),
         ))
-        .children(listed_section(copy::DEPENDENCY_LICENSE_TITLE.as_str(), problem.collect()))
+        .children(wrong)
         .children(dependency_help_section(&facts.help, &facts.explore.fix, on_action))
         .children(listed_section(
             copy::DEPENDENCY_VERSIONS_TITLE.as_str(),
@@ -283,7 +297,7 @@ pub fn dependency_package_facts(
         .children(listed_section(copy::DEPENDENCY_WHY_TITLE.as_str(), chain.collect()))
         .children(dependency_usage_section(&facts.explore.usages, on_action))
         .children(dependency_brings_section(&facts.explore, on_action))
-        .children(listed_section(copy::DEPENDENCY_LICENSE_TITLE.as_str(), license.collect()))
+        .children(plain)
         .children(dependency_declared_section(&facts.explore, on_action))
         .children(manifest_section(facts, on_action))
         .children(timeline_section(&facts.timeline))

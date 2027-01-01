@@ -15,8 +15,8 @@ use super::dependency_facets::{
 };
 use super::dependency_insights::{
     DependencyColumn, DependencyGroupView, DependencyInventoryBody, DependencyLineView,
-    DependencyStatus, Line, compare_optional_versions, ecosystem_tag, ecosystem_tone,
-    package_state,
+    DependencyStatus, Line, NOT_CHECKED_STATUS, compare_optional_versions, ecosystem_tag,
+    ecosystem_tone, package_state,
 };
 use super::dependency_policy_form::PackageFactsView;
 use crate::atoms::BadgeTone;
@@ -162,15 +162,21 @@ impl CompareResult {
     }
 }
 
-fn delta_state(profile: &DeltaProfile, delta: &DependencyDelta) -> (NeedGroup, DependencyStatus) {
+fn delta_state(
+    need: NeedGroup,
+    status: DependencyStatus,
+    delta: &DependencyDelta,
+) -> (NeedGroup, DependencyStatus) {
     let concern = delta.license.as_ref().and_then(|license| license.concern.as_ref());
-    package_state(profile.need, profile.cell.status, concern)
+    package_state(need, status, concern)
 }
 
 fn rank_of(profile: Option<DeltaProfile>, delta: &DependencyDelta) -> (NeedGroup, RiskGroup) {
-    profile.map_or((NeedGroup::NotChecked, RiskGroup::Unassessed), |profile| {
-        (delta_state(&profile, delta).0, profile.risk)
-    })
+    let (need, risk, status) = profile
+        .map_or((NeedGroup::NotChecked, RiskGroup::Unassessed, NOT_CHECKED_STATUS), |profile| {
+            (profile.need, profile.risk, profile.cell.status)
+        });
+    (delta_state(need, status, delta).0, risk)
 }
 
 fn licence_change(delta: &DependencyDelta) -> Option<String> {
@@ -260,6 +266,7 @@ impl DeltaFilter<'_> {
             status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
             update: entry.update,
             relation: profile.map(|profile| profile.relation),
+            licence_unknown: false,
             change: Some(entry.kind),
             in_query: self.query.is_empty() || identity.name.to_lowercase().contains(self.query),
         }
@@ -384,7 +391,7 @@ pub fn delta_body(
         from: entry.delta.from.clone(),
         to: entry.delta.to.clone(),
         status: (filter.profile)(&entry.delta.identity).map(|profile| {
-            let (_, status) = delta_state(&profile, &entry.delta);
+            let (_, status) = delta_state(profile.need, profile.cell.status, &entry.delta);
             DeltaStatus { status, ..profile.cell }
         }),
         licence: licence_change(&entry.delta),

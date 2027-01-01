@@ -1278,7 +1278,7 @@ fn release_changelog(
     (header.into_iter().chain(more).chain(releases).collect(), undated)
 }
 
-const NOT_CHECKED_STATUS: DependencyStatus = short_status(
+pub(super) const NOT_CHECKED_STATUS: DependencyStatus = short_status(
     copy::DEPENDENCY_STATUS_NOT_CHECKED,
     copy::DEPENDENCY_LABEL_NOT_CHECKED,
     BadgeTone::Neutral,
@@ -1290,9 +1290,6 @@ const UNMAINTAINED_STATUS: DependencyStatus =
 
 const LICENCE_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_STATUS_LICENCE, BadgeTone::Warning, IconName::Scale);
-
-const LICENCE_UNREAD_STATUS: DependencyStatus =
-    status_badge(copy::DEPENDENCY_STATUS_LICENCE_UNREAD, BadgeTone::Neutral, IconName::Scale);
 
 const UP_TO_DATE_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Success, IconName::Check);
@@ -1312,9 +1309,9 @@ pub(super) fn package_state(
     licence: Option<&LicenseConcern>,
 ) -> (NeedGroup, DependencyStatus) {
     match licence {
-        _ if need == NeedGroup::Problem => (need, status),
-        Some(concern) if concern.does_not_fit() => (NeedGroup::Licence, LICENCE_STATUS),
-        Some(_) if need == NeedGroup::Fine => (NeedGroup::NotChecked, LICENCE_UNREAD_STATUS),
+        Some(concern) if need != NeedGroup::Problem && concern.does_not_fit() => {
+            (NeedGroup::Licence, LICENCE_STATUS)
+        }
         _ => (need, status),
     }
 }
@@ -1362,14 +1359,11 @@ impl NodeFacts {
             }),
             _ => None,
         };
-        let licence = self.licence.as_ref().and_then(|concern| {
-            if concern.does_not_fit() {
-                Some(copy::DEPENDENCY_HELP_LICENCE.to_string())
-            } else {
-                (need == NeedGroup::NotChecked)
-                    .then(|| copy::DEPENDENCY_HELP_LICENCE_UNREAD.to_string())
-            }
-        });
+        let licence = self
+            .licence
+            .as_ref()
+            .filter(|concern| concern.does_not_fit())
+            .map(|_| copy::DEPENDENCY_HELP_LICENCE.to_string());
         let through = chain
             .get(1)
             .filter(|_| !direct && need.is_problem())
@@ -1432,6 +1426,8 @@ impl NodeFacts {
             },
             update: self.update(),
             relation: Some(RelationFacet::of(&node.relation)),
+            licence_unknown: node.license.is_none()
+                || self.licence.as_ref().is_some_and(|concern| !concern.does_not_fit()),
             change: None,
             in_query: query.is_empty() || self.search.contains(query),
         }
@@ -1546,6 +1542,7 @@ struct InventoryData {
     advisories_matched: bool,
     releases_offline: bool,
     advisories_missing: bool,
+    licence_rules_unread: bool,
     releases_checked_millis: Option<i64>,
     releases_unchecked: usize,
     advisory_npm_packages: BTreeSet<String>,
@@ -1603,6 +1600,7 @@ impl InventoryData {
         view.cooldown = state.cooldown;
         view.overrides_open = state.overrides_open;
         view.syncing = state.syncing;
+        view.licence_rules_unread = self.licence_rules_unread;
         view.manifests = self.manifests.len();
         view.packages = self.packages.count();
         view.versions = self.facts.iter().any(|facts| facts.release.is_some());
@@ -1982,6 +1980,7 @@ pub struct DependencyInventoryView {
     pub summary: Option<DependencyCompareSummary>,
     pub sort: DependencySort,
     pub advisories_status: Option<String>,
+    pub licence_rules_unread: bool,
     pub manifests: usize,
     pub packages: usize,
     pub versions: bool,
@@ -2062,7 +2061,7 @@ pub fn licence_reason(license: Option<&str>, concern: &LicenseConcern) -> Option
         LicenseConcern::RepositoryUnknown => {
             license.map(copy::dependency_why_licence_repository_unknown)
         }
-        LicenseConcern::Unknown => Some(copy::DEPENDENCY_WHY_LICENCE_UNKNOWN.to_string()),
+        LicenseConcern::Unknown => None,
     }
 }
 
@@ -2178,9 +2177,8 @@ fn inventory_row_view(
 }
 
 fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) -> Option<String> {
-    let licence = || facts.licence.as_ref().and_then(|concern| licence_reason(license, concern));
     if facts.need() == NeedGroup::Licence {
-        return licence();
+        return facts.licence.as_ref().and_then(|concern| licence_reason(license, concern));
     }
     if let Some(card) = facts.findings.iter().max_by_key(|card| card.band) {
         return (!card.summary.is_empty()).then(|| card.summary.clone());
@@ -2188,7 +2186,6 @@ fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) ->
     match facts.need() {
         NeedGroup::Problem | NeedGroup::Licence | NeedGroup::Unmaintained | NeedGroup::Fine => None,
         NeedGroup::Update => facts.latest().map(copy::dependency_why_newer),
-        NeedGroup::NotChecked if facts.status.is_fine() => licence(),
         NeedGroup::NotChecked => {
             let reason = state
                 .data()
@@ -2200,10 +2197,13 @@ fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) ->
 }
 
 pub fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
-    let (licenses, documents): (Vec<_>, Vec<_>) = read
-        .notices
-        .iter()
-        .partition(|notice| matches!(notice, DependencyNotice::UnreadableLicenses { .. }));
+    let (licenses, documents): (Vec<_>, Vec<_>) = read.notices.iter().partition(|notice| {
+        matches!(
+            notice,
+            DependencyNotice::UnreadableLicenses { .. }
+                | DependencyNotice::UnreadableLicenseRules { .. }
+        )
+    });
     let (skipped, lockfile): (Vec<_>, Vec<_>) = documents
         .into_iter()
         .partition(|notice| matches!(notice, DependencyNotice::UnreadableManifest { .. }));
@@ -2923,6 +2923,9 @@ impl DependencyInsightsModel {
                     .iter()
                     .chain(&transitive)
                     .any(|insight| insight.status == DependencyInsightStatus::Offline);
+                let licence_rules_unread = read.notices.iter().any(|notice| {
+                    matches!(notice, DependencyNotice::UnreadableLicenseRules { .. })
+                });
                 let concerns: HashMap<_, _> = read
                     .license_concerns
                     .iter()
@@ -2968,6 +2971,7 @@ impl DependencyInsightsModel {
                     advisories_matched,
                     releases_offline: false,
                     advisories_missing,
+                    licence_rules_unread,
                     releases_checked_millis: None,
                     releases_unchecked: 0,
                     shape: RefCell::default(),
@@ -3319,8 +3323,14 @@ impl DependencyInsightsModel {
             licence_problem: facts
                 .licence
                 .as_ref()
-                .filter(|concern| concern.does_not_fit() || facts.need() == NeedGroup::NotChecked)
+                .filter(|concern| concern.does_not_fit())
                 .and_then(|concern| licence_reason(node.license.as_deref(), concern)),
+            licence_note: match &facts.licence {
+                Some(concern @ LicenseConcern::RepositoryUnknown) => {
+                    licence_reason(node.license.as_deref(), concern)
+                }
+                _ => node.license.is_none().then(|| copy::DEPENDENCY_LICENCE_UNKNOWN.to_string()),
+            },
             help: facts.help_lines(matches!(node.relation, DependencyRelation::Direct), &chain),
             hidden_manifests: total - manifests.len(),
             manifests,

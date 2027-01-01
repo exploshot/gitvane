@@ -32,7 +32,7 @@ use shared_types::{
     DependencyNotice, DependencyOrigin, DependencyOriginOutcome, DependencyPath,
     DependencyReadLimit, DependencyRelation, DependencyRevision, DependencyTreeView,
     DependencyUnavailable, DependencyUsage, DependencyUsageQuery, DependencyUsageReport, Ecosystem,
-    LicenseConcern, PackageLicenseConcern, PackageSource,
+    PackageSource,
 };
 use store::engine::Engine;
 
@@ -262,7 +262,8 @@ fn notice_manifest(notice: &DependencyNotice) -> Option<&str> {
         DependencyNotice::AmbiguousLockfiles { manifest, .. }
         | DependencyNotice::UnreadableLockfile { manifest, .. }
         | DependencyNotice::UnreadableManifest { manifest, .. } => Some(manifest),
-        DependencyNotice::UnreadableLicenses { .. } => None,
+        DependencyNotice::UnreadableLicenses { .. }
+        | DependencyNotice::UnreadableLicenseRules { .. } => None,
     }
 }
 
@@ -312,29 +313,13 @@ pub fn read_inventory(
             });
         match package_concerns(nodes, &sources) {
             Ok(concerns) => read.license_concerns = concerns,
-            Err(error) => {
-                read.license_concerns = unread_licences(&read.inventory);
-                read.notices.push(DependencyNotice::UnreadableLicenses {
-                    packages: read.inventory.nodes.len(),
-                    detail: error.to_string(),
-                });
-            }
+            Err(error) => read
+                .notices
+                .push(DependencyNotice::UnreadableLicenseRules { detail: error.to_string() }),
         }
         Ok(DependencyInventoryOutcome::Ready(read))
     })();
     settle(read, |reason| DependencyInventoryOutcome::Unavailable { reason })
-}
-
-fn unread_licences(inventory: &DependencyInventory) -> Vec<PackageLicenseConcern> {
-    inventory
-        .nodes
-        .iter()
-        .map(|node| PackageLicenseConcern {
-            identity: node.identity.clone(),
-            version: node.resolved_version.clone(),
-            concern: LicenseConcern::Unknown,
-        })
-        .collect()
 }
 
 fn local_licenses(
@@ -568,12 +553,10 @@ pub fn read_usages(
             if declarations
                 .excludes(&query.identity, version.as_deref(), |owner| within(owner, &query.roots))
             {
-                return Ok(DependencyUsageReport {
-                    usages: Vec::new(),
-                    truncated: false,
-                    not_declared: true,
-                    skipped_files: 0,
-                });
+                return Ok(DependencyUsageReport { not_declared: true, ..Default::default() });
+            }
+            if declarations.version_unclear(&query.identity) {
+                return Ok(DependencyUsageReport { version_unclear: true, ..Default::default() });
             }
             let shared = index.shared_usages(path, &entry, cache, checkpoint)?;
             if let Some(error) = shared.index.unmatchable(&query.identity) {
@@ -606,6 +589,7 @@ pub fn read_usages(
         usages,
         truncated: scan_over_cap || over_cap,
         not_declared: false,
+        version_unclear: false,
         skipped_files: scan.scan.skipped_files,
     })
 }

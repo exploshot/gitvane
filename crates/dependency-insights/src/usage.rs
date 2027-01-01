@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use regex::Regex;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
@@ -68,12 +68,42 @@ impl Declarations {
         within: impl Fn(&str) -> bool,
     ) -> bool {
         let token = usage_token(identity);
-        owned_by_manifest(identity.ecosystem)
+        self.by_manifest(identity.ecosystem, &token)
             && !self.0.keys().any(|(ecosystem, owner)| {
                 *ecosystem == identity.ecosystem
                     && within(owner)
                     && self.resolves(*ecosystem, owner, &token, version)
             })
+    }
+
+    pub fn version_unclear(&self, identity: &DependencyIdentity) -> bool {
+        let token = usage_token(identity);
+        let versions = self.versions(identity.ecosystem, &token);
+        !owned_by_manifest(identity.ecosystem)
+            && versions.len() > 1
+            && (versions.contains(&None)
+                || self.declared(identity.ecosystem, &token).any(|declared| {
+                    declared.iter().any(|version| Some(version) != declared.first())
+                }))
+    }
+
+    fn declared<'a>(
+        &'a self,
+        ecosystem: Ecosystem,
+        token: &'a str,
+    ) -> impl Iterator<Item = &'a Vec<Option<String>>> {
+        self.0
+            .iter()
+            .filter(move |((known, _), _)| *known == ecosystem)
+            .filter_map(move |(_, tokens)| tokens.get(token))
+    }
+
+    fn versions(&self, ecosystem: Ecosystem, token: &str) -> BTreeSet<&Option<String>> {
+        self.declared(ecosystem, token).flatten().collect()
+    }
+
+    fn by_manifest(&self, ecosystem: Ecosystem, token: &str) -> bool {
+        owned_by_manifest(ecosystem) || self.versions(ecosystem, token).len() > 1
     }
 
     fn resolves(
@@ -83,7 +113,7 @@ impl Declarations {
         token: &str,
         version: Option<&str>,
     ) -> bool {
-        !owned_by_manifest(ecosystem)
+        !self.by_manifest(ecosystem, token)
             || self
                 .0
                 .get(&(ecosystem, owner.to_owned()))
@@ -96,7 +126,7 @@ impl Declarations {
     }
 
     fn owner(&self, ecosystem: Ecosystem, token: &str, path: &str) -> Option<&str> {
-        if !owned_by_manifest(ecosystem) {
+        if !self.by_manifest(ecosystem, token) {
             return Some("");
         }
         let above = self.0.iter().filter(|((known, owner), _)| {
@@ -107,12 +137,12 @@ impl Declarations {
                         .is_some_and(|rest| rest.starts_with(PATH_SEPARATOR)))
         });
         let nearest = match ecosystem {
-            Ecosystem::Npm => above
-                .filter(|(_, tokens)| tokens.contains_key(token))
-                .max_by_key(|((_, owner), _)| owner.len()),
-            _ => above
+            Ecosystem::CratesIo => above
                 .max_by_key(|((_, owner), _)| owner.len())
                 .filter(|(_, tokens)| tokens.contains_key(token)),
+            _ => above
+                .filter(|(_, tokens)| tokens.contains_key(token))
+                .max_by_key(|((_, owner), _)| owner.len()),
         };
         nearest.map(|((_, owner), _)| owner.as_str())
     }

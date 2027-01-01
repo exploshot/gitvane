@@ -111,6 +111,9 @@ pub fn dependency_notice_line(notice: &shared_types::DependencyNotice) -> String
         shared_types::DependencyNotice::UnreadableManifest { manifest, detail } => {
             super::dependency_manifest_skipped(manifest, detail)
         }
+        shared_types::DependencyNotice::UnreadableLicenseRules { detail } => {
+            super::dependency_licence_rules_detail(detail)
+        }
         shared_types::DependencyNotice::UnreadableLicenses { packages, detail } => {
             super::dependency_registry_licenses(packages, detail)
         }

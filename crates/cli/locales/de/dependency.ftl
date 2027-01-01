@@ -5,6 +5,7 @@ dependency-why-title = Gesperrte Versionen
 dependency-locate-title = Fundstellen der Abhängigkeit
 dependency-usages-title = Verwendungen der Abhängigkeit
 dependency-usages-not-declared = Dein Code nutzt diese Version nicht direkt
+dependency-usages-version-unclear = Version nicht eindeutig
 dependency-usages-skipped = Nicht gelesene Dateien (zu groß oder kein Text): {$count}
 dependency-header-name = NAME
 dependency-header-version = VERSION

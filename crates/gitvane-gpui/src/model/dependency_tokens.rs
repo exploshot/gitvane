@@ -190,11 +190,12 @@ impl CardContext<'_> {
                 .map(str::to_owned),
             fixes,
             verdict: advisory_verdict(current, self.offline),
-            licence: current.releases.license.clone().map(|licence| {
-                match before == Some(&licence) {
-                    true => copy::dependency_card_licence_unchanged(licence),
-                    false => licence,
+            licence: Some(match current.releases.license.clone() {
+                Some(licence) if before == Some(&licence) => {
+                    copy::dependency_card_licence_unchanged(licence)
                 }
+                Some(licence) => licence,
+                None => copy::DEPENDENCY_LICENCE_UNKNOWN.to_string(),
             }),
             released: day.map(|day| copy::dependency_age_ago((self.today - day).max(0))),
         })

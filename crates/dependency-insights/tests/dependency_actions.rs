@@ -157,6 +157,31 @@ fn npm_usage_belongs_to_the_version_of_the_nearest_declaring_package() {
 }
 
 #[test]
+fn python_uses_belong_to_the_manifest_once_versions_differ() {
+    let declared = |manifest: &str| DependencyIdentity {
+        ecosystem: Ecosystem::PyPi,
+        name: "requests".to_owned(),
+        manifest_path: manifest.to_owned(),
+        ..serde_row(MANIFEST).identity
+    };
+    let (root, member) = (declared("requirements.txt"), declared("web/requirements.txt"));
+    let mut declarations = Declarations::default();
+    declarations.add(&root, Some("1.0.0"));
+    declarations.add(&member, Some("2.0.0"));
+    assert!(!declarations.version_unclear(&root));
+    let mut index = UsageIndex::new([&root], 2).declared_by(declarations);
+    for path in ["web/a.py", "tools/b.py"] {
+        index.visit(path, b"import requests");
+    }
+    let (hits, _) = index.usages(&root, Some("2.0.0")).expect("slot");
+    assert_eq!(hits.iter().map(|hit| hit.path.as_str()).collect::<Vec<_>>(), ["web/a.py"]);
+    let mut mixed = Declarations::default();
+    mixed.add(&root, Some("1.0.0"));
+    mixed.add(&root, Some("2.0.0"));
+    assert!(mixed.version_unclear(&root));
+}
+
+#[test]
 fn vendored_copies_and_other_files_are_not_read() {
     let select = UsageIndex::new([&serde_row(MANIFEST).identity], 1).selector();
     assert!(select("crates/app/src/lib.rs"));

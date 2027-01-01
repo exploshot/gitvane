@@ -373,7 +373,11 @@ pub fn usages(report: &DependencyUsageReport) -> String {
         ],
         rows,
     );
-    text.push_str(&format!("{}: {}\n", copy::DEPENDENCY_TOTAL, report.usages.len()));
+    if report.version_unclear {
+        text.push_str(&format!("{}\n", copy::DEPENDENCY_USAGES_VERSION_UNCLEAR.as_str()));
+    } else {
+        text.push_str(&format!("{}: {}\n", copy::DEPENDENCY_TOTAL, report.usages.len()));
+    }
     if report.not_declared {
         text.push_str(&format!("{}\n", copy::DEPENDENCY_USAGES_NOT_DECLARED));
     }

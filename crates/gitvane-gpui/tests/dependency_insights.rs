@@ -1305,6 +1305,7 @@ fn minimal_package_facts(why: Vec<String>) -> PackageFactsView {
     PackageFactsView {
         license: None,
         licence_problem: None,
+        licence_note: None,
         help: Vec::new(),
         manifests: Vec::new(),
         hidden_manifests: 0,
@@ -1706,7 +1707,7 @@ fn unread_root_licence(inventory: &mut MatchedInventory) {
 }
 
 #[test]
-fn a_package_that_was_not_looked_up_is_never_fine() {
+fn only_a_package_that_was_looked_up_is_fine() {
     let mut offline = clear_inventory();
     let DependencyInventoryOutcome::Ready(read) = &mut offline.outcome else {
         panic!("a matched inventory is ready");
@@ -1714,9 +1715,14 @@ fn a_package_that_was_not_looked_up_is_never_fine() {
     read.direct[0].status = DependencyInsightStatus::Offline;
     let mut unread = clear_inventory();
     unread_root_licence(&mut unread);
-    for (inventory, label) in [
-        (offline, copy::DEPENDENCY_STATUS_NOT_CHECKED),
-        (unread, copy::DEPENDENCY_STATUS_LICENCE_UNREAD),
+    for (inventory, risk, facet, label) in [
+        (
+            offline,
+            RiskGroup::Unassessed,
+            StatusFacet::Unassessed,
+            copy::DEPENDENCY_STATUS_NOT_CHECKED,
+        ),
+        (unread, RiskGroup::UpToDate, StatusFacet::UpToDate, copy::DEPENDENCY_GROUP_UP_TO_DATE),
     ] {
         let mut model = DependencyInsightsModel::default();
         let load = model.begin_inventory();
@@ -1726,7 +1732,7 @@ fn a_package_that_was_not_looked_up_is_never_fine() {
             evaluated(UpdateStatus::UpToDate, RiskGroup::UpToDate),
         );
         model.finish_releases(load.generation);
-        check_single(&model, RiskGroup::Unassessed, StatusFacet::Unassessed, label.as_str());
+        check_single(&model, risk, facet, label.as_str());
     }
 }
 

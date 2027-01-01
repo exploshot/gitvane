@@ -244,7 +244,8 @@ pub fn reject_notices(
     (rows, notices): (Vec<DependencyInsight>, Vec<DependencyNotice>),
 ) -> Result<Vec<DependencyInsight>> {
     let blocking = notices.iter().find_map(|notice| match notice {
-        DependencyNotice::UnreadableLicenses { .. } => None,
+        DependencyNotice::UnreadableLicenses { .. }
+        | DependencyNotice::UnreadableLicenseRules { .. } => None,
         DependencyNotice::UnreadableManifest { manifest, .. } if !notice_blocks(manifest) => None,
         DependencyNotice::AmbiguousLockfiles { manifest, .. }
         | DependencyNotice::UnreadableLockfile { manifest, .. }

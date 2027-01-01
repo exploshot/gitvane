@@ -91,13 +91,14 @@ pub struct DependencyUsage {
     pub kind: UsageKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyUsageReport {
     pub usages: Vec<DependencyUsage>,
     pub truncated: bool,
     pub not_declared: bool,
     pub skipped_files: u32,
+    pub version_unclear: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

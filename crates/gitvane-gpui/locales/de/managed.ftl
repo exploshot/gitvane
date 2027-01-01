@@ -110,6 +110,7 @@ guest-layer-remove-all = Alle entfernen
 guest-layer-absent = Fehlt
 guest-layer-fetching = Wird geladen
 guest-layer-installed = Installiert
+guest-layer-checking = Wird geprüft
 guest-layer-update-needed = Update nötig
 guest-layer-missing = Der Status der Gast-Schicht fehlt
 guest-layer-all-title = Alle Schichten

@@ -705,7 +705,16 @@ pub struct RemoteStackNotice {
     pub detail: String,
 }
 
-pub fn remote_stack_notice(gap: &RemoteStackGap) -> RemoteStackNotice {
+pub fn remote_stack_notice(gap: &RemoteStackGap, keychain_open: bool) -> Option<RemoteStackNotice> {
+    let unread = matches!(
+        gap,
+        RemoteStackGap::CacheNotSynced
+            | RemoteStackGap::CacheIncomplete
+            | RemoteStackGap::Failed(_)
+    );
+    if keychain_open && unread {
+        return None;
+    }
     let (code, detail) = match gap {
         RemoteStackGap::Unlinked(reason) => (
             format!("{}:{reason:?}", copy::STACK_REMOTE_CODE_UNLINKED),
@@ -727,7 +736,7 @@ pub fn remote_stack_notice(gap: &RemoteStackGap) -> RemoteStackNotice {
             (copy::STACK_REMOTE_CODE_FAILED.to_owned(), detail.clone())
         }
     };
-    RemoteStackNotice { code, detail }
+    Some(RemoteStackNotice { code, detail })
 }
 
 fn remote_candidate_row(

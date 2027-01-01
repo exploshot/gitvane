@@ -264,6 +264,7 @@ impl RepositoryView {
         }
         match self.subview {
             RepositorySubview::Issues => self.refresh_issues(cx),
+            RepositorySubview::Stacks => self.load_stacks(None, cx),
             RepositorySubview::Ci if self.ci.model.session.is_none() => self.show_ci(cx),
             _ => {}
         }

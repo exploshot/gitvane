@@ -703,7 +703,16 @@ impl SettingsView {
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let loading = backend.load(page, self.repository.as_deref(), self.model.scope());
         let trackers = (page == ManagedPage::GitAccounts).then(|| backend.load_trackers());
+        let recorded = (page == ManagedPage::GuestImage && self.known(page).is_none())
+            .then(|| backend.load_recorded_layers());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if let Some(recorded) = recorded {
+                let stored = recorded.await;
+                let Some(view) = this.upgrade() else {
+                    return;
+                };
+                view.update(cx, |view, cx| view.show_recorded_rows(page, stored, cx));
+            }
             let outcome = track(&jobs, &messages, copy::JOB_LOADING_MANAGED, loading, cx).await;
             let tracker_outcome = match trackers {
                 Some(listing) => {
@@ -760,6 +769,22 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    fn show_recorded_rows(
+        &mut self,
+        page: ManagedPage,
+        stored: shared_errors::Result<Vec<ManagedRow>>,
+        cx: &mut Context<Self>,
+    ) {
+        match stored {
+            Ok(rows) if self.managed_page() == Some(page) && self.known(page).is_none() => {
+                self.managed = Some((page, ManagedState::Loaded(rows)));
+                cx.notify();
+            }
+            Ok(_) => {}
+            Err(error) => report_page_failure(&self.messages, page, &error, cx),
+        }
     }
 
     fn show_managed_rows(
@@ -1964,30 +1989,22 @@ impl SettingsView {
     }
 
     fn agent_status_group(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let isolation_only = match self.model.page().selected {
-            Some(SettingCategory::Agents) => false,
-            Some(SettingCategory::Sandboxing) => true,
-            _ => return None,
-        };
+        if self.model.page().selected != Some(SettingCategory::Agents) {
+            return None;
+        }
         let rows = match self.agent_status() {
             Some(status) => Some(agent_status_rows(status)),
             None => self.agent_status_loading.then(agent_status_loading_rows),
         };
-        rows.map(|mut rows| {
-            if isolation_only {
-                rows.retain(|row| row.id == element_ids::AGENT_BACKEND_ID);
-            }
-            let reopen = (!isolation_only).then(|| {
-                secondary_button(
-                    SETTINGS_AGENT_SETUP_ID,
-                    copy::AGENT_SETUP_REOPEN,
-                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AgentSetupRequested)),
-                )
-                .into_any_element()
-            });
+        rows.map(|rows| {
+            let reopen = secondary_button(
+                SETTINGS_AGENT_SETUP_ID,
+                copy::AGENT_SETUP_REOPEN,
+                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AgentSetupRequested)),
+            );
             settings_group(
                 copy::SETTINGS_GROUP_AGENT_STATUS,
-                reopen,
+                Some(reopen.into_any_element()),
                 Self::managed_rows(&rows, &[], cx),
             )
         })

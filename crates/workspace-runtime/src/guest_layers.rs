@@ -132,17 +132,29 @@ pub fn pinned_artifact(
     GuestArtifactPin::new(record.reference, record.manifest_digest, record.manifest_bytes)
 }
 
-pub async fn status(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
-    let root = data_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || status_blocking(&root))
-        .await
-        .map_err(|_| worker_failed())?
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiskCheck {
+    Recorded,
+    Hashed,
 }
 
-fn status_blocking(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
-    let architecture = host_architecture()?;
-    let pin = pinned_artifact(architecture, "base")?;
-    status_against_pin(data_dir, architecture, &pin)
+pub async fn status(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
+    status_checked(data_dir, DiskCheck::Hashed).await
+}
+
+pub async fn recorded_status(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
+    status_checked(data_dir, DiskCheck::Recorded).await
+}
+
+async fn status_checked(data_dir: &Path, check: DiskCheck) -> Result<Vec<GuestLayerStatus>> {
+    let root = data_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let architecture = host_architecture()?;
+        let pin = pinned_artifact(architecture, "base")?;
+        layer_statuses(&root, architecture, &pin, check)
+    })
+    .await
+    .map_err(|_| worker_failed())?
 }
 
 pub fn status_against_pin(
@@ -150,11 +162,20 @@ pub fn status_against_pin(
     architecture: GuestArchitecture,
     pin: &GuestArtifactPin,
 ) -> Result<Vec<GuestLayerStatus>> {
+    layer_statuses(data_dir, architecture, pin, DiskCheck::Hashed)
+}
+
+fn layer_statuses(
+    data_dir: &Path,
+    architecture: GuestArchitecture,
+    pin: &GuestArtifactPin,
+    check: DiskCheck,
+) -> Result<Vec<GuestLayerStatus>> {
     let cache = GuestLayerCache::new(data_dir)?;
     let _base_view = cache.lease_base_view()?;
     let _snapshot = cache.snapshot_lease()?;
     let installed = cache.installed()?;
-    let (base, base_corrupt) = current_base_view(&cache, architecture, pin)?;
+    let (base, base_corrupt) = base_view(&cache, architecture, pin, check)?;
     let mut statuses = Vec::new();
     for name in ARTIFACTS {
         let artifact_pin =
@@ -175,11 +196,11 @@ pub fn status_against_pin(
             (Some(entry), Some((digest, bytes)))
                 if entry.sha256 == digest && entry.bytes == bytes =>
             {
-                cache.verified_layer(name, digest, bytes)?.is_some()
+                check == DiskCheck::Recorded || cache.verified_layer(name, digest, bytes)?.is_some()
             }
             _ => false,
         };
-        let object_corrupt = match found {
+        let object_corrupt = match found.filter(|_| check == DiskCheck::Hashed) {
             Some(entry) => match cache.object_exists(&entry.sha256) {
                 Ok(true) => cache.verified_layer(name, &entry.sha256, entry.bytes)?.is_none(),
                 Ok(false) => false,
@@ -253,6 +274,15 @@ pub fn current_base_view(
     architecture: GuestArchitecture,
     pin: &GuestArtifactPin,
 ) -> Result<(Option<GuestManifest>, bool)> {
+    base_view(cache, architecture, pin, DiskCheck::Hashed)
+}
+
+fn base_view(
+    cache: &GuestLayerCache,
+    architecture: GuestArchitecture,
+    pin: &GuestArtifactPin,
+    check: DiskCheck,
+) -> Result<(Option<GuestManifest>, bool)> {
     let bytes = match cache.base_view_manifest(MAX_GUEST_MANIFEST_BYTES) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok((None, false)),
@@ -269,6 +299,9 @@ pub fn current_base_view(
         Ok(manifest) if manifest.arch() == architecture_name(architecture) => manifest,
         Ok(_) | Err(_) => return Ok((None, true)),
     };
+    if check == DiskCheck::Recorded {
+        return Ok((Some(manifest), false));
+    }
     match cache.verify_base_view(
         manifest.kernel_sha256(),
         manifest.kernel_bytes(),

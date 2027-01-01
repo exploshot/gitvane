@@ -1260,16 +1260,17 @@ pub fn about_rows(
     rows
 }
 
-fn guest_layer_state(layer: &GuestLayerStatus) -> (&'static str, BadgeTone) {
+fn guest_layer_state(layer: &GuestLayerStatus, hashed: bool) -> (&'static str, BadgeTone) {
     match (layer.corrupt, layer.fetching, layer.installed) {
         (true, _, _) => (copy::GUEST_LAYER_UPDATE_NEEDED.as_str(), BadgeTone::Warning),
         (_, true, _) => (copy::GUEST_LAYER_FETCHING.as_str(), BadgeTone::Info),
-        (_, _, true) => (copy::GUEST_LAYER_INSTALLED.as_str(), BadgeTone::Success),
+        (_, _, true) if hashed => (copy::GUEST_LAYER_INSTALLED.as_str(), BadgeTone::Success),
+        (_, _, true) => (copy::GUEST_LAYER_CHECKING.as_str(), BadgeTone::Info),
         _ => (copy::GUEST_LAYER_ABSENT.as_str(), BadgeTone::Neutral),
     }
 }
 
-fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
+fn guest_layer_row(label: &str, layer: &GuestLayerStatus, hashed: bool) -> ManagedRow {
     let fetch = |label| action(label, ManagedCommand::FetchGuestLayer(layer.name.clone()));
     let remove =
         || action(copy::ACTION_REMOVE, ManagedCommand::RemoveGuestLayer(layer.name.clone()));
@@ -1285,17 +1286,17 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
         &layer.pinned_digest,
     );
     ManagedRow {
-        badge: Some(guest_layer_state(layer)),
+        badge: Some(guest_layer_state(layer, hashed)),
         hint: (!layer.pinned_digest.is_empty()).then(|| layer.pinned_digest.clone()),
         ..row(&layer.name, label, detail, actions, &copy::ABOUT_ROW_GUEST_LAYER)
     }
 }
 
-pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> {
+pub fn guest_layer_rows(layers: &[GuestLayerStatus], hashed: bool) -> Result<Vec<ManagedRow>> {
     let mut rows = copy::GUEST_LAYER_LABELS
         .iter()
         .map(|(name, label)| match layers.iter().find(|layer| layer.name == *name) {
-            Some(layer) => Ok(guest_layer_row(label.as_str(), layer)),
+            Some(layer) => Ok(guest_layer_row(label.as_str(), layer, hashed)),
             None => {
                 Err(Error::Validation { reason: copy::labelled(copy::GUEST_LAYER_MISSING, name) })
             }

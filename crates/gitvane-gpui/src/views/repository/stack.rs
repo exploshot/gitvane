@@ -33,7 +33,7 @@ use crate::organisms::{
     DetailPlacement, IntentAction, StackCards, StackFormView, StackHandler, StackMarks, StackSide,
     StackTree, stack_panel,
 };
-use crate::runtime::{credential_warning_sink, drain_warnings};
+use crate::runtime::{credential_warning_sink, drain_warnings, keychain_still_waiting};
 use crate::theme;
 use crate::views::open_external;
 
@@ -334,7 +334,8 @@ impl RepositoryView {
 
     fn announce_remote_stack_gap(&self, gap: Option<RemoteStackGap>, cx: &mut Context<Self>) {
         let group = self.notice_group(element_ids::STACK_REMOTE_NOTICE_GROUP);
-        let notice = gap.as_ref().map(remote_stack_notice);
+        let keychain_open = matches!(keychain_still_waiting(), Ok(true));
+        let notice = gap.as_ref().and_then(|gap| remote_stack_notice(gap, keychain_open));
         self.messages.update(cx, |messages, cx| match notice {
             Some(notice) => {
                 messages.dismiss_group_except(&group, &[notice.code.as_str()], cx);

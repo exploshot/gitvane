@@ -1122,6 +1122,14 @@ impl ManagedBackend {
         })
     }
 
+    pub fn load_recorded_layers(&self) -> RuntimeFuture<Vec<ManagedRow>> {
+        let data_dir = self.data_dir.clone();
+        run_on(&self.handle, async move {
+            let layers = guest_layers::recorded_status(&data_dir).await?;
+            guest_layer_rows(&layers, false)
+        })
+    }
+
     pub fn load(
         &self,
         page: ManagedPage,
@@ -1159,7 +1167,7 @@ impl ManagedBackend {
                 }
                 ManagedPage::GuestImage => guest_layers::status(&data_dir)
                     .await
-                    .and_then(|layers| guest_layer_rows(&layers)),
+                    .and_then(|layers| guest_layer_rows(&layers, true)),
                 ManagedPage::UserLayers => {
                     user_layers::status(&data_dir).await.map(|layers| layer_rows(&layers))
                 }

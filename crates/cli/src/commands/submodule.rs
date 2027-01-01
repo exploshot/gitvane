@@ -314,7 +314,7 @@ async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result
         let disabled = match target {
             Target::Local(local) => {
                 let repository = local.repository_path()?;
-                git_engine::submodule_update_disabled(repository, &submodule_path)?
+                engine_git::submodule_update_disabled(repository, &submodule_path)?
             }
             Target::Remote(_) => {
                 let read =
@@ -355,7 +355,7 @@ async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result
     let mut human = String::new();
     let mut warnings = Vec::new();
     let repository = target.local()?.repository_path()?;
-    for path in git_engine::submodules_to_update(repository, &listing)? {
+    for path in engine_git::submodules_to_update(repository, &listing)? {
         warnings.extend(update_one(target, &path, init, &token, mcp).await?);
         human.push_str(&format!("{}\n", copy::submodule_updated(views::sanitize(&path))));
         let outcome = SubmoduleMutationOutcome::UpdatedToRecordedCommit;

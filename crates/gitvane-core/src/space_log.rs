@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use git_engine::network_timeouts::NetworkTimeouts;
+use engine_git::network_timeouts::NetworkTimeouts;
 use providers::gitvane_account::RelayClient;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{BlobHash, IndexEntry, RelaySession, RelaySessionEvent};

@@ -71,7 +71,7 @@ impl RepositoryView {
                 continue;
             };
             let relative = relative.to_string_lossy().into_owned();
-            match git_engine::resolve_workdir_file(repo_path, &relative) {
+            match engine_git::resolve_workdir_file(repo_path, &relative) {
                 Ok(_) => {
                     self.open_revision_file_at_line(
                         head,

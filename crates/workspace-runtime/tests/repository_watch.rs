@@ -1,4 +1,4 @@
-use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use engine_git::{CredentialRequest, CredentialSource, GitCredential};
 use git_fixtures::git;
 use git_fixtures::git_output;
 use shared_errors::{Error, Result as EngineResult};
@@ -332,14 +332,14 @@ fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pu
     let (producer, consumer) = init_producer_consumer(scratch.path());
     let repo_path = consumer.to_str().unwrap();
 
-    let ref_root = git_engine::repository_recovery_ref_watch_root(repo_path).unwrap();
+    let ref_root = engine_git::repository_recovery_ref_watch_root(repo_path).unwrap();
     let ref_parent = ref_root.parent().unwrap().to_path_buf();
     assert!(!ref_root.exists(), "the ref namespace must not exist before the first fast-forward");
     assert!(
         !ref_parent.exists(),
         "the ref root's parent must not exist before the first fast-forward"
     );
-    let metadata_roots_before = git_engine::repository_recovery_watch_roots(repo_path).unwrap();
+    let metadata_roots_before = engine_git::repository_recovery_watch_roots(repo_path).unwrap();
     let expected_metadata_roots = 2;
     assert_eq!(metadata_roots_before.len(), expected_metadata_roots);
     for root in &metadata_roots_before {
@@ -370,13 +370,13 @@ fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pu
         ],
     );
 
-    let outcome = git_engine::pull_branch(
+    let outcome = engine_git::pull_branch(
         repo_path,
         &PullRequest { target: None, expected_branch: None, policy: PullPolicy::FastForwardOnly },
         &RefusingCredentials,
         &|| false,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(outcome.status, shared_types::PullStatus::FastForwarded);
@@ -403,7 +403,7 @@ fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pu
         "the worktree must be clean after the fast-forward"
     );
 
-    let metadata_roots = git_engine::repository_recovery_watch_roots(repo_path).unwrap();
+    let metadata_roots = engine_git::repository_recovery_watch_roots(repo_path).unwrap();
     assert_eq!(metadata_roots.len(), expected_metadata_roots);
     for root in &metadata_roots {
         assert!(root.exists(), "{root:?} must exist after the first fast-forward");
@@ -423,7 +423,7 @@ fn native_watcher_refuses_a_preexisting_symlinked_recovery_ref_ancestor() {
     git(directory.path(), &["init"]);
     let repo_path = directory.path().to_str().unwrap();
 
-    let ref_root = git_engine::repository_recovery_ref_watch_root(repo_path).unwrap();
+    let ref_root = engine_git::repository_recovery_ref_watch_root(repo_path).unwrap();
     let ancestor = ref_root.parent().unwrap().to_path_buf();
     let external = tempfile::tempdir().unwrap();
     std::fs::write(external.path().join(RECOVERY_SENTINEL_FILE), RECOVERY_SENTINEL_CONTENT)
@@ -484,7 +484,7 @@ fn watch_relevance_drops_ignored_and_non_state_git_dir_paths() {
     std::fs::rename(root.join("build"), scratch.join("moved-build")).unwrap();
     assert!(!root.join("build").exists());
     let git_dir = root.join(".git");
-    let relevance = git_engine::repository_watch_relevance(root.to_str().unwrap()).unwrap();
+    let relevance = engine_git::repository_watch_relevance(root.to_str().unwrap()).unwrap();
     let relevant = [
         root.join("changed.txt"),
         root.join(".gitignore"),
@@ -649,7 +649,7 @@ async fn remote_status_cycles_do_not_request_repository_reload() {
                 path.to_path_buf(),
                 operation,
                 None,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                engine_git::GitEnvironmentPolicy::ScrubInherited,
             )
             .await
             .unwrap();

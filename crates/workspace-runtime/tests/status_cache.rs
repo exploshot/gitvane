@@ -14,7 +14,7 @@ fn read(path: &Path, lookup: StatusLookup, reads: &Cell<usize>) -> shared_types:
     let path = path.to_str().expect("utf8 path");
     read_status(path, lookup, || {
         reads.set(reads.get() + 1);
-        git_engine::get_repository_status(path)
+        engine_git::get_repository_status(path)
     })
     .expect("status")
 }
@@ -81,7 +81,7 @@ fn reads_of_one_checkout_never_overlap_and_a_slow_one_earns_a_longer_pause() {
             }
             std::thread::sleep(SLOW_READ);
             running.fetch_sub(1, Ordering::SeqCst);
-            git_engine::get_repository_status(path)
+            engine_git::get_repository_status(path)
         })
         .expect("status")
     };
@@ -138,7 +138,7 @@ fn reading_a_removed_directory_reports_the_path_unavailable_while_watching() {
     let removed_path = removed.to_str().expect("utf8 path");
 
     let outcome = read_status(removed_path, StatusLookup::Use, || {
-        git_engine::get_repository_status(removed_path)
+        engine_git::get_repository_status(removed_path)
     });
 
     service.shutdown().expect("shutdown");
@@ -162,7 +162,7 @@ async fn linked_head_sha(
         checkout.to_path_buf(),
         workspace_runtime::reads::ReadOperation::WorktreeStates { paths: paths.clone() },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .expect("worktree states")

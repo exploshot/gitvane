@@ -314,7 +314,7 @@ pub async fn overlaps(local: &Local) -> Result<Output, Failure> {
     )
     .await?;
     let report = blocking(move || {
-        let worktrees = git_engine::list_worktrees(&path)?;
+        let worktrees = engine_git::list_worktrees(&path)?;
         workspace_runtime::overlap::OverlapIndex::default().assess_overlaps(
             &path,
             &worktrees,
@@ -392,7 +392,7 @@ pub async fn branches(local: &Local, stack_id: String) -> Result<Output, Failure
     let read_stack = stack.clone();
     let marked = path.clone();
     let mut rows =
-        blocking(move || git_engine::read_stack_branch_summaries(&path, &read_stack)).await?;
+        blocking(move || engine_git::read_stack_branch_summaries(&path, &read_stack)).await?;
     stack_commands::read_stack_pull_request_facts(&store, &stack, &mut rows).await?;
     mark_stack_commits(&store, marked, &mut rows).await?;
     let mut text = table(
@@ -539,7 +539,7 @@ pub async fn import(
         None => preview.membership_choices.clone(),
     };
     let path = repo_path_string(local)?;
-    let remotes = blocking(move || git_engine::list_remotes(&path)).await?;
+    let remotes = blocking(move || engine_git::list_remotes(&path)).await?;
     let source = if preview.binding_hints.is_empty() || remotes.is_empty() {
         CliImportSource { accounts: Vec::new() }
     } else {

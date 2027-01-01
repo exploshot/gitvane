@@ -296,9 +296,9 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertIn('shard=0 selected=2 accounted=2 passed=2', output.getvalue())
 
     def test_required_test_must_be_selected(self):
-        item = binary('git-engine', 'integration', ['required::one', 'other::two'])
+        item = binary('engine-git', 'integration', ['required::one', 'other::two'])
         with mock.patch.dict(shards.lane_population.REQUIRED_TEST_NAMES,
-                             {'git-engine': ('required::one',)}, clear=True), \
+                             {'engine-git': ('required::one',)}, clear=True), \
                 mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES, {}, clear=True), \
                 mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
                 mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 1}):

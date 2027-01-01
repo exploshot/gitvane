@@ -39,7 +39,7 @@ pub async fn execute_mutation(
         workspace_runtime::mutations::AdmittedMutationRequest {
             operation,
             job,
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             submodule_source: None,
             data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },

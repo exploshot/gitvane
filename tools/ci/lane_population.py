@@ -57,7 +57,7 @@ EXPECTED_IGNORED_TESTS = {
         'session::crash_checks::crash_owner_entry',
         'session::lifecycle::child_inspection_entry',
     ),
-    'git-engine/git_engine_integration': (
+    'engine-git/engine_git_integration': (
         'commit_identity::identity_fixture_child',
         'commit_timezone::author_time_child',
         'signing::global_signing_configuration_child',
@@ -85,10 +85,10 @@ SERIAL_BUDGET_TESTS = {
         'probe_is_config_free_exits_and_prints_only_one_bounded_identity_line',
         'probe_requires_exactly_one_argument_and_invalid_config_still_refuses_startup',
     ),
-    'git-engine/git_engine': (
+    'engine-git/engine_git': (
         'subtrees::mutation::fetch_tests::stalled_http_observes_cancellation_without_transfer_progress',
     ),
-    'git-engine/git_engine_integration': (
+    'engine-git/engine_git_integration': (
         'clone_process::clone_process_cancel_terminates_the_child_and_removes_the_partial_destination',
         'ssh_transport::stalled_ssh_fetch_times_out_and_kills_its_process_group',
         'ssh_transport::ssh_pull_cancellation_stops_an_active_transfer',
@@ -144,7 +144,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 63),
-    'git-engine': ('git_engine_integration', 1763),
+    'engine-git': ('engine_git_integration', 1763),
     'agents': ('agents_integration', 230),
     'gitvane-core': ('gitvane_core_integration', 582),
     'providers-remote': ('providers_remote_integration', 75),
@@ -160,7 +160,7 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None): 230,
 }
-MACOS_CONSOLIDATED_TESTS = {'gitvane-core': 580, 'providers-remote': 76, 'agents': 223, 'git-engine': 1760, 'shared-types': 248, 'workspace-runtime': 987, 'gitvane-cli': 723, 'providers': 558, 'gitvane-gpui': 967}
+MACOS_CONSOLIDATED_TESTS = {'gitvane-core': 580, 'providers-remote': 76, 'agents': 223, 'engine-git': 1760, 'shared-types': 248, 'workspace-runtime': 987, 'gitvane-cli': 723, 'providers': 558, 'gitvane-gpui': 967}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'issue_tracker_origin', 8),
     ('agents', 'process', 3),
@@ -193,7 +193,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/issue_tracker_origin': '85bc06228e716ea274b4124b820cd354a52d97f7ca755b62033fe8a588173da1',
     'providers-remote': '42ec1cce26c58cd78ca03defedbea627f3ffe0574fb0763a4c4a0f7b461415e7',
     'agent-mcp': '1a2a141f08de14c69d0b91258f9938c5cfb98619f59ab3d2a553c9ff747e5497',
-    'git-engine': '1e4a575430038762432e3d726ec433b5818e3ff89148aafde98353b2b7c828d1',
+    'engine-git': '1e4a575430038762432e3d726ec433b5818e3ff89148aafde98353b2b7c828d1',
     'agents': '548ee3ae6ed4e225181c4eaba1bca039c1a982b175a48d91607ead33c278c271',
     'gitvane-core': '8bbff09e42f3626e5527bfe6117fe0c9517044bd80550f333b105ad93212021a',
     'agents/process': 'a8c906f36c825054f9c28a4fc4e24746df14e20a41483e14a129225d2762b01e',
@@ -223,7 +223,7 @@ MACOS_NAME_DIGESTS = {
     'gitvane-core': 'ee410e2db936c6cec9d343990c4b2345a96b902e4fb2858b89be571f96210915',
     'providers-remote': '8e0337e3c64d7c548ae87599289863a773e9b4763bc7a8ee31ff791507a29d45',
     'providers': 'c995bd6d5882bf35b39705759b95e322ecf34a14cb80015e6c4a6badbbe7b3a5',
-    'git-engine': '6c6bf8fa01e4a6c6d8b4731713381fb98c594160154f999dca67f64725a80be3',
+    'engine-git': '6c6bf8fa01e4a6c6d8b4731713381fb98c594160154f999dca67f64725a80be3',
     'agents': '48812e6b827e50f8b20196cce7e84e463d1f3d1d0231019b37718d6263c8ac3c',
     'shared-types': 'cbe6a96ba1614b855b459d9e1005d95c3f0e63b0c6dfb9a8804ce62e1c066260',
     'gitvane-cli': 'd5d81130391450773b57de72bc96f4555f09ae9d098d2413630f56fe7cfe52c9',
@@ -234,7 +234,7 @@ FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 488),
 }
 REQUIRED_TEST_NAMES = {
-    'git-engine': (
+    'engine-git': (
         'conflicts::resolve_started_merge_accepts_ours_and_continues',
         'conflicts::resolve_started_merge_accepts_theirs_and_continues',
         'change_token::registration_removal_preserves_accessible_checkout_with_unreadable_gitlink',
@@ -254,7 +254,7 @@ ADDED_TEST_NAMES = {
         'repository_model::unavailable_mapping_follows_the_typed_variant',
         'repository_model::only_the_latest_load_is_admitted',
     ),
-    'git-engine': (
+    'engine-git': (
         'worktree_lock_and_removal::remove_worktree_refuses_unaccounted_module_gitdir_whose_core_worktree_escapes_the_checkout',
     ),
     'store': (
@@ -489,7 +489,7 @@ def assert_restored_commit_row_tests(names):
     if restored != expected:
         missing = sorted(expected - restored)
         extra = sorted(restored - expected)
-        raise ValueError(f'git-engine: commit row tests differ from approved inventory: missing {missing}, extra {extra}')
+        raise ValueError(f'engine-git: commit row tests differ from approved inventory: missing {missing}, extra {extra}')
 
 
 def is_aarch64_linux():
@@ -538,7 +538,7 @@ def check_listing(package, target, expected, output, skip=None):
     missing_added = set(ADDED_TEST_NAMES.get(inventory, ())) - set(names)
     if missing_added:
         raise ValueError(f'{package}: added tests absent: {", ".join(sorted(missing_added))}')
-    if package == 'git-engine':
+    if package == 'engine-git':
         assert_restored_commit_row_tests(names)
     if skip is None:
         expected_digest = EXPECTED_NAME_DIGESTS.get(inventory)
@@ -552,7 +552,7 @@ def check_listing(package, target, expected, output, skip=None):
         baseline_names = (
             name for name in names
             if name not in added
-            and (package != 'git-engine' or not name.startswith('commit_row_actions::'))
+            and (package != 'engine-git' or not name.startswith('commit_row_actions::'))
         )
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()

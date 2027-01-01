@@ -31,7 +31,7 @@ fn scope_refusal_or_missing_repository(
     error: Error,
     repository_path: &str,
 ) -> Result<RepositoryAgentRunStatsOutcome> {
-    match git_engine::repository_metadata(repository_path) {
+    match engine_git::repository_metadata(repository_path) {
         Err(cause) if cause.is_repository_unavailable() => {
             Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable)
         }

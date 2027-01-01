@@ -37,7 +37,7 @@ base64 = { workspace = true }
 image = { workspace = true }
 chrono = { workspace = true }
 cpal = { workspace = true }
-git-engine = { workspace = true }
+engine-git = { workspace = true }
 gitvane-core = { workspace = true }
 gpui = { workspace = true }
 gpui-base = { workspace = true }

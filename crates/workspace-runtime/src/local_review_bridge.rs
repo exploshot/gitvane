@@ -152,7 +152,7 @@ pub async fn bridge_local_review(
 ) -> Result<BusReviewBridge> {
     let folder = repository.clone();
     let common =
-        run_blocking(IDENTITY_OPERATION, move || git_engine::repository_identity(&folder)).await?;
+        run_blocking(IDENTITY_OPERATION, move || engine_git::repository_identity(&folder)).await?;
     if crate::agent_runs::show_repository_choice(store, &common)?
         == Some(shared_types::RepositoryAgentChoice::NotAllowed)
     {

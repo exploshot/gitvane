@@ -1,7 +1,7 @@
-use git_engine::AdvanceLocalPullRequestHeadOutcome;
-use git_engine::CreateLocalPullRequestOutcome;
-use git_engine::GitEnvironmentPolicy;
-use git_engine::LocalPullRequestId;
+use engine_git::AdvanceLocalPullRequestHeadOutcome;
+use engine_git::CreateLocalPullRequestOutcome;
+use engine_git::GitEnvironmentPolicy;
+use engine_git::LocalPullRequestId;
 use git_fixtures::commit_blobs;
 use git2::Oid;
 use git2::Repository;
@@ -182,7 +182,7 @@ async fn pruned_author_runs_do_not_adopt_an_unrecorded_pull_request_head() {
     let repository_path = path.to_str().expect("repository path");
     let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
     let mut run = record(format!("author:{base}:Review"), RunState::Completed);
-    run.run.repository_id = git_engine::repository_identity(repository_path)
+    run.run.repository_id = engine_git::repository_identity(repository_path)
         .expect("repository identity")
         .as_path()
         .to_str()
@@ -191,9 +191,9 @@ async fn pruned_author_runs_do_not_adopt_an_unrecorded_pull_request_head() {
     run.run.disposition = WorktreeDisposition::Removed;
     run.run.worktree_path = None;
     let id = format!("local-{}", run.run.run_id);
-    let created = git_engine::create_local_pull_request(
+    let created = engine_git::create_local_pull_request(
         repository_path,
-        &git_engine::CreateLocalPullRequestRequest {
+        &engine_git::CreateLocalPullRequestRequest {
             id: LocalPullRequestId::parse(&id).expect("id"),
             title: "Review".to_owned(),
             base: base.to_string(),
@@ -219,9 +219,9 @@ async fn pruned_author_runs_do_not_adopt_an_unrecorded_pull_request_head() {
             reason: AuthorArtifactUnavailableReason::WorktreeMissing,
         },
     );
-    let advanced = git_engine::advance_local_pull_request_head(
+    let advanced = engine_git::advance_local_pull_request_head(
         repository_path,
-        &git_engine::AdvanceLocalPullRequestHeadRequest {
+        &engine_git::AdvanceLocalPullRequestHeadRequest {
             id: LocalPullRequestId::parse(&id).expect("id"),
             expected_revision_oid: created.revision_oid.clone(),
             head: revised.to_string(),
@@ -256,7 +256,7 @@ fn an_unreadable_worktree_is_not_reported_as_changed() {
     repository.set_head("refs/heads/main").expect("head");
     let repository_path = path.to_str().expect("repository path");
     let mut run = record(format!("author:{base}:Review"), RunState::Completed);
-    let identity = git_engine::create_agent_worktree(
+    let identity = engine_git::create_agent_worktree(
         repository_path,
         run.run.run_id,
         WorktreeId::from_bytes([2; 16]),
@@ -285,7 +285,7 @@ fn a_writing_run_that_left_its_files_uncommitted_ends_as_an_artifact() {
     repository.set_head("refs/heads/main").expect("head");
     let repository_path = path.to_str().expect("repository path");
     let mut run = record(format!("author:{base}:Review"), RunState::Completed);
-    let identity = git_engine::create_agent_worktree(
+    let identity = engine_git::create_agent_worktree(
         repository_path,
         run.run.run_id,
         WorktreeId::from_bytes([2; 16]),
@@ -318,7 +318,7 @@ async fn publishing_commits_leftover_files_unless_they_hold_a_sign_in_token() {
     let repository_path = path.to_str().expect("repository path");
     let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
     let mut run = record(format!("author:{base}:Review"), RunState::Completed);
-    let identity = git_engine::create_agent_worktree(
+    let identity = engine_git::create_agent_worktree(
         repository_path,
         run.run.run_id,
         WorktreeId::from_bytes([2; 16]),
@@ -384,7 +384,7 @@ fn agent_commits() -> AgentCommits {
     let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
     let mut run = record(format!("author:{base}:Review"), RunState::Completed);
     run.run.created_at_ms = 0;
-    let identity = git_engine::create_agent_worktree(
+    let identity = engine_git::create_agent_worktree(
         &repository_path,
         run.run.run_id,
         WorktreeId::from_bytes([2; 16]),
@@ -479,8 +479,8 @@ async fn an_earlier_publication_under_the_agent_is_replaced_only_when_confirmed(
     let earlier = author_artifact(&repository_path, &run).expect("artifact");
     publish_author_artifact(&repository_path, earlier, policy).expect("earlier publication");
     let id = LocalPullRequestId::parse(&format!("local-{}", run.run.run_id)).expect("id");
-    let published = || match git_engine::open_local_pull_request(&repository_path, &id) {
-        Ok(git_engine::OpenLocalPullRequestOutcome::Found(found)) => {
+    let published = || match engine_git::open_local_pull_request(&repository_path, &id) {
+        Ok(engine_git::OpenLocalPullRequestOutcome::Found(found)) => {
             let head = Oid::from_str(&found.head_oid).expect("head");
             let commit = repository.find_commit(head).expect("commit");
             commit.author().email().expect("email").to_owned()

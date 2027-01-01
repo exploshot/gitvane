@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use texts::Caption;
 use texts::Label;
 
-use git_engine::RepositoryWatchImpact;
+use engine_git::RepositoryWatchImpact;
 use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::remote_repository_events::RepositoryEvents;
 use gitvane_terminal::{FindDirection, GridSize, Session, TerminalLinkKind, TerminalPalette};

@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use git_engine::{GitCredential, LfsEndpointSource, LfsObject};
+use engine_git::{GitCredential, LfsEndpointSource, LfsObject};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
 use reqwest::{Method, Request, StatusCode, Url};
 use shared_errors::{Error, JobCancellationCause, LfsDownloadRefusal, Result};

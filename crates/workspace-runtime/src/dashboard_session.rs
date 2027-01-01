@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
+use engine_git::{CredentialSource, GitEnvironmentPolicy};
 use futures_util::StreamExt;
-use git_engine::{CredentialSource, GitEnvironmentPolicy};
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderAccount;
@@ -316,8 +316,8 @@ impl DashboardSession {
         let services = ReadServices {
             remote_credentials: None,
             graph_cache: Some(Arc::new(graph_cache)),
-            graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
-                git_engine::GraphPageLimits::default(),
+            graph_pages: Some(Arc::new(Mutex::new(engine_git::GraphPageStore::new(
+                engine_git::GraphPageLimits::default(),
             )?))),
             history_index: Some(Arc::new(HistoryIndexService::new(
                 cache,
@@ -425,9 +425,9 @@ impl DashboardSession {
                 scope.validate_repository_admission(&admission)?;
                 checkpoint()?;
                 removed = admission.with_binding(|| {
-                    git_engine::expire_discards(
+                    engine_git::expire_discards(
                         utf8_path(admission.canonical())?,
-                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                        engine_git::GitEnvironmentPolicy::ScrubInherited,
                     )
                 })?;
                 Ok(())
@@ -488,7 +488,7 @@ impl DashboardSession {
                     return Ok(None);
                 };
                 let merged = admission
-                    .with_binding(|| git_engine::status_of_named_paths(root, &previous, &paths))?;
+                    .with_binding(|| engine_git::status_of_named_paths(root, &previous, &paths))?;
                 scope.validate_repository_admission(&admission)?;
                 Ok(merged)
             })
@@ -652,7 +652,7 @@ impl DashboardSession {
         before_effect: C,
     ) -> CredentialSettlement<TransportResult>
     where
-        C: Fn(git_engine::TransportCheckpointPhase) -> Result<()> + Send + Sync + 'static,
+        C: Fn(engine_git::TransportCheckpointPhase) -> Result<()> + Send + Sync + 'static,
     {
         let admitted = self.admit_local(&path).await.and_then(|admission| {
             crate::app_data::app_data_dir().map(|data_dir| (admission, data_dir))

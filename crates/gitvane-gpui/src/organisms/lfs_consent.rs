@@ -2,7 +2,7 @@ use crate::organisms::modal;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use git_engine::LfsPermission;
+use engine_git::LfsPermission;
 use gitvane_core::lfs_checkout::LfsQuestion;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, FocusHandle, SharedString, Window, div};

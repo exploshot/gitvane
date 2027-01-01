@@ -184,7 +184,7 @@ fn stacked_fixture_with_node_edit(path: &str, content: &str) -> StackedFixture {
     );
 
     let repo_path = fixture.path.to_str().unwrap().to_owned();
-    let identity_path = git_engine::repository_identity(&repo_path).unwrap();
+    let identity_path = engine_git::repository_identity(&repo_path).unwrap();
     let repository_identity =
         gitvane_core::stack_commands::path_to_utf8_owned(&identity_path).unwrap();
 
@@ -532,7 +532,7 @@ fn two_node_stack(fixture: &common::Fixture, data_dir: &Path) -> (git2::Oid, git
     let parent_tip = create_branch_commit(fixture, "parent", fixture.head);
     let child_tip = create_branch_commit(fixture, "child", parent_tip);
     let repo_path = fixture.path.to_str().unwrap().to_owned();
-    let identity_path = git_engine::repository_identity(&repo_path).unwrap();
+    let identity_path = engine_git::repository_identity(&repo_path).unwrap();
     let repository_identity =
         gitvane_core::stack_commands::path_to_utf8_owned(&identity_path).unwrap();
     let payload = serde_json::json!({
@@ -663,7 +663,7 @@ async fn paused_restack()
     assert_eq!(restack_exit, 5, "{restack_reply}");
     assert_failure(&restack_reply, "stack_restack_conflict", "conflict");
     let store = reopen_gui_owner(stacked.data_dir.path());
-    let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+    let identity = engine_git::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
     let mut operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
         &gitvane_core::stack_commands::STACK_SERVICES,
         &store,
@@ -878,17 +878,17 @@ fn submit_preview_plans_push_and_pull_request_for_each_tree_level() {
         primary: true,
     });
     assert_eq!(stack.nodes.len(), 2);
-    let repository = git_engine::StackRepository::open(
+    let repository = engine_git::StackRepository::open(
         stacked.fixture.path.to_str().unwrap(),
-        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+        engine_git::STACK_ANCESTRY_MAX_COMMITS,
     )
     .unwrap();
-    let validated = git_engine::validate_stack(&stack, &repository).unwrap();
-    let projection = git_engine::project_for_providers(&validated);
-    let sync = git_engine::diff_against_observed(
+    let validated = engine_git::validate_stack(&stack, &repository).unwrap();
+    let projection = engine_git::project_for_providers(&validated);
+    let sync = engine_git::diff_against_observed(
         &validated,
         &projection,
-        &git_engine::ObservedProviderState {
+        &engine_git::ObservedProviderState {
             change_requests: Vec::new(),
             native_stack_repositories: Vec::new(),
         },
@@ -903,14 +903,14 @@ fn submit_preview_plans_push_and_pull_request_for_each_tree_level() {
         })
         .collect::<Vec<_>>();
     assert_eq!(tips.len(), stack.nodes.len());
-    let creation = git_engine::SubmissionCreateTarget {
+    let creation = engine_git::SubmissionCreateTarget {
         account_id: "account-1".to_owned(),
         repository: ProviderRepositoryKey {
             provider: ProviderKind::GitHub,
             remote_repository_id: "42".to_owned(),
         },
     };
-    let preview = git_engine::plan_stack_subtree_submission_for_creation(
+    let preview = engine_git::plan_stack_subtree_submission_for_creation(
         &validated,
         &projection,
         &sync,
@@ -937,7 +937,7 @@ fn submit_preview_plans_push_and_pull_request_for_each_tree_level() {
     assert!(text.contains(child_branch));
     assert!(text.contains("Confirmation token: confirmation"));
     stacked.fixture.repo.remote("origin", stacked.fixture.path.to_str().unwrap()).unwrap();
-    git_engine::verify_submission_preview_is_current_for_creation(
+    engine_git::verify_submission_preview_is_current_for_creation(
         stacked.fixture.path.to_str().unwrap(),
         &validated,
         &projection,
@@ -950,7 +950,7 @@ fn submit_preview_plans_push_and_pull_request_for_each_tree_level() {
     let mut stale = preview.clone();
     stale.layers_bottom_to_top[0].tip_oid = "c".repeat(40);
     assert!(matches!(
-        git_engine::verify_submission_preview_is_current_for_creation(
+        engine_git::verify_submission_preview_is_current_for_creation(
             stacked.fixture.path.to_str().unwrap(),
             &validated,
             &projection,
@@ -1046,11 +1046,11 @@ impl gitvane_core::stack_submission::SubmissionProvider for RecoverySubmissionPr
 
 struct NoSubmissionCredentials;
 
-impl git_engine::CredentialSource for NoSubmissionCredentials {
+impl engine_git::CredentialSource for NoSubmissionCredentials {
     fn credential(
         &self,
-        request: &git_engine::CredentialRequest,
-    ) -> shared_errors::Result<git_engine::GitCredential> {
+        request: &engine_git::CredentialRequest,
+    ) -> shared_errors::Result<engine_git::GitCredential> {
         Err(Error::MissingCredential { host: request.remote().host().to_owned(), username: None })
     }
 }
@@ -1273,7 +1273,7 @@ fn bind_provider_fixture(
         },
     };
     let canonical =
-        git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+        engine_git::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
     (store, provider, canonical, runtime)
 }
 
@@ -1284,11 +1284,11 @@ fn unbound_adoption_fixture() -> (StackedFixture, String) {
     let node_branch = "feature".to_owned();
     let lower_tip = create_branch_commit(&fixture, &node_branch, fixture.head);
     let upper_tip = create_branch_commit(&fixture, ADOPTION_UPPER_BRANCH, lower_tip);
-    let identity = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    let identity = engine_git::repository_identity(fixture.path.to_str().unwrap()).unwrap();
     let identity_text = gitvane_core::stack_commands::path_to_utf8_owned(&identity).unwrap();
-    let repository = git_engine::StackRepository::open(
+    let repository = engine_git::StackRepository::open(
         fixture.path.to_str().unwrap(),
-        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+        engine_git::STACK_ANCESTRY_MAX_COMMITS,
     )
     .unwrap();
     let discovery = repository.discover_local_stacks_auto(&identity_text).unwrap();
@@ -1707,8 +1707,8 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
     let mut journal =
         SqlStackOperationJournal::new(Arc::clone(&sql), stack.repository_identity.clone());
     let runtime_guard = runtime.enter();
-    git_engine::StackOperationJournal::begin(&mut journal, &operation).unwrap();
-    git_engine::StackOperationJournal::set_step_state(
+    engine_git::StackOperationJournal::begin(&mut journal, &operation).unwrap();
+    engine_git::StackOperationJournal::set_step_state(
         &mut journal,
         &operation_id,
         0,
@@ -1716,7 +1716,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         gitvane_core::stack_submission::now_unix_ms().unwrap(),
     )
     .unwrap();
-    git_engine::StackOperationJournal::set_step_state(
+    engine_git::StackOperationJournal::set_step_state(
         &mut journal,
         &operation_id,
         0,
@@ -1724,7 +1724,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         gitvane_core::stack_submission::now_unix_ms().unwrap(),
     )
     .unwrap();
-    git_engine::StackOperationJournal::transition(
+    engine_git::StackOperationJournal::transition(
         &mut journal,
         &operation_id,
         &StackOperationState::Failed {
@@ -1812,8 +1812,8 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         let mut base_journal =
             SqlStackOperationJournal::new(Arc::clone(&sql), stack.repository_identity.clone());
         let runtime_guard = runtime.enter();
-        git_engine::StackOperationJournal::begin(&mut base_journal, &base_operation).unwrap();
-        git_engine::StackOperationJournal::set_step_state(
+        engine_git::StackOperationJournal::begin(&mut base_journal, &base_operation).unwrap();
+        engine_git::StackOperationJournal::set_step_state(
             &mut base_journal,
             &base_operation_id,
             0,
@@ -1821,7 +1821,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
             gitvane_core::stack_submission::now_unix_ms().unwrap(),
         )
         .unwrap();
-        git_engine::StackOperationJournal::set_step_state(
+        engine_git::StackOperationJournal::set_step_state(
             &mut base_journal,
             &base_operation_id,
             0,
@@ -1829,7 +1829,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
             gitvane_core::stack_submission::now_unix_ms().unwrap(),
         )
         .unwrap();
-        git_engine::StackOperationJournal::transition(
+        engine_git::StackOperationJournal::transition(
             &mut base_journal,
             &base_operation_id,
             &StackOperationState::Failed {

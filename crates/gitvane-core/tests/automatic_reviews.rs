@@ -41,7 +41,7 @@ async fn fixture(enabled: bool) -> Fixture {
     let store = Arc::new(open_app_sql_store(&directory.path().join("state")).unwrap());
     let checkout = directory.path().join("clone");
     git2::Repository::init(&checkout).unwrap();
-    let git_dir = git_engine::repository_identity(checkout.to_str().unwrap()).unwrap();
+    let git_dir = engine_git::repository_identity(checkout.to_str().unwrap()).unwrap();
     let account_id = RecordId::generate().unwrap();
     store
         .upsert_provider_account(crate::record_seed::github_account(
@@ -266,7 +266,7 @@ async fn private_branches_stay_while_their_review_runs() {
     let repository = git2::Repository::open(&path).unwrap();
     let signature = test_support::signature("fixture", "fixture@example.invalid");
     let tip = test_support::commit_blob_tree(&repository, None, &[], &[], "tip", &signature);
-    let branch = |number: u64| git_engine::review_branch_ref("origin", &format!("{number}-source"));
+    let branch = |number: u64| engine_git::review_branch_ref("origin", &format!("{number}-source"));
     for number in [12, 13] {
         repository.reference(&branch(number), tip, false, "fixture").unwrap();
     }
@@ -284,7 +284,7 @@ async fn private_branches_stay_while_their_review_runs() {
         candidates: Vec::new(),
     };
     let common = record(&fixture, &pull_request, running, "2026-12-25");
-    let held = || git_engine::review_branches(path.to_str().unwrap()).unwrap();
+    let held = || engine_git::review_branches(path.to_str().unwrap()).unwrap();
 
     forget_review_branches(&session, &path, &common, Some(12)).await.unwrap();
     assert_eq!(held().len(), 2);

@@ -4,7 +4,7 @@ use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use std::path::Path;
 use std::sync::Arc;
 
-use git_engine::StructuralPolicy;
+use engine_git::StructuralPolicy;
 use shared_errors::{Error, Result};
 use shared_types::RepositorySettings;
 use shared_types::repository_settings::RepositorySettingsOperation;
@@ -99,7 +99,7 @@ pub fn policy(store: &store::SqlStore, common_directory: &Path) -> Result<Struct
 }
 
 pub fn policy_at(data_dir: &Path, repository_path: &str) -> Result<StructuralPolicy> {
-    let metadata = git_engine::repository_metadata(repository_path)?;
+    let metadata = engine_git::repository_metadata(repository_path)?;
     let store = store::open_peer_sql_store(data_dir)?;
     policy(&store, metadata.common())
 }

@@ -16,7 +16,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use shared_types::repository_insights::GraphHeatMetric;
 
-use git_engine::{RepositoryWatchImpact, StagePathspecWarning};
+use engine_git::{RepositoryWatchImpact, StagePathspecWarning};
 use gitvane_terminal::TerminalLinkKind;
 use gpui::prelude::*;
 use gpui::{

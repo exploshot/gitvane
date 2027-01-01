@@ -43,7 +43,7 @@ async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
         path.clone(),
         ReadOperation::CommitGraph { seed_filter: None },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .expect("graph cache can read the repository");
@@ -57,7 +57,7 @@ async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
         path,
         ReadOperation::CommitGraph { seed_filter: None },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
     assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
@@ -86,10 +86,10 @@ async fn bisect_states_are_visible_after_a_new_runtime_start() {
         first_parent: false,
         paths: Vec::new(),
     };
-    let state = git_engine::start_bisect(
+    let state = engine_git::start_bisect(
         path.to_str().unwrap(),
         &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
 
@@ -113,7 +113,7 @@ async fn bisect_states_are_visible_after_a_new_runtime_start() {
         path,
         ReadOperation::BisectStates {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap();
@@ -153,7 +153,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         remote_credentials: None,
         graph_cache: Some(cache.clone()),
         graph_pages: Some(Arc::new(Mutex::new(
-            git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
+            engine_git::GraphPageStore::new(engine_git::GraphPageLimits::default()).unwrap(),
         ))),
         history_index: None,
         review_store: None,
@@ -168,7 +168,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         path.clone(),
         ReadOperation::DiffFile { target: target.clone(), path: "sample.txt".into() },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -256,7 +256,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             path.clone(),
             decoded,
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap();
@@ -446,7 +446,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         path.clone(),
         ReadOperation::Status {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
     assert!(matches!(denied, Err(Error::RepositoryNotInSession { .. })));
@@ -461,7 +461,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             tracked_only: false,
         },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
     assert!(matches!(invalid, Err(Error::Validation { .. })));
@@ -491,7 +491,7 @@ async fn desktop_diff_stats_include_untracked_files() {
         path.clone(),
         desktop,
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -511,7 +511,7 @@ async fn desktop_diff_stats_include_untracked_files() {
         path,
         cli,
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -543,7 +543,7 @@ async fn stash_diff_targets_cover_the_untracked_files_of_a_stash() {
         keep_index: false,
         paths: Vec::new(),
     };
-    let stash = git_engine::save_stash(path.to_str().unwrap(), &request).unwrap();
+    let stash = engine_git::save_stash(path.to_str().unwrap(), &request).unwrap();
     let untracked_oid = stash.untracked_parent_oid.clone().unwrap();
     let targets = workspace_runtime::commit_diff::stash_diff_targets(
         &stash.parent_oid,
@@ -564,7 +564,7 @@ async fn stash_diff_targets_cover_the_untracked_files_of_a_stash() {
             path.clone(),
             ReadOperation::Diff { target },
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap()

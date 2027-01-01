@@ -5,7 +5,7 @@ use std::path::Path;
 const SOURCE: &str = "a.txt";
 const COMPANION: &str = "b.txt";
 const LOST_HEAD: &str = "963d03215f04e2168ce482f0beecbc2f8cad17c0";
-const LARGE_COMMIT_FILES: usize = git_engine::COUPLING_FILE_CAP + 1;
+const LARGE_COMMIT_FILES: usize = engine_git::COUPLING_FILE_CAP + 1;
 
 fn coupling(
     repo_path: &str,
@@ -79,7 +79,7 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
     };
     assert_eq!(relations.len(), 2);
     assert_eq!(missing.len(), 0);
-    let repository = git_engine::repository_identity(path).expect("identity");
+    let repository = engine_git::repository_identity(path).expect("identity");
     let repository = repository.to_str().expect("identity path");
     let before =
         store::get_coupling_snapshot(&cache, repository).expect("snapshot").expect("cached");
@@ -120,7 +120,7 @@ fn a_cached_head_that_no_longer_exists_starts_a_new_sample() {
     let cache = store::open_in_memory().expect("cache");
     let path = folder.path().to_str().expect("path");
     let expected = coupling(path, &[SOURCE.to_owned()], Some(&cache));
-    let identity = git_engine::repository_identity(path).expect("identity");
+    let identity = engine_git::repository_identity(path).expect("identity");
     let identity = identity.to_str().expect("identity path");
     let mut snapshot =
         store::get_coupling_snapshot(&cache, identity).expect("snapshot").expect("cached");
@@ -155,7 +155,7 @@ fn remote_coupling_validates_raw_bounds_and_paths() {
     assert!(ReadResult::Coupling(valid.clone()).validate_indexed_history(&request).is_ok());
     let cases = [
         CouplingSample::Ready {
-            window_commits: git_engine::COUPLING_WINDOW as u32 + 1,
+            window_commits: engine_git::COUPLING_WINDOW as u32 + 1,
             commits: vec![vec![SOURCE.to_owned()]],
         },
         CouplingSample::Ready { window_commits: 0, commits: vec![vec![SOURCE.to_owned()]] },
@@ -201,7 +201,7 @@ fn a_period_is_examined_from_the_newest_commit_before_it() {
     assert_eq!(commits.len(), 3);
     let path = directory.path().to_str().expect("path");
     let bounds = |from, through| {
-        git_engine::period_bounds(path, from, through)
+        engine_git::period_bounds(path, from, through)
             .expect("bounds")
             .map(|found| (found.head, found.base))
     };
@@ -222,7 +222,7 @@ fn a_shallow_cut_inside_the_period_is_its_base() {
     std::fs::write(repo.path().join("shallow"), format!("{}\n", commits[1])).expect("shallow");
     let path = directory.path().to_str().expect("path");
 
-    let found = git_engine::period_bounds(path, 0, 400).expect("bounds").expect("period");
+    let found = engine_git::period_bounds(path, 0, 400).expect("bounds").expect("period");
 
     assert_eq!((found.head, found.base), (commits[2].clone(), Some(commits[1].clone())));
 }

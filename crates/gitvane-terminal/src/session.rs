@@ -143,7 +143,7 @@ fn validate_directory(path: &Path, access: AgentFolderAccess) -> Result<PathBuf,
         .map_err(|error| directory_error("canonicalize", error.kind()))?;
     let refused = canonical
         .components()
-        .any(|component| component.as_os_str() == git_engine::AGENT_WORKTREE_DIRECTORY);
+        .any(|component| component.as_os_str() == engine_git::AGENT_WORKTREE_DIRECTORY);
     if refused && access == AgentFolderAccess::Refused {
         return Err(directory_error("agent_worktree", std::io::ErrorKind::PermissionDenied));
     }

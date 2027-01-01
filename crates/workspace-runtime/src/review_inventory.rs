@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use git_engine::{
+use engine_git::{
     CredentialSource, ReviewCommitFetch, ReviewDiffFileEvidence, ReviewDiffInventoryFile,
     fetch_missing_review_commits, list_remotes, missing_review_commits, review_commit_pair_present,
 };

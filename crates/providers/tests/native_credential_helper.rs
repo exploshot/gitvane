@@ -8,7 +8,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use base64::Engine;
-use git_engine::{CredentialSource, GitCredential};
+use engine_git::{CredentialSource, GitCredential};
 use providers::git_config_credentials::GitConfigCredentialSource;
 use shared_errors::{CredentialHelperFailure, Error};
 

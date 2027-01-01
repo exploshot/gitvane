@@ -1,4 +1,4 @@
-use git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH;
+use engine_git::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};

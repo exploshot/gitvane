@@ -3,7 +3,7 @@ use crate::quote::push_quoted;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use clap::Args;
-use git_engine::GrepReport;
+use engine_git::GrepReport;
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "grep";

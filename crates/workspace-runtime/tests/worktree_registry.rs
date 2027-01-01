@@ -21,7 +21,7 @@ async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
             name: "qa-wt".into(),
             worktree_path: "qa-wt".into(),
             branch_name: "qa-branch".into(),
-            placement: git_engine::WorktreePlacement::OutsideRepository,
+            placement: engine_git::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -34,7 +34,7 @@ async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
     assert!(expected.join(".git").is_file());
     let repo = git2::Repository::open(&path).unwrap();
     assert!(!repo.index().unwrap().is_empty());
-    let status = git_engine::get_repository_status(path.to_str().unwrap()).unwrap();
+    let status = engine_git::get_repository_status(path.to_str().unwrap()).unwrap();
     assert!(status.entries.is_empty());
 
     let traversal = execute_mutation(
@@ -45,7 +45,7 @@ async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
             name: "escape".into(),
             worktree_path: "../escape".into(),
             branch_name: "escape".into(),
-            placement: git_engine::WorktreePlacement::OutsideRepository,
+            placement: engine_git::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -61,7 +61,7 @@ async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
             name: "inside".into(),
             worktree_path: path.join("inside").to_str().unwrap().into(),
             branch_name: "inside".into(),
-            placement: git_engine::WorktreePlacement::OutsideRepository,
+            placement: engine_git::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -81,7 +81,7 @@ async fn gui_worktree_creation_rejects_target_inside_external_linked_checkout() 
             name: "external-linked".into(),
             worktree_path: "external-linked".into(),
             branch_name: "external-linked".into(),
-            placement: git_engine::WorktreePlacement::OutsideRepository,
+            placement: engine_git::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -101,14 +101,14 @@ async fn gui_worktree_creation_rejects_target_inside_external_linked_checkout() 
             name: "nested".into(),
             worktree_path: nested_path.to_str().unwrap().into(),
             branch_name: "nested".into(),
-            placement: git_engine::WorktreePlacement::OutsideRepository,
+            placement: engine_git::WorktreePlacement::OutsideRepository,
         },
         None,
     )
     .await;
     assert!(matches!(rejected, Err(Error::Worktree { .. })));
     assert!(!nested_path.exists());
-    let status = git_engine::get_repository_status(linked_path.to_str().unwrap()).unwrap();
+    let status = engine_git::get_repository_status(linked_path.to_str().unwrap()).unwrap();
     assert!(!git2::Repository::open(&linked_path).unwrap().index().unwrap().is_empty());
     assert!(status.entries.is_empty());
 }
@@ -130,7 +130,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
                 path.clone(),
                 $op,
                 None,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                engine_git::GitEnvironmentPolicy::ScrubInherited,
             )
             .await
         };
@@ -139,7 +139,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         name: "linked".into(),
         worktree_path: "linked".into(),
         branch_name: "topic".into(),
-        placement: git_engine::WorktreePlacement::ContainedInRepository,
+        placement: engine_git::WorktreePlacement::ContainedInRepository,
     })
     .unwrap()
     .into_add_worktree()
@@ -191,7 +191,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         name: "second".into(),
         worktree_path: "second".into(),
         branch_name: "second".into(),
-        placement: git_engine::WorktreePlacement::ContainedInRepository,
+        placement: engine_git::WorktreePlacement::ContainedInRepository,
     })
     .unwrap()
     .into_add_worktree()
@@ -217,7 +217,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         name: "stale".into(),
         worktree_path: "stale".into(),
         branch_name: "stale".into(),
-        placement: git_engine::WorktreePlacement::ContainedInRepository,
+        placement: engine_git::WorktreePlacement::ContainedInRepository,
     })
     .unwrap()
     .into_add_worktree()
@@ -242,17 +242,17 @@ fn batch_worktree_grant_keeps_healthy_rows_when_one_checkout_disappears() {
     repository.worktree("batch-missing", &missing, None).unwrap();
     repository.worktree("batch-healthy", &healthy, None).unwrap();
     let paths = [missing.to_str().unwrap().to_owned(), healthy.to_str().unwrap().to_owned()];
-    let mut states = git_engine::get_worktree_states_with_hook(
+    let mut states = engine_git::get_worktree_states_with_hook(
         main.to_str().unwrap(),
         &paths,
         |_| Ok(()),
-        &git_engine::get_repository_status_with_checkpoint,
+        &engine_git::get_repository_status_with_checkpoint,
         &|| Ok(()),
     )
     .unwrap();
     let populated = states.iter().filter(|read| read.state.is_some()).count();
     assert_eq!(populated, paths.len());
-    let common = git_engine::repository_identity(main.to_str().unwrap()).unwrap();
+    let common = engine_git::repository_identity(main.to_str().unwrap()).unwrap();
     std::fs::rename(missing.join(".git"), missing.join(".git-unavailable")).unwrap();
 
     grant_read_worktree_states(&scope, &main, &common, &mut states).unwrap();
@@ -351,7 +351,7 @@ async fn status_reads_of_every_registered_worktree_admit_when_the_opened_reposit
             target,
             ReadOperation::Status {},
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap();

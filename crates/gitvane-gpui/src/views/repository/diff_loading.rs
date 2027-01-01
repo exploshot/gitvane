@@ -464,7 +464,7 @@ impl RepositoryView {
             }
             FileLocation::Pending => {}
             FileLocation::Missing => {
-                let name = git_engine::shown_path(path);
+                let name = engine_git::shown_path(path);
                 push_note(&self.messages, copy::DETAIL_FILE_NOT_IN_DIFF, Some(name), cx)
             }
         }

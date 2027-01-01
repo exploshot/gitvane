@@ -149,7 +149,7 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
                 snapshot: "snapshot".into(),
                 start: 0,
                 nodes: vec![node(1), node(2)],
-                layout: git_engine::layout_commits(&[node(1), node(2)], None),
+                layout: engine_git::layout_commits(&[node(1), node(2)], None),
                 indexed_count: 2,
                 is_complete: true,
                 layout_pending: false,
@@ -384,7 +384,7 @@ fn reveal_result_refuses_a_window_from_another_snapshot_or_with_duplicate_rows()
         CommitRange {
             snapshot: snapshot.into(),
             start: 0,
-            layout: git_engine::layout_commits(&nodes, None),
+            layout: engine_git::layout_commits(&nodes, None),
             nodes,
             indexed_count: numbers.len() as u64,
             is_complete: true,

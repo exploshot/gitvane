@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use git_engine::{CodeIndexReader, IndexableFile, repository_metadata};
+use engine_git::{CodeIndexReader, IndexableFile, repository_metadata};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
 use shared_types::QuotaClaim;
 use store::engine::RecordVersion;

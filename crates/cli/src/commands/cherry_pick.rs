@@ -3,7 +3,7 @@ use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views::{conflict_location, sanitize};
 use clap::{ArgGroup, Args};
-use git_engine::{InProgressOperations, OpenSequence};
+use engine_git::{InProgressOperations, OpenSequence};
 use shared_errors::{Error, ErrorClass};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;

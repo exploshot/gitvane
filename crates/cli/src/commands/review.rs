@@ -222,7 +222,7 @@ impl AgentRuns {
         pull_request: PullRequestRef,
     ) -> Self {
         let read = async {
-            let root = git_engine::discover_repository_root(start, honor_environment)?;
+            let root = engine_git::discover_repository_root(start, honor_environment)?;
             let path = root
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
@@ -281,7 +281,7 @@ fn review_path(path: &Path) -> Result<&str, Error> {
     path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
 }
 
-fn local_record(path: &str, value: &git_engine::LocalPullRequest) -> LocalReviewRecord {
+fn local_record(path: &str, value: &engine_git::LocalPullRequest) -> LocalReviewRecord {
     local_review_quality::record(LocalRepositoryIdentity::new(path), value).into()
 }
 
@@ -481,8 +481,8 @@ pub async fn run(
     match command {
         ReviewCommand::Local { command } => super::review_local::run(command, target).await,
         ReviewCommand::Create { id, title, base, head } => {
-            let request = git_engine::CreateLocalPullRequestRequest {
-                id: git_engine::LocalPullRequestId::parse(&id)?,
+            let request = engine_git::CreateLocalPullRequestRequest {
+                id: engine_git::LocalPullRequestId::parse(&id)?,
                 title,
                 base,
                 head,
@@ -491,15 +491,15 @@ pub async fn run(
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
                     let path = review_path(&canonical)?;
-                    match git_engine::create_local_pull_request(
+                    match engine_git::create_local_pull_request(
                         path,
                         &request,
-                        git_engine::GitEnvironmentPolicy::HonourCaller,
+                        engine_git::GitEnvironmentPolicy::HonourCaller,
                     )? {
-                        git_engine::CreateLocalPullRequestOutcome::Created(value) => {
+                        engine_git::CreateLocalPullRequestOutcome::Created(value) => {
                             Ok(local_record(path, &value))
                         }
-                        git_engine::CreateLocalPullRequestOutcome::Refused(reason) => {
+                        engine_git::CreateLocalPullRequestOutcome::Refused(reason) => {
                             Err(read_refusal(&reason))
                         }
                     }
@@ -539,7 +539,7 @@ pub async fn run(
         ReviewCommand::Runs { head } => {
             let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
             let path = local.repository_path()?.to_owned();
-            let head = git_engine::resolve_revision(&path, &head)?;
+            let head = engine_git::resolve_revision(&path, &head)?;
             let pull_request = PullRequestRef::Head(head.clone());
             let found = runs_behind_pull_request(&sql, path, pull_request, None).await?;
             let mut result = HeadRuns { head, runs: Vec::new(), unreadable_agent_runs: 0 };
@@ -563,7 +563,7 @@ pub async fn run(
             } else {
                 shared_types::LocalReviewAuthor::Human
             };
-            let id = git_engine::LocalPullRequestId::parse(&id)?;
+            let id = engine_git::LocalPullRequestId::parse(&id)?;
             let created_at = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| {
                 repo_error(
                     REVIEW_TIME_OPERATION,

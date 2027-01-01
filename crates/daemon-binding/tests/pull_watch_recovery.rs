@@ -193,7 +193,7 @@ fn recovery_roots_for_target(
 ) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
     let registered = registered_root.to_str().ok_or("non-utf8 path")?;
     let target_gitdir = Repository::open(target_root)?.path().canonicalize()?;
-    let roots = git_engine::repository_recovery_watch_roots(registered)?;
+    let roots = engine_git::repository_recovery_watch_roots(registered)?;
     Ok(roots.into_iter().filter(|root| root.parent() == Some(target_gitdir.as_path())).collect())
 }
 
@@ -205,12 +205,12 @@ async fn exercise_pull_watch_recovery(
     secret: u8,
 ) -> TestResult {
     let registered = registered_root.to_str().ok_or("non-utf8 path")?;
-    let worktrees = git_engine::list_worktrees(registered)?;
+    let worktrees = engine_git::list_worktrees(registered)?;
     assert!(!worktrees.is_empty());
     assert!(worktrees.len() >= worktree_floor);
     let non_prunable_worktrees = worktrees.iter().filter(|worktree| !worktree.prunable).count();
     assert!(non_prunable_worktrees > 0);
-    let all_roots_before = git_engine::repository_recovery_watch_roots(registered)?;
+    let all_roots_before = engine_git::repository_recovery_watch_roots(registered)?;
     assert_eq!(all_roots_before.len(), non_prunable_worktrees * 2);
 
     let target_roots_before = recovery_roots_for_target(registered_root, target_root)?;
@@ -348,13 +348,13 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     order.accept(&initial, &client.welcome().session_id, &client.welcome().incarnation)?;
 
     let first_branch = "topic/first";
-    git_engine::create_branch(
+    engine_git::create_branch(
         registered,
         &BranchCreateRequest {
             branch_name: first_branch.to_owned(),
             start_point: head_text.clone(),
         },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )?;
     let terminal = tokio::time::timeout(WAIT, async {
         loop {
@@ -373,13 +373,13 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     assert_eq!(replacement.sequence.value(), 1);
 
     let second_branch = "topic/second";
-    git_engine::create_branch(
+    engine_git::create_branch(
         registered,
         &BranchCreateRequest {
             branch_name: second_branch.to_owned(),
             start_point: head_text.clone(),
         },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )?;
     let expected_ref = format!("refs/heads/{second_branch}");
     let changed = tokio::time::timeout(WAIT, async {

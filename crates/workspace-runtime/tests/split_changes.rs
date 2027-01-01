@@ -42,7 +42,7 @@ async fn split_runtime_round_trips_operations_and_undoes_all_commits_in_one_step
         path.clone(),
         decoded,
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap();
@@ -84,7 +84,7 @@ async fn split_runtime_round_trips_operations_and_undoes_all_commits_in_one_step
     let outcome = result.into_create_split_commits().unwrap();
     assert_eq!(outcome.commits.len(), 2);
     assert!(outcome.stopped.is_none());
-    let steps = git_engine::list_undo_steps(path.to_str().unwrap()).unwrap();
+    let steps = engine_git::list_undo_steps(path.to_str().unwrap()).unwrap();
     assert_eq!(steps.entries.len(), 1);
     assert!(steps.unreadable_entries.is_empty());
     execute_mutation(
@@ -123,7 +123,7 @@ async fn split_refuses_conflict_markers_before_writing_until_they_are_kept() {
     let original = repo.refname_to_id("HEAD").unwrap();
     std::fs::write(path.join("file.txt"), b"<<<<<<< ours\nleft\n>>>>>>> theirs\n").unwrap();
     let index = std::fs::read(repo.path().join("index")).unwrap();
-    let listing = git_engine::list_split_blocks(path.to_str().unwrap()).unwrap();
+    let listing = engine_git::list_split_blocks(path.to_str().unwrap()).unwrap();
     let blocks: Vec<u32> = listing.blocks.iter().map(|block| block.number).collect();
     assert!(!blocks.is_empty());
     let operation = MutationOperation::CreateSplitCommits {
@@ -147,7 +147,7 @@ async fn split_refuses_conflict_markers_before_writing_until_they_are_kept() {
     assert!(matches!(refused, Err(shared_errors::Error::ConflictMarkers { .. })), "{refused:?}");
     assert_eq!(repo.refname_to_id("HEAD").unwrap(), original);
     assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index);
-    let steps = git_engine::list_undo_steps(path.to_str().unwrap()).unwrap();
+    let steps = engine_git::list_undo_steps(path.to_str().unwrap()).unwrap();
     assert!(steps.entries.is_empty() && steps.unreadable_entries.is_empty());
     let kept = operation.keeping_markers();
     let outcome = execute_mutation(scope, &scheduler, path.clone(), kept, None)

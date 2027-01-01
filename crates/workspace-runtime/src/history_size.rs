@@ -32,7 +32,7 @@ pub fn audit(
     }
     let mut blobs: Vec<LargeHistoryBlob> = Vec::with_capacity(SIZE_INSIGHT_LIMIT);
     let mut reachable_at_head = BTreeSet::new();
-    let complete = git_engine::history_blob_headers::walk_history_blob_headers(
+    let complete = engine_git::history_blob_headers::walk_history_blob_headers(
         repo_path,
         &snapshot,
         checkpoint,
@@ -72,7 +72,7 @@ pub fn audit(
     let complete = match complete {
         Ok(complete) => complete,
         Err(Error::Validation { reason })
-            if reason == git_engine::history_blob_headers::PATH_UNAVAILABLE =>
+            if reason == engine_git::history_blob_headers::PATH_UNAVAILABLE =>
         {
             return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Path });
         }
@@ -113,9 +113,9 @@ fn capture_or_unavailable(
     repo_path: &str,
     scope: &RefScope,
 ) -> Result<
-    std::result::Result<git_engine::history_blob_headers::HistoryBlobSnapshot, HistorySizeOutcome>,
+    std::result::Result<engine_git::history_blob_headers::HistoryBlobSnapshot, HistorySizeOutcome>,
 > {
-    match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
+    match engine_git::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
         Ok(snapshot) => Ok(Ok(snapshot)),
         Err(error)
             if error.is_repository_unavailable()

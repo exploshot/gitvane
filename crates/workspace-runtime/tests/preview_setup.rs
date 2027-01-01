@@ -126,7 +126,7 @@ async fn kept_values_stay_until_the_last_checkout_is_removed() {
     let linked = data.path().join("linked");
     repository.worktree("linked", &linked, None).expect("worktree");
     let paths = [directory.path(), linked.as_path()].map(|path| path.display().to_string());
-    let common = git_engine::repository_identity(&paths[0]).expect("common directory");
+    let common = engine_git::repository_identity(&paths[0]).expect("common directory");
     let identity = repository_identity_from_directory(&common).expect("identity");
     store.keep_preview_setup(&kept_setup(&paths[0], identity.as_str())).expect("kept");
     let values = Arc::new(RemovedValues::default());

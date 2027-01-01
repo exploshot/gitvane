@@ -1051,18 +1051,18 @@ impl AnchorReconciliationPlan {
 }
 
 struct CommentedHistory {
-    repository: git_engine::StackRepository,
-    source: git_engine::RevisionBlobSource,
+    repository: engine_git::StackRepository,
+    source: engine_git::RevisionBlobSource,
 }
 
 impl CommentedHistory {
     fn open(workdir: &str) -> Result<Self, Error> {
         Ok(Self {
-            repository: git_engine::StackRepository::open(
+            repository: engine_git::StackRepository::open(
                 workdir,
-                git_engine::STACK_ANCESTRY_MAX_COMMITS,
+                engine_git::STACK_ANCESTRY_MAX_COMMITS,
             )?,
-            source: git_engine::RevisionBlobSource::open(workdir)?,
+            source: engine_git::RevisionBlobSource::open(workdir)?,
         })
     }
 
@@ -1131,8 +1131,8 @@ impl CommentedHistory {
             if text.lines().count() < last {
                 continue;
             }
-            let anchor = git_engine::build_anchor(
-                &git_engine::AnchorRequest {
+            let anchor = engine_git::build_anchor(
+                &engine_git::AnchorRequest {
                     file_path: &request.path,
                     side: request.side,
                     line_start: request.line_start,
@@ -1140,7 +1140,7 @@ impl CommentedHistory {
                     base_oid: revision,
                     head_oid: &request.previous_oid,
                 },
-                &git_engine::RevisionText::from_text(&text)?,
+                &engine_git::RevisionText::from_text(&text)?,
             )?;
             if anchor.context_hash == context_hash {
                 return Ok(Some(revision.to_owned()));
@@ -1348,13 +1348,13 @@ fn require_in_target_diff(
     if let shared_types::AnchorResolution::Relocated { anchor, .. }
     | shared_types::AnchorResolution::Exact { anchor } = resolution
     {
-        let target_diff = git_engine::checked_review_file_diff(
+        let target_diff = engine_git::checked_review_file_diff(
             workdir,
             base_oid,
             head_oid,
             &anchor.file_path,
             None,
-            git_engine::ReviewDiffContent::Committed,
+            engine_git::ReviewDiffContent::Committed,
             &|| Ok(()),
         )?;
         let line_count = target_diff
@@ -1375,14 +1375,14 @@ fn require_in_target_diff(
             });
         }
         if anchor.side == shared_types::DiffSide::Old {
-            let source = git_engine::RevisionBlobSource::open(workdir)?;
+            let source = engine_git::RevisionBlobSource::open(workdir)?;
             let reader = source.revision(base_oid)?;
             let text = reader.read_blob_text(&anchor.file_path)?.ok_or(Error::ReviewAnchor {
                 reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
             })?;
-            let revision = git_engine::RevisionText::from_text(&text)?;
-            let base_anchor = git_engine::build_anchor(
-                &git_engine::AnchorRequest {
+            let revision = engine_git::RevisionText::from_text(&text)?;
+            let base_anchor = engine_git::build_anchor(
+                &engine_git::AnchorRequest {
                     file_path: &anchor.file_path,
                     side: anchor.side,
                     line_start: anchor.line_start,
@@ -1509,7 +1509,7 @@ async fn draft_workdir(
 }
 
 fn holds_commit(workdir: &str, oid: &str) -> Result<bool, Error> {
-    Ok(git_engine::RevisionBlobSource::open(workdir)?.commit_time(oid)?.is_some())
+    Ok(engine_git::RevisionBlobSource::open(workdir)?.commit_time(oid)?.is_some())
 }
 
 fn stale_on_removed_line(stored: &store::StoredDraftComment) -> bool {
@@ -1607,7 +1607,7 @@ pub fn resolve_review_draft_anchors(
     head_oid: String,
     requests: Vec<StaleAnchorRequest>,
 ) -> Result<Vec<shared_types::AnchorResolution>, Error> {
-    let source = git_engine::RevisionBlobSource::open(&workdir)?;
+    let source = engine_git::RevisionBlobSource::open(&workdir)?;
     let mut resolved = Vec::with_capacity(requests.len());
     for request in &requests {
         let previous = source.revision(&request.previous_oid)?;
@@ -1618,14 +1618,14 @@ pub fn resolve_review_draft_anchors(
             shared_types::DiffSide::Old => &base_oid,
             shared_types::DiffSide::New => &head_oid,
         };
-        let previous_text = git_engine::RevisionText::from_text(&previous_source)?;
+        let previous_text = engine_git::RevisionText::from_text(&previous_source)?;
         let next_text = source
             .revision(next_oid)?
             .read_blob_text(&request.path)?
-            .map(|text| git_engine::RevisionText::from_text(&text))
+            .map(|text| engine_git::RevisionText::from_text(&text))
             .transpose()?;
-        let anchor = git_engine::build_anchor(
-            &git_engine::AnchorRequest {
+        let anchor = engine_git::build_anchor(
+            &engine_git::AnchorRequest {
                 file_path: &request.path,
                 side: request.side,
                 line_start: request.line_start,
@@ -1642,7 +1642,7 @@ pub fn resolve_review_draft_anchors(
             next_head_oid: head_oid.clone(),
             renames: Vec::new(),
         };
-        resolved.push(git_engine::carry_anchor(&git_engine::AnchorReconciliationRequest {
+        resolved.push(engine_git::carry_anchor(&engine_git::AnchorReconciliationRequest {
             anchor: &anchor,
             transition: &transition,
             previous: &previous_text,
@@ -1663,14 +1663,14 @@ pub fn compute_anchor_context_hash_in_repository(
     let base_oid = request.base_oid.clone();
     let head_oid = request.head_oid.clone();
     let revision_oid = anchor_revision_oid(request);
-    let source = git_engine::RevisionBlobSource::open(&workdir)?;
+    let source = engine_git::RevisionBlobSource::open(&workdir)?;
     let reader = source.revision(&revision_oid)?;
     let blob_text = reader.read_blob_text(&file_path)?.ok_or_else(|| Error::Validation {
         reason: format!("{MISSING_ANCHOR_SOURCE}: {file_path}"),
     })?;
-    let revision = git_engine::RevisionText::from_text(&blob_text)?;
-    let anchor = git_engine::build_anchor(
-        &git_engine::AnchorRequest {
+    let revision = engine_git::RevisionText::from_text(&blob_text)?;
+    let anchor = engine_git::build_anchor(
+        &engine_git::AnchorRequest {
             file_path: &file_path,
             side,
             line_start,

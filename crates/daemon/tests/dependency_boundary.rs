@@ -76,7 +76,7 @@ fn resolved_daemon_feature_closure_excludes_desktop_packages() {
         "daemon-binding",
         "workspace-runtime",
         "providers-remote",
-        "git-engine",
+        "engine-git",
         "gitvane-core",
         "providers",
         "agents",

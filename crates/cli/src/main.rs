@@ -17,10 +17,10 @@ const ERROR_PREFIX: &str = "Error: ";
 fn main() -> ExitCode {
     agents::run_host_relay_helper();
     gitvane_core::model_providers::model_login_browser_helper();
-    if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+    if let Err(error) = unsafe { engine_git::network_timeouts::configure_network_timeouts() } {
         return report_internal(&error);
     }
-    if let Err(error) = git_engine::configure_promisor_credentials(Arc::new(GitConfigCredentials)) {
+    if let Err(error) = engine_git::configure_promisor_credentials(Arc::new(GitConfigCredentials)) {
         return report_internal(&error);
     }
     run_with_runtime()
@@ -109,7 +109,7 @@ async fn execute(
     startup: &mut Option<std::fs::File>,
 ) -> Result<ExitCode, Error> {
     gitvane_core::feedback_log::initialize_deferred()?;
-    git_engine::structural_helper::configure_helper_executable(executable)?;
+    engine_git::structural_helper::configure_helper_executable(executable)?;
     gitvane_cli::lfs_checkout::install()?;
     run(startup).await
 }

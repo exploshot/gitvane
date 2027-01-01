@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git_engine::{
+use engine_git::{
     ReviewDiffFileEvidence, ReviewDiffHunkEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
     exact_tree_to_tree_review_evidence,
 };

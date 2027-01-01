@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use git_engine::{GitEnvironmentPolicy, GraphPageLimits, GraphPageStore, TagList};
+use engine_git::{GitEnvironmentPolicy, GraphPageLimits, GraphPageStore, TagList};
 use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::companion::{
     CompanionBranch, CompanionChanges, CompanionCommit, CompanionDiffContent, CompanionFileDiff,
@@ -344,11 +344,11 @@ impl RepositoryReader {
             reference.clone().filter(|name| after.is_none() && name.len() <= MAX_REFERENCE_BYTES);
         let (named, snapshot) = probe(&self.repository, move |path| {
             let named = match asked.filter(|name| short_name(name).is_some()) {
-                Some(name) => git_engine::reference_commit(path, &name)?,
+                Some(name) => engine_git::reference_commit(path, &name)?,
                 None => None,
             };
             let snapshot =
-                git_engine::capture_commit_graph_refs_bounded(path, MAX_SCANNED_REFERENCES)?;
+                engine_git::capture_commit_graph_refs_bounded(path, MAX_SCANNED_REFERENCES)?;
             Ok((named, snapshot))
         })
         .await?;
@@ -625,7 +625,7 @@ impl RepositoryReader {
         let (mut shown, uncounted) = probe(&self.repository, move |path| {
             let deadline = Instant::now() + DIVERGENCE_BUDGET;
             let uncounted: BTreeSet<String> =
-                git_engine::count_branch_divergence(path, &mut shown, &|| {
+                engine_git::count_branch_divergence(path, &mut shown, &|| {
                     Instant::now() < deadline
                 })?;
             Ok((shown, uncounted))

@@ -153,7 +153,7 @@ fn unconditional() {}
 
         crates = [
             manifest.parent
-            for manifest in sorted((root / 'crates').glob('*/Cargo.toml'))
+            for manifest in sorted((root / 'crates').rglob('Cargo.toml'))
             if 'autotests = false' in manifest.read_text()
         ]
         self.assertGreater(len(crates), 0)

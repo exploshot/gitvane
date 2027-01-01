@@ -4,9 +4,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use engine_git::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
 use futures_util::future::join_all;
 use futures_util::stream::{self, StreamExt};
-use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, Error, FlowRejection, LocalAgentReviewAvailability,
     Result,
@@ -470,7 +470,7 @@ impl LocalCheckMutationGate for ScopedFlowCheckGate {
         &'a self,
         repo_path: &'a str,
         head_oid: &'a str,
-    ) -> LocalCheckMutationFuture<'a, git_engine::LocalCheckWorktree> {
+    ) -> LocalCheckMutationFuture<'a, engine_git::LocalCheckWorktree> {
         Box::pin(async move {
             if repo_path != self.repository_path.as_str() {
                 return Err(Error::RepositoryNotInSession {
@@ -478,16 +478,16 @@ impl LocalCheckMutationGate for ScopedFlowCheckGate {
                 });
             }
             self.with_repository(|| {
-                git_engine::create_local_check_worktree(
+                engine_git::create_local_check_worktree(
                     repo_path,
                     head_oid,
-                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    engine_git::GitEnvironmentPolicy::ScrubInherited,
                 )
             })
         })
     }
 
-    fn remove(&self, worktree: git_engine::LocalCheckWorktree) -> LocalCheckMutationFuture<'_, ()> {
+    fn remove(&self, worktree: engine_git::LocalCheckWorktree) -> LocalCheckMutationFuture<'_, ()> {
         Box::pin(async move { self.with_repository(|| worktree.remove()) })
     }
 }
@@ -900,7 +900,7 @@ impl LiveFlowRunner {
     fn pull_requests(
         &self,
         execution: &FlowExecution,
-    ) -> Result<Vec<git_engine::LocalPullRequest>> {
+    ) -> Result<Vec<engine_git::LocalPullRequest>> {
         let author =
             execution
                 .events
@@ -937,16 +937,16 @@ impl LiveFlowRunner {
         &self,
         execution: &FlowExecution,
         ids: &[String],
-    ) -> Result<Vec<git_engine::LocalPullRequest>> {
+    ) -> Result<Vec<engine_git::LocalPullRequest>> {
         let mut records = Vec::with_capacity(ids.len());
         for id in ids {
-            let id = git_engine::LocalPullRequestId::parse(id)?;
+            let id = engine_git::LocalPullRequestId::parse(id)?;
             match self.with_repository(execution, || {
-                git_engine::open_local_pull_request(&execution.package.repository_path, &id)
+                engine_git::open_local_pull_request(&execution.package.repository_path, &id)
             })? {
-                git_engine::OpenLocalPullRequestOutcome::Found(record) => records.push(record),
-                git_engine::OpenLocalPullRequestOutcome::Missing
-                | git_engine::OpenLocalPullRequestOutcome::Refused(_) => return Err(unavailable()),
+                engine_git::OpenLocalPullRequestOutcome::Found(record) => records.push(record),
+                engine_git::OpenLocalPullRequestOutcome::Missing
+                | engine_git::OpenLocalPullRequestOutcome::Refused(_) => return Err(unavailable()),
             }
         }
         Ok(records)
@@ -975,7 +975,7 @@ impl LiveFlowRunner {
             });
         }
         let base = self.with_repository(execution, || {
-            git_engine::resolve_revision(
+            engine_git::resolve_revision(
                 &execution.package.repository_path,
                 &execution.package.target_branch,
             )
@@ -1138,28 +1138,28 @@ impl LiveFlowRunner {
                 &execution.package.repository_path,
                 &record,
                 artifact,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                engine_git::GitEnvironmentPolicy::ScrubInherited,
             )
         })?;
         let delivery = author_delivery(&record, &artifact)?;
         admit_agent_commit(self.store.as_ref(), &record.run, &artifact)?;
         let local_pull_request_id = match artifact {
             RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
-                let request = git_engine::CreateLocalPullRequestRequest {
-                    id: git_engine::LocalPullRequestId::parse(&id)?,
+                let request = engine_git::CreateLocalPullRequestRequest {
+                    id: engine_git::LocalPullRequestId::parse(&id)?,
                     title,
                     base: base_oid,
                     head: head_oid,
                 };
                 match self.with_repository(execution, || {
-                    git_engine::create_local_pull_request(
+                    engine_git::create_local_pull_request(
                         &execution.package.repository_path,
                         &request,
-                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                        engine_git::GitEnvironmentPolicy::ScrubInherited,
                     )
                 })? {
-                    git_engine::CreateLocalPullRequestOutcome::Created(_) => {}
-                    git_engine::CreateLocalPullRequestOutcome::Refused(_) => {
+                    engine_git::CreateLocalPullRequestOutcome::Created(_) => {}
+                    engine_git::CreateLocalPullRequestOutcome::Refused(_) => {
                         return Err(unavailable());
                     }
                 }
@@ -1170,15 +1170,15 @@ impl LiveFlowRunner {
                     crate::multiplan::require_flow_merge_identity(execution, &id)?;
                 }
                 let request = AdvanceLocalPullRequestHeadRequest {
-                    id: git_engine::LocalPullRequestId::parse(&id)?,
+                    id: engine_git::LocalPullRequestId::parse(&id)?,
                     expected_revision_oid,
                     head: head_oid,
                 };
                 match self.with_repository(execution, || {
-                    git_engine::advance_local_pull_request_head(
+                    engine_git::advance_local_pull_request_head(
                         &execution.package.repository_path,
                         &request,
-                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                        engine_git::GitEnvironmentPolicy::ScrubInherited,
                     )
                 })? {
                     AdvanceLocalPullRequestHeadOutcome::Advanced(_) => {}
@@ -1312,7 +1312,7 @@ impl LiveFlowRunner {
         let mut result = FlowNodeResult::new(OUTCOME_PASSED);
         let path = Path::new(&execution.package.repository_path);
         let common = self.with_repository(execution, || {
-            git_engine::repository_identity(&execution.package.repository_path)
+            engine_git::repository_identity(&execution.package.repository_path)
         })?;
         let mut gates = Vec::new();
         let admission_gate = self.scope.as_ref().map(|scope| ScopedFlowCheckGate {
@@ -1389,7 +1389,7 @@ impl LiveFlowRunner {
     ) -> Result<()> {
         let path = Path::new(&execution.package.repository_path);
         let common = self.with_repository(execution, || {
-            git_engine::repository_identity(&execution.package.repository_path)
+            engine_git::repository_identity(&execution.package.repository_path)
         })?;
         let pull_requests = self.pull_requests(execution)?;
         if execution.package.multiplan_approval.is_some() {
@@ -1405,15 +1405,15 @@ impl LiveFlowRunner {
         let mut open_seen = false;
         for pull_request in &pull_requests {
             match pull_request.state {
-                git_engine::LocalPullRequestState::Merged if !open_seen => {
+                engine_git::LocalPullRequestState::Merged if !open_seen => {
                     expected_start = pull_request.merge_oid.clone().ok_or_else(unavailable)?;
                 }
-                git_engine::LocalPullRequestState::Merged => return Err(unavailable()),
-                git_engine::LocalPullRequestState::Open => open_seen = true,
+                engine_git::LocalPullRequestState::Merged => return Err(unavailable()),
+                engine_git::LocalPullRequestState::Open => open_seen = true,
             }
         }
         let mut target_oid = self.with_repository(execution, || {
-            git_engine::resolve_revision(
+            engine_git::resolve_revision(
                 &execution.package.repository_path,
                 &execution.package.target_branch,
             )
@@ -1429,7 +1429,7 @@ impl LiveFlowRunner {
         )?;
         for pull_request in pull_requests {
             progress.ensure_active()?;
-            if pull_request.state == git_engine::LocalPullRequestState::Merged {
+            if pull_request.state == engine_git::LocalPullRequestState::Merged {
                 continue;
             }
             if let Some(gate) = &execution.package.multiplan_approval {
@@ -1471,7 +1471,7 @@ impl LiveFlowRunner {
                                         scope: Arc::clone(scope),
                                         admission: self.admission.as_deref(),
                                     },
-                                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                                    engine_git::GitEnvironmentPolicy::ScrubInherited,
                                     || {
                                         if progress.cancel_requested() {
                                             Err(cancelled())
@@ -1489,7 +1489,7 @@ impl LiveFlowRunner {
                                     self.store.as_ref(),
                                     request,
                                     &target_oid,
-                                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                                    engine_git::GitEnvironmentPolicy::ScrubInherited,
                                     || progress.ensure_active(),
                                 )
                                 .await
@@ -1588,7 +1588,7 @@ impl LiveFlowRunner {
                     let record = self.store.get_agent_run(run.run_id).await?;
                     run = self
                         .runs
-                        .remove_run_worktree(&record, git_engine::remove_clean_agent_worktree)
+                        .remove_run_worktree(&record, engine_git::remove_clean_agent_worktree)
                         .await?;
                 }
                 match run.disposition {
@@ -1627,9 +1627,9 @@ impl FlowNodeRunner for LiveFlowRunner {
 
     fn admit_agents(&self, execution: &FlowExecution) -> Result<()> {
         let package = &execution.package;
-        git_engine::require_commit_identity(
+        engine_git::require_commit_identity(
             &package.repository_path,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )?;
         self.runs.admit_flow_commits(&package.repository_path, &package.target_branch)?;
         self.runs.admit_chosen_agents(&execution.definition, &package.repository_path)

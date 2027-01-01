@@ -587,7 +587,7 @@ fn entry_fixture() -> Fixture {
     let mut fixture = fixture();
     let path = fixture.directory.path().to_str().unwrap();
     fixture.stack.repository_identity =
-        git_engine::repository_identity(path).unwrap().to_str().unwrap().to_owned();
+        engine_git::repository_identity(path).unwrap().to_str().unwrap().to_owned();
     fixture
 }
 
@@ -598,14 +598,14 @@ async fn bound_preview_confirm_and_recover(fixture: Fixture, working: PathBuf) {
     let mut plan = preview_with_provider(&working_path, &fixture.stack, REMOTE, &provider).unwrap();
     plan.store_revision =
         Some(store.stack_revision(fixture.stack.repository_identity.clone()).await.unwrap());
-    let metadata = git_engine::repository_metadata(&working_path).unwrap();
+    let metadata = engine_git::repository_metadata(&working_path).unwrap();
     let expected_requests = fixture.stack.nodes.len();
     assert!(expected_requests > 0);
     assert_eq!(plan.requests_bottom_to_top.len(), expected_requests);
     let (receipt, recovered, writes) = tokio::task::spawn_blocking({
         let store = Arc::clone(&store);
         move || {
-            let receipt = git_engine::with_repository_binding(&working, &metadata, || {
+            let receipt = engine_git::with_repository_binding(&working, &metadata, || {
                 confirm_with_provider(&working_path, &store, &plan, &provider)
             })
             .unwrap();
@@ -613,7 +613,7 @@ async fn bound_preview_confirm_and_recover(fixture: Fixture, working: PathBuf) {
             assert_eq!(receipt.results_bottom_to_top[1].state, StackLandState::Uncertain);
             assert_eq!(provider.requests.lock().unwrap()[&SECOND_NUMBER].target.ref_name, FIRST);
             provider.uncertain_close = None;
-            let recovered = git_engine::with_repository_binding(&working, &metadata, || {
+            let recovered = engine_git::with_repository_binding(&working, &metadata, || {
                 recover_with_store(&working_path, &store, &plan, &provider)
             })
             .unwrap();

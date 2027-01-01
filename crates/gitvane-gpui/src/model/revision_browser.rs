@@ -1,4 +1,4 @@
-use git_engine::{GrepReport, TreeEntry};
+use engine_git::{GrepReport, TreeEntry};
 use shared_errors::{Error, Result};
 
 use crate::model::excalidraw::drawing_preview;
@@ -26,7 +26,7 @@ pub enum FileState {
 
 impl FileState {
     pub fn read(path: &str, bytes: Vec<u8>) -> Self {
-        if git_engine::is_drawing_path(path.as_bytes())
+        if engine_git::is_drawing_path(path.as_bytes())
             && let preview @ ImagePreview::Ready(_) = drawing_preview(&bytes)
         {
             return Self::Drawing(preview);

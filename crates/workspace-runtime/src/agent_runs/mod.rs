@@ -37,7 +37,7 @@ use agents::{
     RunContext, RunHandle, RunLifecycle, RunStartFence, RunTransition, RunnerStopProof,
     RunnerStopReport, RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
-use git_engine::{
+use engine_git::{
     AgentWorktreeIdentity, CloneCancelHandle, WorktreeBranch, agent_worktree_disk_error,
     agent_worktree_path, current_worktree_branch, current_worktree_path, inspect_agent_worktree,
     inspect_agent_worktree_pinned, list_worktrees, validate_agent_worktree_directory,
@@ -772,7 +772,7 @@ fn repository_id(path: &Path) -> Result<String> {
 pub(crate) fn path_available(path: &Path) -> Result<bool> {
     let text =
         path.to_str().ok_or_else(|| Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
-    match git_engine::repository_metadata(text) {
+    match engine_git::repository_metadata(text) {
         Ok(_) => Ok(true),
         Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => Ok(false),
         Err(error) => Err(error),

@@ -86,7 +86,7 @@ async fn paused_fixture() -> (common::Fixture, String, ConflictAgentBundle) {
         RUN_TASK,
         &common::signature(),
     );
-    let identity = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    let identity = engine_git::repository_identity(fixture.path.to_str().unwrap()).unwrap();
     let payload = serde_json::json!({
         "id": STACK_ID,
         "repositoryIdentity": identity.to_str().unwrap(),
@@ -156,7 +156,7 @@ async fn recorded_proposal(
     let root = fixture.temp.path().join("app-data");
     let store = store::open_app_sql_store(&root).unwrap();
     let run_id = AgentRunId::from_bytes([seed; 16]);
-    let identity = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    let identity = engine_git::repository_identity(fixture.path.to_str().unwrap()).unwrap();
     let repository_id = identity.to_str().unwrap().to_owned();
     let input =
         AgentRunInput::new(BoundedText::new(RUN_INSTRUCTIONS.to_owned()).unwrap(), Vec::new())
@@ -371,7 +371,7 @@ async fn paused_conflict_draft_discard_and_accept_keep_agent_output_out_of_activ
     let operation = gitvane_core::stack_commands::get_stack_operation_impl(
         &gitvane_core::stack_commands::STACK_SERVICES,
         &store,
-        git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap(),
+        engine_git::repository_identity(fixture.path.to_str().unwrap()).unwrap(),
         operation_id,
     )
     .await

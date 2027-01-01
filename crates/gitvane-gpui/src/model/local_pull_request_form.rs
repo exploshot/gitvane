@@ -1,4 +1,4 @@
-use git_engine::MAX_LOCAL_PULL_REQUEST_TITLE_BYTES;
+use engine_git::MAX_LOCAL_PULL_REQUEST_TITLE_BYTES;
 use shared_errors::{Error, Result};
 
 use crate::copy;

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use git_engine::{LfsFile, LfsObject, LfsPermission};
+use engine_git::{LfsFile, LfsObject, LfsPermission};
 use gitvane_core::lfs_checkout::LfsQuestion;
 use gitvane_gpui::atoms::ActionHandler;
 use gitvane_gpui::element_ids::{commit_row_selector, lfs_download_id};

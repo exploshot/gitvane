@@ -134,7 +134,7 @@ async fn create(source: &str, no_verify: bool, target: &Target) -> Result<Output
         .await?
         .into_get_commit_identity()?
         .ok_or_else(|| Error::Validation { reason: super::commit::NO_IDENTITY.to_owned() })?;
-    let author = git_engine::current_author_signature(
+    let author = engine_git::current_author_signature(
         super::commit::identity_override(super::commit::AUTHOR_NAME_ENV, identity.name)?,
         super::commit::identity_override(super::commit::AUTHOR_EMAIL_ENV, identity.email)?,
     )?;

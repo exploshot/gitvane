@@ -294,7 +294,7 @@ impl MutationAdmission for LeaseMutationAdmission {
         operation: &MutationOperation,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         if !operation.keeps_jujutsu_state() {
-            git_engine::require_without_jujutsu(admission.canonical(), admission.common())?;
+            engine_git::require_without_jujutsu(admission.canonical(), admission.common())?;
         }
         let Some(branch_name) = operation.cleanup_branch_name() else {
             let target = reservation_target(&admission, operation)?;
@@ -318,7 +318,7 @@ impl MutationAdmission for LeaseMutationAdmission {
                 .map_err(|error| sibling_occupant_as_repository_busy(error, own));
         };
         self.scope.validate_repository_admission(&admission)?;
-        let mut matching = git_engine::list_worktrees(repository_str(&admission)?)?
+        let mut matching = engine_git::list_worktrees(repository_str(&admission)?)?
             .into_iter()
             .filter(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
         let Some(worktree) = matching.next() else {
@@ -347,7 +347,7 @@ impl MutationAdmission for LeaseMutationAdmission {
         use crate::transport::TransportOperation;
         let only_adds = match operation {
             TransportOperation::Fetch { request } | TransportOperation::Unshallow { request } => {
-                git_engine::fetch_preserves_local_branches(&request.refspecs)?
+                engine_git::fetch_preserves_local_branches(&request.refspecs)?
             }
             TransportOperation::FetchMissing { .. } => true,
             _ => false,
@@ -429,14 +429,14 @@ pub(crate) fn removed_worktrees(
             Ok(reservation_target(admission, operation)?.into_iter().collect())
         }
         MutationOperation::RemoveBranchAndWorktree { request, .. } => {
-            git_engine::list_worktrees(repository_str(admission)?)?
+            engine_git::list_worktrees(repository_str(admission)?)?
                 .iter()
                 .filter(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
                 .map(|worktree| worktree_identity(admission, &worktree.path))
                 .collect()
         }
         MutationOperation::StopBisect { worktree_path, .. } => {
-            if git_engine::is_own_bisect_worktree_path(repository_str(admission)?, worktree_path)? {
+            if engine_git::is_own_bisect_worktree_path(repository_str(admission)?, worktree_path)? {
                 Ok(vec![worktree_identity(admission, worktree_path)?])
             } else {
                 Ok(Vec::new())
@@ -501,7 +501,7 @@ fn reservation_target(
     let holder: Option<String>;
     let raw: &str = match operation {
         MutationOperation::ResetBranch { request } => {
-            holder = git_engine::reset_holder(repository_str(admission)?, request)?;
+            holder = engine_git::reset_holder(repository_str(admission)?, request)?;
             match &holder {
                 Some(path) => path,
                 None => return Ok(None),
@@ -582,7 +582,7 @@ impl LeaseMutationAdmission {
             Arc::clone(&admission),
             &canonical,
         )?;
-        let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+        let run_directory = admission.common().join(engine_git::AGENT_WORKTREE_DIRECTORY);
         let run_backend = (path.parent() == Some(run_directory.as_path()))
             .then(|| {
                 RepositoryLocalLeaseBackend::for_run_worktree(
@@ -659,7 +659,7 @@ impl LeaseMutationAdmission {
         admission: &RepositoryAdmission,
         reservation: RepositoryReservation<'_>,
     ) -> Result<Vec<PathBuf>, Error> {
-        let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+        let run_directory = admission.common().join(engine_git::AGENT_WORKTREE_DIRECTORY);
         Ok(match reservation {
             RepositoryReservation::Shared | RepositoryReservation::Cleanup(_) => Vec::new(),
             RepositoryReservation::Targeted(path) => path

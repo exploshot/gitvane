@@ -116,7 +116,7 @@ impl RunServices {
         let (scope, path) = match self.scope.admitted_worktree_for_common_directory(common) {
             Ok(path) => (Arc::clone(&self.scope), path),
             Err(Error::RepositoryNotInSession { .. }) if !self.granted_only => {
-                let root = git_engine::discover_repository_root(common, false)
+                let root = engine_git::discover_repository_root(common, false)
                     .map_err(|_| Error::RepositoryPathUnavailable { path: common.to_path_buf() })?;
                 let scope = Arc::new(RepositoryScope::default());
                 scope.grant_repository_identity(

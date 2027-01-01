@@ -359,7 +359,7 @@ fn a_run_holds_the_update_only_while_its_worker_lives() -> Outcome {
     let repository_id = common.to_string_lossy().into_owned();
     let queued = queued_run(repository_id.clone())?;
     let worktree =
-        common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(queued.run.run_id.to_hex());
+        common.join(engine_git::AGENT_WORKTREE_DIRECTORY).join(queued.run.run_id.to_hex());
     let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock))?);
     let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
     let worker = gate.acquire_run_lease(Arc::clone(&admission), "worker", "task", &worktree)?;

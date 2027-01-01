@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use git_engine::{LocalPullRequest, LocalPullRequestState};
+use engine_git::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gitvane_core::remote_stacks::pull_request_parents;

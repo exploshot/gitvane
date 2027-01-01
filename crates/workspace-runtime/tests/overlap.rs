@@ -53,7 +53,7 @@ impl Fixture {
     }
 
     fn worktrees(&self) -> Vec<Worktree> {
-        let all = git_engine::list_worktrees(self.main.to_str().unwrap()).unwrap();
+        let all = engine_git::list_worktrees(self.main.to_str().unwrap()).unwrap();
         let selected: Vec<_> = all
             .into_iter()
             .filter(|record| {

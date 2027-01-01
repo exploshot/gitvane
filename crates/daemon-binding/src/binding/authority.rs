@@ -64,7 +64,7 @@ impl DaemonReadBinding {
 
     pub fn with_transport_credentials(
         mut self,
-        credentials: Arc<dyn git_engine::CredentialSource>,
+        credentials: Arc<dyn engine_git::CredentialSource>,
     ) -> Self {
         self.transport_credentials = Some(credentials);
         self
@@ -579,7 +579,7 @@ impl DaemonReadBinding {
                 submodule_path,
             }) => {
                 let repository = submodule_repository(destination, submodule_path)?;
-                Some(git_engine::submodule_fetch_source(repository, submodule_path)?)
+                Some(engine_git::submodule_fetch_source(repository, submodule_path)?)
             }
             RepositoryOperation::Mutation(MutationOperation::SetSubmoduleUrl {
                 url,
@@ -615,7 +615,7 @@ impl DaemonReadBinding {
             }) => {
                 let repository = submodule_repository(destination, submodule_path)?;
                 Some(
-                    git_engine::submodule_update_source(repository, submodule_path)?
+                    engine_git::submodule_update_source(repository, submodule_path)?
                         .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?,
                 )
             }
@@ -650,7 +650,7 @@ impl DaemonReadBinding {
                 .local_path()
                 .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?
                 .to_path_buf()
-        } else if git_engine::remote_credential_identity(url)?.is_some() {
+        } else if engine_git::remote_credential_identity(url)?.is_some() {
             return Ok(None);
         } else {
             return Err(refusal(LOCAL_SOURCE_REFUSED));
@@ -1020,6 +1020,6 @@ fn submodule_repository<'a>(destination: &'a Grant, submodule_path: &str) -> Res
 }
 
 fn submodule_address(destination: &Grant, address: &str) -> Result<String> {
-    let resolved = git_engine::submodule_address(repository_text(destination)?, address)?;
+    let resolved = engine_git::submodule_address(repository_text(destination)?, address)?;
     Ok(resolved.as_str().to_owned())
 }

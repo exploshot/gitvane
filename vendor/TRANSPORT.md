@@ -196,7 +196,7 @@ tree object alone.
 
 ## Build
 
-`crates/git-engine/Cargo.toml` enables `vendored-libgit2`, preventing automatic
+`crates/engine/git/Cargo.toml` enables `vendored-libgit2`, preventing automatic
 pkg-config substitution with an unpatched system library. The dependency build
 script still allows the explicit `LIBGIT2_NO_VENDOR` override; leave it unset to
 retain the patches.

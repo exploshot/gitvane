@@ -129,39 +129,39 @@ impl SubmissionProvider for LinkedSubmissionProvider {
     }
 }
 
-pub struct SingleSourceCredentials(pub Arc<dyn git_engine::CredentialSource>);
+pub struct SingleSourceCredentials(pub Arc<dyn engine_git::CredentialSource>);
 
-impl git_engine::RepositoryCredentials for SingleSourceCredentials {
+impl engine_git::RepositoryCredentials for SingleSourceCredentials {
     fn for_repository(
         &self,
         _repository: &Path,
         _: Arc<AtomicBool>,
-    ) -> Arc<dyn git_engine::CredentialSource> {
+    ) -> Arc<dyn engine_git::CredentialSource> {
         Arc::clone(&self.0)
     }
 }
 
-pub fn git_config_source(repository: &Path) -> Arc<dyn git_engine::CredentialSource> {
+pub fn git_config_source(repository: &Path) -> Arc<dyn engine_git::CredentialSource> {
     Arc::new(GitConfigCredentialSource::with_interaction(repository.to_path_buf(), false))
 }
 
 struct HelperAfterFailure {
-    helper: Arc<dyn git_engine::CredentialSource>,
+    helper: Arc<dyn engine_git::CredentialSource>,
     cause: Error,
 }
 
-impl git_engine::CredentialSource for HelperAfterFailure {
+impl engine_git::CredentialSource for HelperAfterFailure {
     fn credential(
         &self,
-        request: &git_engine::CredentialRequest,
-    ) -> Result<git_engine::GitCredential> {
+        request: &engine_git::CredentialRequest,
+    ) -> Result<engine_git::GitCredential> {
         self.helper.credential(request).map_err(|_| self.cause.clone())
     }
 
     fn stored_credential(
         &self,
-        request: &git_engine::CredentialRequest,
-    ) -> Result<git_engine::GitCredential> {
+        request: &engine_git::CredentialRequest,
+    ) -> Result<engine_git::GitCredential> {
         self.helper.stored_credential(request).map_err(|_| self.cause.clone())
     }
 
@@ -171,8 +171,8 @@ impl git_engine::CredentialSource for HelperAfterFailure {
 
     fn ssh_transport(
         &self,
-        request: &git_engine::CredentialRequest,
-    ) -> Result<git_engine::SshTransport> {
+        request: &engine_git::CredentialRequest,
+    ) -> Result<engine_git::SshTransport> {
         self.helper.ssh_transport(request)
     }
 
@@ -193,17 +193,17 @@ pub type StoreOpener = Box<dyn Fn() -> Result<Arc<store::SqlStore>> + Send + Syn
 
 struct ProviderFirstSource {
     open_store: StoreOpener,
-    helper: Arc<dyn git_engine::CredentialSource>,
+    helper: Arc<dyn engine_git::CredentialSource>,
     bound_account: Option<AccountScope>,
     linked_directory: Option<PathBuf>,
-    selected: std::sync::Mutex<Option<(String, Arc<dyn git_engine::CredentialSource>)>>,
+    selected: std::sync::Mutex<Option<(String, Arc<dyn engine_git::CredentialSource>)>>,
 }
 
 impl ProviderFirstSource {
     fn resolve(
         &self,
-        request: &git_engine::CredentialRequest,
-    ) -> Result<Arc<dyn git_engine::CredentialSource>> {
+        request: &engine_git::CredentialRequest,
+    ) -> Result<Arc<dyn engine_git::CredentialSource>> {
         let mut selected = self
             .selected
             .lock()
@@ -223,8 +223,8 @@ impl ProviderFirstSource {
 
     fn account_source(
         &self,
-        request: &git_engine::CredentialRequest,
-    ) -> Result<Arc<dyn git_engine::CredentialSource>> {
+        request: &engine_git::CredentialRequest,
+    ) -> Result<Arc<dyn engine_git::CredentialSource>> {
         let store = (self.open_store)()?;
         let accounts = self.accounts(&store, request)?;
         if accounts.is_empty() {
@@ -251,7 +251,7 @@ impl ProviderFirstSource {
     fn accounts(
         &self,
         store: &store::SqlStore,
-        request: &git_engine::CredentialRequest,
+        request: &engine_git::CredentialRequest,
     ) -> Result<Vec<ProviderProfile>> {
         let linked = match &self.linked_directory {
             Some(directory) => wait_for(persisted_link_profile(store, directory))?
@@ -307,7 +307,7 @@ fn account_token(store: &Arc<store::SqlStore>, profile: &ProviderProfile) -> Res
     }
 }
 
-impl git_engine::CredentialSource for ProviderFirstSource {
+impl engine_git::CredentialSource for ProviderFirstSource {
     fn unattended(&self) -> bool {
         self.helper.unattended()
     }
@@ -322,9 +322,9 @@ impl git_engine::CredentialSource for ProviderFirstSource {
 
     fn credential(
         &self,
-        request: &git_engine::CredentialRequest,
-    ) -> Result<git_engine::GitCredential> {
-        if request.remote().scheme() != git_engine::RemoteScheme::Https {
+        request: &engine_git::CredentialRequest,
+    ) -> Result<engine_git::GitCredential> {
+        if request.remote().scheme() != engine_git::RemoteScheme::Https {
             return self.helper.credential(request);
         }
         self.resolve(request)?.credential(request)
@@ -332,9 +332,9 @@ impl git_engine::CredentialSource for ProviderFirstSource {
 
     fn stored_credential(
         &self,
-        request: &git_engine::CredentialRequest,
-    ) -> Result<git_engine::GitCredential> {
-        if request.remote().scheme() != git_engine::RemoteScheme::Https {
+        request: &engine_git::CredentialRequest,
+    ) -> Result<engine_git::GitCredential> {
+        if request.remote().scheme() != engine_git::RemoteScheme::Https {
             return self.helper.stored_credential(request);
         }
         self.resolve(request)?.stored_credential(request)
@@ -342,16 +342,16 @@ impl git_engine::CredentialSource for ProviderFirstSource {
 
     fn credential_after_refusal(
         &self,
-        request: &git_engine::CredentialRequest,
+        request: &engine_git::CredentialRequest,
         refusal: shared_errors::AccessRefusal,
-    ) -> Result<Option<git_engine::GitCredential>> {
+    ) -> Result<Option<engine_git::GitCredential>> {
         self.resolve(request)?.credential_after_refusal(request, refusal)
     }
 
     fn ssh_transport(
         &self,
-        request: &git_engine::CredentialRequest,
-    ) -> Result<git_engine::SshTransport> {
+        request: &engine_git::CredentialRequest,
+    ) -> Result<engine_git::SshTransport> {
         self.helper.ssh_transport(request)
     }
 
@@ -376,7 +376,7 @@ pub fn provider_first_credentials(
     store: &Arc<store::SqlStore>,
     repository: &Path,
     profile: &ProviderProfile,
-) -> Result<Arc<dyn git_engine::RepositoryCredentials>> {
+) -> Result<Arc<dyn engine_git::RepositoryCredentials>> {
     let scope = crate::provider_commands::profile_scope(profile)?;
     Ok(provider_first_credentials_for_account(store, repository, Some(scope)))
 }
@@ -385,7 +385,7 @@ pub fn recovery_credentials(
     lookup: LinkedAccountLookup,
     store: &Arc<store::SqlStore>,
     repository: &Path,
-) -> Result<Arc<dyn git_engine::RepositoryCredentials>> {
+) -> Result<Arc<dyn engine_git::RepositoryCredentials>> {
     match lookup {
         LinkedAccountLookup::Linked(linked) => {
             provider_first_credentials(store, repository, &linked.profile)
@@ -401,12 +401,12 @@ struct CloneCredentials {
     account: Option<AccountScope>,
 }
 
-impl git_engine::RepositoryCredentials for CloneCredentials {
+impl engine_git::RepositoryCredentials for CloneCredentials {
     fn for_repository(
         &self,
         repository: &Path,
         cancelled: Arc<AtomicBool>,
-    ) -> Arc<dyn git_engine::CredentialSource> {
+    ) -> Arc<dyn engine_git::CredentialSource> {
         let open_store = Arc::clone(&self.open_store);
         provider_first_over(
             Box::new(move || (*open_store)()),
@@ -416,14 +416,14 @@ impl git_engine::RepositoryCredentials for CloneCredentials {
     }
 }
 
-pub fn clone_credentials(open_store: StoreOpener) -> Arc<dyn git_engine::RepositoryCredentials> {
+pub fn clone_credentials(open_store: StoreOpener) -> Arc<dyn engine_git::RepositoryCredentials> {
     Arc::new(CloneCredentials { open_store: Arc::new(open_store), account: None })
 }
 
 pub fn account_clone_credentials(
     store: &Arc<store::SqlStore>,
     connection_id: &str,
-) -> Result<Arc<dyn git_engine::RepositoryCredentials>> {
+) -> Result<Arc<dyn engine_git::RepositoryCredentials>> {
     let profile = store::get_provider_profile(store, connection_id)?
         .ok_or(Error::ProviderAccountNotConnected)?;
     let account = Some(crate::provider_commands::profile_scope(&profile)?);
@@ -440,13 +440,13 @@ pub fn session_credentials(
     session: &DashboardSession,
     path: &Path,
     unattended: bool,
-) -> Result<Arc<dyn git_engine::CredentialSource>> {
+) -> Result<Arc<dyn engine_git::CredentialSource>> {
     if crate::remote_routing::is_remote(&crate::stack_commands::path_to_utf8_owned(path)?)? {
         return Ok(git_config_source(path));
     }
     let store = session.store();
     let common = session.granted_common(path)?;
-    let helper: Arc<dyn git_engine::CredentialSource> = if unattended {
+    let helper: Arc<dyn engine_git::CredentialSource> = if unattended {
         let choices = store::automatic_fetch_choices(&store, &common)?;
         Arc::new(GitConfigCredentialSource::unattended(path.to_path_buf(), choices))
     } else {
@@ -459,7 +459,7 @@ pub(crate) fn provider_first_credentials_for_account(
     store: &Arc<store::SqlStore>,
     repository: &Path,
     bound_account: Option<AccountScope>,
-) -> Arc<dyn git_engine::RepositoryCredentials> {
+) -> Arc<dyn engine_git::RepositoryCredentials> {
     let store = Arc::clone(store);
     Arc::new(SingleSourceCredentials(provider_first_over(
         Box::new(move || Ok(Arc::clone(&store))),
@@ -471,8 +471,8 @@ pub(crate) fn provider_first_credentials_for_account(
 pub fn linked_repository_source(
     open_store: StoreOpener,
     common_directory: PathBuf,
-    helper: Arc<dyn git_engine::CredentialSource>,
-) -> Arc<dyn git_engine::CredentialSource> {
+    helper: Arc<dyn engine_git::CredentialSource>,
+) -> Arc<dyn engine_git::CredentialSource> {
     Arc::new(ProviderFirstSource {
         open_store,
         helper,
@@ -484,9 +484,9 @@ pub fn linked_repository_source(
 
 fn provider_first_over(
     open_store: StoreOpener,
-    helper: Arc<dyn git_engine::CredentialSource>,
+    helper: Arc<dyn engine_git::CredentialSource>,
     bound_account: Option<AccountScope>,
-) -> Arc<dyn git_engine::CredentialSource> {
+) -> Arc<dyn engine_git::CredentialSource> {
     Arc::new(ProviderFirstSource {
         open_store,
         helper,
@@ -548,7 +548,7 @@ pub fn recover_submission_step(
     store: &store::SqlStore,
     canonical: &Path,
     operation_id: &str,
-    source: &dyn git_engine::CredentialSource,
+    source: &dyn engine_git::CredentialSource,
     provider: Option<&dyn SubmissionProvider>,
 ) -> Result<StackOperation> {
     match provider {

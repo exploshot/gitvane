@@ -1,7 +1,7 @@
 use super::*;
 use crate::copy;
 use crate::model::CompareBasis;
-use git_engine::LogFilter;
+use engine_git::LogFilter;
 
 fn remote_workspace<'a>(
     session: &Arc<DashboardSession>,
@@ -136,7 +136,7 @@ impl RepositoryRuntime {
             let repo_path = path_text(&path)?.to_owned();
             let fill = move || {
                 run_blocking(LFS_FILL_OPERATION, move || {
-                    git_engine::fill_lfs_pointers(
+                    engine_git::fill_lfs_pointers(
                         &repo_path,
                         GitEnvironmentPolicy::ScrubInherited,
                         Some(&question.files),
@@ -293,7 +293,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         revision: String,
-    ) -> RuntimeFuture<Vec<git_engine::TreeEntry>> {
+    ) -> RuntimeFuture<Vec<engine_git::TreeEntry>> {
         self.read_operation(
             path,
             ReadOperation::ListTree { revision, path: None, recursive: true },
@@ -306,7 +306,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         revision: String,
         pattern: String,
-    ) -> RuntimeFuture<git_engine::GrepReport> {
+    ) -> RuntimeFuture<engine_git::GrepReport> {
         self.on_session(move |session| async move {
             let read = ReadOperation::GrepTree {
                 pattern,
@@ -769,10 +769,10 @@ impl RepositoryRuntime {
             }
             let mut text = String::new();
             let read = file
-                .take(git_engine::MAX_PATCH_BYTES as u64 + 1)
+                .take(engine_git::MAX_PATCH_BYTES as u64 + 1)
                 .read_to_string(&mut text)
                 .map_err(|error| refuse(error.to_string()))?;
-            if read > git_engine::MAX_PATCH_BYTES {
+            if read > engine_git::MAX_PATCH_BYTES {
                 return Err(refuse(PATCH_FILE_TOO_LARGE.to_owned()));
             }
             Ok(text)

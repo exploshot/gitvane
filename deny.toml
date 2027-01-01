@@ -117,7 +117,7 @@ wrappers = ["gitvane-gpui"]
 name = "git2"
 wrappers = [
   "agent-mcp",
-  "git-engine",
+  "engine-git",
   "gitvane-core",
   "review-analysis",
   "store",
@@ -131,7 +131,7 @@ wrappers = [
 ]
 
 [[bans.deny]]
-name = "git-engine"
+name = "engine-git"
 wrappers = [
   "gitvane-core",
   "review-analysis",

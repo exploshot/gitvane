@@ -6,7 +6,7 @@ use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
-use git_engine::InProgressOperations;
+use engine_git::InProgressOperations;
 use shared_errors::Error;
 use shared_types::{
     DestructiveOperation, RebaseAction, RebasePause, RebaseRecoveryEntry, RebaseStepMessage,
@@ -164,7 +164,7 @@ async fn autosquash_rebase(target: &Target, upstream: &str, yes: bool) -> Result
     };
     let result = target.read(read).await?;
     expect_read!(result, BuildRebase(built), RUN_COMMAND);
-    let plan = git_engine::autosquash_rebase_plan(built);
+    let plan = engine_git::autosquash_rebase_plan(built);
     if plan.steps.iter().all(|step| step.action == RebaseAction::Pick) {
         return run_rebase(target, upstream, None, yes).await;
     }

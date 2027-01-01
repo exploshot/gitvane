@@ -224,7 +224,7 @@ mod subprojects;
 mod switch;
 #[path = "../tag.rs"]
 mod tag;
-#[path = "../../../git-engine/tests/tls/server.rs"]
+#[path = "../../../engine/git/tests/tls/server.rs"]
 mod tls_server;
 #[path = "../transport.rs"]
 mod transport;

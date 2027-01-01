@@ -177,7 +177,7 @@ const EXPRESSION_MARKS: [char; 4] = ['[', '<', '$', '&'];
 const ASSIGNMENTS: [char; 2] = ['=', ':'];
 
 pub fn is_secret_path(path: &str) -> bool {
-    let path = match git_engine::readable_path(path) {
+    let path = match engine_git::readable_path(path) {
         Some(name) => name,
         None => path.to_owned(),
     }

@@ -1,4 +1,4 @@
-use git_engine::MIN_OID_PREFIX_CHARS;
+use engine_git::MIN_OID_PREFIX_CHARS;
 use shared_types::CommitNode;
 
 #[derive(Debug, Clone)]

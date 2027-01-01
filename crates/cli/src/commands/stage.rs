@@ -4,7 +4,7 @@ use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
-use git_engine::{StagePathspecOutcome, StagePathspecWarning};
+use engine_git::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
 use shared_types::{
     DestructiveOperation, DiffFile, DiffTarget, DiscardCaptureOutcome, HunkSelection,
@@ -165,13 +165,13 @@ pub(crate) fn pathspec_arguments(
     paths
         .iter()
         .map(|path| {
-            git_engine::refuse_unsupported_magic(path)?;
-            let (magic, body) = git_engine::split_pathspec_magic(path);
-            let Some(rooted) = git_engine::rooted_pathspec_magic(magic) else {
+            engine_git::refuse_unsupported_magic(path)?;
+            let (magic, body) = engine_git::split_pathspec_magic(path);
+            let Some(rooted) = engine_git::rooted_pathspec_magic(magic) else {
                 return Ok(path.clone());
             };
             let resolved = target.path_argument(body)?;
-            if magic.is_empty() && !resolved.starts_with(git_engine::PATHSPEC_MAGIC_MARKER) {
+            if magic.is_empty() && !resolved.starts_with(engine_git::PATHSPEC_MAGIC_MARKER) {
                 Ok(resolved)
             } else {
                 Ok(format!("{rooted}{resolved}"))
@@ -255,7 +255,7 @@ async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result
         return Err(Error::Validation { reason: EXACT_PATH_REQUIRED.to_owned() }.into());
     };
     let path = target.path_argument(requested_path)?;
-    let identity = git_engine::literal_path_identity(&path);
+    let identity = engine_git::literal_path_identity(&path);
     let operation = if unstage {
         MutationOperation::UnstageFile { path: identity }
     } else {

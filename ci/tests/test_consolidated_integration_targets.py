@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 6),
-    'crates/git-engine': ('git-engine', 184),
+    'crates/engine/git': ('engine-git', 184),
     'crates/store': ('store', 125),
     'crates/providers': ('providers', 66),
     'crates/shared-types': ('shared-types', 66),
@@ -46,7 +46,7 @@ MIN_ACCOUNT_POOL_TESTS = 15
 ACCOUNT_POOL_TEST_COUNT = 22
 AGENTS_INTEGRATION_MODULE_FILES = 21
 EXPECTED_AGENT_ROOT_FILES = 17
-EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 6
+EXPECTED_ENGINE_GIT_REQUIRED_TESTS = 6
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
 population = importlib.util.module_from_spec(POPULATION_SPEC)
@@ -143,13 +143,13 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
 
     @patch.object(population.sys, 'platform', 'linux')
     def test_runtime_population_rejects_a_missing_required_name_at_the_expected_count(self):
-        names = population.REQUIRED_TEST_NAMES['git-engine']
-        self.assertEqual(len(names), EXPECTED_GIT_ENGINE_REQUIRED_TESTS)
+        names = population.REQUIRED_TEST_NAMES['engine-git']
+        self.assertEqual(len(names), EXPECTED_ENGINE_GIT_REQUIRED_TESTS)
         self.assertIn('transport_tls::per_remote_ca_locations_preserve_verification', names)
         output = 'unrelated::test: test\n1 test, 0 benchmarks\n'
-        with patch.dict(population.CONSOLIDATED_TESTS, {'git-engine': ('integration', 1)}):
+        with patch.dict(population.CONSOLIDATED_TESTS, {'engine-git': ('integration', 1)}):
             with self.assertRaisesRegex(ValueError, 'required tests absent'):
-                population.assert_discovered('git-engine', 'integration', 1, output)
+                population.assert_discovered('engine-git', 'integration', 1, output)
 
     def test_runtime_population_rejects_replaced_names_without_a_count_change(self):
         output = 'sample::replacement: test\n1 test, 0 benchmarks\n'

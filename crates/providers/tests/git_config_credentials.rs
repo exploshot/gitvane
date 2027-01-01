@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use git_engine::{
+use engine_git::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, FetchRequest, GitCredential,
     GitEnvironmentPolicy, RemoteIntent, RepositoryCredentials, fetch_remote,
 };

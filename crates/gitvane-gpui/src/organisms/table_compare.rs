@@ -2,7 +2,7 @@ use crate::symbols;
 use std::ops::Range;
 use std::rc::Rc;
 
-use git_engine::{TableCell, TableRow};
+use engine_git::{TableCell, TableRow};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, rgb};
 use shared_types::DiffLineOrigin;

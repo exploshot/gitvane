@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agents::{ContainedWorkerBackend, LeaseService, SystemLeaseClock};
-use git_engine::{CredentialRequest, CredentialSource, GitCredential, StructuralPolicy};
+use engine_git::{CredentialRequest, CredentialSource, GitCredential, StructuralPolicy};
 use git_fixtures::{commit_blob_tree, signature};
 use shared_errors::{Error, ReleaseRejection};
 use shared_types::RepositoryAgentChoice;
@@ -381,7 +381,7 @@ fn resolve_conflict(fixture: &Fixture, stopped: &FlowExecution) {
     let mut index = resolved.index().expect("index");
     index.add_path(std::path::Path::new("file.txt")).expect("add");
     index.write().expect("write index");
-    git_engine::continue_branch_integration_merge(
+    engine_git::continue_branch_integration_merge(
         &fixture.path(),
         &worktree,
         &session,

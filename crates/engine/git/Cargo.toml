@@ -1,0 +1,74 @@
+[package]
+autotests = false
+name = "engine-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "engine_git"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gitvane-structural-helper"
+path = "src/bin/gitvane-structural-helper.rs"
+test = false
+
+[[bin]]
+name = "e2e_fixtures"
+path = "tests/fixtures/e2e_fixtures.rs"
+test = false
+
+[dependencies]
+base64 = { workspace = true }
+getrandom = { workspace = true }
+git2 = { workspace = true, features = ["vendored-libgit2"] }
+encoding_rs = { workspace = true }
+flate2 = { workspace = true }
+jiff = { workspace = true }
+percent-encoding = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+tracing = { workspace = true }
+tempfile = { workspace = true }
+tar = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_path_to_error = { workspace = true }
+sha2 = { workspace = true }
+sha1 = { workspace = true }
+rusqlite = { workspace = true }
+diesel = { workspace = true }
+regex = { workspace = true }
+glob = { workspace = true }
+unicode-width = { workspace = true }
+url = { workspace = true }
+tree-sitter = { workspace = true }
+tree-sitter-rust = { workspace = true }
+tree-sitter-typescript = { workspace = true }
+tree-sitter-json = { workspace = true }
+tree-sitter-python = { workspace = true }
+tree-sitter-go = { workspace = true }
+tree-sitter-c-sharp = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs", "process"] }
+libc = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+git2 = { workspace = true, features = ["vendored-openssl"] }
+
+[dev-dependencies]
+redb = { workspace = true }
+git2 = { workspace = true, features = ["vendored-libgit2"] }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+store = { workspace = true }
+team-docs = { workspace = true }
+test-support = { workspace = true }
+openssl = { workspace = true }
+syn = { workspace = true }
+
+[[test]]
+name = "engine_git_integration"
+path = "tests/engine-git/main.rs"

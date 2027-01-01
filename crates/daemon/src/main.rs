@@ -151,11 +151,11 @@ fn main() {
     let preparing = std::env::args_os().nth(1).is_some_and(|argument| argument == PREPARE_ARGUMENT);
     let failure_marker =
         if preparing { shared_errors::DAEMON_BOOTSTRAP_REFUSAL_MARKER } else { FAILED };
-    if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+    if let Err(error) = unsafe { engine_git::network_timeouts::configure_network_timeouts() } {
         eprintln!("{failure_marker}: {error}");
         std::process::exit(1);
     }
-    if let Err(error) = git_engine::configure_promisor_credentials(Arc::new(GitConfigCredentials)) {
+    if let Err(error) = engine_git::configure_promisor_credentials(Arc::new(GitConfigCredentials)) {
         eprintln!("{failure_marker}: {error}");
         std::process::exit(1);
     }
@@ -340,7 +340,7 @@ async fn serve_claimed(
     finish: Signal,
     mode: ServeMode,
     workers: WorkerHost,
-    credentials: Arc<dyn git_engine::CredentialSource>,
+    credentials: Arc<dyn engine_git::CredentialSource>,
 ) -> owned_runtime::Result<()> {
     let owned = mode.owned();
     if stop.checkpoint().await? {
@@ -393,8 +393,8 @@ async fn serve_claimed(
         let services = ReadServices {
             remote_credentials: Some(Arc::clone(&credentials)),
             graph_cache: Some(Arc::clone(&graph_cache)),
-            graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
-                git_engine::GraphPageLimits::default(),
+            graph_pages: Some(Arc::new(Mutex::new(engine_git::GraphPageStore::new(
+                engine_git::GraphPageLimits::default(),
             )?))),
             history_index: Some(Arc::clone(&history_index)),
             review_store: Some(workspace_runtime::reads::ReviewStoreSource::on_demand({
@@ -670,7 +670,7 @@ async fn serve_listener(
         }
     };
     drop(listener);
-    git_engine::finish_open_changes();
+    engine_git::finish_open_changes();
     outcome
 }
 async fn until_unused(

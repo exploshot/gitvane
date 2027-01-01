@@ -146,7 +146,7 @@ fn watched_generation(root: &Path) -> Result<Option<u64>> {
 }
 
 fn cache_key(path: &str) -> Result<Option<String>> {
-    match git_engine::get_checkout_change_token(path) {
+    match engine_git::get_checkout_change_token(path) {
         Ok(token) => Ok(Some(token)),
         Err(error @ Error::RepositoryPathUnavailable { .. }) => Err(error),
         Err(error) => {
@@ -170,7 +170,7 @@ pub(crate) fn canonical_root(path: &str) -> Result<PathBuf> {
 }
 
 pub fn current_status(path: &str) -> Result<RepositoryStatus> {
-    read_status(path, StatusLookup::Bypass, || git_engine::get_repository_status(path))
+    read_status(path, StatusLookup::Bypass, || engine_git::get_repository_status(path))
 }
 
 pub fn read_status(

@@ -132,17 +132,17 @@ fn audit_uses_the_same_default_and_explicit_refs_as_purge() {
         add_to_gitignore: false,
         expected_plan_fingerprint: None,
     };
-    let default_preview = git_engine::history_purge::purge_history(
+    let default_preview = engine_git::history_purge::purge_history(
         directory.path(),
         &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(matches!(default_preview, Err(shared_errors::Error::HistoryPurgeRefused { .. })));
     request.refs = remote_scope;
-    let explicit_preview = git_engine::history_purge::purge_history(
+    let explicit_preview = engine_git::history_purge::purge_history(
         directory.path(),
         &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(explicit_preview.is_ok());
 }

@@ -175,7 +175,7 @@ pub(crate) fn spawn_child(
     command.current_dir(directory);
     command.env_clear();
     command.envs(environment);
-    git_engine::remove_repository_location(&mut command);
+    engine_git::remove_repository_location(&mut command);
     command.stdin(Stdio::from(stdin_fd));
     command.stdout(Stdio::from(stdout_fd));
     command.stderr(Stdio::from(stderr_fd));

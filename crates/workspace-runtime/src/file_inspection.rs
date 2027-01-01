@@ -15,7 +15,7 @@ pub fn history(
         (Some(index), Some(admission)) => index.completed_commit_order(admission)?,
         _ => None,
     };
-    git_engine::file_history_with_index(repository, path, revision, order.as_deref(), checkpoint)
+    engine_git::file_history_with_index(repository, path, revision, order.as_deref(), checkpoint)
 }
 
 pub fn blame(
@@ -24,5 +24,5 @@ pub fn blame(
     revision: Option<&str>,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<FileBlame> {
-    git_engine::file_blame(repository, path, revision, checkpoint)
+    engine_git::file_blame(repository, path, revision, checkpoint)
 }

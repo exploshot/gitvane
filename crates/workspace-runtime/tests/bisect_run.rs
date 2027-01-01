@@ -33,7 +33,7 @@ impl BisectRunProgress for RecordingProgress {
     }
 }
 
-const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
+const ENV: engine_git::GitEnvironmentPolicy = engine_git::GitEnvironmentPolicy::ScrubInherited;
 const TRACKED_FILE: &str = "tracked";
 const RUN_TIMEOUT_SECS: u64 = 10;
 
@@ -72,7 +72,7 @@ fn marked_bisect(name: &str) -> MarkedBisect {
         first_parent: false,
         paths: Vec::new(),
     };
-    let state = git_engine::start_bisect(repo_path, &request, ENV).expect("start bisect");
+    let state = engine_git::start_bisect(repo_path, &request, ENV).expect("start bisect");
     let current = state.current.clone().expect("first commit to test");
 
     let store_scratch = tempfile::tempdir().expect("store scratch");
@@ -142,7 +142,7 @@ fn owned_bisect(
         first_parent: false,
         paths: Vec::new(),
     };
-    let state = git_engine::start_bisect(&path, &request, ENV).expect("owned bisect");
+    let state = engine_git::start_bisect(&path, &request, ENV).expect("owned bisect");
     let bisect = OwnedBisect {
         _store_scratch: store_scratch,
         _directory: directory,
@@ -236,13 +236,13 @@ fn host_guest(
 }
 
 fn stop_bisect(repo_path: &str, worktree_path: &str) {
-    let options = git_engine::BisectStopOptions {
+    let options = engine_git::BisectStopOptions {
         force: true,
         confirm_without_backup: true,
         confirmed_unsaved_paths: None,
     };
     let mut staged = None;
-    git_engine::stop_bisect(repo_path, worktree_path, options, &mut staged, ENV)
+    engine_git::stop_bisect(repo_path, worktree_path, options, &mut staged, ENV)
         .expect("stop bisect");
     if let Some(staged) = staged {
         staged.delete().expect("delete worktree files");
@@ -470,7 +470,7 @@ async fn automatic_run_finishes_and_reports_progress_once_per_step() {
     let repo_path = path.clone();
     let end = bisect_run::run(&setup, state, &progress, move |worktree_path, expected, verdict| {
         let repo_path = repo_path.clone();
-        async move { git_engine::step_bisect(&repo_path, &worktree_path, &expected, verdict, ENV) }
+        async move { engine_git::step_bisect(&repo_path, &worktree_path, &expected, verdict, ENV) }
     })
     .await
     .expect("the automatic run completes");

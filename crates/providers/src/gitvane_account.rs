@@ -255,7 +255,7 @@ impl RelayClient {
     pub async fn session(
         &self,
         token: &OAuthSecret,
-        limits: &git_engine::network_timeouts::NetworkTimeouts,
+        limits: &engine_git::network_timeouts::NetworkTimeouts,
     ) -> Result<RelaySession> {
         RelaySession::connect(&self.origin, token, limits, self.pacer.clone()).await
     }

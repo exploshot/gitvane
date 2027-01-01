@@ -225,7 +225,7 @@ fn stale_rebase_plan_is_refused_without_changing_head() {
     let fixture = common::repository();
     configure_committer(&fixture.repo);
     let second = commit(&fixture, CHANGED, "second");
-    let plan = git_engine::build_rebase_plan(
+    let plan = engine_git::build_rebase_plan(
         fixture.path.to_str().unwrap(),
         &fixture.head.to_string(),
         &second.to_string(),
@@ -249,7 +249,7 @@ fn rebase_conflict_resolves_merged_hunk_and_continues_plan() {
     configure_committer(&fixture.repo);
     commit(&fixture, "first\n", "first");
     let head = commit(&fixture, "second\n", "second");
-    let mut plan: RebasePlan = git_engine::build_rebase_plan(
+    let mut plan: RebasePlan = engine_git::build_rebase_plan(
         fixture.path.to_str().unwrap(),
         &fixture.head.to_string(),
         &head.to_string(),
@@ -268,7 +268,7 @@ fn rebase_conflict_resolves_merged_hunk_and_continues_plan() {
     let pause = &entries[0]["value"]["execution"]["pause"];
     assert_eq!(entries[0]["kind"], "available");
     let sequencer = Path::new(pause["sequencerPath"].as_str().unwrap());
-    let listed = git_engine::get_merge_conflicts(sequencer.to_str().unwrap()).unwrap();
+    let listed = engine_git::get_merge_conflicts(sequencer.to_str().unwrap()).unwrap();
     let resolution = json!([{
         "path": TRACKED,
         "choice": {"kind": "merged", "content": RESOLVED.as_bytes()},

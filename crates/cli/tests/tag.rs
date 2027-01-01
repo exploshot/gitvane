@@ -18,7 +18,7 @@ const CONFIG_AUTO_SIGNED_TAG: &str = "v-config-auto-signed";
 const CONFIG_EDITOR: &str = "sh -c 'echo configured-release > \"$1\"' -";
 #[cfg(unix)]
 const SCRIPT_SHIM: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/git/tests/fixtures/body-shim.sh");
 
 #[cfg(unix)]
 fn write_script(path: &std::path::Path, body: &str) {

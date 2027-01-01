@@ -70,7 +70,7 @@ pub struct VerifiedPausedConflict<'a> {
     worktree_alias: &'a str,
     worktree_path: PathBuf,
     worktree_pin: File,
-    metadata: git_engine::RepositoryMetadata,
+    metadata: engine_git::RepositoryMetadata,
 }
 
 impl VerifiedPausedConflict<'_> {
@@ -109,7 +109,7 @@ impl VerifiedPausedConflict<'_> {
     }
 
     pub fn bundle(&self) -> Result<ConflictAgentBundle> {
-        self.bundle_with(git_engine::get_merge_conflicts)
+        self.bundle_with(engine_git::get_merge_conflicts)
     }
 
     pub fn bundle_with(
@@ -122,7 +122,7 @@ impl VerifiedPausedConflict<'_> {
             .to_str()
             .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
         let conflicts =
-            git_engine::with_repository_binding(&self.worktree_path, &self.metadata, || {
+            engine_git::with_repository_binding(&self.worktree_path, &self.metadata, || {
                 read(path).map_err(|_| refused(ConflictAgentRefusal::Unavailable))
             })
             .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
@@ -137,7 +137,7 @@ impl VerifiedPausedConflict<'_> {
         proposal: &mut ConflictAgentProposal,
     ) -> Result<()> {
         let current = self.bundle_with(|path| {
-            let conflicts = git_engine::get_merge_conflicts(path)?;
+            let conflicts = engine_git::get_merge_conflicts(path)?;
             for resolution in &mut proposal.resolutions {
                 resolution.workdir_oid = conflicts
                     .iter()
@@ -155,7 +155,7 @@ impl VerifiedPausedConflict<'_> {
         proposal: ConflictAgentProposal,
         accepted: bool,
     ) -> Result<()> {
-        self.accept_with(bundle, proposal, accepted, git_engine::resolve_merge_conflicts_pinned)
+        self.accept_with(bundle, proposal, accepted, engine_git::resolve_merge_conflicts_pinned)
     }
 
     pub fn accept_with(
@@ -174,7 +174,7 @@ impl VerifiedPausedConflict<'_> {
             .worktree_path
             .to_str()
             .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
-        git_engine::with_repository_binding(&self.worktree_path, &self.metadata, || {
+        engine_git::with_repository_binding(&self.worktree_path, &self.metadata, || {
             resolve(path, &self.worktree_pin, &resolutions)
         })
         .map_err(|_| refused(ConflictAgentRefusal::Unavailable))
@@ -200,9 +200,9 @@ pub fn verified_paused_node<'a>(
     {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
-    let repository_identity = git_engine::repository_identity(repo_path)
+    let repository_identity = engine_git::repository_identity(repo_path)
         .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
-    let worktree_identity = git_engine::repository_identity(&pause.worktree_path)
+    let worktree_identity = engine_git::repository_identity(&pause.worktree_path)
         .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
     if repository_identity != worktree_identity {
         return Err(refused(ConflictAgentRefusal::Unavailable));
@@ -225,7 +225,7 @@ pub fn verified_paused_node<'a>(
     if source_checkout == paused_checkout {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
-    let worktrees = git_engine::list_worktrees(repo_path)
+    let worktrees = engine_git::list_worktrees(repo_path)
         .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
     if !worktrees
         .iter()
@@ -233,7 +233,7 @@ pub fn verified_paused_node<'a>(
     {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
-    let metadata = git_engine::repository_metadata(
+    let metadata = engine_git::repository_metadata(
         paused_checkout.to_str().ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?,
     )
     .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
@@ -263,7 +263,7 @@ pub fn seal_paused_conflicts(
             pause.branch_name == branch_name && pause.reason == StackPauseReason::Conflict
         })
         .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
-    git_engine::seal_conflict_agent_bundle(
+    engine_git::seal_conflict_agent_bundle(
         ConflictAgentNodeIdentity {
             stack_id: operation.stack_id.clone(),
             operation_id: operation.id.clone(),
@@ -291,7 +291,7 @@ pub fn validate_conflict_agent_proposal(
     }) {
         return Err(refused(ConflictAgentRefusal::OutsideConflictSet));
     }
-    git_engine::validate_conflict_resolutions(&proposal.resolutions)?;
+    engine_git::validate_conflict_resolutions(&proposal.resolutions)?;
     Ok(())
 }
 

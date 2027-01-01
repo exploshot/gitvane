@@ -238,12 +238,12 @@ fn repository() -> TestResult<Repository> {
     let mut agents = Vec::with_capacity(AGENT_WORKTREES);
     for index in 0..AGENT_WORKTREES {
         let name = agent_label(index);
-        git_engine::add_worktree(
+        engine_git::add_worktree(
             main.to_str().ok_or("path")?,
             &name,
             &name,
             &name,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )?;
         agents.push(main.join(&name));
     }
@@ -654,7 +654,7 @@ async fn session_close_cancels_pending_advisory_launch() -> TestResult {
     let mut daemon = daemon().await?;
     let agent = daemon.agent(0)?;
     let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
-    let metadata = git_engine::repository_metadata(worktree)
+    let metadata = engine_git::repository_metadata(worktree)
         .map(|metadata| metadata.gitdir().to_path_buf())?;
     let owner = std::fs::File::options()
         .read(true)
@@ -710,7 +710,7 @@ async fn vanished_worktree_before_worker_start_is_repository_unavailable() -> Te
     let daemon = daemon().await?;
     let agent = daemon.agent(0)?;
     let worktree = daemon.repository.agents[0].clone();
-    let metadata = git_engine::repository_metadata(worktree.to_str().ok_or("worktree path")?)?
+    let metadata = engine_git::repository_metadata(worktree.to_str().ok_or("worktree path")?)?
         .gitdir()
         .to_path_buf();
     let owner = std::fs::File::options()
@@ -760,7 +760,7 @@ async fn launch_refuses_fifo_advisory_with_a_typed_error() -> TestResult {
     let mut daemon = daemon().await?;
     let agent = daemon.agent(0)?;
     let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
-    let metadata = git_engine::repository_metadata(worktree)
+    let metadata = engine_git::repository_metadata(worktree)
         .map(|metadata| metadata.gitdir().to_path_buf())?;
     let directory = std::fs::File::open(&metadata)?;
     let fifo = std::process::Command::new("mkfifo")
@@ -975,7 +975,7 @@ async fn stop_marker_read_error_fences_worker_and_surfaces_failure() -> TestResu
     let agent = daemon.agent(0)?;
     let lease = daemon.launched(&agent, SLEEPER, "task-stop-marker-error", "stop-marker").await?;
     assert_eq!(daemon.ready().await?, lease);
-    let metadata = git_engine::repository_metadata(
+    let metadata = engine_git::repository_metadata(
         daemon.repository.agents[0].to_str().ok_or("worktree path")?,
     )
     .map(|metadata| metadata.gitdir().to_path_buf())?;
@@ -1308,12 +1308,12 @@ fn fixture(backend: Arc<dyn ContainedWorkerBackend>) -> TestResult<Fixture> {
     let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
     repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[])?;
     let main = root.path().canonicalize()?;
-    git_engine::add_worktree(
+    engine_git::add_worktree(
         main.to_str().ok_or("main path")?,
         WORKTREE_LABEL,
         WORKTREE_LABEL,
         WORKTREE_LABEL,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )?;
     let worktree = main.join(WORKTREE_LABEL);
     let scope = Arc::new(RepositoryScope::default());
@@ -1675,8 +1675,8 @@ async fn daemon_refuses_lfs_bytes_with_a_wrong_hash() -> TestResult {
         "lfs_download_content_mismatch"
     );
     let path = daemon.repository.main.to_str().ok_or("path")?;
-    let object = git_engine::lfs_object_to_download(path, &blob_oid, None)?;
-    assert!(!git_engine::lfs_object_is_stored(path, &object)?);
+    let object = engine_git::lfs_object_to_download(path, &blob_oid, None)?;
+    assert!(!engine_git::lfs_object_is_stored(path, &object)?);
     daemon.disconnect_and_drain().await
 }
 
@@ -1727,7 +1727,7 @@ async fn remote_lfs_read_and_sixteen_mebibytes_in_parts_round_trip() -> TestResu
         assert_eq!(is_complete, offset + length == size);
     }
     let path = daemon.repository.main.to_str().ok_or("path")?;
-    let object = git_engine::lfs_object_to_download(path, &blob_oid, None)?;
-    assert!(git_engine::lfs_object_is_stored(path, &object)?);
+    let object = engine_git::lfs_object_to_download(path, &blob_oid, None)?;
+    assert!(engine_git::lfs_object_is_stored(path, &object)?);
     daemon.disconnect_and_drain().await
 }

@@ -37,7 +37,7 @@ async fn history_search_uses_the_repository_scheduler_and_reports_examined_commi
             },
         },
         Some(job.clone()),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap();

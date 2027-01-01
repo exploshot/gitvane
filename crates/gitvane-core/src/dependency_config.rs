@@ -47,7 +47,7 @@ pub fn advisory_npm_packages(direct: &[DependencyInsight]) -> BTreeSet<String> {
 }
 
 fn read_existing(root: &Path, relative: &str) -> Result<Option<String>> {
-    git_engine::read_project_file(root, relative, MAX_CONFIG_BYTES)
+    engine_git::read_project_file(root, relative, MAX_CONFIG_BYTES)
 }
 
 fn detected(root: &Path) -> Result<Vec<Ecosystem>> {

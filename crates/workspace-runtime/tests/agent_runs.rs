@@ -19,7 +19,7 @@ use agents::guest_mcp::effective_configuration_digest;
 
 use agents::LeaseService;
 use agents::SystemLeaseClock;
-use git_engine::AGENT_WORKTREE_DIRECTORY;
+use engine_git::AGENT_WORKTREE_DIRECTORY;
 
 use shared_errors::AgentRunError;
 use shared_errors::AgentToolingRejection;

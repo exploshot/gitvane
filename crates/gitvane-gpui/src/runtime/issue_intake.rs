@@ -147,7 +147,7 @@ impl RepositoryRuntime {
         choice: (Option<String>, Option<String>),
     ) -> RuntimeFuture<Option<PullRequestOffer>> {
         self.on_environment(move |environment| async move {
-            let metadata = git_engine::repository_metadata(repository_text(&path)?)?;
+            let metadata = engine_git::repository_metadata(repository_text(&path)?)?;
             offer_pull_request(
                 environment.store(),
                 environment.provider(),
@@ -201,7 +201,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<String> {
         self.on_environment(move |environment| async move {
             let repo_path = repository_text(&path)?.to_owned();
-            let metadata = git_engine::repository_metadata(&repo_path)?;
+            let metadata = engine_git::repository_metadata(&repo_path)?;
             start_pull_request_url_for_local(
                 environment.store(),
                 environment.provider(),

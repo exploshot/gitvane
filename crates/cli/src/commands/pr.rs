@@ -714,7 +714,7 @@ pub async fn run_global(
         let selected = if mcp { Some(selected_repository(global).await?) } else { None };
         if let Some(selected) = &selected {
             let requested =
-                git_engine::repository_identity(repo_path.to_str().ok_or_else(|| {
+                engine_git::repository_identity(repo_path.to_str().ok_or_else(|| {
                     Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() }
                 })?)?;
             if requested != selected.common {
@@ -1107,10 +1107,10 @@ async fn start_stack(
     let repo_path = gitvane_core::stack_commands::path_to_utf8_owned(local.path())?;
     let draft = crate::commands::stack::blocking(move || {
         let identity = gitvane_core::stack_commands::path_to_utf8_owned(
-            &git_engine::repository_identity(&repo_path)?,
+            &engine_git::repository_identity(&repo_path)?,
         )?;
         let tip =
-            git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?
+            engine_git::StackRepository::open(&repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?
                 .branch_tip(&seed.branch)?;
         let current = store::load_stack_plan_draft(&sql, &identity)?;
         let draft = gitvane_core::stack_plan::seeded_draft(current, &seed, Some(&tip))?;
@@ -1490,7 +1490,7 @@ pub async fn bind_review_tab_repository(
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;
             let repository_identity =
-                git_engine::repository_identity(canonical.to_str().ok_or_else(|| {
+                engine_git::repository_identity(canonical.to_str().ok_or_else(|| {
                     Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
                 })?)?;
             if repository_identity != common {
@@ -1628,7 +1628,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
                     let identity =
-                        git_engine::repository_identity(canonical.to_str().ok_or_else(|| {
+                        engine_git::repository_identity(canonical.to_str().ok_or_else(|| {
                             Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
                         })?)?;
                     if identity.to_str() != Some(repository.canonical_git_dir.as_str()) {
@@ -1719,7 +1719,7 @@ async fn resolve_review_tab_repository_scoped(
                 Error::RepositoryNotInSession { path: Some(git_dir) } => {
                     let mut changed = None;
                     for stale_path in &stale_paths {
-                        match git_engine::repository_identity(stale_path) {
+                        match engine_git::repository_identity(stale_path) {
                             Ok(candidate) if candidate == git_dir => {
                                 changed = Some(PathBuf::from(stale_path));
                                 break;

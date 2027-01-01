@@ -87,7 +87,7 @@ fn listed_worker_waits_for_publication_before_probing_owner() {
     let identity = repository_identity_from_directory(&repository_path).unwrap();
     scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
     let admission = scope.admit(&repository_path).unwrap();
-    let metadata_path = git_engine::repository_metadata(repository_path.to_str().unwrap())
+    let metadata_path = engine_git::repository_metadata(repository_path.to_str().unwrap())
         .map(|metadata| metadata.gitdir().to_path_buf())
         .unwrap();
     let lock_path = metadata_path.join(ADVISORY_LOCK_FILE);
@@ -140,7 +140,7 @@ fn listed_worker_rejects_stale_advisory_after_new_owner_takes_lock() {
     let identity = repository_identity_from_directory(&repository_path).unwrap();
     scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
     let admission = scope.admit(&repository_path).unwrap();
-    let metadata_path = git_engine::repository_metadata(repository_path.to_str().unwrap())
+    let metadata_path = engine_git::repository_metadata(repository_path.to_str().unwrap())
         .map(|metadata| metadata.gitdir().to_path_buf())
         .unwrap();
     std::fs::write(metadata_path.join(ADVISORY_LOCK_FILE), b"").unwrap();
@@ -179,7 +179,7 @@ fn malformed_worker_stop_records_return_validation_errors() {
     let identity = repository_identity_from_directory(&repository_path).unwrap();
     scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
     let admission = scope.admit(&repository_path).unwrap();
-    let metadata_path = git_engine::repository_metadata(repository_path.to_str().unwrap())
+    let metadata_path = engine_git::repository_metadata(repository_path.to_str().unwrap())
         .map(|metadata| metadata.gitdir().to_path_buf())
         .unwrap();
     let stop_request_path = metadata_path.join(STOP_REQUEST_FILE);
@@ -208,7 +208,7 @@ fn worker_stop_request_rejects_hard_linked_stop_file_without_truncating_target()
     let identity = repository_identity_from_directory(&repository_path).unwrap();
     scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
     let admission = scope.admit(&repository_path).unwrap();
-    let metadata_path = git_engine::repository_metadata(repository_path.to_str().unwrap())
+    let metadata_path = engine_git::repository_metadata(repository_path.to_str().unwrap())
         .map(|metadata| metadata.gitdir().to_path_buf())
         .unwrap();
     let stop_request_path = metadata_path.join(STOP_REQUEST_FILE);

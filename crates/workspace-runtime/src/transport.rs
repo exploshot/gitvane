@@ -70,7 +70,7 @@ impl TransportOperation {
     pub fn keeps_jujutsu_state(&self) -> Result<bool, Error> {
         Ok(match self {
             Self::Fetch { request } | Self::Unshallow { request } => {
-                git_engine::fetch_preserves_local_branches(&request.refspecs)?
+                engine_git::fetch_preserves_local_branches(&request.refspecs)?
             }
             Self::FetchMissing { .. }
             | Self::Push { .. }
@@ -162,14 +162,14 @@ pub struct TransportRequest {
     pub path: PathBuf,
     pub operation: TransportOperation,
     pub job: Option<JobId>,
-    pub environment: git_engine::GitEnvironmentPolicy,
+    pub environment: engine_git::GitEnvironmentPolicy,
     pub data_dir: PathBuf,
 }
 
 pub async fn execute_guarded_transport(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
-    credentials: Arc<dyn git_engine::CredentialSource>,
+    credentials: Arc<dyn engine_git::CredentialSource>,
     vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
     gate: Arc<dyn MutationAdmission>,
     request: TransportRequest,
@@ -193,7 +193,7 @@ pub struct TransportAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
     publication_admission: Arc<RepositoryAdmission>,
-    credentials: Arc<dyn git_engine::CredentialSource>,
+    credentials: Arc<dyn engine_git::CredentialSource>,
     vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
     data_dir: PathBuf,
     process_limit: Option<std::time::Duration>,
@@ -203,7 +203,7 @@ impl TransportAuthority {
     pub fn new(
         scope: Arc<RepositoryScope>,
         admission: Arc<RepositoryAdmission>,
-        credentials: Arc<dyn git_engine::CredentialSource>,
+        credentials: Arc<dyn engine_git::CredentialSource>,
         vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
         data_dir: PathBuf,
     ) -> Self {
@@ -238,11 +238,11 @@ pub async fn execute_admitted_guarded_transport<F>(
     operation: TransportOperation,
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
-    environment: git_engine::GitEnvironmentPolicy,
+    environment: engine_git::GitEnvironmentPolicy,
     external_checkpoint: F,
 ) -> Result<TransportResult, Error>
 where
-    F: Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error> + Send + Sync + 'static,
+    F: Fn(engine_git::TransportCheckpointPhase) -> Result<(), Error> + Send + Sync + 'static,
 {
     wire::validate(&operation)?;
     let job = Some(match job {
@@ -291,9 +291,9 @@ where
                 gate.try_acquire(Arc::clone(&publication_admission))?.release()?;
             }
             let fetch_publication = std::cell::RefCell::new(None);
-            external_checkpoint(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
+            external_checkpoint(engine_git::TransportCheckpointPhase::BeforeDispatch)?;
             if !operation.keeps_jujutsu_state()? {
-                git_engine::require_without_jujutsu(admission.canonical(), admission.common())?;
+                engine_git::require_without_jujutsu(admission.canonical(), admission.common())?;
             }
             let path = admission
                 .canonical()
@@ -309,7 +309,7 @@ where
                 context.checkpoint()?;
                 let mut publishing = fetch_publication.borrow_mut();
                 if unattended
-                    && phase != git_engine::TransportCheckpointPhase::BeforeDispatch
+                    && phase != engine_git::TransportCheckpointPhase::BeforeDispatch
                     && publishing.is_none()
                 {
                     *publishing = Some(jobs.begin_fetch_publication(&context)?);
@@ -317,7 +317,7 @@ where
                 publication.enter_for(phase)?;
                 external_checkpoint(phase)?;
                 publication.checkpoint()?;
-                if phase == git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate
+                if phase == engine_git::TransportCheckpointPhase::FetchBeforeTipUpdate
                     && !undo_scope_attempted.replace(true)
                     && let Some(scope) =
                         crate::undo::transport_undo_scope(path, &operation, environment)
@@ -326,8 +326,8 @@ where
                 }
                 Ok(())
             };
-            let dispatched = git_engine::with_process_limit(process_limit, || {
-                git_engine::with_repository_binding(
+            let dispatched = engine_git::with_process_limit(process_limit, || {
+                engine_git::with_repository_binding(
                     admission.canonical(),
                     admission.metadata(),
                     || {
@@ -398,13 +398,13 @@ impl<'a> LazyPublication<'a> {
 
     pub(crate) fn enter_for(
         &self,
-        phase: git_engine::TransportCheckpointPhase,
+        phase: engine_git::TransportCheckpointPhase,
     ) -> Result<(), Error> {
         let acquiring = matches!(
             phase,
-            git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate
-                | git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate
-                | git_engine::TransportCheckpointPhase::PushBeforeUpload
+            engine_git::TransportCheckpointPhase::FetchBeforeTipUpdate
+                | engine_git::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate
+                | engine_git::TransportCheckpointPhase::PushBeforeUpload
         );
         let mut held = self.held.borrow_mut();
         if acquiring && held.is_none() {
@@ -414,7 +414,7 @@ impl<'a> LazyPublication<'a> {
                 match self.transport {
                     Some(operation)
                         if phase
-                            != git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate =>
+                            != engine_git::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate =>
                     {
                         self.gate.acquire_for_transport(Arc::clone(&self.admission), operation)?
                     }
@@ -462,8 +462,8 @@ fn granted_submodule_source<'a>(
         None => Ok(None),
         Some(SubmoduleSource::Granted(folder)) => Ok(Some(folder.as_str())),
         Some(SubmoduleSource::NetworkOnly) => {
-            let address = git_engine::submodule_fetch_source(path, submodule_path)?;
-            if git_engine::remote_credential_identity(&address)?.is_none() {
+            let address = engine_git::submodule_fetch_source(path, submodule_path)?;
+            if engine_git::remote_credential_identity(&address)?.is_none() {
                 return Err(Error::Validation { reason: SOURCE_NOT_GRANTED.to_owned() });
             }
             Ok(None)
@@ -474,21 +474,21 @@ fn granted_submodule_source<'a>(
 fn dispatch_transport(
     path: &str,
     operation: TransportOperation,
-    credentials: &dyn git_engine::CredentialSource,
+    credentials: &dyn engine_git::CredentialSource,
     context: &JobContext,
-    environment: git_engine::GitEnvironmentPolicy,
+    environment: engine_git::GitEnvironmentPolicy,
     scope: DispatchScope<'_>,
-    authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
+    authority: &dyn Fn(engine_git::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TransportResult, Error> {
     let DispatchScope { data_dir, team_peer, vault, submodule_source } = scope;
-    authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
+    authority(engine_git::TransportCheckpointPhase::BeforeDispatch)?;
     let abort_conflicts = matches!(&operation, TransportOperation::PullAbortingConflicts { .. });
     let changes = match &operation {
         TransportOperation::PullWithChanges { changes, .. } => Some(changes.clone()),
         _ => None,
     };
     match operation {
-        TransportOperation::Fetch { request } => git_engine::fetch_remote_with_checkpoint(
+        TransportOperation::Fetch { request } => engine_git::fetch_remote_with_checkpoint(
             path,
             &request,
             credentials,
@@ -498,7 +498,7 @@ fn dispatch_transport(
         .map(TransportResult::Fetch),
         TransportOperation::Unshallow { request } => {
             let cancelled = || !matches!(context.cancellation_requested(), Ok(false));
-            let outcome = git_engine::unshallow_remote(
+            let outcome = engine_git::unshallow_remote(
                 path,
                 &request,
                 credentials,
@@ -507,7 +507,7 @@ fn dispatch_transport(
                 environment,
             );
             if context.cancellation_requested()?
-                && (outcome.is_err() || !git_engine::history_cut(path)?.is_empty())
+                && (outcome.is_err() || !engine_git::history_cut(path)?.is_empty())
             {
                 return Err(context.complete_transport_cancellation()?);
             }
@@ -515,7 +515,7 @@ fn dispatch_transport(
         }
         TransportOperation::FetchMissing { contents } => {
             let cancelled = || !matches!(context.cancellation_requested(), Ok(false));
-            let outcome = git_engine::fetch_missing_contents(
+            let outcome = engine_git::fetch_missing_contents(
                 path,
                 &contents,
                 credentials,
@@ -533,7 +533,7 @@ fn dispatch_transport(
                 std::path::Path::new(&submodule_path),
             )?;
             let granted = granted_submodule_source(path, &submodule_path, submodule_source)?;
-            git_engine::update_submodule_with_credentials(
+            engine_git::update_submodule_with_credentials(
                 path,
                 &submodule_path,
                 granted,
@@ -547,7 +547,7 @@ fn dispatch_transport(
                 std::path::Path::new(path),
                 std::path::Path::new(&request.path),
             )?;
-            git_engine::add_submodule(
+            engine_git::add_submodule(
                 path,
                 &request,
                 credentials,
@@ -557,7 +557,7 @@ fn dispatch_transport(
             .map(TransportResult::AddSubmodule)
         }
         TransportOperation::DeleteRemoteBranch { request } => {
-            git_engine::delete_remote_branch_with_checkpoint(
+            engine_git::delete_remote_branch_with_checkpoint(
                 path,
                 &request,
                 credentials,
@@ -567,10 +567,10 @@ fn dispatch_transport(
             .map(TransportResult::DeleteRemoteBranch)
         }
         TransportOperation::RemoteTip { remote_name, branch_name } => {
-            git_engine::remote_tip(path, &remote_name, &branch_name, credentials, environment)
+            engine_git::remote_tip(path, &remote_name, &branch_name, credentials, environment)
                 .map(TransportResult::RemoteTip)
         }
-        TransportOperation::RemoteRefs { remote_name, pattern } => git_engine::remote_refs(
+        TransportOperation::RemoteRefs { remote_name, pattern } => engine_git::remote_refs(
             path,
             &remote_name,
             pattern.as_deref(),
@@ -596,7 +596,7 @@ fn dispatch_transport(
             )
             .map(TransportResult::TeamDocumentSync)
         }
-        TransportOperation::Push { request } => git_engine::push_branch_with_progress(
+        TransportOperation::Push { request } => engine_git::push_branch_with_progress(
             path,
             &request,
             credentials,
@@ -605,7 +605,7 @@ fn dispatch_transport(
             environment,
         )
         .map(TransportResult::Push),
-        TransportOperation::PushRefspec { request } => git_engine::push_refspec_with_progress(
+        TransportOperation::PushRefspec { request } => engine_git::push_refspec_with_progress(
             path,
             &request,
             credentials,
@@ -614,7 +614,7 @@ fn dispatch_transport(
             environment,
         )
         .map(TransportResult::PushRefspec),
-        TransportOperation::PushSubtree { request } => git_engine::push_subtree_with_remote(
+        TransportOperation::PushSubtree { request } => engine_git::push_subtree_with_remote(
             path,
             &request,
             credentials,
@@ -623,16 +623,16 @@ fn dispatch_transport(
         )
         .map(TransportResult::PushSubtree),
         TransportOperation::AddSubtree { request } => {
-            authority(git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate)?;
-            git_engine::add_subtree_with_remote(path, &request, credentials, environment, &|| {
-                authority(git_engine::TransportCheckpointPhase::BeforeDispatch)
+            authority(engine_git::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate)?;
+            engine_git::add_subtree_with_remote(path, &request, credentials, environment, &|| {
+                authority(engine_git::TransportCheckpointPhase::BeforeDispatch)
             })
             .map(TransportResult::AddSubtree)
         }
         TransportOperation::PullSubtree { request } => {
-            authority(git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate)?;
-            git_engine::pull_subtree_with_remote(path, &request, credentials, environment, &|| {
-                authority(git_engine::TransportCheckpointPhase::BeforeDispatch)
+            authority(engine_git::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate)?;
+            engine_git::pull_subtree_with_remote(path, &request, credentials, environment, &|| {
+                authority(engine_git::TransportCheckpointPhase::BeforeDispatch)
             })
             .map(TransportResult::PullSubtree)
         }
@@ -644,7 +644,7 @@ fn dispatch_transport(
                 if failure.borrow().is_some() {
                     return true;
                 }
-                match authority(git_engine::TransportCheckpointPhase::BeforeDispatch)
+                match authority(engine_git::TransportCheckpointPhase::BeforeDispatch)
                     .and_then(|()| context.cancellation_requested())
                 {
                     Ok(requested) => requested,
@@ -655,7 +655,7 @@ fn dispatch_transport(
                 }
             };
             let result = if let Some(changes) = changes {
-                git_engine::pull_branch_with_changes(
+                engine_git::pull_branch_with_changes(
                     path,
                     (&request, &changes),
                     credentials,
@@ -665,7 +665,7 @@ fn dispatch_transport(
                     crate::repository_settings::policy_at(data_dir, path)?,
                 )
             } else if abort_conflicts {
-                git_engine::pull_branch_aborting_conflicts_with_checkpoint(
+                engine_git::pull_branch_aborting_conflicts_with_checkpoint(
                     path,
                     &request,
                     credentials,
@@ -675,7 +675,7 @@ fn dispatch_transport(
                     crate::repository_settings::policy_at(data_dir, path)?,
                 )
             } else {
-                git_engine::pull_branch_with_checkpoint(
+                engine_git::pull_branch_with_checkpoint(
                     path,
                     &request,
                     credentials,

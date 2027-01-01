@@ -272,7 +272,7 @@ pub async fn pushed_head(
         .to_owned();
     let repository = common.clone();
     let remotes =
-        run_blocking(PUSH_REMOTE_OPERATION, move || git_engine::list_remote_push_urls(&repository))
+        run_blocking(PUSH_REMOTE_OPERATION, move || engine_git::list_remote_push_urls(&repository))
             .await?;
     let Some(remote) = remotes.into_iter().find(|remote| remote.name == remote_name) else {
         return Ok(None);

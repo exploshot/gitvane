@@ -125,7 +125,7 @@ fn records_authoritative_diff_for_bounded_review_inventory() {
         fixture.inventory.files.iter().filter(|file| file.path.ends_with(".cs")).count();
     assert_eq!(csharp_files, PLAIN_CSHARP_FILE_COUNT);
     let local_diff_started = Instant::now();
-    let evidence = git_engine::exact_tree_to_tree_review_evidence(
+    let evidence = engine_git::exact_tree_to_tree_review_evidence(
         fixture.repo_path(),
         &fixture.inventory.scope.base_oid,
         &fixture.inventory.scope.head_oid,

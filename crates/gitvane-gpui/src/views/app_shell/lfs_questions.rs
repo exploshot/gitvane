@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use git_engine::{LeftPointer, LfsFile, LfsPermission};
+use engine_git::{LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::lfs_checkout::{left_pointer_lines, split_questions};
 use gitvane_core::remote_lfs::{NamedFiles, named_files};
 use gpui::{App, Context};

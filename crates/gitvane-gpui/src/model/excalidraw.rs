@@ -540,7 +540,7 @@ impl<'a> Sheet<'a> {
 }
 
 pub fn excalidraw_drawing(source: &[u8]) -> Result<Drawing, DrawingError> {
-    if source.len() > git_engine::MAX_IMAGE_BLOB_BYTES {
+    if source.len() > engine_git::MAX_IMAGE_BLOB_BYTES {
         return Err(DrawingError::TooLarge);
     }
     let Scene { elements, app_state, files } =

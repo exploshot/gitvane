@@ -1,4 +1,4 @@
-use git_engine::{CodeIndexReader, IndexableFile};
+use engine_git::{CodeIndexReader, IndexableFile};
 use shared_errors::{Error, Result};
 
 const PATH_SEPARATOR: char = '/';

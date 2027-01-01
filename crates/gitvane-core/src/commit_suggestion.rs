@@ -379,7 +379,7 @@ where
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| Error::Diff { detail: NO_STAGED_IDENTITY.to_owned() })?;
     if staged.is_empty() {
-        let reason = if amend { EMPTY_AMEND } else { git_engine::EMPTY_INDEX };
+        let reason = if amend { EMPTY_AMEND } else { engine_git::EMPTY_INDEX };
         return Err(Error::Validation { reason: reason.to_owned() }.into());
     }
     let basis = CommitSuggestionBasis {

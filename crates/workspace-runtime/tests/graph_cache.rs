@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use git_engine::CommitGraphBuild;
+use engine_git::CommitGraphBuild;
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
 use workspace_runtime::graph_cache::GraphCacheService;
@@ -146,15 +146,15 @@ fn narrowed_seed_snapshots_never_receive_all_ref_cached_pages() {
         repo.commit(Some("refs/heads/other"), &signature, &signature, "other", &tree, &[]).unwrap();
     repo.set_head("refs/heads/main").unwrap();
     let path = repo.workdir().unwrap().to_str().unwrap();
-    let full = git_engine::capture_commit_graph_refs(path).unwrap();
+    let full = engine_git::capture_commit_graph_refs(path).unwrap();
     let filter = shared_types::GraphSeedFilter {
         hidden_refs: vec![],
         solo_ref: Some("refs/heads/main".into()),
     };
-    let narrowed = git_engine::capture_commit_graph_refs_filtered(path, Some(&filter)).unwrap();
+    let narrowed = engine_git::capture_commit_graph_refs_filtered(path, Some(&filter)).unwrap();
     assert_eq!(full.tips().len(), 3);
     assert_eq!(narrowed.tips().len(), 2);
-    let key = |snapshot: &git_engine::CommitGraphRefSnapshot| {
+    let key = |snapshot: &engine_git::CommitGraphRefSnapshot| {
         let tips: Vec<_> =
             snapshot.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect();
         store::commit_graph_cache_key(snapshot.repository_id(), &tips)

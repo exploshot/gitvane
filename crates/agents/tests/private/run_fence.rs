@@ -10,7 +10,7 @@ impl RunStartFence for AllowRunStartFence {
         operation()
     }
 
-    fn cancel_handle(&self) -> git_engine::CloneCancelHandle {
-        git_engine::CloneCancelHandle::new()
+    fn cancel_handle(&self) -> engine_git::CloneCancelHandle {
+        engine_git::CloneCancelHandle::new()
     }
 }

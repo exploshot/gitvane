@@ -147,7 +147,7 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
     let admission = Arc::new(scope.admit(&path).expect("repository admission"));
     let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
     let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
-    let agent_root = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    let agent_root = admission.common().join(engine_git::AGENT_WORKTREE_DIRECTORY);
     let first_path = agent_root.join(INCUMBENT_LEASE_ID);
     let second_path = agent_root.join(SECOND_RUN_ID);
     let mut first = gate
@@ -265,9 +265,9 @@ fn repository_reservation_modes_scope_refusal_by_operation() {
     let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
     let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
     let run_path =
-        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
+        admission.common().join(engine_git::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
     let other_path =
-        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
+        admission.common().join(engine_git::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
     let queued_owner = format!("agent-queued-{INCUMBENT_LEASE_ID}");
     let mut waiting = gate
         .acquire_run_lease(Arc::clone(&admission), &queued_owner, INCUMBENT_TASK, &run_path)
@@ -396,22 +396,22 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
     let tip = git_fixtures::commit_path(&repository, "fixture", "fixture\n", "fixture", &signature);
     let main = root.path().canonicalize().unwrap();
     let branch = "cleanup-target";
-    git_engine::add_worktree(
+    engine_git::add_worktree(
         main.to_str().unwrap(),
         branch,
         branch,
         branch,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let target = main.join(branch).canonicalize().unwrap();
     let sibling_name = "mutation-sibling";
-    git_engine::add_worktree(
+    engine_git::add_worktree(
         main.to_str().unwrap(),
         sibling_name,
         sibling_name,
         sibling_name,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let sibling = main.join(sibling_name).canonicalize().unwrap();
@@ -437,11 +437,11 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
     let sibling_owner = cleanup_leases.open_session("sibling-worker").unwrap();
     let owner = worker_leases.open_session("worker").unwrap();
     let operation = MutationOperation::CleanupBranch {
-        candidate: git_engine::MergeCleanupCandidate {
+        candidate: engine_git::MergeCleanupCandidate {
             branch_name: branch.to_owned(),
             tip_oid: tip.to_string(),
         },
-        condition: git_engine::BranchCleanupCondition::Head,
+        condition: engine_git::BranchCleanupCondition::Head,
     };
     let durable = hold_repository_lease(
         Arc::clone(&scope),
@@ -515,12 +515,12 @@ fn agent_lease_elsewhere()
     repository.branch(REF_ONLY_BRANCH, &repository.find_commit(tip).unwrap(), false).unwrap();
     let main = root.path().canonicalize().unwrap();
     for name in [LEASED_SIBLING, IDLE_OWN_WORKTREE_BRANCH] {
-        git_engine::add_worktree(
+        engine_git::add_worktree(
             main.to_str().unwrap(),
             name,
             name,
             name,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     }
@@ -536,7 +536,7 @@ fn agent_lease_elsewhere()
             )
             .unwrap();
     }
-    let worktrees = git_engine::list_worktrees(main.to_str().unwrap()).unwrap();
+    let worktrees = engine_git::list_worktrees(main.to_str().unwrap()).unwrap();
     assert!(worktrees.len() >= MINIMUM_WORKTREE_POPULATION);
     assert_eq!(
         worktrees
@@ -567,11 +567,11 @@ fn non_runtime_agent_lease_on_another_worktree_never_fails_or_names_a_ref_only_b
     let (fixture, held) = agent_lease_elsewhere();
     let admission = Arc::new(fixture.scope.admit(&fixture.main).unwrap());
     let operation = MutationOperation::CleanupBranch {
-        candidate: git_engine::MergeCleanupCandidate {
+        candidate: engine_git::MergeCleanupCandidate {
             branch_name: REF_ONLY_BRANCH.to_owned(),
             tip_oid: fixture.tip.clone(),
         },
-        condition: git_engine::BranchCleanupCondition::Head,
+        condition: engine_git::BranchCleanupCondition::Head,
     };
     let refusal = fixture.gate.acquire_for_operation(admission, &operation);
     assert!(!matches!(
@@ -636,7 +636,7 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
         None,
         gate,
         workspace_runtime::mutations::GuardedMutationSettings {
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )
@@ -656,12 +656,12 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
     git_fixtures::commit_path(&repo, "file.txt", "fixture\n", "fixture", &signature);
     let path = root.path().canonicalize().unwrap();
     let target = path.join("agent-worktree");
-    git_engine::add_worktree(
+    engine_git::add_worktree(
         path.to_str().unwrap(),
         "agent",
         "agent-worktree",
         "agent",
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let scope = Arc::new(RepositoryScope::default());
@@ -698,7 +698,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             None,
             gate.clone(),
             workspace_runtime::mutations::GuardedMutationSettings {
-                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
                 data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
             },
         )
@@ -725,7 +725,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
         None,
         gate.clone(),
         workspace_runtime::mutations::GuardedMutationSettings {
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )
@@ -791,7 +791,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
             workspace_runtime::mutations::AdmittedMutationRequest {
                 operation: MutationOperation::StageFile { path: "file.txt".into() },
                 job: None,
-                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
                 submodule_source: None,
                 data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
             },
@@ -828,7 +828,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         workspace_runtime::mutations::AdmittedMutationRequest {
             operation: MutationOperation::StageFile { path: "file.txt".into() },
             job: None,
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             submodule_source: None,
             data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
@@ -850,7 +850,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         None,
         gate,
         workspace_runtime::mutations::GuardedMutationSettings {
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )
@@ -957,7 +957,7 @@ async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
             None,
             gate,
             workspace_runtime::mutations::GuardedMutationSettings {
-                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
                 data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
             },
         )
@@ -1021,7 +1021,7 @@ async fn prune_from_a_linked_worktree_repairs_run_leases_with_a_stale_stored_dev
         Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
     ));
     let run_path =
-        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
+        admission.common().join(engine_git::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
     gate.acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
         .unwrap()
         .release()
@@ -1037,7 +1037,7 @@ async fn prune_from_a_linked_worktree_repairs_run_leases_with_a_stale_stored_dev
         None,
         Arc::clone(&gate) as Arc<dyn MutationAdmission>,
         workspace_runtime::mutations::GuardedMutationSettings {
-            environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+            environment: engine_git::GitEnvironmentPolicy::HonourCaller,
             data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )

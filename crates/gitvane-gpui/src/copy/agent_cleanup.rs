@@ -1,6 +1,6 @@
 use super::KEPT_NOTHING;
 
-use git_engine::AgentWorktreeHoldings;
+use engine_git::AgentWorktreeHoldings;
 
 pub fn kept_holds(holds: AgentWorktreeHoldings) -> String {
     let counted = |count: usize, text: fn(usize) -> String| (count > 0).then(|| text(count));

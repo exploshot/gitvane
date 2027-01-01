@@ -258,7 +258,7 @@ fn validate_repository_identity(
         }));
     }
     let working_identity = path_string(
-        &git_engine::repository_identity(repo_path)
+        &engine_git::repository_identity(repo_path)
             .map_err(|error| missing_worktree_error(repo_path, error))?,
     )?;
     if working_identity != stack.repository_identity {
@@ -334,9 +334,9 @@ pub fn preview_with_provider(
     provider: &dyn StackLandProvider,
 ) -> Result<StackLandPreview> {
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)
             .map_err(|error| missing_worktree_error(repo_path, error))?;
-    let ordered = git_engine::validate_stack(stack, &repository)?;
+    let ordered = engine_git::validate_stack(stack, &repository)?;
     let mut requests_bottom_to_top = Vec::with_capacity(stack.nodes.len());
     for node in ordered.ordered_nodes() {
         let binding = node.provider_binding.as_ref().ok_or_else(|| {
@@ -466,7 +466,7 @@ fn local_containment(
     live_trunk_tip_oid: &str,
 ) -> Result<String> {
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)
             .map_err(|error| missing_worktree_error(repo_path, error))?;
     let heads: Vec<_> = preview
         .requests_bottom_to_top
@@ -578,7 +578,7 @@ fn open_request(
 }
 
 fn contains(
-    repository: &git_engine::StackRepository,
+    repository: &engine_git::StackRepository,
     tip_oid: &str,
     commit_oid: &str,
 ) -> Result<bool> {
@@ -586,7 +586,7 @@ fn contains(
 }
 
 fn ensure_only_own_commits(
-    repository: &git_engine::StackRepository,
+    repository: &engine_git::StackRepository,
     preview: &StackLandPreview,
     plan: &StackLandRequest,
     trunk_tip_oid: &str,
@@ -676,10 +676,10 @@ fn queue_step(
         return Err(changed());
     }
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)
             .map_err(|error| missing_worktree_error(repo_path, error))?;
     let trunk_tip = provider.trunk_tip(&plan.binding, &preview.trunk_branch)?;
-    git_engine::CommitAncestry::is_ancestor(&repository, &trunk_tip, &trunk_tip).map_err(|_| {
+    engine_git::CommitAncestry::is_ancestor(&repository, &trunk_tip, &trunk_tip).map_err(|_| {
         rejection(StackRejection::LandTrunkUnavailable {
             remote: preview.remote_name.clone(),
             trunk_branch: preview.trunk_branch.clone(),
@@ -1391,7 +1391,7 @@ pub fn require_layer_merged_into_trunk(
         _ => return Err(not_on_trunk()),
     };
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)
             .map_err(|error| missing_worktree_error(repo_path, error))?;
     let trunk_tip = repository.branch_tip(&stack.trunk_branch)?;
     if !contains(&repository, &trunk_tip, &commit)? {

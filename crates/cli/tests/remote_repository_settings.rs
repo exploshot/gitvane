@@ -191,7 +191,7 @@ async fn daemon_and_remote_settings_round_trip_every_repository_key() {
         common::cli_settings_keys().filter(|key| key.starts_with("repository.")).collect();
     assert!(keys.len() >= MIN_REPOSITORY_KEYS, "repository key population: {}", keys.len());
     let common =
-        git_engine::repository_metadata(fixture.repository.path.to_str().expect("repository path"))
+        engine_git::repository_metadata(fixture.repository.path.to_str().expect("repository path"))
             .expect("metadata");
     for daemon in [true, false] {
         for key in keys.iter().map(String::as_str) {

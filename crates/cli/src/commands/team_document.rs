@@ -2,7 +2,7 @@ use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
-use git_engine::Converged;
+use engine_git::Converged;
 use gitvane_core::team_document_endpoint::{
     PeerDocumentReplica, bind_team_endpoint, skipped_entry_text, sync_generations,
 };
@@ -263,7 +263,7 @@ async fn bind(
 }
 
 fn skipped_warning(
-    skipped: &[git_engine::SkippedTeamDocumentRef],
+    skipped: &[engine_git::SkippedTeamDocumentRef],
     warning: Option<String>,
 ) -> Option<String> {
     if skipped.is_empty() {
@@ -298,6 +298,6 @@ struct PeerSynced {
 #[derive(Serialize)]
 struct PeerOutcome {
     peer: String,
-    skipped: Vec<git_engine::SkippedTeamDocumentRef>,
+    skipped: Vec<engine_git::SkippedTeamDocumentRef>,
     error: Option<String>,
 }

@@ -61,7 +61,7 @@ impl AgentFolders {
             Some(contained) => !contained,
             None => !directory
                 .components()
-                .any(|part| part.as_os_str() == git_engine::AGENT_WORKTREE_DIRECTORY),
+                .any(|part| part.as_os_str() == engine_git::AGENT_WORKTREE_DIRECTORY),
         }
     }
 

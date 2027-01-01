@@ -22,6 +22,6 @@ pub fn known(store: &SqlStore, worktree: &Path) -> Result<Option<LastStatus>> {
     let Some(path) = worktree.to_str() else {
         return Ok(None);
     };
-    let (head_sha, branch) = git_engine::resolve_head_state(path)?;
+    let (head_sha, branch) = engine_git::resolve_head_state(path)?;
     Ok(Some(last).filter(|last| last.status.head_sha == head_sha && last.status.head == branch))
 }

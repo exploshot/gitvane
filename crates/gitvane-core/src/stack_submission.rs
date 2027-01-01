@@ -70,8 +70,8 @@ pub trait SubmissionProvider: Send + Sync {
 
 fn creation_target(
     provider: &dyn SubmissionProvider,
-) -> Option<git_engine::SubmissionCreateTarget> {
-    provider.creation_target().map(|(account_id, repository)| git_engine::SubmissionCreateTarget {
+) -> Option<engine_git::SubmissionCreateTarget> {
+    provider.creation_target().map(|(account_id, repository)| engine_git::SubmissionCreateTarget {
         account_id,
         repository,
     })
@@ -196,7 +196,7 @@ pub fn submission_push_remote(
     repositories: &BoundRepositories,
 ) -> shared_errors::Result<String> {
     if repositories.is_empty() {
-        let remotes = git_engine::list_remotes(repo_path)?;
+        let remotes = engine_git::list_remotes(repo_path)?;
         return remotes
             .iter()
             .find(|remote| remote.name == PREFERRED_REMOTE)
@@ -204,7 +204,7 @@ pub fn submission_push_remote(
             .map(|remote| remote.name.clone())
             .ok_or_else(|| stale(stack));
     }
-    let remotes = git_engine::list_remote_push_urls(repo_path)?;
+    let remotes = engine_git::list_remote_push_urls(repo_path)?;
     let mut matches = Vec::new();
     for remote in &remotes {
         match providers::parse_remote_repository_identity(&remote.sanitized_url) {
@@ -290,7 +290,7 @@ fn provider_request_state(state: ChangeRequestState) -> ProviderRequestState {
 async fn submission_observed_provider_state(
     stack: &Stack,
     repositories: &BoundRepositories,
-) -> shared_errors::Result<(git_engine::ObservedProviderState, Vec<(String, ChangeRequest)>)> {
+) -> shared_errors::Result<(engine_git::ObservedProviderState, Vec<(String, ChangeRequest)>)> {
     let mut change_requests = Vec::new();
     let mut requests = Vec::new();
     for node in &stack.nodes {
@@ -308,8 +308,8 @@ async fn submission_observed_provider_state(
         {
             return Err(stale(stack));
         }
-        change_requests.push(git_engine::ObservedChangeRequest {
-            key: git_engine::ChangeRequestKey {
+        change_requests.push(engine_git::ObservedChangeRequest {
+            key: engine_git::ChangeRequestKey {
                 repository: ProviderRepositoryKey {
                     provider: binding.provider,
                     remote_repository_id: binding.remote_repository_id.clone(),
@@ -330,15 +330,15 @@ async fn submission_observed_provider_state(
         let support =
             match bound.connection.adapter().list_all_native_stacks(&bound.identity).await? {
                 CapabilityOutcome::Available(stacks) => {
-                    git_engine::ObservedNativeStackSupport::Available {
+                    engine_git::ObservedNativeStackSupport::Available {
                         stacks: stacks
                             .into_iter()
-                            .map(|stack| git_engine::ObservedNativeStack {
+                            .map(|stack| engine_git::ObservedNativeStack {
                                 number: stack.number,
                                 members_bottom_to_top: stack
                                     .pull_requests
                                     .into_iter()
-                                    .map(|member| git_engine::ObservedNativeStackMember {
+                                    .map(|member| engine_git::ObservedNativeStackMember {
                                         number: member.number,
                                         state: stack_member_state(member.state),
                                     })
@@ -348,19 +348,19 @@ async fn submission_observed_provider_state(
                     }
                 }
                 CapabilityOutcome::Unavailable { .. } => {
-                    git_engine::ObservedNativeStackSupport::Unavailable
+                    engine_git::ObservedNativeStackSupport::Unavailable
                 }
             };
         native_stack_repositories
-            .push(git_engine::ObservedNativeStackRepository { repository: key.clone(), support });
+            .push(engine_git::ObservedNativeStackRepository { repository: key.clone(), support });
     }
-    Ok((git_engine::ObservedProviderState { change_requests, native_stack_repositories }, requests))
+    Ok((engine_git::ObservedProviderState { change_requests, native_stack_repositories }, requests))
 }
 
 pub async fn submission_observed_and_enriched_stack(
     stack: &Stack,
     repositories: &BoundRepositories,
-) -> shared_errors::Result<(Stack, git_engine::ObservedProviderState)> {
+) -> shared_errors::Result<(Stack, engine_git::ObservedProviderState)> {
     let (observed, requests) = submission_observed_provider_state(stack, repositories).await?;
     let enriched = crate::stack_submission_sources::enrich_observed_sources(stack, &requests)?;
     Ok((enriched, observed))
@@ -397,7 +397,7 @@ pub(crate) fn is_open_request_of(
 async fn bind_open_requests(
     stack: &Stack,
     repositories: &BoundRepositories,
-    creation: Option<&git_engine::SubmissionCreateTarget>,
+    creation: Option<&engine_git::SubmissionCreateTarget>,
 ) -> shared_errors::Result<Stack> {
     let mut linked = stack.clone();
     let Some(target) = creation else { return Ok(linked) };
@@ -434,7 +434,7 @@ async fn bind_open_requests(
 pub fn preview_stack_submission_impl(
     store: &Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,
-    credentials: &dyn git_engine::RepositoryCredentials,
+    credentials: &dyn engine_git::RepositoryCredentials,
     canonical: &Path,
     request: StackSubmissionPreviewRequest,
 ) -> shared_errors::Result<StackSubmissionPreview> {
@@ -443,7 +443,7 @@ pub fn preview_stack_submission_impl(
     repository_identity(&stack, &identity, PREVIEW_COMMAND)?;
     let repositories = block_on(bound_repositories(store, provider, &stack))?;
     let requested_identity =
-        path_to_utf8_owned(&git_engine::repository_identity(&request.repo_path)?)?;
+        path_to_utf8_owned(&engine_git::repository_identity(&request.repo_path)?)?;
     repository_identity(&stack, &requested_identity, PREVIEW_COMMAND)?;
     let repo_path = request.repo_path;
     let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
@@ -452,22 +452,22 @@ pub fn preview_stack_submission_impl(
     let (stack, observed) =
         block_on(submission_observed_and_enriched_stack(&stack, &repositories))?;
     let repository =
-        git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    let validated = git_engine::validate_stack(&stack, &repository)?;
-    let projection = git_engine::project_for_providers(&validated);
-    let sync = git_engine::diff_against_observed(&validated, &projection, &observed)?;
+        engine_git::StackRepository::open(&repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
+    let validated = engine_git::validate_stack(&stack, &repository)?;
+    let projection = engine_git::project_for_providers(&validated);
+    let sync = engine_git::diff_against_observed(&validated, &projection, &observed)?;
     let branches =
         validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect::<Vec<_>>();
     let source = credentials.for_repository(Path::new(&repo_path), Arc::default());
     let settlement = workspace_runtime::credential_settlement::settle_credentials(
         source.as_ref(),
-        git_engine::observe_remote_branch_tips(&repo_path, &remote, &branches, source.as_ref()),
+        engine_git::observe_remote_branch_tips(&repo_path, &remote, &branches, source.as_ref()),
     );
     if let Some(warning) = settlement.warning {
         provider.report_credential_warning(warning);
     }
     let tips = settlement.result?;
-    let preview = git_engine::plan_stack_subtree_submission_for_creation(
+    let preview = engine_git::plan_stack_subtree_submission_for_creation(
         &validated,
         &projection,
         &sync,
@@ -476,7 +476,7 @@ pub fn preview_stack_submission_impl(
         request.root_branch.as_deref(),
         creation.as_ref(),
     )?;
-    git_engine::refuse_pushes_over_unseen_commits(&repo_path, &preview.planned_actions)?;
+    engine_git::refuse_pushes_over_unseen_commits(&repo_path, &preview.planned_actions)?;
     Ok(preview)
 }
 
@@ -608,7 +608,7 @@ pub fn terminalize_orphan(
         operation.steps.iter().any(|step| step.state == StackStepState::Dispatching);
     for step in &operation.steps {
         if step.state == StackStepState::Dispatching {
-            git_engine::StackOperationJournal::set_step_state(
+            engine_git::StackOperationJournal::set_step_state(
                 &mut journal,
                 &operation.id,
                 step.ordinal,
@@ -617,7 +617,7 @@ pub fn terminalize_orphan(
             )?;
         }
     }
-    git_engine::StackOperationJournal::transition(
+    engine_git::StackOperationJournal::transition(
         &mut journal,
         &operation.id,
         &StackOperationState::Failed { detail: SUBMISSION_INTERRUPTED.to_string() },
@@ -798,7 +798,7 @@ pub struct ActionExecutionContext<'a> {
     pub remote_name: &'a str,
     pub preview: &'a StackSubmissionPreview,
     pub repositories: &'a BoundRepositories,
-    pub credentials: &'a dyn git_engine::CredentialSource,
+    pub credentials: &'a dyn engine_git::CredentialSource,
     pub report_warning: &'a dyn Fn(String),
     pub lfs_allowed: &'a [LfsAllowance],
     pub record_created_binding:
@@ -816,7 +816,7 @@ pub fn submission_run_action(
         StackSubmissionAction::LeasePush { layer, lease_fence } => {
             let settlement = workspace_runtime::credential_settlement::settle_credentials(
                 context.credentials,
-                git_engine::lease_push_submission_layer(
+                engine_git::lease_push_submission_layer(
                     context.repo_path,
                     context.remote_name,
                     layer,
@@ -830,9 +830,9 @@ pub fn submission_run_action(
             }
             let outcome = settlement.result?;
             Ok(match outcome {
-                git_engine::SubmissionLeasePushOutcome::Pushed
-                | git_engine::SubmissionLeasePushOutcome::AlreadyApplied => ActionResult::Applied,
-                git_engine::SubmissionLeasePushOutcome::Rejected {
+                engine_git::SubmissionLeasePushOutcome::Pushed
+                | engine_git::SubmissionLeasePushOutcome::AlreadyApplied => ActionResult::Applied,
+                engine_git::SubmissionLeasePushOutcome::Rejected {
                     expected_remote_oid,
                     observed_remote_oid,
                 } => {
@@ -996,7 +996,7 @@ pub fn execute_submission_action(
     sync_step: Option<&StackProviderSyncStep>,
     context: &ActionExecutionContext<'_>,
 ) -> shared_errors::Result<ActionResult> {
-    git_engine::StackOperationJournal::set_step_state(
+    engine_git::StackOperationJournal::set_step_state(
         journal,
         operation_id,
         ordinal,
@@ -1014,7 +1014,7 @@ pub fn execute_submission_action(
             StackStepState::Uncertain
         }
     };
-    git_engine::StackOperationJournal::set_step_state(
+    engine_git::StackOperationJournal::set_step_state(
         journal,
         operation_id,
         ordinal,
@@ -1023,7 +1023,7 @@ pub fn execute_submission_action(
     )?;
     match result {
         ActionResult::ConfirmedBindingFailed(error) => {
-            git_engine::StackOperationJournal::transition(
+            engine_git::StackOperationJournal::transition(
                 journal,
                 operation_id,
                 &StackOperationState::Failed { detail: SUBMISSION_UNCERTAIN.to_owned() },
@@ -1055,7 +1055,7 @@ pub fn confirm_stack_submission_impl(
     canonical: &Path,
     store: Arc<store::SqlStore>,
     provider: Arc<dyn SubmissionProvider>,
-    credentials: Arc<dyn git_engine::RepositoryCredentials>,
+    credentials: Arc<dyn engine_git::RepositoryCredentials>,
     submission: ConfirmedSubmission,
     job: JobId,
     context: &dyn StackJobContext,
@@ -1063,22 +1063,22 @@ pub fn confirm_stack_submission_impl(
     let ConfirmedSubmission { preview, lfs_allowed, draft } = submission;
     let repo_path = path_to_utf8_owned(canonical)?;
     let repository_credentials = credentials.for_repository(canonical, Arc::default());
-    let identity = path_to_utf8_owned(&git_engine::repository_identity(&repo_path)?)?;
+    let identity = path_to_utf8_owned(&engine_git::repository_identity(&repo_path)?)?;
     let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
     repository_identity(&stack, &identity, CONFIRM_COMMAND)?;
     terminalize_orphan(&store, &identity, &stack)?;
     let repositories = block_on(bound_repositories(&store, provider.as_ref(), &stack))?;
     let expected_remote = submission_push_remote(&repo_path, &stack, &repositories)?;
     let repository =
-        git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+        engine_git::StackRepository::open(&repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
     let creation = creation_target(provider.as_ref());
     let bound = block_on(bind_open_requests(&stack, &repositories, creation.as_ref()))?;
     let (enriched, observed) =
         block_on(submission_observed_and_enriched_stack(&bound, &repositories))?;
-    let validated = git_engine::validate_stack(&enriched, &repository)?;
-    let projection = git_engine::project_for_providers(&validated);
-    let sync = git_engine::diff_against_observed(&validated, &projection, &observed)?;
-    git_engine::verify_submission_preview_is_current_for_creation(
+    let validated = engine_git::validate_stack(&enriched, &repository)?;
+    let projection = engine_git::project_for_providers(&validated);
+    let sync = engine_git::diff_against_observed(&validated, &projection, &observed)?;
+    engine_git::verify_submission_preview_is_current_for_creation(
         &repo_path,
         &validated,
         &projection,
@@ -1087,8 +1087,8 @@ pub fn confirm_stack_submission_impl(
         &expected_remote,
         creation.as_ref(),
     )?;
-    git_engine::refuse_pushes_over_unseen_commits(&repo_path, &preview.planned_actions)?;
-    let unchecked = git_engine::upload_submission_content(
+    engine_git::refuse_pushes_over_unseen_commits(&repo_path, &preview.planned_actions)?;
+    let unchecked = engine_git::upload_submission_content(
         &repo_path,
         &expected_remote,
         &preview.planned_actions,
@@ -1108,13 +1108,13 @@ pub fn confirm_stack_submission_impl(
     let id = StackOperationId::new(store::RecordId::generate()?.as_str().to_string());
     let operation = operation_for(&preview, id.clone())?;
     let mut journal = SqlStackOperationJournal::new(Arc::clone(&store), identity.clone());
-    git_engine::StackOperationJournal::begin(&mut journal, &operation)?;
+    engine_git::StackOperationJournal::begin(&mut journal, &operation)?;
     let mut confirmed = Vec::new();
     let mut pushed_layers = Vec::new();
     let mut provider_index = 0usize;
     for (index, action) in preview.planned_actions.iter().enumerate() {
         if context.cancellation_requested()? {
-            git_engine::StackOperationJournal::transition(
+            engine_git::StackOperationJournal::transition(
                 &mut journal,
                 &id,
                 &StackOperationState::Failed { detail: SUBMISSION_INTERRUPTED.to_string() },
@@ -1176,7 +1176,7 @@ pub fn confirm_stack_submission_impl(
                 confirmed.push(action.clone());
             }
             ActionResult::Rejected(first_rejection) => {
-                git_engine::StackOperationJournal::transition(
+                engine_git::StackOperationJournal::transition(
                     &mut journal,
                     &id,
                     &StackOperationState::Failed { detail: SUBMISSION_REJECTED.to_string() },
@@ -1193,7 +1193,7 @@ pub fn confirm_stack_submission_impl(
                 });
             }
             ActionResult::Uncertain => {
-                git_engine::StackOperationJournal::transition(
+                engine_git::StackOperationJournal::transition(
                     &mut journal,
                     &id,
                     &StackOperationState::Failed { detail: SUBMISSION_UNCERTAIN.to_string() },
@@ -1214,7 +1214,7 @@ pub fn confirm_stack_submission_impl(
             ActionResult::ConfirmedBindingFailed(error) => return Err(error),
         }
     }
-    git_engine::StackOperationJournal::transition(
+    engine_git::StackOperationJournal::transition(
         &mut journal,
         &id,
         &StackOperationState::Completed,

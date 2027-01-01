@@ -1,4 +1,4 @@
-#[path = "../../lore-engine/tests/fixture/mod.rs"]
+#[path = "../../engine/lore/tests/fixture/mod.rs"]
 mod fixture;
 
 use std::sync::Arc;
@@ -32,7 +32,7 @@ async fn a_lore_repository_is_read_and_refuses_writes() {
             path.clone(),
             operation,
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
     };
 

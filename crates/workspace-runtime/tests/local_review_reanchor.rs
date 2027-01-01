@@ -38,8 +38,8 @@ fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
     commit_blobs(repository, None, parent, &[(FILE, content)], "fixture")
 }
 
-fn engine_id() -> git_engine::LocalPullRequestId {
-    git_engine::LocalPullRequestId::parse(ID).expect("id")
+fn engine_id() -> engine_git::LocalPullRequestId {
+    engine_git::LocalPullRequestId::parse(ID).expect("id")
 }
 
 fn fixture() -> Fixture {
@@ -50,18 +50,18 @@ fn fixture() -> Fixture {
     let head = commit(&repository, Some(base), FIRST_CONTENT);
     repository.set_head_detached(base).expect("detach");
     let path = repository_path.to_str().expect("path").to_owned();
-    let created = git_engine::create_local_pull_request(
+    let created = engine_git::create_local_pull_request(
         &path,
-        &git_engine::CreateLocalPullRequestRequest {
+        &engine_git::CreateLocalPullRequestRequest {
             id: engine_id(),
             title: "review".to_owned(),
             base: base.to_string(),
             head: head.to_string(),
         },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("create");
-    let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
+    let engine_git::CreateLocalPullRequestOutcome::Created(record) = created else {
         panic!("local PR refused");
     };
     let store = store::open_app_sql_store(directory.path()).expect("store");
@@ -100,17 +100,17 @@ fn open_thread(fixture: &Fixture) {
 
 fn advance(fixture: &mut Fixture, content: &str) {
     let next = commit(&fixture.repository, Some(fixture.head), content);
-    let advanced = git_engine::advance_local_pull_request_head(
+    let advanced = engine_git::advance_local_pull_request_head(
         &fixture.path,
-        &git_engine::AdvanceLocalPullRequestHeadRequest {
+        &engine_git::AdvanceLocalPullRequestHeadRequest {
             id: engine_id(),
             expected_revision_oid: fixture.revision_oid.clone(),
             head: next.to_string(),
         },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("advance");
-    let git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(record) = advanced else {
+    let engine_git::AdvanceLocalPullRequestHeadOutcome::Advanced(record) = advanced else {
         panic!("advance refused");
     };
     fixture.head = next;
@@ -125,7 +125,7 @@ fn only_thread(fixture: &Fixture) -> LocalReviewThread {
 
 fn merge_foreign(fixture: &Fixture, thread: &str, anchor: ReviewAnchor) {
     let root =
-        git_engine::first_parent_root(&fixture.path, &fixture.head.to_string()).expect("root");
+        engine_git::first_parent_root(&fixture.path, &fixture.head.to_string()).expect("root");
     let scope = format!("local-pull-request:{ID}");
     let name =
         DocumentIdentity::new(&root, TeamDocumentKind::Threads, &scope).expect("name").name();
@@ -194,7 +194,7 @@ async fn a_person_comment_that_came_through_a_space_is_not_the_own_one() {
     let team = Team::new();
     let device = team.device(READER);
     let root =
-        git_engine::first_parent_root(&fixture.path, &fixture.head.to_string()).expect("root");
+        engine_git::first_parent_root(&fixture.path, &fixture.head.to_string()).expect("root");
     let link = store::StoredSpaceLink { root: root.clone(), space: SPACE };
     store::link_space_repository(&device.store, &fixture.path, &link, None).expect("link");
     let scope = format!("local-pull-request:{ID}");

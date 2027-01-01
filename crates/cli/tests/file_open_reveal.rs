@@ -89,10 +89,10 @@ fn file_open_and_reveal_refuse_a_changed_path_before_handoff() {
         let repository = fixture.path.to_str().unwrap();
         let verified = match action {
             WorkdirFileAction::Open => {
-                git_engine::resolve_workdir_file_for_open(repository, common::TRACKED).unwrap()
+                engine_git::resolve_workdir_file_for_open(repository, common::TRACKED).unwrap()
             }
             WorkdirFileAction::Reveal => {
-                git_engine::resolve_workdir_file(repository, common::TRACKED).unwrap()
+                engine_git::resolve_workdir_file(repository, common::TRACKED).unwrap()
             }
         };
         let target = fixture.path.join(common::TRACKED);

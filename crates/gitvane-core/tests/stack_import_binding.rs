@@ -1,4 +1,4 @@
-use git_engine::StackImportPlan;
+use engine_git::StackImportPlan;
 use gitvane_core::stack_import_binding::{
     ImportProviderFuture, StackImportProviderAccount, StackImportProviderObservation,
     StackImportProviderRepository, StackImportProviderSource, bind_import_hints,

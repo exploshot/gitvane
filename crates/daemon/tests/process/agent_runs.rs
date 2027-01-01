@@ -65,7 +65,7 @@ impl RunDaemon {
     async fn queue(&self, seed: u8, repository: &str) -> AgentRunId {
         let run_id = AgentRunId::from_bytes([seed; 16]);
         let worktree = self.repository(repository);
-        let repository_id = git_engine::repository_identity(&worktree).unwrap();
+        let repository_id = engine_git::repository_identity(&worktree).unwrap();
         self.store.insert_agent_run(queued_run(run_id, &repository_id, worktree)).await.unwrap();
         run_id
     }

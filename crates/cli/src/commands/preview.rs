@@ -561,7 +561,7 @@ fn selected_repository(
     let Some((path, common)) = repository_location(global)? else {
         return Ok(None);
     };
-    with_scoped_repository(&path, || git_engine::preview_source_context(&path))?;
+    with_scoped_repository(&path, || engine_git::preview_source_context(&path))?;
     let actual = repository_identity_from_directory(&common)?;
     Ok((actual.as_str() == identity.repository_identity).then_some(path))
 }
@@ -1897,7 +1897,7 @@ async fn read_comparison(
     };
     let (scoped, cause) = location_result(
         with_scoped_repository(&repository_path, || {
-            git_engine::preview_source_context(&repository_path)
+            engine_git::preview_source_context(&repository_path)
         })
         .map(Some),
     );
@@ -2019,7 +2019,7 @@ async fn run_route(
     };
     let (_, cause) = location_result(
         with_scoped_repository(&repository_path, || {
-            git_engine::preview_source_context(&repository_path)
+            engine_git::preview_source_context(&repository_path)
         })
         .map(Some),
     );

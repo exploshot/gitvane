@@ -1,4 +1,4 @@
-#[path = "../../lore-engine/tests/fixture/mod.rs"]
+#[path = "../../engine/lore/tests/fixture/mod.rs"]
 mod fixture;
 
 use fixture::Fixture;

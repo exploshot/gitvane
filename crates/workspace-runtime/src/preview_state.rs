@@ -1,4 +1,4 @@
-use git_engine::{RevisionBlobReader, RevisionTreeListingTruncation};
+use engine_git::{RevisionBlobReader, RevisionTreeListingTruncation};
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
 use shared_types::preview_services::{PreviewPlanService, PreviewPlanSource};

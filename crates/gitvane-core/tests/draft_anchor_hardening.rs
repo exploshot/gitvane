@@ -383,7 +383,7 @@ async fn stack_with_restore_ref(
         commit_blob_tree(&repository, Some("refs/heads/main"), &[], &[], "Fixture", &signature);
     let sql = Arc::new(store::open_app_sql_store(&root.join("state")).expect("fixture store"));
     let repository_identity =
-        git_engine::repository_identity(repo_path.to_str().expect("repository path"))
+        engine_git::repository_identity(repo_path.to_str().expect("repository path"))
             .expect("repository identity")
             .to_str()
             .expect("repository identity path")
@@ -420,7 +420,7 @@ async fn stack_with_restore_ref(
     .expect("operation stored");
     let restore_ref = format!(
         "{}{}/feature",
-        git_engine::STACK_RESTACK_RESTORE_REF_PREFIX,
+        engine_git::STACK_RESTACK_RESTORE_REF_PREFIX,
         operation_id.as_str()
     );
     repository.reference(&restore_ref, commit_id, false, "fixture").expect("restore ref");

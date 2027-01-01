@@ -44,7 +44,7 @@ jobs:
             packages: workspace-runtime agents
           - name: Git and storage
             lanes: rust
-            packages: git-engine store review-analysis dependency-insights shared-errors shared-types test-support webview-wire lore-engine
+            packages: engine-git store review-analysis dependency-insights shared-errors shared-types test-support webview-wire engine-lore
           - name: providers, core and companion
             lanes: rust
             packages: providers providers-remote gitvane-core team-docs companion-client companion-client-ffi

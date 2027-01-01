@@ -24,7 +24,7 @@ fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
     git2::Repository::init(&unrelated).expect("unrelated repository");
     let scope = RepositoryScope::default();
     grant(&scope, &main);
-    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+    let common = engine_git::repository_identity(main.to_str().expect("main path"))
         .expect("common directory");
     let paths = [linked.as_path(), second.as_path()];
     scope.grant_listed_linked_worktrees(&main, &common, &paths).expect("batch grant");
@@ -50,7 +50,7 @@ fn rejected_linked_worktree_batch_does_not_grant_earlier_paths() {
     git2::Repository::init(&unrelated).expect("unrelated repository");
     let scope = RepositoryScope::default();
     grant(&scope, &main);
-    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+    let common = engine_git::repository_identity(main.to_str().expect("main path"))
         .expect("common directory");
     let paths = [linked.as_path(), unrelated.as_path()];
     assert!(paths.len() >= EXPECTED_WORKTREES);
@@ -159,13 +159,13 @@ fn repointed_source_grant_cannot_expand(grant_source: GrantSource) {
         source_identity
     );
     let source_text = source.to_str().expect("source path");
-    let other_common = git_engine::repository_identity(other_main.to_str().expect("other path"))
+    let other_common = engine_git::repository_identity(other_main.to_str().expect("other path"))
         .expect("other repository");
     assert_eq!(
-        git_engine::repository_identity(source_text).expect("repointed source"),
+        engine_git::repository_identity(source_text).expect("repointed source"),
         other_common
     );
-    let registered = git_engine::list_worktrees(source_text).expect("other registered worktrees");
+    let registered = engine_git::list_worktrees(source_text).expect("other registered worktrees");
     assert!(registered.len() >= EXPECTED_WORKTREES);
     assert!(registered.iter().any(|worktree| Path::new(&worktree.path) == other_worktree));
     assert!(matches!(
@@ -196,7 +196,7 @@ fn opening_a_registered_worktree_ignores_an_unavailable_granted_sibling() {
         repository.worktree(FRESH_NAME, &fresh, None).expect("fresh linked checkout");
         let scope = RepositoryScope::default();
         grant(&scope, &main);
-        let common = git_engine::repository_identity(main.to_str().expect("main path"))
+        let common = engine_git::repository_identity(main.to_str().expect("main path"))
             .expect("common directory");
         scope.grant_linked_worktree(&common, &linked).expect("sibling grant");
         corrupt_registration_head(&main, LINKED_NAME);
@@ -219,7 +219,7 @@ fn a_listed_worktree_outside_the_granted_parent_is_readable_and_a_gone_one_is_un
     repository.worktree(REMOVED_NAME, &removed, None).expect("removed linked checkout");
     repository.worktree(PRESENT_NAME, &present, None).expect("present linked checkout");
     std::fs::remove_dir_all(&removed).expect("remove checkout from disk");
-    let listed = git_engine::list_worktrees(linked.to_str().expect("linked path")).expect("list");
+    let listed = engine_git::list_worktrees(linked.to_str().expect("linked path")).expect("list");
     assert_eq!(listed.len(), EXPECTED_OUTSIDE_WORKTREES);
     assert!(listed.iter().any(|tree| tree.prunable && Path::new(&tree.path) == removed));
     let scope = RepositoryScope::default();
@@ -251,7 +251,7 @@ fn a_granted_worktree_with_a_broken_gitdir_pointer_is_unavailable_and_heals() {
     let pointer = linked.join(GITDIR_POINTER);
     let moved = linked.join(MOVED_POINTER);
     std::fs::rename(&pointer, &moved).expect("break gitdir pointer");
-    let listed = git_engine::list_worktrees(main.to_str().expect("main path")).expect("list");
+    let listed = engine_git::list_worktrees(main.to_str().expect("main path")).expect("list");
     let canonical_linked = linked.canonicalize().expect("canonical linked path");
     assert!(listed.iter().any(|tree| {
         tree.unavailable_reason.is_some() && Path::new(&tree.path) == canonical_linked

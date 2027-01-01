@@ -1,0 +1,2029 @@
+#![cfg(unix)]
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::Write;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::PermissionsExt;
+
+use common::script_fixture;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+
+use engine_git::{
+    CloneProcess, CredentialRequest, CredentialSource, GitCredential, RepositoryCredentials,
+    SshTransport, fetch_remote,
+};
+use shared_errors::{AutomaticFetchRefusal, Error, TransportCause};
+use shared_types::automatic_fetch::AutomaticFetchChoice;
+use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
+
+use crate::common;
+
+use common::bare_remote::{
+    BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE, MAIN_REF, TRACKED_FILE,
+    TRACKING_REF,
+};
+use common::{commit_all, install_pre_push_hook, write_file};
+use engine_git::{
+    DeleteRemoteBranchRequest, PushRefspecRequest, PushRequest, TransportCheckpointPhase,
+    delete_remote_branch_with_checkpoint, fetch_remote_with_checkpoint,
+    push_branch_with_checkpoint, push_refspec_with_checkpoint,
+};
+use shared_types::remote_clone::{
+    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl,
+};
+
+const REMOTE_URL: &str = "git@example.test:repository.git";
+const LATE_READER_BYTES: usize = 4 * 1024 * 1024;
+const DENY_DELETE_CURRENT: &str = "receive.denyDeleteCurrent";
+const ALLOW_CURRENT_BRANCH_DELETION: &str = "ignore";
+const ENV_KEYS: [&str; 31] = [
+    "PATH",
+    "HOME",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH",
+    "SSH_ASKPASS",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS_REQUIRE",
+    "DISPLAY",
+    "SSH_AUTH_SOCK",
+    "GIT_SSH_VARIANT",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GITVANE_GIT_SERVER_TIMEOUT_MS",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "GIT_PREFIX",
+    "GIT_CONFIG",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+];
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+const ISOLATED_SSH_TEST: &str = "GITVANE_SSH_TRANSPORT_ISOLATED";
+
+fn isolated_ssh_test() -> bool {
+    if std::env::var_os(ISOLATED_SSH_TEST).is_some() {
+        return false;
+    }
+    let output = test_support::test_process(&test_support::this_test())
+        .arg("--nocapture")
+        .env(ISOLATED_SSH_TEST, "1")
+        .output()
+        .unwrap();
+    test_support::assert_one_test_ran(&output);
+    true
+}
+
+struct Environment {
+    _lock: MutexGuard<'static, ()>,
+    previous: Vec<(&'static str, Option<OsString>)>,
+}
+
+impl Environment {
+    fn new(root: &Path) -> Self {
+        let lock = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = ENV_KEYS.iter().map(|key| (*key, std::env::var_os(key))).collect();
+        let home = root.join("home");
+        std::fs::create_dir(&home).unwrap();
+        let global = root.join("global.gitconfig");
+        std::fs::write(&global, "").unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let mut paths = vec![root.to_path_buf()];
+        paths.extend(std::env::split_paths(&path));
+        unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
+        unsafe { std::env::set_var("HOME", home) };
+        unsafe { std::env::set_var("GIT_CONFIG_GLOBAL", global) };
+        unsafe { std::env::set_var("GIT_CONFIG_NOSYSTEM", "1") };
+        unsafe { std::env::remove_var("GIT_SSH_COMMAND") };
+        unsafe { std::env::remove_var("GIT_SSH") };
+        unsafe { std::env::remove_var("SSH_ASKPASS") };
+        unsafe { std::env::remove_var("GIT_ASKPASS") };
+        unsafe { std::env::remove_var("SSH_ASKPASS_REQUIRE") };
+        unsafe { std::env::remove_var("DISPLAY") };
+        unsafe { std::env::remove_var("SSH_AUTH_SOCK") };
+        for key in &ENV_KEYS[11..] {
+            unsafe { std::env::remove_var(key) };
+        }
+        Self { _lock: lock, previous }
+    }
+}
+
+impl Drop for Environment {
+    fn drop(&mut self) {
+        for (key, value) in &self.previous {
+            match value {
+                Some(value) => unsafe { std::env::set_var(key, value) },
+                None => unsafe { std::env::remove_var(key) },
+            }
+        }
+    }
+}
+
+fn isolated_environment() -> (tempfile::TempDir, Environment) {
+    let temp = tempfile::tempdir().unwrap();
+    let environment = Environment::new(temp.path());
+    (temp, environment)
+}
+
+fn isolated_global_config(root: &Path) -> PathBuf {
+    let home = root.join("home");
+    unsafe { git2::opts::set_search_path(git2::ConfigLevel::Global, home.as_path()).unwrap() };
+    home.join(".gitconfig")
+}
+
+struct NoCredential;
+
+impl RepositoryCredentials for NoCredential {
+    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
+        Arc::new(Self)
+    }
+}
+
+impl CredentialSource for NoCredential {
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("SSH transport called the libgit2 credential callback")
+    }
+
+    fn interactive_credentials(&self) -> bool {
+        false
+    }
+
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+struct SignallingCredential {
+    authorized: Mutex<mpsc::Sender<String>>,
+}
+
+impl CredentialSource for SignallingCredential {
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("SSH transport called the libgit2 credential callback")
+    }
+
+    fn ssh_transport(&self, request: &CredentialRequest) -> Result<SshTransport, Error> {
+        self.authorized.lock().unwrap().send(request.url().to_owned()).unwrap();
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+struct RefusingCredential;
+
+impl CredentialSource for RefusingCredential {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential, Error> {
+        Err(Error::MissingCredential {
+            host: request.remote().host().to_owned(),
+            username: request.username_from_url().map(str::to_owned),
+        })
+    }
+}
+
+struct AgentCredential;
+
+impl CredentialSource for AgentCredential {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential, Error> {
+        Ok(GitCredential::SshAgent { username: request.username_from_url().unwrap().to_owned() })
+    }
+}
+
+struct InteractiveCredential;
+
+impl CredentialSource for InteractiveCredential {
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("interactive SSH transport called the libgit2 credential callback")
+    }
+
+    fn interactive_credentials(&self) -> bool {
+        true
+    }
+
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+fn repository(root: &Path) -> git2::Repository {
+    let repo = git2::Repository::init(root.join("repository")).unwrap();
+    repo.remote("origin", REMOTE_URL).unwrap();
+    repo
+}
+
+fn fetch(repo: &git2::Repository) -> Result<shared_types::FetchOutcome, Error> {
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    fetch_remote(
+        path,
+        &FetchRequest {
+            remote_name: "origin".to_owned(),
+            refspecs: vec!["+refs/heads/main:refs/remotes/origin/main".to_owned()],
+            prune: false,
+            download_tags: false,
+        },
+        &NoCredential,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+}
+
+fn script(path: &Path, body: &str) -> PathBuf {
+    let executable = script_fixture::write_executable(path, body);
+    assert!(std::fs::symlink_metadata(&executable).unwrap().file_type().is_symlink());
+    assert!(script_fixture::body_path(&executable).is_file());
+    executable
+}
+
+fn local_transport(fixture: &BareRemoteFixture) -> PathBuf {
+    let command = script(
+        &fixture.root().join("ssh-local"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n *git-upload-pack*) exec git-upload-pack '{}' ;;\n *git-receive-pack*) exec git-receive-pack '{}' ;;\nesac\nexit 1\n",
+            fixture.remote.path().display(),
+            fixture.remote.path().display(),
+        ),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", &command) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    fixture.local.remote_set_url("origin", REMOTE_URL).unwrap();
+    command
+}
+
+fn allow_current_branch_deletion(fixture: &BareRemoteFixture) {
+    fixture
+        .remote
+        .config()
+        .unwrap()
+        .set_str(DENY_DELETE_CURRENT, ALLOW_CURRENT_BRANCH_DELETION)
+        .unwrap();
+}
+
+fn fixture_path(fixture: &BareRemoteFixture) -> &str {
+    fixture.local.workdir().unwrap().to_str().unwrap()
+}
+
+fn request() -> FetchRequest {
+    FetchRequest {
+        remote_name: "origin".to_owned(),
+        refspecs: vec![FETCH_REFSPEC.to_owned()],
+        prune: false,
+        download_tags: false,
+    }
+}
+
+fn advance_local(fixture: &BareRemoteFixture) -> git2::Oid {
+    let parent = fixture.local.head().unwrap().target().unwrap();
+    write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, LOCAL_CONTENT);
+    test_support::stage(&fixture.local, TRACKED_FILE);
+
+    commit_all(&fixture.local, LOCAL_MESSAGE, Some(parent))
+}
+
+#[test]
+fn ssh_fetch_downloads_then_checks_publication_and_reports_update() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (_temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-fetch-success");
+    local_transport(&fixture);
+    let old = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let new = fixture.advance_remote();
+    let phases = Mutex::new(Vec::new());
+    let refused = fetch_remote_with_checkpoint(
+        fixture_path(&fixture),
+        &request(),
+        &NoCredential,
+        &|phase| {
+            phases.lock().unwrap().push(phase);
+            assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), old);
+            if phase == TransportCheckpointPhase::FetchBeforeTipUpdate {
+                Err(Error::Validation { reason: "checkpoint refused".to_owned() })
+            } else {
+                Ok(())
+            }
+        },
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), old);
+    let observed = phases.lock().unwrap();
+    assert!(!observed.is_empty());
+    assert_eq!(observed.last().copied(), Some(TransportCheckpointPhase::FetchBeforeTipUpdate));
+    drop(observed);
+    let outcome = fetch_remote_with_checkpoint(
+        fixture_path(&fixture),
+        &request(),
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), new);
+    assert_eq!(outcome.updates.len(), 1);
+    assert_eq!(outcome.updates[0].old_oid, old.to_string());
+    assert_eq!(outcome.updates[0].new_oid, new.to_string());
+    let references: Vec<_> = fixture
+        .local
+        .references()
+        .unwrap()
+        .map(|reference| reference.unwrap().name().unwrap().to_owned())
+        .collect();
+    assert!(references.len() >= 2);
+    assert!(references.iter().all(|name| !name.starts_with("refs/gitvane/staging/")));
+}
+
+#[test]
+fn ssh_push_waits_for_a_server_that_reads_the_pack_late() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-push-late-reader");
+    local_transport(&fixture);
+    let remote = fixture.remote.path().display();
+    let slow = script(
+        &temp.path().join("ssh-late-reader"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n *git-receive-pack*) {{ sleep 1; cat; }} | git-receive-pack '{remote}' ;;\n *) exit 1 ;;\nesac\n"
+        ),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", slow) };
+    let parent = fixture.local.head().unwrap().target().unwrap();
+    let workdir = fixture.local.workdir().unwrap();
+    std::fs::write(workdir.join(TRACKED_FILE), incompressible(LATE_READER_BYTES)).unwrap();
+    test_support::stage(&fixture.local, TRACKED_FILE);
+    let new = commit_all(&fixture.local, LOCAL_MESSAGE, Some(parent));
+    push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+}
+
+fn incompressible(length: usize) -> Vec<u8> {
+    std::iter::successors(Some(1_u32), |state| {
+        let state = state ^ (state << 13);
+        let state = state ^ (state >> 17);
+        Some(state ^ (state << 5))
+    })
+    .map(|state| state.to_le_bytes()[3])
+    .take(length)
+    .collect()
+}
+
+#[test]
+fn ssh_child_does_not_inherit_repository_config_environment() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-config-env-scrub");
+    local_transport(&fixture);
+    let leaked = temp.path().join("leaked");
+    let wrapper = script(
+        &temp.path().join("inspect-ssh-env"),
+        &format!(
+            "#!/bin/sh\nif [ -n \"${{GIT_CONFIG_PARAMETERS+x}}${{GIT_CONFIG_COUNT+x}}${{GIT_PREFIX+x}}${{GIT_CONFIG+x}}${{GIT_IMPLICIT_WORK_TREE+x}}${{GIT_GRAFT_FILE+x}}${{GIT_NO_REPLACE_OBJECTS+x}}${{GIT_REPLACE_REF_BASE+x}}${{GIT_SHALLOW_FILE+x}}\" ]; then printf leaked > '{}'; exit 1; fi\ncase \"$*\" in *git-upload-pack*) exec git-upload-pack '{}' ;; esac\nexit 1\n",
+            leaked.display(),
+            fixture.remote.path().display(),
+        ),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", wrapper) };
+    unsafe { std::env::set_var("GIT_CONFIG_PARAMETERS", "'user.name=leak'") };
+    unsafe { std::env::set_var("GIT_CONFIG_COUNT", "1") };
+    unsafe { std::env::set_var("GIT_CONFIG_KEY_0", "user.email") };
+    unsafe { std::env::set_var("GIT_CONFIG_VALUE_0", "leak@example.test") };
+    unsafe { std::env::set_var("GIT_PREFIX", "wrong-prefix") };
+    let empty_config = temp.path().join("empty.gitconfig");
+    std::fs::write(&empty_config, "").unwrap();
+    unsafe { std::env::set_var("GIT_CONFIG", &empty_config) };
+    unsafe { std::env::set_var("GIT_IMPLICIT_WORK_TREE", "1") };
+    unsafe { std::env::set_var("GIT_GRAFT_FILE", temp.path().join("absent-grafts")) };
+    unsafe { std::env::set_var("GIT_NO_REPLACE_OBJECTS", "1") };
+    unsafe { std::env::set_var("GIT_REPLACE_REF_BASE", "refs/replace/") };
+    let shallow = temp.path().join("invalid-shallow");
+    std::fs::write(&shallow, "not-an-object-id\n").unwrap();
+    unsafe { std::env::set_var("GIT_SHALLOW_FILE", &shallow) };
+    fixture.advance_remote();
+    assert!(
+        fetch_remote(
+            fixture_path(&fixture),
+            &request(),
+            &NoCredential,
+            engine_git::GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_ok()
+    );
+    assert!(!leaked.exists());
+}
+
+#[test]
+fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-push-delete-success");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), old);
+    let new = advance_local(&fixture);
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    fixture
+        .local
+        .tag(
+            "unrequested",
+            &fixture.local.find_object(new, None).unwrap(),
+            &signature,
+            "fixture",
+            false,
+        )
+        .unwrap();
+    fixture.local.config().unwrap().set_bool("push.followTags", true).unwrap();
+    unsafe { std::env::set_var("GIT_DIR", temp.path().join("other.git")) };
+    unsafe { std::env::set_var("GIT_WORK_TREE", temp.path().join("wrong-tree")) };
+    unsafe { std::env::set_var("GIT_INDEX_FILE", temp.path().join("wrong-index")) };
+    unsafe { std::env::set_var("GIT_OBJECT_DIRECTORY", temp.path().join("wrong-objects")) };
+    unsafe {
+        std::env::set_var("GIT_ALTERNATE_OBJECT_DIRECTORIES", temp.path().join("wrong-alternates"))
+    };
+    unsafe { std::env::set_var("GIT_COMMON_DIR", temp.path().join("wrong-common")) };
+    unsafe { std::env::set_var("GIT_NAMESPACE", "wrong-namespace") };
+    let push_phases = Mutex::new(Vec::new());
+    let push = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
+        &NoCredential,
+        &|phase| {
+            push_phases.lock().unwrap().push(phase);
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+            }
+            Ok(())
+        },
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(push.local_oid, new.to_string());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), new);
+    assert!(fixture.remote.find_reference("refs/tags/unrequested").is_err());
+    let observed_push = push_phases.lock().unwrap();
+    assert!(!observed_push.is_empty());
+    assert!(observed_push.contains(&TransportCheckpointPhase::PushBeforeUpload));
+    drop(observed_push);
+    let delete_request = DeleteRemoteBranchRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "main".to_owned(),
+        expected_remote_oid: Some(new.to_string()),
+    };
+    let refused = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &delete_request,
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(refused, Err(Error::PushRejected { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    allow_current_branch_deletion(&fixture);
+    let delete_phases = Mutex::new(Vec::new());
+    let deletion = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &delete_request,
+        &NoCredential,
+        &|phase| {
+            delete_phases.lock().unwrap().push(phase);
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+            }
+            Ok(())
+        },
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(deletion.deleted_remote_oid, new.to_string());
+    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+    assert!(fixture.local.find_reference(TRACKING_REF).is_err());
+    let observed_delete = delete_phases.lock().unwrap();
+    assert!(!observed_delete.is_empty());
+    assert!(observed_delete.contains(&TransportCheckpointPhase::PushBeforeUpload));
+}
+
+#[test]
+fn ssh_delete_refuses_stale_expected_remote_oid() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (_temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-delete-stale-lease");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let advanced = fixture.advance_remote();
+    let request = DeleteRemoteBranchRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "main".to_owned(),
+        expected_remote_oid: Some(old.to_string()),
+    };
+
+    let error = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::RemoteBranchDeleteRefused { .. }));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), advanced);
+}
+
+#[test]
+fn expected_oid_lease_refuses_a_remote_move_before_upload() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (_temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-lease-race");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let local = advance_local(&fixture);
+    let moved = std::sync::Mutex::new(None);
+    let result = push_refspec_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRefspecRequest {
+            expected_local_oid: None,
+            remote_name: "origin".to_owned(),
+            source_branch: "main".to_owned(),
+            destination_branch: "main".to_owned(),
+            expected_remote_oid: Some(old.to_string()),
+            expected_address_digest: None,
+            skip_lfs_push: false,
+            no_verify: false,
+            lfs_allowed: Vec::new(),
+        },
+        &NoCredential,
+        &|phase| {
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                let mut moved = moved.lock().unwrap();
+                if moved.is_none() {
+                    *moved = Some(fixture.advance_remote());
+                }
+            }
+            Ok(())
+        },
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(result.is_err());
+    let moved = moved.lock().unwrap().expect("checkpoint did not run");
+    assert_ne!(moved, local);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), moved);
+}
+
+#[test]
+fn ssh_push_reports_remote_hook_rejection() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (_temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-push-rejected");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    script(&fixture.remote.path().join("hooks/pre-receive"), "#!/bin/sh\nexit 1\n");
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(result, Err(Error::PushRejected { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn user_hook_stderr_cannot_report_an_authentication_failure() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-hook-stderr");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    let hooks = temp.path().join("hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    script(&hooks.join("pre-push"), "#!/bin/sh\nprintf 'permission denied\\n' >&2\nexit 1\n");
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(result, Err(Error::PushHookRejected { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn stalled_ssh_fetch_times_out_and_kills_its_process_group() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let invoked = temp.path().join("invoked");
+    let heartbeat = temp.path().join("heartbeat");
+    let ssh = script(
+        &temp.path().join("stall-ssh"),
+        &format!(
+            "#!/bin/sh\nprintf started > '{}'\nprintf tick > '{}'\n(sh -c 'while :; do printf tick >> \"{}\"; sleep 0.02; done') &\nwait\n",
+            invoked.display(),
+            heartbeat.display(),
+            heartbeat.display()
+        ),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    unsafe { std::env::set_var("GITVANE_GIT_SERVER_TIMEOUT_MS", "200") };
+    let start = std::time::Instant::now();
+    let error = fetch(&repo).unwrap_err();
+    assert!(matches!(error, Error::RemoteTransport { .. }));
+    assert!(invoked.exists());
+    assert!(start.elapsed().as_secs() < 3);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let stopped = std::fs::metadata(&heartbeat).unwrap().len();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(std::fs::metadata(&heartbeat).unwrap().len(), stopped);
+}
+
+#[test]
+fn a_changed_host_key_warns_and_never_advises_to_accept_it() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let ssh = script(
+        &temp.path().join("changed-ssh"),
+        "#!/bin/sh\necho 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!' >&2\n\
+         echo 'Host key verification failed.' >&2\nexit 255\n",
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let error = fetch(&repo).unwrap_err().to_string();
+    assert!(error.contains("WARNING") && error.contains("example.test"), "{error}");
+    assert!(!error.contains("ssh -T") && !error.contains("accept it"), "{error}");
+}
+
+#[test]
+fn a_key_revoked_by_file_is_never_offered_for_acceptance() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let ssh = script(
+        &temp.path().join("revoked-ssh"),
+        "#!/bin/sh\necho 'Host key ED25519 SHA256:x revoked by file /k' >&2\n\
+         echo 'Host key verification failed.' >&2\nexit 255\n",
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let error = fetch(&repo).unwrap_err().to_string();
+    assert!(error.contains("WARNING") && !error.contains("ssh -T"), "{error}");
+}
+
+#[test]
+fn unknown_host_key_advice_names_the_user_and_host_as_typed() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    repo.remote_set_url("origin", "ssh://Deploy@Example.test:2222/repository.git").unwrap();
+    let ssh = script(
+        &temp.path().join("unknown-ssh"),
+        "#!/bin/sh\necho 'Host key verification failed.' >&2\nexit 255\n",
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let error = fetch(&repo).unwrap_err().to_string();
+    assert!(error.contains("ssh -T -p 2222 Deploy@Example.test"), "{error}");
+}
+
+#[test]
+fn ssh_pull_cancellation_stops_an_active_transfer() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-pull-cancel");
+    fixture.local.remote_set_url("origin", REMOTE_URL).unwrap();
+    fixture.advance_remote();
+    let old = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let invoked = temp.path().join("invoked");
+    let ssh = script(
+        &temp.path().join("cancel-ssh"),
+        &format!("#!/bin/sh\nprintf started > '{}'\nsleep 10\n", invoked.display()),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let start = std::time::Instant::now();
+    let outcome = engine_git::pull_branch(
+        fixture_path(&fixture),
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::FastForwardOnly },
+        &NoCredential,
+        &|| invoked.exists(),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+    assert_eq!(outcome.status, PullStatus::Cancelled);
+    assert!(invoked.exists());
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), old);
+    assert!(start.elapsed().as_secs() < 3);
+    let references: Vec<_> = fixture
+        .local
+        .references()
+        .unwrap()
+        .map(|reference| reference.unwrap().name().unwrap().to_owned())
+        .collect();
+    assert!(references.len() >= 2);
+    assert!(references.iter().all(|name| !name.starts_with("refs/gitvane/staging/")));
+}
+
+#[test]
+fn unusable_configured_identity_is_skipped_for_the_next_key() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let directory = temp.path().join("directory-identity");
+    std::fs::create_dir(&directory).unwrap();
+    let unreadable = temp.path().join("unreadable-identity");
+    std::fs::write(&unreadable, "fixture").unwrap();
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let usable = temp.path().join("usable-identity");
+    std::fs::write(&usable, "fixture").unwrap();
+    let listed = temp.path().join("listed-identities");
+    let invoked = temp.path().join("invoked");
+    script(
+        &temp.path().join("ssh"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*) printf 'hostname example.test\\nuser git\\nport 22\\nidentityfile /default-key\\n'; exit 0 ;; *'-G'*) cat '{}'; exit 0 ;; esac\nprintf invoked >> '{}'\nexit 1\n",
+            listed.display(),
+            invoked.display()
+        ),
+    );
+    let listing = |paths: &[&Path]| {
+        let identities: String =
+            paths.iter().map(|path| format!("identityfile {}\n", path.display())).collect();
+        std::fs::write(&listed, format!("hostname example.test\nuser git\nport 22\n{identities}"))
+            .unwrap();
+    };
+    listing(&[directory.as_path(), unreadable.as_path(), usable.as_path()]);
+    assert!(fetch(&repo).is_err());
+    assert_eq!(std::fs::read_to_string(&invoked).unwrap(), "invoked");
+    std::fs::remove_file(&invoked).unwrap();
+    listing(&[directory.as_path()]);
+    assert!(matches!(fetch(&repo), Err(Error::RemoteTransport { .. })));
+    assert!(!invoked.exists());
+    if unsafe { libc::geteuid() } != 0 {
+        listing(&[unreadable.as_path()]);
+        assert!(matches!(fetch(&repo), Err(Error::RemoteTransport { .. })));
+        assert!(!invoked.exists());
+    }
+    unsafe { std::env::set_var("SSH_AUTH_SOCK", temp.path().join("agent.sock")) };
+    listing(&[directory.as_path()]);
+    assert!(fetch(&repo).is_err());
+    assert_eq!(std::fs::read_to_string(&invoked).unwrap(), "invoked");
+}
+
+#[test]
+fn git_ssh_command_precedes_core_ssh_command() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let environment_log = temp.path().join("environment-log");
+    let config_log = temp.path().join("config-log");
+    let git_ssh_log = temp.path().join("git-ssh-log");
+    let environment_command = script(
+        &temp.path().join("environment-ssh"),
+        &format!("#!/bin/sh\nprintf called >> '{}'\nexit 1\n", environment_log.display()),
+    );
+    let config_command = script(
+        &temp.path().join("config-ssh"),
+        &format!("#!/bin/sh\nprintf called >> '{}'\nexit 1\n", config_log.display()),
+    );
+    let git_ssh_command = script(
+        &temp.path().join("git-ssh"),
+        &format!("#!/bin/sh\nprintf called >> '{}'\nexit 1\n", git_ssh_log.display()),
+    );
+    repo.config().unwrap().set_str("core.sshCommand", config_command.to_str().unwrap()).unwrap();
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", &environment_command) };
+    unsafe { std::env::set_var("GIT_SSH", git_ssh_command) };
+    assert!(fetch(&repo).is_err());
+    assert!(!std::fs::read_to_string(&environment_log).unwrap().is_empty());
+    assert!(!config_log.exists());
+    assert!(!git_ssh_log.exists());
+    unsafe { std::env::remove_var("GIT_SSH_COMMAND") };
+    assert!(fetch(&repo).is_err());
+    assert!(!std::fs::read_to_string(&config_log).unwrap().is_empty());
+    assert!(!git_ssh_log.exists());
+}
+
+#[test]
+fn team_document_push_honours_the_callers_ssh_command() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    let invoked = temp.path().join("caller-ssh-log");
+    let command = script(
+        &temp.path().join("caller-ssh"),
+        &format!("#!/bin/sh\nprintf called >> '{}'\nexit 1\n", invoked.display()),
+    );
+    engine_git::publish_team_document(path, "review-graph", "peer-a", b"update").unwrap();
+    let parameters = format!("'core.sshCommand={}'", command.display());
+    unsafe { std::env::set_var("GIT_CONFIG_PARAMETERS", parameters) };
+    assert!(
+        engine_git::push_team_document(
+            path,
+            "origin",
+            "review-graph",
+            "peer-a",
+            &NoCredential,
+            &|_| Ok(()),
+            engine_git::GitEnvironmentPolicy::HonourCaller,
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&invoked).unwrap(), "called");
+}
+
+#[test]
+fn encrypted_key_uses_ssh_askpass_without_copying_git_askpass() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let key = temp.path().join("encrypted-identity");
+    let generated = std::process::Command::new("ssh-keygen")
+        .arg("-q")
+        .arg("-t")
+        .arg("ed25519")
+        .arg("-N")
+        .arg("fixture-passphrase")
+        .arg("-f")
+        .arg(&key)
+        .status()
+        .unwrap();
+    assert!(generated.success());
+    let log = temp.path().join("unlocked");
+    let askpass =
+        script(&temp.path().join("askpass"), "#!/bin/sh\nprintf 'fixture-passphrase\\n'\n");
+    let ssh = script(
+        &temp.path().join("askpass-ssh"),
+        &format!(
+            "#!/bin/sh\nif [ \"$SSH_ASKPASS_REQUIRE\" = force ] || [ -n \"$DISPLAY\" ]; then pass=$(\"$SSH_ASKPASS\" 'Key passphrase'); fi\nif ssh-keygen -y -P \"$pass\" -f '{}' >/dev/null 2>&1; then printf unlocked >> '{}'; fi\nexit 1\n",
+            key.display(),
+            log.display(),
+        ),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_ASKPASS", &askpass) };
+    assert!(fetch(&repo).is_err());
+    assert!(!log.exists());
+    unsafe { std::env::remove_var("GIT_ASKPASS") };
+    unsafe { std::env::set_var("SSH_ASKPASS", askpass) };
+    unsafe { std::env::set_var("SSH_ASKPASS_REQUIRE", "force") };
+    assert!(fetch(&repo).is_err());
+    assert!(!std::fs::read_to_string(log).unwrap().is_empty());
+}
+
+#[test]
+fn credential_source_can_veto_ssh_before_the_cli_runs() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let invoked = temp.path().join("invoked");
+    let ssh = script(
+        &temp.path().join("veto-ssh"),
+        &format!("#!/bin/sh\nprintf invoked > '{}'\nexit 1\n", invoked.display()),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    let result = fetch_remote(
+        repo.workdir().unwrap().to_str().unwrap(),
+        &FetchRequest {
+            remote_name: "origin".to_owned(),
+            refspecs: vec![FETCH_REFSPEC.to_owned()],
+            prune: false,
+            download_tags: false,
+        },
+        &RefusingCredential,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(result, Err(Error::MissingCredential { .. })));
+    assert!(!invoked.exists());
+}
+
+#[test]
+fn agent_policy_uses_the_system_ssh_with_the_pinned_socket_over_the_user_ssh_command() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-agent-policy");
+    fixture.local.remote_set_url("origin", REMOTE_URL).unwrap();
+    let blocked = temp.path().join("blocked-command");
+    let configured = script(
+        &temp.path().join("configured-ssh"),
+        &format!("#!/bin/sh\nprintf invoked > '{}'\nexit 1\n", blocked.display()),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", configured) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let socket = temp.path().join("agent.sock");
+    unsafe { std::env::set_var("SSH_AUTH_SOCK", &socket) };
+    let used = temp.path().join("agent-used");
+    script(
+        &temp.path().join("ssh"),
+        &format!(
+            "#!/bin/sh\n[ \"$SSH_AUTH_SOCK\" = '{}' ] || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n",
+            socket.display(),
+            used.display(),
+            fixture.remote.path().display()
+        ),
+    );
+    let result = fetch_remote(
+        fixture_path(&fixture),
+        &request(),
+        &AgentCredential,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(result.is_ok());
+    assert!(used.exists());
+    assert!(!blocked.exists());
+}
+
+#[test]
+fn multiple_push_urls_are_refused_before_any_upload() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (_temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-multiple-pushurls");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    let path = fixture_path(&fixture);
+    let add = test_support::git_command(path)
+        .arg("config")
+        .arg("--add")
+        .arg("remote.origin.pushurl")
+        .arg(REMOTE_URL)
+        .status()
+        .unwrap();
+    assert!(add.success());
+    let add = test_support::git_command(path)
+        .arg("config")
+        .arg("--add")
+        .arg("remote.origin.pushurl")
+        .arg("git@other.test:other.git")
+        .status()
+        .unwrap();
+    assert!(add.success());
+    let result = push_branch_with_checkpoint(
+        path,
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(result, Err(Error::RemoteTransport { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn caller_remote_url_selects_ssh_for_fetch_push_and_delete() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (_temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-caller-remote-url");
+    unsafe { std::env::set_var("GIT_CONFIG_COUNT", "1") };
+    unsafe {
+        std::env::set_var("GIT_CONFIG_KEY_0", "url.git@example.test:repository.git.insteadOf")
+    };
+    let original_url = fixture.local.find_remote("origin").unwrap().url().unwrap().to_owned();
+    unsafe { std::env::set_var("GIT_CONFIG_VALUE_0", original_url) };
+    let stock = test_support::git_command(fixture_path(&fixture))
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    assert_eq!(String::from_utf8(stock.stdout).unwrap().trim_end(), REMOTE_URL);
+    let fetch = fetch_remote(
+        fixture_path(&fixture),
+        &request(),
+        &RefusingCredential,
+        engine_git::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(fetch, Err(Error::MissingCredential { .. })));
+    advance_local(&fixture);
+    let push = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
+        &RefusingCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(push, Err(Error::MissingCredential { .. })));
+    let delete = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            expected_remote_oid: Some(fixture.remote.refname_to_id(MAIN_REF).unwrap().to_string()),
+        },
+        &RefusingCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(delete, Err(Error::MissingCredential { .. })));
+}
+
+#[test]
+fn push_authorizes_the_push_instead_of_url() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (_temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-rewritten-push-url");
+    local_transport(&fixture);
+    fixture.local.remote_set_url("origin", "alias:repository.git").unwrap();
+    fixture
+        .local
+        .config()
+        .unwrap()
+        .set_str("url.git@example.test:.pushInsteadOf", "alias:")
+        .unwrap();
+    let expected = advance_local(&fixture);
+    let (authorized, received) = mpsc::channel();
+    let source = SignallingCredential { authorized: Mutex::new(authorized) };
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
+        &source,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(result.is_ok());
+    assert_eq!(received.recv().unwrap(), REMOTE_URL);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), expected);
+}
+
+const SSH_TAG_NAME: &str = "ssh-transport-tag";
+const SSH_TAG_ALREADY_EXISTS: &str = "already exists";
+
+#[test]
+fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-no-verify-fence");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let new = advance_local(&fixture);
+    let invoked = temp.path().join("user-hook-invoked");
+    let hooks = temp.path().join("custom-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    script(
+        &hooks.join("pre-push"),
+        &format!("#!/bin/sh\nprintf invoked > '{}'\nexit 1\n", invoked.display()),
+    );
+    let request = PushRefspecRequest {
+        expected_local_oid: None,
+        remote_name: "origin".to_owned(),
+        source_branch: "main".to_owned(),
+        destination_branch: "main".to_owned(),
+        expected_remote_oid: Some(old.to_string()),
+        expected_address_digest: None,
+        skip_lfs_push: false,
+        no_verify: true,
+        lfs_allowed: Vec::new(),
+    };
+    let refused = push_refspec_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|phase| {
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                return Err(Error::Validation { reason: "checkpoint refused".to_owned() });
+            }
+            Ok(())
+        },
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+    push_refspec_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(!invoked.exists());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+}
+
+#[test]
+fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (_temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-tag-refused");
+    local_transport(&fixture);
+    let base = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture.remote.reference(&format!("refs/tags/{SSH_TAG_NAME}"), base, false, "").unwrap();
+    let local = advance_local(&fixture);
+    let commit = fixture.local.find_commit(local).unwrap();
+    fixture.local.tag_lightweight(SSH_TAG_NAME, commit.as_object(), false).unwrap();
+    let request = PushRefspecRequest {
+        expected_local_oid: None,
+        remote_name: "origin".to_owned(),
+        source_branch: SSH_TAG_NAME.to_owned(),
+        destination_branch: SSH_TAG_NAME.to_owned(),
+        expected_remote_oid: None,
+        expected_address_digest: None,
+        skip_lfs_push: false,
+        no_verify: false,
+        lfs_allowed: Vec::new(),
+    };
+
+    let error = push_refspec_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("a non-force ssh tag push must be refused when the remote tag differs");
+
+    match error {
+        Error::PushRejected { remote_name, rejections } => {
+            assert_eq!(remote_name, "origin");
+            assert_eq!(rejections.len(), 1);
+            assert_eq!(rejections[0].ref_name, format!("refs/tags/{SSH_TAG_NAME}"));
+            assert_eq!(rejections[0].reason, SSH_TAG_ALREADY_EXISTS);
+        }
+        other => panic!("expected a typed tag-exists rejection, got {other}"),
+    }
+    assert_eq!(fixture.remote.refname_to_id(&format!("refs/tags/{SSH_TAG_NAME}")).unwrap(), base);
+}
+
+#[test]
+fn interactive_ssh_prompt_is_not_killed_by_the_idle_timeout() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let prompted = temp.path().join("prompted");
+    let ssh = script(
+        &temp.path().join("interactive-ssh"),
+        &format!("#!/bin/sh\nprintf prompted > '{}'\nsleep 0.4\nexit 1\n", prompted.display()),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    unsafe { std::env::set_var("GITVANE_GIT_SERVER_TIMEOUT_MS", "100") };
+    let started = std::time::Instant::now();
+    let result = fetch_remote(
+        repo.workdir().unwrap().to_str().unwrap(),
+        &FetchRequest {
+            remote_name: "origin".to_owned(),
+            refspecs: vec![FETCH_REFSPEC.to_owned()],
+            prune: false,
+            download_tags: false,
+        },
+        &InteractiveCredential,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(prompted.exists());
+    assert!(started.elapsed().as_millis() >= 400);
+    assert!(matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })));
+}
+
+fn assert_ssh_transport_cause(script_body: &str, expected_code: &str) {
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let ssh = script(&temp.path().join("failure-ssh"), script_body);
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let error = fetch(&repo).unwrap_err();
+    assert_eq!(error.code(), expected_code);
+    assert!(error.to_string().contains("example.test"));
+}
+
+#[test]
+fn ssh_failures_keep_distinct_causes() {
+    if isolated_ssh_test() {
+        return;
+    }
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'ssh: Could not resolve hostname example.test\\n' >&2\nexit 1\n",
+        "transport_dns",
+    );
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'ssh: Connection refused\\n' >&2\nexit 1\n",
+        "transport_connection_refused",
+    );
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'ssh: Network is unreachable\\n' >&2\nexit 1\n",
+        "transport_unreachable",
+    );
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'Permission denied (publickey).\\n' >&2\nexit 1\n",
+        "authentication",
+    );
+    assert_ssh_transport_cause(
+        "#!/bin/sh\nprintf 'fatal: Could not read from remote repository.\\n' >&2\nexit 1\n",
+        "transport_protocol",
+    );
+}
+
+use common::terminal_sync::{publish, wait_child_until};
+
+const TERMINAL_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
+const TERMINAL_IDLE_TIMEOUT_ENV: &str = "100";
+const TERMINAL_SUPERVISOR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const TERMINAL_PASSPHRASE: &[u8] = b"fixture-passphrase\n";
+
+fn close_terminal_on_exec(descriptor: i32) {
+    let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFD) };
+    assert!(flags >= 0);
+    assert_eq!(unsafe { libc::fcntl(descriptor, libc::F_SETFD, flags | libc::FD_CLOEXEC) }, 0);
+}
+
+struct TerminalProcessGroups {
+    root: PathBuf,
+    session: i32,
+    armed: bool,
+}
+
+impl TerminalProcessGroups {
+    fn new(root: &Path, session: u32) -> Self {
+        Self { root: root.to_owned(), session: i32::try_from(session).unwrap(), armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TerminalProcessGroups {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        for name in ["ssh-group", "worker-group", "helper-group"] {
+            let path = self.root.join(name);
+            match std::fs::read_to_string(&path) {
+                Ok(value) => {
+                    let group = value.parse::<i32>().unwrap();
+                    assert!(group > 0);
+                    unsafe { libc::kill(-group, libc::SIGKILL) };
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => panic!("cannot read {}: {error}", path.display()),
+            }
+        }
+        unsafe { libc::kill(-self.session, libc::SIGKILL) };
+    }
+}
+
+#[test]
+fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
+    if isolated_ssh_test() {
+        return;
+    }
+    if let Some(root) = std::env::var_os("GITVANE_TEST_TTY_CHILD") {
+        let root = PathBuf::from(root);
+        let _environment = Environment::new(&root);
+        let repo = repository(&root);
+        let prompted = root.join("prompted");
+        let answered = root.join("answered");
+        let release = root.join("release");
+        let ssh = script(
+            &root.join("tty-ssh"),
+            &format!(
+                "#!/bin/sh\nprintf 'ready\\n' > '{}'\nprintf 'Passphrase: ' > /dev/tty\nread answer < /dev/tty\n[ \"$answer\" = fixture-passphrase ] || exit 2\nprintf 'ready\\n' > '{}'\nread release < '{}' || exit 3\n[ \"$release\" = ready ] || exit 3\nexit 1\n",
+                prompted.display(),
+                answered.display(),
+                release.display()
+            ),
+        );
+        unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+        unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+        unsafe { std::env::set_var("GITVANE_GIT_SERVER_TIMEOUT_MS", TERMINAL_IDLE_TIMEOUT_ENV) };
+        let terminal = File::open("/dev/tty").unwrap();
+        let worker_group = unsafe { libc::getpgrp() };
+        let waiting_since = std::cell::Cell::new(None::<std::time::Instant>);
+        let expired = std::cell::Cell::new(false);
+        let released = std::cell::Cell::new(false);
+        let result = fetch_remote_with_checkpoint(
+            repo.workdir().unwrap().to_str().unwrap(),
+            &request(),
+            &InteractiveCredential,
+            &|_| {
+                let foreground = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
+                assert!(foreground > 0);
+                if foreground == worker_group || released.get() {
+                    return Ok(());
+                }
+                if let Some(started) = waiting_since.get() {
+                    if expired.get() {
+                        notify_job_control(&release);
+                        released.set(true);
+                    } else if started.elapsed() >= TERMINAL_IDLE_TIMEOUT {
+                        expired.set(true);
+                    }
+                } else {
+                    publish(&root.join("ssh-group"), foreground.to_string().as_bytes());
+                    wait_for_job_control(&answered);
+                    waiting_since.set(Some(std::time::Instant::now()));
+                }
+                Ok(())
+            },
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+        );
+        assert!(waiting_since.get().is_some());
+        assert!(expired.get());
+        assert!(released.get());
+        assert!(
+            matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })),
+            "{result:?}"
+        );
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let child_root = temp.path().join("child");
+    std::fs::create_dir(&child_root).unwrap();
+    let _events = job_control_events(&child_root, &["prompted", "answered", "release"]);
+    let mut master = -1;
+    let mut slave = -1;
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    close_terminal_on_exec(master);
+    close_terminal_on_exec(slave);
+    let output = unsafe { libc::fcntl(slave, libc::F_DUPFD_CLOEXEC, 0) };
+    let error = unsafe { libc::fcntl(slave, libc::F_DUPFD_CLOEXEC, 0) };
+    assert!(output >= 0 && error >= 0);
+    let mut child_command = test_support::test_process(&test_support::this_test());
+    child_command
+        .arg("--nocapture")
+        .env("GITVANE_TEST_TTY_CHILD", &child_root)
+        .stdin(unsafe { Stdio::from(File::from_raw_fd(slave)) })
+        .stdout(unsafe { Stdio::from(File::from_raw_fd(output)) })
+        .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
+    unsafe {
+        child_command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
+            Ok(())
+        });
+    }
+    let deadline = std::time::Instant::now() + TERMINAL_SUPERVISOR_TIMEOUT;
+    let child = child_command.spawn().unwrap();
+    let mut cleanup = TerminalProcessGroups::new(&child_root, child.id());
+    let mut terminal = unsafe { File::from_raw_fd(master) };
+    wait_for_job_control_until(&child_root.join("prompted"), deadline);
+    terminal.write_all(TERMINAL_PASSPHRASE).unwrap();
+    let status = wait_child_until(child, deadline);
+    assert!(status.success(), "PTY child failed: {status}\n{}", pty_output(&terminal));
+    cleanup.disarm();
+}
+const JOB_CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const JOB_CONTROL_FIFO_PERMISSIONS: libc::mode_t = 0o600;
+
+const JOB_CONTROL_READY: &[u8] = b"ready\n";
+
+fn job_control_events(root: &Path, names: &[&str]) -> Vec<File> {
+    names
+        .iter()
+        .map(|name| {
+            let path = root.join(name);
+            let fifo = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), JOB_CONTROL_FIFO_PERMISSIONS) }, 0);
+            std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap()
+        })
+        .collect()
+}
+
+fn notify_job_control(path: &Path) {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .write_all(JOB_CONTROL_READY)
+        .unwrap();
+}
+
+fn wait_for_job_control(path: &Path) {
+    wait_for_job_control_until(path, std::time::Instant::now() + JOB_CONTROL_TIMEOUT);
+}
+
+fn wait_for_job_control_until(path: &Path, deadline: std::time::Instant) {
+    let mut event = std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap();
+    let mut descriptor = libc::pollfd { fd: event.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let timeout = i32::try_from(remaining.as_millis()).unwrap();
+        let result = unsafe { libc::poll(&mut descriptor, 1, timeout) };
+        if result == -1 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+        {
+            assert!(std::time::Instant::now() < deadline, "missing {}", path.display());
+            continue;
+        }
+        assert_eq!(result, 1, "missing {}", path.display());
+        break;
+    }
+    assert_eq!(descriptor.revents, libc::POLLIN);
+    let mut ready = [0; JOB_CONTROL_READY.len()];
+    std::io::Read::read_exact(&mut event, &mut ready).unwrap();
+    assert_eq!(ready, JOB_CONTROL_READY);
+}
+
+fn pty_output(terminal: &File) -> String {
+    let descriptor = terminal.as_raw_fd();
+    let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) }, 0);
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let read = unsafe { libc::read(descriptor, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if read <= 0 {
+            return String::from_utf8_lossy(&output).into_owned();
+        }
+        output.extend_from_slice(&buffer[..read as usize]);
+    }
+}
+
+#[test]
+fn core_ssh_command_keeps_its_arguments() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let log = temp.path().join("arguments");
+    let command = script(
+        &temp.path().join("argument ssh"),
+        &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit 1\n", log.display()),
+    );
+    repo.config()
+        .unwrap()
+        .set_str("core.sshCommand", &format!("'{}' -i 'key file'", command.display()))
+        .unwrap();
+    assert!(fetch(&repo).is_err());
+    let arguments = std::fs::read_to_string(&log).unwrap();
+    assert!(arguments.starts_with("-i\nkey file\n"), "{arguments}");
+}
+
+#[test]
+fn ssh_push_runs_the_user_hook_once_with_the_update_and_stops_on_failure() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-hook-input");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let new = advance_local(&fixture);
+    let hook_input = temp.path().join("hook-input");
+    install_pre_push_hook(
+        &fixture.local,
+        &format!("#!/bin/sh\ncat >> '{}'\nexit 1\n", hook_input.display()),
+    );
+    let refused = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(refused.is_err());
+    assert_eq!(
+        std::fs::read_to_string(hook_input).unwrap(),
+        format!("{MAIN_REF} {new} {MAIN_REF} {old}\n")
+    );
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+const DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
+const UNSTARTABLE_PROGRAM: &str = "#!/nonexistent/interpreter\n";
+const EXECUTABLE_MODE: u32 = 0o755;
+
+fn open_descriptors() -> usize {
+    std::fs::read_dir(DESCRIPTOR_DIRECTORY).unwrap().count()
+}
+
+fn zombie_children() -> usize {
+    let output = Command::new("ps").args(["-A", "-o", "ppid=,stat="]).output().unwrap();
+    assert!(output.status.success());
+    let parent = std::process::id().to_string();
+    let listing = String::from_utf8(output.stdout).unwrap();
+    assert!(listing.lines().any(|line| line.split_whitespace().next() == Some(parent.as_str())));
+    listing
+        .lines()
+        .filter_map(|line| line.trim().split_once(char::is_whitespace))
+        .filter(|(ppid, state)| *ppid == parent && state.trim_start().starts_with('Z'))
+        .count()
+}
+
+#[test]
+fn an_ssh_program_that_cannot_start_is_reported_and_leaves_no_zombie() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let repo = repository(root.path());
+    let program = root.path().join("unstartable-ssh");
+    std::fs::write(&program, UNSTARTABLE_PROGRAM).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    unsafe { std::env::set_var("GIT_SSH", &program) };
+    fetch(&repo).unwrap_err();
+    let settled = open_descriptors();
+
+    fetch(&repo).unwrap_err();
+
+    assert_eq!(zombie_children(), 0);
+    assert_eq!(open_descriptors(), settled);
+}
+
+#[test]
+fn ssh_url_paths_reach_the_server_as_git_sends_them() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let repo = repository(root.path());
+    let log = root.path().join("ssh-arguments");
+    let command = script(
+        &root.path().join("ssh-record"),
+        &format!("#!/bin/sh\nprintf '%s\\n' \"$*\" > '{}'\nexit 1\n", log.display()),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", &command) };
+
+    for (url, path) in [
+        ("ssh://git@example.test/~/repository.git", "~/repository.git"),
+        ("ssh://git@example.test/~owner/repository.git", "~owner/repository.git"),
+        ("ssh://git@example.test/srv/a%20b.git", "/srv/a b.git"),
+        ("ssh://git@example.test/srv/a?b#c.git", "/srv/a?b#c.git"),
+        ("git@example.test:/~/repository.git", "~/repository.git"),
+        ("git@example.test:a%20b.git", "a%20b.git"),
+    ] {
+        repo.remote_set_url("origin", url).unwrap();
+
+        fetch(&repo).unwrap_err();
+
+        let sent = std::fs::read_to_string(&log).unwrap();
+        assert!(sent.trim_end().ends_with(&format!("git-upload-pack '{path}'")), "{url}: {sent}");
+        std::fs::remove_file(&log).unwrap();
+    }
+
+    for url in ["ssh://git@example.test/srv/a%00b.git", "ssh://git@example.test/srv/a%0Ab.git"] {
+        repo.remote_set_url("origin", url).unwrap();
+
+        fetch(&repo).unwrap_err();
+
+        assert!(!log.exists(), "{url}");
+    }
+}
+
+#[test]
+fn an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    std::fs::write(
+        root.path().join("home/.gitconfig"),
+        "[url \"ssh://git@example.test/\"]\n\tinsteadOf = https://alias.example.test/\n",
+    )
+    .unwrap();
+    let fixture = BareRemoteFixture::new("ssh-clone");
+    local_transport(&fixture);
+    fixture.remote.set_head(MAIN_REF).unwrap();
+    let typed = "https://alias.example.test/repository.git";
+    let destination = root.path().join("cloned");
+    let process = CloneProcess::new(
+        CloneUrl::try_from(typed.to_owned()).unwrap(),
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+        Arc::new(NoCredential),
+    );
+
+    let completion = process.run(|_| {}).unwrap();
+
+    assert!(matches!(completion, CloneCompletion::Succeeded { head_oid: Some(_), .. }));
+    let cloned = git2::Repository::open(&destination).unwrap();
+    let origin = cloned.config().unwrap().get_string("remote.origin.url").unwrap();
+    assert_eq!(origin, typed);
+}
+
+#[test]
+fn an_ssh_address_is_not_cloned_from_a_folder_of_that_name() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let fixture = BareRemoteFixture::new("ssh-clone-folder");
+    local_transport(&fixture);
+    fixture.remote.set_head(MAIN_REF).unwrap();
+    git2::Repository::init_bare(root.path().join(REMOTE_URL)).unwrap();
+    std::env::set_current_dir(root.path()).unwrap();
+    let destination = root.path().join("cloned");
+    let process = CloneProcess::new(
+        CloneUrl::try_from(REMOTE_URL.to_owned()).unwrap(),
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+        Arc::new(NoCredential),
+    );
+
+    let completion = process.run(|_| {}).unwrap();
+
+    let expected = fixture.remote.refname_to_id(MAIN_REF).unwrap().to_string();
+    assert!(
+        matches!(&completion, CloneCompletion::Succeeded { head_oid: Some(head), .. } if *head == expected),
+        "the folder was cloned instead of the ssh address"
+    );
+}
+
+struct Unattended;
+
+impl CredentialSource for Unattended {
+    fn unattended(&self) -> bool {
+        true
+    }
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("unattended SSH requested a credential")
+    }
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+#[test]
+fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let log = temp.path().join("unattended-arguments");
+    let command = script(
+        &temp.path().join("configured ssh"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) for option; do case \"$option\" in BatchMode=*|pubkeyaccepted*=*) printf '%s %s\\n' \"$(printf %s \"${{option%%=*}}\" | tr '[:upper:]' '[:lower:]')\" \"${{option#*=}}\" ;; esac; done; cat \"$1\"; exit 0 ;; esac\nexit 1\n",
+            log.display()
+        ),
+    );
+    let config_file = temp.path().join("effective-config");
+    let global = isolated_global_config(temp.path());
+    for key in ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"] {
+        for provider in ["", "securitykeyprovider internal\n"] {
+            for agent in ["none", "${OP_SOCK}", "%x", "/agent/1password.sock"] {
+                std::fs::write(&config_file, format!("hostname example.test\nuser git\nport 22\nbatchmode no\nidentityagent {agent}\n{key} ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa,sk-ecdsa-sha2-nistp256@openssh.com\n{provider}")).unwrap();
+                std::fs::write(
+                    &global,
+                    format!(
+                        "[core]\n sshCommand = \"'{}' '{}'\"\n",
+                        command.display(),
+                        config_file.display()
+                    ),
+                )
+                .unwrap();
+                for from_environment in [false, true] {
+                    unsafe {
+                        if from_environment {
+                            std::env::set_var(
+                                "GIT_SSH_COMMAND",
+                                format!("'{}' '{}'", command.display(), config_file.display()),
+                            );
+                        } else {
+                            std::env::remove_var("GIT_SSH_COMMAND");
+                        }
+                    }
+                    std::fs::write(&log, "").unwrap();
+                    let result = fetch_remote(
+                        repo.workdir().unwrap().to_str().unwrap(),
+                        &request(),
+                        &Unattended,
+                        engine_git::GitEnvironmentPolicy::ScrubInherited,
+                    );
+                    let arguments = std::fs::read_to_string(&log).unwrap();
+                    assert!(
+                        arguments.starts_with(&format!(
+                            "{}\n-G\ngit@example.test\n",
+                            config_file.display()
+                        )),
+                        "{arguments}"
+                    );
+                    if agent == "none" {
+                        assert!(result.is_err());
+                        assert!(
+                            arguments.contains(&format!("{key}=ssh-ed25519,ssh-rsa\n")),
+                            "{arguments}"
+                        );
+                        assert_eq!(
+                            arguments.contains("SecurityKeyProvider=none"),
+                            !provider.is_empty()
+                        );
+                        assert!(arguments.contains("BatchMode=yes\n"));
+                        assert!(arguments.contains("StrictHostKeyChecking=yes\n"));
+                        assert!(arguments.contains("PKCS11Provider=none\n"));
+                        assert!(arguments.contains("ControlPath=none\n"));
+                        assert!(!arguments.contains("-*sk-*"));
+                    } else if agent == "/agent/1password.sock" {
+                        assert!(
+                            matches!(
+                                &result,
+                                Err(Error::AutomaticFetchAsks { question, .. })
+                                    if question.agent.as_deref() == Some(agent)
+                            ),
+                            "{result:?}"
+                        );
+                        assert!(!arguments.contains("git-upload-pack"), "{arguments}");
+                    } else {
+                        assert!(
+                            matches!(
+                                result,
+                                Err(Error::AutomaticFetchRefused {
+                                    reason: AutomaticFetchRefusal::SshMayAsk,
+                                    ..
+                                })
+                            ),
+                            "{result:?}"
+                        );
+                        assert!(!arguments.contains("git-upload-pack"), "{arguments}");
+                    }
+                }
+            }
+        }
+    }
+    std::fs::write(&config_file, "not an SSH configuration\n").unwrap();
+    std::fs::write(&log, "").unwrap();
+    let result = fetch_remote(
+        repo.workdir().unwrap().to_str().unwrap(),
+        &request(),
+        &Unattended,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(result, Err(Error::RemoteTransport { .. })));
+    let arguments = std::fs::read_to_string(&log).unwrap();
+    assert!(arguments.contains("-G\n"));
+    assert!(!arguments.contains("git-upload-pack"));
+}
+
+struct Answered(Option<AutomaticFetchChoice>);
+
+impl CredentialSource for Answered {
+    fn unattended(&self) -> bool {
+        true
+    }
+    fn automatic_fetch_choice(&self, _: &str) -> Option<AutomaticFetchChoice> {
+        self.0.clone()
+    }
+    fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+        panic!("unattended SSH requested a credential")
+    }
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+#[test]
+fn a_remote_with_its_own_command_asks_and_runs_only_what_was_allowed() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let ran = temp.path().join("ssh-ran");
+    let command = script(
+        &temp.path().join("own ssh"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in *' -G '*) printf '%s\\n' 'hostname example.test' 'user git' 'port 22' 'identityagent none' 'batchmode yes' 'pubkeyacceptedalgorithms ssh-ed25519'; exit 0 ;; esac\nprintf '%s\\n' \"$@\" > '{}'\nexit 1\n",
+            ran.display()
+        ),
+    );
+    std::fs::write(
+        isolated_global_config(temp.path()),
+        format!("[core]\n sshCommand = \"'{}'\"\n", command.display()),
+    )
+    .unwrap();
+    repo.config().unwrap().set_str("remote.origin.uploadpack", "/opt/first upload-pack").unwrap();
+    let attempt = |choice| {
+        fetch_remote(
+            repo.workdir().unwrap().to_str().unwrap(),
+            &request(),
+            &Answered(choice),
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+        )
+    };
+
+    let asked = match attempt(None) {
+        Err(Error::AutomaticFetchAsks { question, .. }) => question,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(asked.command.as_deref(), Some("/opt/first upload-pack"));
+    assert!(!ran.try_exists().unwrap());
+
+    let allowed = Some(AutomaticFetchChoice::Allowed { digest: asked.digest.clone() });
+    assert!(attempt(allowed.clone()).is_err());
+    assert!(std::fs::read_to_string(&ran).unwrap().contains("/opt/first upload-pack"));
+
+    std::fs::remove_file(&ran).unwrap();
+    repo.config().unwrap().set_str("remote.origin.uploadpack", "/opt/other upload-pack").unwrap();
+    assert!(matches!(attempt(allowed), Err(Error::AutomaticFetchAsks { .. })));
+    assert!(!ran.try_exists().unwrap());
+}
+
+#[test]
+fn unattended_ssh_refuses_overridden_security_key_filter() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let log = temp.path().join("ssh-arguments");
+    let fetched = temp.path().join("fetch-ran");
+    let resolved = temp.path().join("resolved-configuration");
+    let command = script(
+        &temp.path().join("configured ssh"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) printf '%s\\n' 'hostname example.test' 'user git' 'port 22' 'identityagent none' 'batchmode yes'; cat '{}'; exit 0 ;; esac\ntouch '{}'\nexit 1\n",
+            log.display(),
+            resolved.display(),
+            fetched.display(),
+        ),
+    );
+    std::fs::write(
+        isolated_global_config(temp.path()),
+        format!(
+            "[core]\n sshCommand = \"'{}' -o PubkeyAcceptedKeyTypes=+ssh-rsa\"\n",
+            command.display(),
+        ),
+    )
+    .unwrap();
+
+    for settings in [
+        "pubkeyacceptedkeytypes ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa\n",
+        "pubkeyacceptedkeytypes ssh-ed25519,ssh-rsa\nproxyjump bastion\n",
+        "pubkeyacceptedkeytypes ssh-ed25519,ssh-rsa\nproxycommand ssh -W %h:%p bastion\n",
+    ] {
+        std::fs::write(&resolved, settings).unwrap();
+        std::fs::write(&log, "").unwrap();
+        let result = fetch_remote(
+            repo.workdir().unwrap().to_str().unwrap(),
+            &request(),
+            &Unattended,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+        );
+
+        if settings.contains("sk-") {
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::AutomaticFetchRefused {
+                        reason: AutomaticFetchRefusal::SshMayAsk,
+                        ..
+                    })
+                ),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(&result, Err(Error::AutomaticFetchAsks { question, .. })
+                    if question.route.is_some()),
+                "{result:?}"
+            );
+        }
+        let arguments = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(arguments.lines().filter(|line| *line == "-G").count(), 2);
+        assert_eq!(arguments.matches("PubkeyAcceptedKeyTypes=+ssh-rsa\n").count(), 2);
+        assert!(arguments.contains("pubkeyacceptedkeytypes=ssh-ed25519,ssh-rsa\n"));
+        assert!(arguments.contains("BatchMode=yes\n"));
+        assert!(!fetched.try_exists().unwrap());
+    }
+}
+
+#[test]
+fn a_rejected_key_names_the_host_and_the_offered_key_without_its_folder() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let key = temp.path().join("deploy_key");
+    std::fs::write(&key, "key").unwrap();
+    let ssh = script(
+        &temp.path().join("denied-ssh"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in\n*\" -G \"*) printf 'hostname example.test\\nuser git\\n\
+             port 22\\nidentityfile %s\\n' '{}' ;;\n\
+             *) echo 'git@example.test: Permission denied (publickey).' >&2; exit 255 ;;\nesac\n",
+            key.display()
+        ),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let error = fetch(&repo).unwrap_err().to_string();
+    assert!(error.contains("'example.test'") && error.contains("deploy_key"), "{error}");
+    assert!(!error.contains(temp.path().to_str().unwrap()), "{error}");
+}

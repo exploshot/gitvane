@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
-use git_engine::is_uasset_path;
+use engine_git::is_uasset_path;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{

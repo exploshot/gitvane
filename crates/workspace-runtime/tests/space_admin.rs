@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use agents::{LeaseService, SystemLeaseClock};
-use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use engine_git::{CredentialRequest, CredentialSource, GitCredential};
 use git_fixtures::commit_blobs;
 use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::{QuotaClaim, SpaceRole};
@@ -328,7 +328,7 @@ impl Linked {
             path: self.path.clone(),
             operation: TransportOperation::TeamDocumentSync { request },
             job: None,
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             data_dir: self.root.path().join(DATA),
         };
         execute_guarded_transport(

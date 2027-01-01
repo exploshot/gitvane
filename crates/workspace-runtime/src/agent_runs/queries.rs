@@ -264,7 +264,7 @@ impl RunServices {
         {
             return Err(Error::invalid_agent_run(InvalidRequestSite::AuthorWorktreeNotRemovable));
         }
-        self.remove_run_worktree(&record, git_engine::remove_clean_agent_worktree).await
+        self.remove_run_worktree(&record, engine_git::remove_clean_agent_worktree).await
     }
 
     pub(super) async fn remove_ended_review_worktree(&self, run: AgentRun) -> Result<AgentRun> {
@@ -274,7 +274,7 @@ impl RunServices {
         {
             return Ok(run);
         }
-        match self.remove_run_worktree(&record, git_engine::remove_clean_agent_worktree).await {
+        match self.remove_run_worktree(&record, engine_git::remove_clean_agent_worktree).await {
             Ok(removed) => Ok(removed),
             Err(error) => {
                 tracing::warn!(%error, "the worktree of an ended automatic review stays");
@@ -584,7 +584,7 @@ impl RunServices {
                     repository_path,
                     &record,
                     sql.as_ref(),
-                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    engine_git::GitEnvironmentPolicy::ScrubInherited,
                     replace,
                 ))
             },

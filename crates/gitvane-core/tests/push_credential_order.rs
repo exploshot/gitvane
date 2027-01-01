@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use git_engine::{
+use engine_git::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIntent,
     SecretBytes, SshTransport,
 };

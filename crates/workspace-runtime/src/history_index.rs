@@ -262,7 +262,7 @@ fn history_store_key(
     normalized_filter.hidden_refs.sort();
     normalized_filter.hidden_refs.dedup();
     let path = canonical_repo.to_str().ok_or_else(|| invalid("history path is not UTF-8"))?;
-    let cut = git_engine::history_cut(path)?;
+    let cut = engine_git::history_cut(path)?;
     let mut identity = serde_json::to_vec(&(canonical_repo, repository_id, normalized_filter))
         .map_err(|error| invalid(error.to_string()))?;
     identity.extend(cut.join(" ").bytes());
@@ -526,7 +526,7 @@ where
 
 struct IndexWork {
     spawned: Instant,
-    snapshot: Arc<git_engine::CommitHistorySnapshot>,
+    snapshot: Arc<engine_git::CommitHistorySnapshot>,
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
     event_repo: String,
@@ -542,7 +542,7 @@ struct IndexWork {
     worker_failure: Arc<Mutex<Option<Error>>>,
 }
 
-fn captured_tip_overlay(snapshot: &git_engine::CommitHistorySnapshot) -> store::CommitIndexTips {
+fn captured_tip_overlay(snapshot: &engine_git::CommitHistorySnapshot) -> store::CommitIndexTips {
     let mut tips = snapshot
         .refs()
         .tips()
@@ -667,7 +667,7 @@ fn pin_membership(
 fn reindex_pin(job: &PinLayoutJob, admission: &HistoryAdmission) -> Result<()> {
     let members = pin_membership(job, admission)?;
     let resumed = store::get_pinned_layout_coverage(&job.db, &job.key, &job.token, &job.pin)?;
-    let mut layout = git_engine::IncrementalGraphLayout::with_pin(
+    let mut layout = engine_git::IncrementalGraphLayout::with_pin(
         members.contains(&job.pin).then_some(job.pin.as_str()),
     );
     let mut start = 0;
@@ -875,7 +875,7 @@ fn index_snapshot(
     {
         let preserved = match store::get_commit_index_tips(&db, &worker_key)? {
             Some(tips) if tips.snapshot == previous.snapshot => {
-                git_engine::preserved_tip_history(&snapshot, &tips.tips, &tips.shallow)?
+                engine_git::preserved_tip_history(&snapshot, &tips.tips, &tips.shallow)?
             }
             _ => false,
         };
@@ -884,7 +884,7 @@ fn index_snapshot(
             true
         } else {
             let cached = store::get_repository_indexed_commit_nodes(&db, &worker_key)?;
-            let matches = git_engine::cached_history_matches(&snapshot, &cached, &members);
+            let matches = engine_git::cached_history_matches(&snapshot, &cached, &members);
             cached_nodes_for_update = Some(cached);
             matches
         };
@@ -931,9 +931,9 @@ fn index_snapshot(
         let mut nodes = Vec::new();
         let mut rows = Vec::new();
         let mut resolved_edges = Vec::new();
-        let mut graph = git_engine::IncrementalGraphLayout::default();
+        let mut graph = engine_git::IncrementalGraphLayout::default();
         let mut membership = None;
-        let population = git_engine::stream_commit_history_from_cache(
+        let population = engine_git::stream_commit_history_from_cache(
             &snapshot,
             &cached_nodes,
             BATCH_SIZE,
@@ -989,7 +989,7 @@ fn index_snapshot(
             .cloned()
             .collect::<Vec<_>>();
         let churn = activity_line_statistics(&db, &worker_key, &fresh, |missing| {
-            git_engine::commit_churn(&snapshot, missing, guarded)
+            engine_git::commit_churn(&snapshot, missing, guarded)
         })?;
         let activity = fresh
             .iter()
@@ -1106,10 +1106,10 @@ fn index_snapshot(
     let resumed = initialized.indexed_count;
     let cached_nodes = store::get_repository_indexed_commit_nodes(&db, &worker_key)?;
     let initial_activity_coverage = activity_coverage;
-    let mut layout = git_engine::IncrementalGraphLayout::default();
+    let mut layout = engine_git::IncrementalGraphLayout::default();
     let mut pinned_layout =
-        preferred_pin.as_deref().map(|pin| git_engine::IncrementalGraphLayout::with_pin(Some(pin)));
-    let streamed_count = git_engine::stream_commit_history_from_cache(
+        preferred_pin.as_deref().map(|pin| engine_git::IncrementalGraphLayout::with_pin(Some(pin)));
+    let streamed_count = engine_git::stream_commit_history_from_cache(
         &snapshot,
         &cached_nodes,
         BATCH_SIZE,
@@ -1301,7 +1301,7 @@ fn index_snapshot(
                 return Err(invalid("activity line range is incomplete"));
             }
             let churn = activity_line_statistics(&db, &worker_key, &range.nodes, |missing| {
-                git_engine::commit_churn(&snapshot, missing, guarded)
+                engine_git::commit_churn(&snapshot, missing, guarded)
             })?;
             let commits = range
                 .nodes
@@ -1863,7 +1863,7 @@ impl HistoryIndexService {
             .to_str()
             .ok_or_else(|| invalid("history repository path is not UTF-8"))?;
         let canonical_repo = admission.repository_key();
-        let snapshot = git_engine::capture_commit_history_snapshot_trusting(
+        let snapshot = engine_git::capture_commit_history_snapshot_trusting(
             path,
             filter.as_ref(),
             |repository_id, identity| {
@@ -1882,7 +1882,7 @@ impl HistoryIndexService {
         &self,
         repo: String,
         filter: Option<GraphSeedFilter>,
-        snapshot: git_engine::CommitHistorySnapshot,
+        snapshot: engine_git::CommitHistorySnapshot,
         admission: HistoryAdmission,
         retry_failed: bool,
     ) -> Result<HistoryIndexStatus> {
@@ -2298,9 +2298,9 @@ impl HistoryIndexService {
                 .repository_key()
                 .to_str()
                 .ok_or_else(|| invalid("repository path is not valid UTF-8"))?;
-            git_engine::apply_author_mailmap(path, largest)?;
+            engine_git::apply_author_mailmap(path, largest)?;
             if let Some(matches) = matches {
-                git_engine::apply_author_mailmap(path, &mut matches.commits)?;
+                engine_git::apply_author_mailmap(path, &mut matches.commits)?;
             }
         }
         Ok(activity)
@@ -2562,7 +2562,7 @@ impl HistoryIndexService {
                 .repository_key()
                 .to_str()
                 .ok_or_else(|| invalid("history repository path is not UTF-8"))?;
-            let computed = git_engine::commit_heat_batch(repo_path, &missing, checkpoint)?;
+            let computed = engine_git::commit_heat_batch(repo_path, &missing, checkpoint)?;
             let entries = missing
                 .into_iter()
                 .zip(computed)

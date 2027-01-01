@@ -2,7 +2,7 @@ use crate::symbols;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use git_engine::GitEnvironmentPolicy;
+use engine_git::GitEnvironmentPolicy;
 use gitvane_core::stack_journal::block_on;
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::endpoint::is_remote_endpoint;

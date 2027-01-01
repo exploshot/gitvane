@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use git_engine::{ChangeSource, open_change_source};
+use engine_git::{ChangeSource, open_change_source};
 use shared_errors::{Error, Result};
 use shared_types::ai_help::AiHelpFunction;
 use shared_types::endpoint::RepositoryEndpoint;

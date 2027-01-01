@@ -1,4 +1,4 @@
-use git_engine::{
+use engine_git::{
     AdvanceLocalPullRequestHeadOutcome, AgentWorktreeIdentity, CreateLocalPullRequestOutcome,
     GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
     MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, OpenLocalPullRequestOutcome,
@@ -105,7 +105,7 @@ impl GitAuthor {
         repo_path: &str,
         id: &LocalPullRequestId,
     ) -> Result<LocalPullRequest> {
-        match git_engine::open_local_pull_request(repo_path, id)? {
+        match engine_git::open_local_pull_request(repo_path, id)? {
             OpenLocalPullRequestOutcome::Found(value) => Ok(value),
             OpenLocalPullRequestOutcome::Missing | OpenLocalPullRequestOutcome::Refused(_) => {
                 Err(unavailable())
@@ -119,7 +119,7 @@ impl GitAuthor {
         identity: &AgentWorktreeIdentity,
         base: &str,
     ) -> Result<String> {
-        git_engine::committed_agent_worktree_head(repo_path, identity, base)
+        engine_git::committed_agent_worktree_head(repo_path, identity, base)
     }
 
     fn unusable(
@@ -128,9 +128,9 @@ impl GitAuthor {
         identity: &AgentWorktreeIdentity,
         base: &str,
     ) -> AuthorArtifactUnavailableReason {
-        match git_engine::uncommitted_agent_worktree_files(repo_path, identity) {
+        match engine_git::uncommitted_agent_worktree_files(repo_path, identity) {
             Ok(Some(files)) => AuthorArtifactUnavailableReason::Uncommitted { files },
-            Ok(None) => match git_engine::agent_worktree_unchanged(repo_path, identity, base) {
+            Ok(None) => match engine_git::agent_worktree_unchanged(repo_path, identity, base) {
                 Ok(true) => self.without_changes(identity),
                 Ok(false) => AuthorArtifactUnavailableReason::WorktreeChanged,
                 Err(error) => {
@@ -154,7 +154,7 @@ impl GitAuthor {
             .canonical_path
             .to_str()
             .ok_or_else(unavailable)
-            .and_then(git_engine::ignored_worktree_top_level_paths);
+            .and_then(engine_git::ignored_worktree_top_level_paths);
         match ignored {
             Ok(files) if files.is_empty() => AuthorArtifactUnavailableReason::NoChanges,
             Ok(files) => AuthorArtifactUnavailableReason::IgnoredOnly { files },
@@ -171,7 +171,7 @@ impl GitAuthor {
         identity: &AgentWorktreeIdentity,
         base: &str,
     ) -> Result<()> {
-        git_engine::position_agent_worktree(repo_path, identity, base)
+        engine_git::position_agent_worktree(repo_path, identity, base)
     }
 }
 
@@ -181,25 +181,25 @@ impl GitAuthor {
         repo_path: &str,
         id: &LocalPullRequestId,
     ) -> Result<OpenLocalPullRequestOutcome> {
-        git_engine::open_local_pull_request(repo_path, id)
+        engine_git::open_local_pull_request(repo_path, id)
     }
 
     fn create(
         &self,
         repo_path: &str,
-        request: &git_engine::CreateLocalPullRequestRequest,
+        request: &engine_git::CreateLocalPullRequestRequest,
         environment: GitEnvironmentPolicy,
     ) -> Result<CreateLocalPullRequestOutcome> {
-        git_engine::create_local_pull_request(repo_path, request, environment)
+        engine_git::create_local_pull_request(repo_path, request, environment)
     }
 
     fn advance(
         &self,
         repo_path: &str,
-        request: &git_engine::AdvanceLocalPullRequestHeadRequest,
+        request: &engine_git::AdvanceLocalPullRequestHeadRequest,
         environment: GitEnvironmentPolicy,
     ) -> Result<AdvanceLocalPullRequestHeadOutcome> {
-        git_engine::advance_local_pull_request_head(repo_path, request, environment)
+        engine_git::advance_local_pull_request_head(repo_path, request, environment)
     }
 
     fn matches_advance(
@@ -209,7 +209,7 @@ impl GitAuthor {
         expected_revision_oid: &str,
         observed_revision_oid: &str,
     ) -> Result<bool> {
-        git_engine::matches_local_pull_request_head_advance(
+        engine_git::matches_local_pull_request_head_advance(
             repo_path,
             id,
             expected_revision_oid,
@@ -449,7 +449,7 @@ pub(crate) fn planned_run_commit(
 ) -> Result<Option<String>> {
     match task_run_commit(kind, task_ref)? {
         Some(commit) => Ok(Some(commit)),
-        None => git_engine::resolve_head_commit(repo_path),
+        None => engine_git::resolve_head_commit(repo_path),
     }
 }
 
@@ -526,7 +526,7 @@ pub fn prepare_author_worktree(
             let pull_request = GitAuthor.open_author_pull_request(repo_path, &id)?;
             if pull_request.revision_oid != expected_revision_oid
                 || pull_request.head_oid != base_oid
-                || pull_request.state != git_engine::LocalPullRequestState::Open
+                || pull_request.state != engine_git::LocalPullRequestState::Open
             {
                 return Err(unavailable());
             }
@@ -542,13 +542,13 @@ pub fn commit_author_changes(repo_path: &str, record: &AgentRunRecord) -> Result
     }
     let identity = recorded_worktree_identity(record)?;
     let subject = author_commit_subject(record.run.display_name.as_deref());
-    git_engine::commit_agent_worktree_changes(repo_path, &identity, &subject, &holds_sign_in_token)
+    engine_git::commit_agent_worktree_changes(repo_path, &identity, &subject, &holds_sign_in_token)
 }
 
 fn commit_waiting_changes(repo_path: &str, record: &AgentRunRecord) -> Result<Option<String>> {
     let task = parse_author_task(&record.task_ref)?.ok_or_else(unavailable)?;
     let (AuthorTask::New { base_oid, .. } | AuthorTask::Revision { base_oid, .. }) = task;
-    if !git_engine::agent_worktree_stands_at(&recorded_worktree_identity(record)?, &base_oid)? {
+    if !engine_git::agent_worktree_stands_at(&recorded_worktree_identity(record)?, &base_oid)? {
         return Ok(None);
     }
     commit_author_changes(repo_path, record)
@@ -632,7 +632,7 @@ pub fn author_artifact(repo_path: &str, record: &AgentRunRecord) -> Result<Autho
         }
         AuthorTask::Revision { id, expected_revision_oid, base_oid } => {
             let pull_request = GitAuthor.open_author_pull_request(repo_path, &id)?;
-            if pull_request.state != git_engine::LocalPullRequestState::Open {
+            if pull_request.state != engine_git::LocalPullRequestState::Open {
                 return Err(unavailable());
             }
             let Ok(head_oid) = GitAuthor.head(repo_path, &identity, &base_oid) else {
@@ -675,13 +675,13 @@ fn pull_request_ids(repo_path: &str, pull_request: PullRequestRef) -> Result<Vec
         PullRequestRef::Local(id) => return Ok(vec![id]),
         PullRequestRef::Head(head) => head,
     };
-    match git_engine::list_local_pull_requests(repo_path)? {
-        git_engine::ListLocalPullRequestsOutcome::Listed(records) => Ok(records
+    match engine_git::list_local_pull_requests(repo_path)? {
+        engine_git::ListLocalPullRequestsOutcome::Listed(records) => Ok(records
             .into_iter()
             .filter(|record| record.head_oid == head)
             .map(|record| record.id.as_str().to_owned())
             .collect()),
-        git_engine::ListLocalPullRequestsOutcome::Refused(refusal) => {
+        engine_git::ListLocalPullRequestsOutcome::Refused(refusal) => {
             Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&refusal) })
         }
     }
@@ -714,7 +714,7 @@ pub async fn runs_behind_pull_request(
     };
     let path = repo_path.clone();
     let (repository_id, pull_requests) = run_blocking(PULL_REQUEST_LOOKUP_OPERATION, move || {
-        let repository_id = git_engine::repository_identity(&repo_path)?
+        let repository_id = engine_git::repository_identity(&repo_path)?
             .to_str()
             .map(str::to_owned)
             .ok_or(Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
@@ -759,7 +759,7 @@ pub async fn publish_author_run(
     environment: GitEnvironmentPolicy,
     replace: bool,
 ) -> Result<AuthorPublishOutcome> {
-    if git_engine::repository_identity(repo_path)?.as_path()
+    if engine_git::repository_identity(repo_path)?.as_path()
         != std::path::Path::new(&record.run.repository_id)
     {
         return Err(Error::RepositoryNotInSession { path: None });
@@ -807,7 +807,7 @@ fn earlier_publication(
         return Ok(None);
     };
     if earlier.state != LocalPullRequestState::Open
-        || !git_engine::is_earlier_agent_version(
+        || !engine_git::is_earlier_agent_version(
             repo_path,
             &range.base_oid,
             &earlier.head_oid,
@@ -834,7 +834,7 @@ pub(crate) fn adopt_author_commits(
     {
         let task = parse_author_task(&record.task_ref)?.ok_or_else(unavailable)?;
         let (AuthorTask::New { base_oid, .. } | AuthorTask::Revision { base_oid, .. }) = task;
-        *head_oid = git_engine::adopt_agent_commits(
+        *head_oid = engine_git::adopt_agent_commits(
             repo_path,
             &recorded_worktree_identity(record)?,
             &base_oid,
@@ -909,7 +909,7 @@ pub fn publish_author_artifact(
             }
             None => match GitAuthor.create(
                 repo_path,
-                &git_engine::CreateLocalPullRequestRequest {
+                &engine_git::CreateLocalPullRequestRequest {
                     id: id.clone(),
                     title: title.clone(),
                     base: base_oid.clone(),
@@ -922,7 +922,7 @@ pub fn publish_author_artifact(
                     value
                 }
                 CreateLocalPullRequestOutcome::Refused(
-                    git_engine::LocalPullRequestCreateRefusal::AlreadyExists { .. },
+                    engine_git::LocalPullRequestCreateRefusal::AlreadyExists { .. },
                 ) => match GitAuthor.open(repo_path, &id)? {
                     OpenLocalPullRequestOutcome::Found(value)
                         if value.state == LocalPullRequestState::Open
@@ -939,7 +939,7 @@ pub fn publish_author_artifact(
                     }
                 },
                 CreateLocalPullRequestOutcome::Refused(
-                    git_engine::LocalPullRequestCreateRefusal::Busy,
+                    engine_git::LocalPullRequestCreateRefusal::Busy,
                 ) => {
                     return Ok(AuthorPublishOutcome::Refused {
                         reason: AuthorPublishRefusal::Busy,
@@ -971,7 +971,7 @@ pub fn publish_author_artifact(
             }
             Some(_) => match GitAuthor.advance(
                 repo_path,
-                &git_engine::AdvanceLocalPullRequestHeadRequest {
+                &engine_git::AdvanceLocalPullRequestHeadRequest {
                     id: id.clone(),
                     expected_revision_oid,
                     head: head_oid,
@@ -984,19 +984,19 @@ pub fn publish_author_artifact(
                 }
                 AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
                     let reason = match reason {
-                        git_engine::LocalPullRequestAdvanceRefusal::Changed { .. } => {
+                        engine_git::LocalPullRequestAdvanceRefusal::Changed { .. } => {
                             AuthorPublishRefusal::Changed
                         }
-                        git_engine::LocalPullRequestAdvanceRefusal::Missing => {
+                        engine_git::LocalPullRequestAdvanceRefusal::Missing => {
                             AuthorPublishRefusal::Missing
                         }
-                        git_engine::LocalPullRequestAdvanceRefusal::Busy => {
+                        engine_git::LocalPullRequestAdvanceRefusal::Busy => {
                             AuthorPublishRefusal::Busy
                         }
-                        git_engine::LocalPullRequestAdvanceRefusal::Corrupt(_) => {
+                        engine_git::LocalPullRequestAdvanceRefusal::Corrupt(_) => {
                             AuthorPublishRefusal::Corrupt
                         }
-                        git_engine::LocalPullRequestAdvanceRefusal::RevisionExhausted => {
+                        engine_git::LocalPullRequestAdvanceRefusal::RevisionExhausted => {
                             AuthorPublishRefusal::RevisionExhausted
                         }
                     };
@@ -1045,7 +1045,7 @@ fn publication_pending(repo_path: &str, result: &LocalPullRequest) -> AuthorPubl
 }
 
 fn validate_oid(value: &str) -> Result<()> {
-    if !git_engine::is_full_oid_hex(value) {
+    if !engine_git::is_full_oid_hex(value) {
         return Err(invalid_task_ref());
     }
     Ok(())

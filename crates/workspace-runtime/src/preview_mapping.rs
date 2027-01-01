@@ -53,7 +53,7 @@ fn valid_repository_path(path: &str) -> bool {
 pub fn read_repository(store: &SqlStore, repository_path: &Path) -> PreviewMappingOutcome {
     let common = match repository_path
         .to_str()
-        .and_then(|path| git_engine::repository_identity(path).ok())
+        .and_then(|path| engine_git::repository_identity(path).ok())
     {
         Some(common) => common,
         None => return PreviewMappingOutcome::Unavailable(PreviewMappingUnavailable::Repository),
@@ -172,7 +172,7 @@ fn worktree_matches(session: &StoredPreviewMapping) -> bool {
     let Some(path) = session.worktree_path.as_deref() else {
         return false;
     };
-    let Ok(common) = git_engine::repository_identity(path) else {
+    let Ok(common) = engine_git::repository_identity(path) else {
         return false;
     };
     let Ok(identity) = RepositoryIdentity::from_directory(&common) else {

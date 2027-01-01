@@ -106,7 +106,7 @@ pub enum WorktreeCommand {
 pub async fn run(
     command: WorktreeCommand,
     target: &Target,
-    placement: git_engine::WorktreePlacement,
+    placement: engine_git::WorktreePlacement,
 ) -> Result<Output, Failure> {
     match command {
         WorktreeCommand::List { status: false } => list(target).await,
@@ -142,7 +142,7 @@ async fn list_status(target: &Target) -> Result<Output, Failure> {
     let worktrees = target.read(ReadOperation::Worktrees {}).await?.into_list_worktrees()?;
     let paths: Vec<String> = worktrees.iter().map(|worktree| worktree.path.clone()).collect();
     let mut states = Vec::with_capacity(paths.len());
-    for chunk in paths.chunks(git_engine::MAX_WORKTREE_STATE_PATHS) {
+    for chunk in paths.chunks(engine_git::MAX_WORKTREE_STATE_PATHS) {
         let read = ReadOperation::WorktreeStates { paths: chunk.to_vec() };
         states.extend(target.read(read).await?.into_get_worktree_states()?);
     }
@@ -164,7 +164,7 @@ async fn add(
     new_branch: Option<NewBranch>,
     start: Option<String>,
     name: Option<String>,
-    placement: git_engine::WorktreePlacement,
+    placement: engine_git::WorktreePlacement,
 ) -> Result<Output, Failure> {
     let name = match name {
         Some(name) => name,
@@ -185,11 +185,11 @@ async fn add(
         None => name.clone(),
     };
     let path = match placement {
-        git_engine::WorktreePlacement::UserChosenPath
-        | git_engine::WorktreePlacement::OutsideRepository => {
+        engine_git::WorktreePlacement::UserChosenPath
+        | engine_git::WorktreePlacement::OutsideRepository => {
             target.worktree_path_argument(&path)?
         }
-        git_engine::WorktreePlacement::ContainedInRepository => path,
+        engine_git::WorktreePlacement::ContainedInRepository => path,
     };
     let result = match target {
         Target::Local(local) => {
@@ -199,34 +199,34 @@ async fn add(
                         reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?;
                     if new_branch.is_some() {
-                        git_engine::add_worktree_from_start_with_placement(
+                        engine_git::add_worktree_from_start_with_placement(
                             repo_path,
                             &name,
                             &path,
                             &branch_name,
-                            git_engine::BranchStart { start_point: &start, force: force_branch },
+                            engine_git::BranchStart { start_point: &start, force: force_branch },
                             placement,
-                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                            engine_git::GitEnvironmentPolicy::HonourCaller,
                         )
                         .map(MutationResult::AddWorktreeFromStart)
                     } else if at_revision {
-                        git_engine::add_worktree_at_revision_with_placement(
+                        engine_git::add_worktree_at_revision_with_placement(
                             repo_path,
                             &name,
                             &path,
                             &start,
                             placement,
-                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                            engine_git::GitEnvironmentPolicy::HonourCaller,
                         )
                         .map(MutationResult::AddWorktreeAtRevision)
                     } else {
-                        git_engine::add_worktree_with_placement(
+                        engine_git::add_worktree_with_placement(
                             repo_path,
                             &name,
                             &path,
                             &branch_name,
                             placement,
-                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                            engine_git::GitEnvironmentPolicy::HonourCaller,
                         )
                         .map(MutationResult::AddWorktree)
                     }
@@ -270,7 +270,7 @@ async fn add_detached(
     path: String,
     commit_oid: String,
     name: String,
-    placement: git_engine::WorktreePlacement,
+    placement: engine_git::WorktreePlacement,
 ) -> Result<Output, Failure> {
     let result = target
         .mutate(MutationOperation::AddDetachedWorktree {
@@ -360,8 +360,8 @@ async fn prune(target: &Target, abandon_cleanup: Option<String>) -> Result<Outpu
     for outcome in &pruned.staged_path_outcomes {
         let path = views::sanitize(&outcome.path);
         let line = match outcome.status {
-            git_engine::StagedPathStatus::Completed => copy::worktree_staged_completed(path),
-            git_engine::StagedPathStatus::RequiresAttention => {
+            engine_git::StagedPathStatus::Completed => copy::worktree_staged_completed(path),
+            engine_git::StagedPathStatus::RequiresAttention => {
                 copy::worktree_staging_attention(path)
             }
         };

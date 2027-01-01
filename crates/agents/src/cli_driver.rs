@@ -8,7 +8,7 @@ use crate::host_relay::HOST_RELAY_ARGUMENT;
 use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::microvm::task_protocol::checked_guest_task_input;
 use crate::rejected;
-use git_engine::MICROVM_WORKTREE_GIT_DIRECTORY;
+use engine_git::MICROVM_WORKTREE_GIT_DIRECTORY;
 use jiff::Zoned;
 use serde_json::Value;
 use sha2::{Digest, Sha256};

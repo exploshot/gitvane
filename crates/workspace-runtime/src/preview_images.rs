@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git_engine::RevisionBlobSource;
+use engine_git::RevisionBlobSource;
 use serde::Serialize;
 use shared_errors::{Error, PreviewImageRefusal, Result};
 use shared_types::microvm::GuestArchitecture;

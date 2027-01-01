@@ -1,4 +1,4 @@
-use git_engine::RevisionBlobSource;
+use engine_git::RevisionBlobSource;
 use git_fixtures::repository as fixture;
 use git_fixtures::{commit_files, signature};
 use git2::Repository;

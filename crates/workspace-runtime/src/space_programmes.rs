@@ -213,7 +213,7 @@ pub(crate) async fn repository_root(
     let directory = PathBuf::from(record.canonical_git_dir.as_str());
     let known = roots.clone();
     let mark = run_blocking(OPERATION, move || {
-        if git_engine::git_directory_unavailable_reason(&directory).is_some() {
+        if engine_git::git_directory_unavailable_reason(&directory).is_some() {
             return Err(Error::RepositoryPathUnavailable { path: directory });
         }
         if !known.contains_key(repository_identity_from_directory(&directory)?.as_str()) {

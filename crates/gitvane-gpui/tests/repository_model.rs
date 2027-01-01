@@ -2,7 +2,7 @@ use gitvane_gpui::copy;
 use gitvane_gpui::symbols;
 use std::path::Path;
 
-use git_engine::OpenSequence;
+use engine_git::OpenSequence;
 use gitvane_gpui::model::{
     Listing, LoadEffect, LoadGate, OperationAction, OperationKind, RefRowKind, RefSectionKind,
     RepositoryData, ShellHistory, ShellPage, coupling_notices, sidebar_sections,

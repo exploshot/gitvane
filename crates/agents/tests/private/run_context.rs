@@ -4,7 +4,7 @@ use agents::{
     GuestLaunchProfile, GuestRunLaunch, LeaseService, RepositoryLeaseFence, RunContext,
     SystemLeaseClock, WorkerProcessLimits, WorkerTiming, WorktreeAuthority,
 };
-use git_engine::AgentWorktreeIdentity;
+use engine_git::AgentWorktreeIdentity;
 use run_fence::AllowRunStartFence;
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt,

@@ -346,9 +346,9 @@ pub fn prepare_preview_workspace_recorded(
     repository_path: &str,
     proposal: &PreviewProposal,
     record: impl FnOnce(&Path) -> Result<()>,
-) -> Result<git_engine::PreviewSnapshot> {
+) -> Result<engine_git::PreviewSnapshot> {
     proposal.validate().map_err(|_| invalid())?;
-    let workspace = git_engine::materialize_preview_revision_with_record(
+    let workspace = engine_git::materialize_preview_revision_with_record(
         repository_path,
         &authorization.identity().revision,
         record,
@@ -424,7 +424,7 @@ fn identity_of_present_repository(repository_path: &str) -> Result<Option<String
     if !Path::new(repository_path).is_dir() {
         return Ok(None);
     }
-    let common = git_engine::repository_identity(repository_path)?;
+    let common = engine_git::repository_identity(repository_path)?;
     Ok(Some(repository_identity_from_directory(&common)?.as_str().to_owned()))
 }
 
@@ -466,7 +466,7 @@ enum PreviewWorkspace {
         cancelled: bool,
     },
     Live {
-        snapshot: git_engine::PreviewSnapshot,
+        snapshot: engine_git::PreviewSnapshot,
         project_root: String,
         guest: Arc<dyn PreviewGuest>,
         guest_running: bool,
@@ -653,7 +653,7 @@ impl PreviewService {
             store.clear_preview_vm(identity.clone(), generation)?;
         }
         for workspace in residue.workspaces {
-            git_engine::recover_local_check_worktree(
+            engine_git::recover_local_check_worktree(
                 Path::new(&workspace.common_path),
                 &workspace.name,
                 Path::new(&workspace.path),
@@ -661,7 +661,7 @@ impl PreviewService {
             store.clear_preview_workspace(identity.clone(), generation)?;
         }
         for snapshot in residue.snapshots {
-            git_engine::recover_preview_snapshot(&snapshot)?;
+            engine_git::recover_preview_snapshot(&snapshot)?;
             store.clear_preview_snapshot(identity.clone(), generation)?;
         }
         if !PreviewResidue::load(store, identity, generation)?.is_empty() {
@@ -945,7 +945,7 @@ impl PreviewService {
     fn discard_preparation(
         &self,
         session: PreviewSession,
-        workspace: git_engine::PreviewSnapshot,
+        workspace: engine_git::PreviewSnapshot,
         reason: PreviewStopReason,
     ) -> Result<()> {
         let mut live = self.live.lock().map_err(|_| state_error())?;
@@ -1895,9 +1895,9 @@ impl PreviewService {
         let repository_path = request.repository_path.clone();
         let (common, branch_name, worktree_identity, actual) = self
             .scheduled_repository(&request.repository_path, move || {
-                let common = git_engine::repository_identity(&repository_path)?;
+                let common = engine_git::repository_identity(&repository_path)?;
                 let (worktree_path, branch_name) =
-                    git_engine::preview_source_context(&repository_path)?;
+                    engine_git::preview_source_context(&repository_path)?;
                 let worktree_identity =
                     repository_identity_from_directory(&worktree_path)?.as_str().to_owned();
                 let actual = repository_identity_from_directory(&common)?.as_str().to_owned();

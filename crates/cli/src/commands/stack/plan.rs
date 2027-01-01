@@ -36,12 +36,12 @@ async fn show(local: &Local) -> Result<Output, Failure> {
             )
             .await?;
             let (trunk, refs) = blocking(move || {
-                let trunk = git_engine::StackRepository::open(
+                let trunk = engine_git::StackRepository::open(
                     &repo_path,
-                    git_engine::STACK_ANCESTRY_MAX_COMMITS,
+                    engine_git::STACK_ANCESTRY_MAX_COMMITS,
                 )?
                 .default_trunk_branch()?;
-                Ok((trunk, git_engine::list_branch_refs(&repo_path)?))
+                Ok((trunk, engine_git::list_branch_refs(&repo_path)?))
             })
             .await?;
             let owned = gitvane_core::stack_plan::owned_branches(&listing.stacks);

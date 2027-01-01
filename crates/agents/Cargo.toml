@@ -10,7 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 base64 = { workspace = true }
-git-engine = { workspace = true }
+engine-git = { workspace = true }
 getrandom = { workspace = true }
 jiff = { workspace = true }
 subtle = { workspace = true }

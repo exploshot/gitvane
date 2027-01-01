@@ -66,7 +66,7 @@ pub trait CloneProgressPublisher: Send + Sync + 'static {
 }
 
 struct ActiveCloneJob {
-    handle: git_engine::CloneCancelHandle,
+    handle: engine_git::CloneCancelHandle,
     normalized_destination: PathBuf,
 }
 
@@ -78,7 +78,7 @@ struct CloneJobState {
 
 pub struct CloneJobRegistry {
     state: Mutex<CloneJobState>,
-    credentials: Arc<dyn git_engine::RepositoryCredentials>,
+    credentials: Arc<dyn engine_git::RepositoryCredentials>,
 }
 
 struct CloneJobCompletionGuard {
@@ -95,7 +95,7 @@ impl Drop for CloneJobCompletionGuard {
 }
 
 impl CloneJobRegistry {
-    pub fn new(credentials: Arc<dyn git_engine::RepositoryCredentials>) -> Self {
+    pub fn new(credentials: Arc<dyn engine_git::RepositoryCredentials>) -> Self {
         Self { state: Mutex::default(), credentials }
     }
 
@@ -117,7 +117,7 @@ impl CloneJobRegistry {
     ) -> Result<CloneStartOutcome>
     where
         F: FnOnce(
-                git_engine::CloneProcess,
+                engine_git::CloneProcess,
                 &mut dyn FnMut(shared_types::remote_clone::CloneProgressUpdate),
             ) -> Result<CloneCompletion>
             + Send
@@ -130,13 +130,13 @@ impl CloneJobRegistry {
         self: &Arc<Self>,
         job_id: RemoteCloneJobId,
         request: RemoteCloneRequest,
-        credentials: Arc<dyn git_engine::RepositoryCredentials>,
+        credentials: Arc<dyn engine_git::RepositoryCredentials>,
         publisher: Arc<dyn CloneProgressPublisher>,
         run: F,
     ) -> Result<CloneStartOutcome>
     where
         F: FnOnce(
-                git_engine::CloneProcess,
+                engine_git::CloneProcess,
                 &mut dyn FnMut(shared_types::remote_clone::CloneProgressUpdate),
             ) -> Result<CloneCompletion>
             + Send
@@ -280,9 +280,9 @@ fn normalize_destination(destination: &CloneDestination) -> Result<PathBuf> {
 fn new_clone_process(
     request: &RemoteCloneRequest,
     destination: CloneDestination,
-    credentials: Arc<dyn git_engine::RepositoryCredentials>,
-) -> git_engine::CloneProcess {
-    git_engine::CloneProcess::new(
+    credentials: Arc<dyn engine_git::RepositoryCredentials>,
+) -> engine_git::CloneProcess {
+    engine_git::CloneProcess::new(
         request.url().clone(),
         destination,
         request.credential_mode(),
@@ -300,14 +300,14 @@ fn clone_start_failure(error: &Error) -> CloneFailure {
 }
 
 fn run_clone_job<F>(
-    process: git_engine::CloneProcess,
+    process: engine_git::CloneProcess,
     job_id: RemoteCloneJobId,
     publisher: Arc<dyn CloneProgressPublisher>,
     registry: Arc<CloneJobRegistry>,
     run: F,
 ) where
     F: FnOnce(
-        git_engine::CloneProcess,
+        engine_git::CloneProcess,
         &mut dyn FnMut(shared_types::remote_clone::CloneProgressUpdate),
     ) -> Result<CloneCompletion>,
 {

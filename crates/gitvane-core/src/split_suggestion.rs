@@ -99,7 +99,7 @@ pub async fn prepare_split_suggestion(
     let mark = request_mark()?;
     let read_mark = mark.clone();
     let (listing, files) =
-        blocking(move || git_engine::read_split_texts(&path, &read_mark)).await?;
+        blocking(move || engine_git::read_split_texts(&path, &read_mark)).await?;
     let former_paths: HashMap<String, String> =
         files.iter().filter_map(|file| Some((file.path.clone(), file.old_path.clone()?))).collect();
     let material = files
@@ -136,7 +136,7 @@ pub async fn prepare_split_suggestion(
         .blocks
         .iter()
         .map(|block| block.number)
-        .filter(|number| prompt.contains(&git_engine::split_block_header(*number, &mark)))
+        .filter(|number| prompt.contains(&engine_git::split_block_header(*number, &mark)))
         .collect();
     if shown.is_empty() {
         return Err(refused(CommitSuggestionRefusal::EverythingLeftOut));
@@ -199,7 +199,7 @@ pub async fn send_split_suggestion(
 ) -> Result<(SplitSuggestion, AiHelpAskResponse)> {
     let PreparedSplitSuggestion { request, listing, shown } = prepared;
     let repository = request.details().repository_directory.clone();
-    let now = blocking(move || git_engine::list_split_blocks(&repository)).await?;
+    let now = blocking(move || engine_git::list_split_blocks(&repository)).await?;
     if now.fingerprint != listing.fingerprint {
         return Err(refused(CommitSuggestionRefusal::SplitChangesMoved));
     }

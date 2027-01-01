@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
-use git_engine::{LfsHop, LfsServer, lfs_origin};
+use engine_git::{LfsHop, LfsServer, lfs_origin};
 use reqwest::Url;
 use shared_errors::{Error, LfsDownloadRefusal, Result, is_private_network};
 use tokio::sync::OnceCell;

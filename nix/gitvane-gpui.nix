@@ -5,7 +5,7 @@ let
   package = "gitvane-gpui";
   features = "runtime-shaders";
   binaries = [ "gitvane-gpui" "gv" "gitvane-structural-helper" ];
-  packages = [ package "gitvane-cli" "git-engine" ];
+  packages = [ package "gitvane-cli" "engine-git" ];
   runtimeTools = [ pkgs.openssh pkgs.xdg-utils ];
   driverRoot = pkgs.addDriverRunpath.driverLink;
   libraries = runtimeLibraries ++ [ pkgs.libglvnd ];

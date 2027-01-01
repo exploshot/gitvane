@@ -66,8 +66,8 @@ pub fn preview_stack_provider_binding_impl(
         });
     }
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    git_engine::validate_stack(&original, &repository)?;
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
+    engine_git::validate_stack(&original, &repository)?;
     let repositories = block_on(bound_repositories(store, provider, &original))?;
     if let Some(((_, key), _)) =
         repositories.iter().find(|((_, key), _)| key.provider != ProviderKind::GitHub)
@@ -204,7 +204,7 @@ pub fn preview_stack_provider_binding_impl(
             });
         }
     }
-    git_engine::validate_stack(&bound, &repository)?;
+    engine_git::validate_stack(&bound, &repository)?;
     let store_revision = block_on(store.stack_revision(identity.to_owned()))?;
     Ok(StackProviderBindPreview { original, bound, store_revision })
 }
@@ -228,7 +228,7 @@ pub fn bind_best_effort(
     stack: Stack,
     warnings: &CredentialWarningSink,
 ) -> Stack {
-    let identity = match git_engine::repository_identity(repo_path) {
+    let identity = match engine_git::repository_identity(repo_path) {
         Ok(identity) => identity,
         Err(error) => {
             warnings(error.to_string());
@@ -305,8 +305,8 @@ pub fn confirm_stack_provider_binding_impl(
         return Err(stale(stack_id));
     }
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    git_engine::validate_stack(&preview.bound, &repository)?;
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
+    engine_git::validate_stack(&preview.bound, &repository)?;
     let record =
         stack_to_stored(&preview.bound, expected.stack.created_at_unix_ms, now_unix_ms()?)?;
     block_on(store.replace_stack_if_unchanged(expected, record))?;

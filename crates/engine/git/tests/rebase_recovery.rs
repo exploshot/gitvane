@@ -1,0 +1,789 @@
+use std::{
+    cell::RefCell,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Barrier},
+    thread,
+};
+
+use git2::{Oid, Repository};
+use shared_types::{RebaseAction, RebasePause, RebasePlan, RebaseRecoveryPhase};
+use test_support::{commit_path, configure_identity, signature};
+
+const COMMITTER_NAME: &str = "Recovery test";
+const COMMITTER_EMAIL: &str = "recovery@example.test";
+const FILE: &str = "file.txt";
+const SESSION: &str = ".git/ngg-rebase-session.json";
+const JOURNAL: &str = "ngg-rebase-recoveries";
+const COMPLETED_EXTENSION: &str = "completed";
+const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase/";
+const RECOVERY_REF_SUFFIXES: [&str; 2] = ["original", "result"];
+
+struct Fixture {
+    directory: tempfile::TempDir,
+    repository: Repository,
+    plan: RebasePlan,
+    retained: RefCell<Vec<PathBuf>>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let (directory, repository) = test_support::repository();
+        configure_identity(&repository, COMMITTER_NAME, COMMITTER_EMAIL);
+        let base = commit(&repository, b"base\n");
+        commit(&repository, b"one\n");
+        let head = commit(&repository, b"two\n");
+        let plan = engine_git::build_rebase_plan(
+            directory.path().to_str().unwrap(),
+            &base.to_string(),
+            &head.to_string(),
+        )
+        .unwrap();
+        assert!(plan.steps.len() >= 2, "replay step population");
+        Self { directory, repository, plan, retained: RefCell::new(Vec::new()) }
+    }
+
+    fn path(&self) -> &str {
+        self.directory.path().to_str().unwrap()
+    }
+
+    fn pause(&self) -> RebasePause {
+        let mut plan = self.plan.clone();
+        plan.steps[0].action = RebaseAction::Edit;
+        let pause = engine_git::execute_rebase_plan(
+            self.path(),
+            plan,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::StructuralPolicy::Enabled,
+        )
+        .unwrap()
+        .pause
+        .unwrap();
+        self.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
+        pause
+    }
+
+    fn snapshot(&self) -> (Oid, Vec<u8>, Vec<u8>) {
+        (
+            self.repository.head().unwrap().target().unwrap(),
+            fs::read(self.repository.path().join("index")).unwrap(),
+            fs::read(self.directory.path().join(FILE)).unwrap(),
+        )
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for path in self.retained.get_mut() {
+            if path.exists() {
+                fs::remove_dir_all(path).unwrap();
+            }
+        }
+    }
+}
+
+fn commit(repository: &Repository, contents: &[u8]) -> Oid {
+    let author = signature("Recovery test", "recovery@example.test");
+    commit_path(repository, FILE, contents, "fixture", &author)
+}
+
+fn edit_session(pause: &RebasePause, change: impl FnOnce(&mut serde_json::Value)) {
+    let path = Path::new(&pause.sequencer_path).join(SESSION);
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    change(&mut value);
+    fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+}
+
+fn recovery_entries(repo_path: &str) -> Vec<shared_types::RebaseRecoveryEntry> {
+    engine_git::list_rebase_recoveries(repo_path).unwrap().entries
+}
+
+fn available_recoveries(
+    repo_path: &str,
+) -> Result<Vec<shared_types::RebaseRecovery>, shared_errors::Error> {
+    let listing = engine_git::list_rebase_recoveries(repo_path)?;
+    Ok(listing
+        .entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            shared_types::RebaseRecoveryEntry::Available(recovery) => Some(recovery),
+            shared_types::RebaseRecoveryEntry::Unavailable(_) => None,
+        })
+        .collect())
+}
+
+fn unavailable_recoveries(repo_path: &str) -> Vec<shared_types::RebaseRecoveryUnavailable> {
+    recovery_entries(repo_path)
+        .into_iter()
+        .filter_map(|entry| match entry {
+            shared_types::RebaseRecoveryEntry::Unavailable(entry) => Some(entry),
+            shared_types::RebaseRecoveryEntry::Available(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn new_rebase_is_refused_while_a_recovery_is_active() {
+    let fixture = Fixture::new();
+    let original_plan = fixture.plan.clone();
+    let pause = fixture.pause();
+    let before = fixture.snapshot();
+    let first_recoveries = recovery_entries(fixture.path());
+    assert_eq!(first_recoveries.len(), 1);
+    assert!(matches!(
+        engine_git::build_rebase_plan(
+            fixture.path(),
+            &original_plan.upstream_oid,
+            &original_plan.head_oid
+        ),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    assert!(matches!(
+        engine_git::execute_rebase_plan(
+            fixture.path(),
+            original_plan.clone(),
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::StructuralPolicy::Enabled,
+        ),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    assert_eq!(fixture.snapshot(), before);
+    assert_eq!(recovery_entries(fixture.path()).len(), first_recoveries.len());
+    assert_eq!(
+        engine_git::abort_rebase(fixture.path(), pause).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+    assert!(
+        engine_git::build_rebase_plan(
+            fixture.path(),
+            &original_plan.upstream_oid,
+            &original_plan.head_oid
+        )
+        .is_ok()
+    );
+    let second = fixture.pause();
+    let recoveries = recovery_entries(fixture.path());
+    assert_eq!(recoveries.len(), 2);
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 2);
+    assert_eq!(
+        engine_git::abort_rebase(fixture.path(), second).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+}
+
+#[test]
+fn concurrent_rebase_starts_register_one_session() {
+    let fixture = Fixture::new();
+    let mut plan = fixture.plan.clone();
+    plan.steps[0].action = RebaseAction::Edit;
+    let barrier = Arc::new(Barrier::new(3));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let barrier = Arc::clone(&barrier);
+            let path = fixture.path().to_owned();
+            let plan = plan.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                engine_git::execute_rebase_plan(
+                    &path,
+                    plan,
+                    engine_git::GitEnvironmentPolicy::ScrubInherited,
+                    engine_git::StructuralPolicy::Enabled,
+                )
+            })
+        })
+        .collect();
+    let attempt_count = handles.len();
+    assert!(attempt_count > 0, "start attempt population");
+    barrier.wait();
+    let results: Vec<_> = handles.into_iter().map(|handle| handle.join().unwrap()).collect();
+    assert_eq!(results.len(), attempt_count);
+    let mut paused = 0;
+    let mut refused = 0;
+    for result in results {
+        match result {
+            Ok(execution) => {
+                let pause = execution.pause.unwrap();
+                fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
+                paused += 1;
+            }
+            Err(shared_errors::Error::RebaseInProgress) => refused += 1,
+            Err(error) => panic!("unexpected concurrent start error: {error}"),
+        }
+    }
+    assert_eq!(paused, 1);
+    assert_eq!(refused, 1);
+    assert_eq!(recovery_entries(fixture.path()).len(), 1);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CrashPoint {
+    Tombstoned,
+    RefsRemoved,
+    SequencerPartlyRemoved,
+    SequencerRemoved,
+    RegistrationWithoutSequencer,
+}
+
+const CRASH_POINTS: [CrashPoint; 5] = [
+    CrashPoint::Tombstoned,
+    CrashPoint::RefsRemoved,
+    CrashPoint::SequencerPartlyRemoved,
+    CrashPoint::SequencerRemoved,
+    CrashPoint::RegistrationWithoutSequencer,
+];
+
+impl CrashPoint {
+    fn keeps_refs(self) -> bool {
+        matches!(self, Self::Tombstoned | Self::RegistrationWithoutSequencer)
+    }
+}
+
+fn journal_files(fixture: &Fixture) -> Vec<PathBuf> {
+    let mut files: Vec<_> = fs::read_dir(fixture.repository.path().join(JOURNAL))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    files
+}
+
+fn recovery_refs(repository: &Repository) -> Vec<String> {
+    repository
+        .references()
+        .unwrap()
+        .names()
+        .map(|name| name.unwrap().to_owned())
+        .filter(|name| name.starts_with(RECOVERY_REF_PREFIX))
+        .collect()
+}
+
+fn simulate_crash(fixture: &Fixture, point: CrashPoint) -> RebasePause {
+    let pause = fixture.pause();
+    let sequencer = PathBuf::from(&pause.sequencer_path);
+    let name = sequencer.file_name().unwrap().to_str().unwrap().to_owned();
+    let head = fixture.repository.head().unwrap().target().unwrap();
+    for suffix in RECOVERY_REF_SUFFIXES {
+        fixture
+            .repository
+            .reference(&format!("{RECOVERY_REF_PREFIX}{name}/{suffix}"), head, false, "crash")
+            .unwrap();
+    }
+    let files = journal_files(fixture);
+    assert_eq!(files.len(), 1);
+    if point != CrashPoint::RegistrationWithoutSequencer {
+        fs::rename(&files[0], files[0].with_extension(COMPLETED_EXTENSION)).unwrap();
+    }
+    if !point.keeps_refs() {
+        for reference in recovery_refs(&fixture.repository) {
+            fixture.repository.find_reference(&reference).unwrap().delete().unwrap();
+        }
+    }
+    match point {
+        CrashPoint::Tombstoned | CrashPoint::RefsRemoved => {}
+        CrashPoint::SequencerPartlyRemoved => fs::remove_dir_all(sequencer.join(".git")).unwrap(),
+        CrashPoint::SequencerRemoved | CrashPoint::RegistrationWithoutSequencer => {
+            fs::remove_dir_all(&sequencer).unwrap()
+        }
+    }
+    pause
+}
+
+fn expected_refs(point: CrashPoint) -> usize {
+    if point.keeps_refs() { RECOVERY_REF_SUFFIXES.len() } else { 0 }
+}
+
+#[test]
+fn every_completion_crash_point_is_retryable_and_does_not_block_start() {
+    assert_eq!(CRASH_POINTS.len(), 5);
+    for point in CRASH_POINTS {
+        let fixture = Fixture::new();
+        let pause = simulate_crash(&fixture, point);
+        let before = fixture.snapshot();
+        assert_eq!(journal_files(&fixture).len(), 1, "{point:?}");
+        assert_eq!(recovery_refs(&fixture.repository).len(), expected_refs(point), "{point:?}");
+        assert!(available_recoveries(fixture.path()).unwrap().is_empty(), "{point:?}");
+        assert_eq!(unavailable_recoveries(fixture.path()).len(), 1, "{point:?}");
+        assert!(
+            engine_git::build_rebase_plan(
+                fixture.path(),
+                &fixture.plan.upstream_oid,
+                &fixture.plan.head_oid
+            )
+            .is_ok(),
+            "{point:?}"
+        );
+        engine_git::cleanup_rebase_session(
+            fixture.path(),
+            pause.clone(),
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
+        assert!(journal_files(&fixture).is_empty(), "{point:?}");
+        assert!(recovery_refs(&fixture.repository).is_empty(), "{point:?}");
+        assert!(!Path::new(&pause.sequencer_path).exists(), "{point:?}");
+        assert!(
+            engine_git::cleanup_rebase_session(
+                fixture.path(),
+                pause,
+                engine_git::GitEnvironmentPolicy::ScrubInherited
+            )
+            .is_err(),
+            "{point:?}"
+        );
+        assert_eq!(fixture.snapshot(), before, "{point:?}");
+    }
+}
+
+#[test]
+fn unregistered_durable_session_is_discovered_and_registered() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let journal = journal_files(&fixture);
+    assert_eq!(journal.len(), 1);
+    fs::remove_file(&journal[0]).unwrap();
+    assert!(journal_files(&fixture).is_empty());
+    assert!(matches!(
+        engine_git::execute_rebase_plan(
+            fixture.path(),
+            fixture.plan.clone(),
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::StructuralPolicy::Enabled,
+        ),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    let migrated = journal_files(&fixture);
+    assert_eq!(migrated.len(), 1);
+    fs::remove_file(&migrated[0]).unwrap();
+
+    let recoveries = available_recoveries(fixture.path()).unwrap();
+    assert_eq!(recoveries.len(), 1);
+    assert_eq!(
+        recoveries[0].execution.pause.as_ref().unwrap().sequencer_path,
+        pause.sequencer_path
+    );
+    assert!(journal_files(&fixture).is_empty());
+    assert!(matches!(
+        engine_git::build_rebase_plan(
+            fixture.path(),
+            &fixture.plan.upstream_oid,
+            &fixture.plan.head_oid
+        ),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    assert!(journal_files(&fixture).is_empty());
+    assert_eq!(
+        engine_git::abort_rebase(fixture.path(), pause).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+    assert_eq!(journal_files(&fixture).len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn registered_sequencer_replaced_by_symlink_is_refused_by_name_without_mutation() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let original = PathBuf::from(&pause.sequencer_path);
+    let moved = original.with_file_name("relocated-session");
+    fs::rename(&original, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &original).unwrap();
+    let journal = journal_files(&fixture);
+    assert_eq!(journal.len(), 1);
+    let registration = fs::read(&journal[0]).unwrap();
+    let state = fs::read(moved.join(SESSION)).unwrap();
+    let unavailable = unavailable_recoveries(fixture.path());
+    assert_eq!(unavailable.len(), 1);
+    assert_eq!(
+        unavailable[0].reason,
+        shared_types::RebaseRecoveryUnavailableReason::SequencerDamaged
+    );
+    let refused = engine_git::cleanup_rebase_session(
+        fixture.path(),
+        pause.clone(),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    let shared_errors::Error::Rebase { detail, .. } = &refused else {
+        panic!("symlinked sequencer cleanup must be a rebase error, got {refused:?}");
+    };
+    assert!(detail.contains(&pause.sequencer_path), "refusal must name the path: {detail}");
+    assert!(fs::symlink_metadata(&original).unwrap().file_type().is_symlink());
+    assert_eq!(fs::read(moved.join(SESSION)).unwrap(), state);
+    assert_eq!(journal_files(&fixture), journal);
+    assert_eq!(fs::read(&journal[0]).unwrap(), registration);
+    fs::remove_file(&original).unwrap();
+    fs::rename(&moved, &original).unwrap();
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+    assert_eq!(
+        engine_git::abort_rebase(fixture.path(), pause).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+}
+
+#[test]
+fn discovers_paused_rebase_after_reopening_and_continues_it() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let reopened = Repository::open(fixture.path()).unwrap();
+    let recoveries = available_recoveries(reopened.workdir().unwrap().to_str().unwrap()).unwrap();
+    assert!(!recoveries.is_empty(), "registered recovery population");
+    assert_eq!(recoveries.len(), 1);
+    let recovery = &recoveries[0];
+    assert_eq!(recovery.phase, RebaseRecoveryPhase::Edit);
+    assert!(recovery.can_continue && recovery.can_abort);
+    assert_eq!(recovery.execution.pause.as_ref().unwrap().sequencer_path, pause.sequencer_path);
+    let result = engine_git::continue_rebase_plan(
+        fixture.path(),
+        recovery.execution.pause.clone().unwrap(),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+    assert!(result.pause.is_none());
+    assert_eq!(
+        fixture.repository.head().unwrap().target().unwrap().to_string(),
+        result.sequencer_head_oid
+    );
+    assert!(available_recoveries(fixture.path()).unwrap().is_empty());
+}
+
+#[test]
+fn abort_preserves_source_and_sequencer_edits_and_prevents_continuation() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    fs::write(fixture.directory.path().join(FILE), b"source edits\xff").unwrap();
+    let retained_file = Path::new(&pause.sequencer_path).join("review-notes.txt");
+    fs::write(&retained_file, b"sequencer edits\xfe").unwrap();
+    let snapshot = fixture.snapshot();
+    let recovery = engine_git::abort_rebase(fixture.path(), pause.clone()).unwrap();
+    assert_eq!(recovery.phase, RebaseRecoveryPhase::Aborted);
+    assert!(!recovery.can_continue && !recovery.can_abort);
+    assert_eq!(fixture.snapshot(), snapshot);
+    assert_eq!(fs::read(&retained_file).unwrap(), b"sequencer edits\xfe");
+    assert!(
+        engine_git::continue_rebase_plan(
+            fixture.path(),
+            pause,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::StructuralPolicy::Enabled,
+        )
+        .is_err()
+    );
+    assert_eq!(fixture.snapshot(), snapshot);
+    let listed = available_recoveries(fixture.path()).unwrap();
+    assert!(!listed.is_empty(), "aborted recovery retained");
+    assert_eq!(listed[0].phase, RebaseRecoveryPhase::Aborted);
+}
+
+#[test]
+fn cross_repository_and_forged_pause_abort_are_rejected_without_source_writes() {
+    let source = Fixture::new();
+    let other = Fixture::new();
+    let pause = source.pause();
+    let source_before = source.snapshot();
+    let other_before = other.snapshot();
+    let session_before = fs::read(Path::new(&pause.sequencer_path).join(SESSION)).unwrap();
+    assert!(engine_git::abort_rebase(other.path(), pause.clone()).is_err());
+    let mut forged = pause.clone();
+    forged.next_step_index += 1;
+    assert!(engine_git::abort_rebase(source.path(), forged).is_err());
+    assert_eq!(source.snapshot(), source_before);
+    assert_eq!(other.snapshot(), other_before);
+    assert_eq!(fs::read(Path::new(&pause.sequencer_path).join(SESSION)).unwrap(), session_before);
+}
+
+#[test]
+fn interrupted_pick_is_inspectable_and_abortable_without_automatic_replay() {
+    let fixture = Fixture::new();
+    let mut pause = fixture.pause();
+    edit_session(&pause, |session| {
+        session["phase"] = "Applying".into();
+        session["next_step_index"] = 0.into();
+        session["applied_step_count"] = 0.into();
+    });
+    pause.next_step_index = 0;
+    let recovery = available_recoveries(fixture.path()).unwrap().remove(0);
+    assert_eq!(recovery.phase, RebaseRecoveryPhase::Applying);
+    assert!(!recovery.can_continue && recovery.can_abort);
+    assert!(
+        engine_git::continue_rebase_plan(
+            fixture.path(),
+            pause.clone(),
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::StructuralPolicy::Enabled,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        engine_git::abort_rebase(fixture.path(), pause).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+}
+
+#[test]
+fn legacy_session_migrates_on_abort_and_unknown_versions_are_rejected() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    edit_session(&pause, |session| {
+        session["version"] = 1.into();
+        session.as_object_mut().unwrap().remove("aborted");
+    });
+    assert_eq!(
+        engine_git::abort_rebase(fixture.path(), pause.clone()).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&fs::read(Path::new(&pause.sequencer_path).join(SESSION)).unwrap())
+            .unwrap();
+    assert_eq!(value["version"], 2);
+    assert_eq!(value["aborted"], true);
+    edit_session(&pause, |session| {
+        session["version"] = 999.into();
+    });
+    assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_journal_is_refused_without_following_or_deleting_external_files() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let journal = fixture.repository.path().join(JOURNAL);
+    let retained_journal = fixture.repository.path().join("saved-journal");
+    fs::rename(&journal, &retained_journal).unwrap();
+    let external = tempfile::tempdir().unwrap();
+    fs::write(external.path().join("sentinel"), b"untouched").unwrap();
+    std::os::unix::fs::symlink(external.path(), &journal).unwrap();
+    fs::write(external.path().join(".pending-external"), b"untouched").unwrap();
+    assert!(engine_git::list_rebase_recoveries(fixture.path()).is_err());
+    assert!(engine_git::abort_rebase(fixture.path(), pause).is_err());
+    assert!(
+        engine_git::execute_rebase_plan(
+            fixture.path(),
+            fixture.plan.clone(),
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::StructuralPolicy::Enabled,
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(external.path().join("sentinel")).unwrap(), b"untouched");
+    assert_eq!(fs::read(external.path().join(".pending-external")).unwrap(), b"untouched");
+}
+
+const CHILD_REPOSITORY_ENV: &str = "GITVANE_REBASE_TEST_REPOSITORY";
+const CHILD_OPERATION_ENV: &str = "GITVANE_REBASE_TEST_OPERATION";
+const CHILD_PAUSE_ENV: &str = "GITVANE_REBASE_TEST_PAUSE";
+const RETAINED_FILE: &str = "retained.txt";
+const RETAINED_BYTES: &[u8] = b"staged sequencer edits\xff\r\n";
+const SEQUENCERS: &str = "ngg-rebase-sequencers";
+
+#[test]
+fn durable_recovery_subprocess() {
+    let Ok(path) = std::env::var(CHILD_REPOSITORY_ENV) else { return };
+    let operation = std::env::var(CHILD_OPERATION_ENV).unwrap();
+    let repository = Repository::open(&path).unwrap();
+    if operation == "pause" {
+        let head = repository.head().unwrap().peel_to_commit().unwrap();
+        let base = head.parent(0).unwrap().parent(0).unwrap();
+        let mut plan =
+            engine_git::build_rebase_plan(&path, &base.id().to_string(), &head.id().to_string())
+                .unwrap();
+        plan.steps[0].action = RebaseAction::Edit;
+        let pause = engine_git::execute_rebase_plan(
+            &path,
+            plan,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::StructuralPolicy::Enabled,
+        )
+        .unwrap()
+        .pause
+        .unwrap();
+        fs::write(Path::new(&pause.sequencer_path).join(RETAINED_FILE), RETAINED_BYTES).unwrap();
+        engine_git::stage_file(&pause.sequencer_path, RETAINED_FILE).unwrap();
+        fs::write(std::env::var(CHILD_PAUSE_ENV).unwrap(), serde_json::to_vec(&pause).unwrap())
+            .unwrap();
+        return;
+    }
+    let mut recoveries = available_recoveries(&path).unwrap();
+    assert_eq!(recoveries.len(), 1);
+    let pause = recoveries.remove(0).execution.pause.unwrap();
+    assert_eq!(
+        fs::read(Path::new(&pause.sequencer_path).join(RETAINED_FILE)).unwrap(),
+        RETAINED_BYTES
+    );
+    match operation.as_str() {
+        "continue" => {
+            let execution = engine_git::continue_rebase_plan(
+                &path,
+                pause,
+                engine_git::GitEnvironmentPolicy::ScrubInherited,
+                engine_git::StructuralPolicy::Enabled,
+            )
+            .unwrap();
+            assert!(execution.pause.is_none());
+            assert_eq!(fs::read(Path::new(&path).join(RETAINED_FILE)).unwrap(), RETAINED_BYTES);
+        }
+        "abort" => {
+            let recovery = engine_git::abort_rebase(&path, pause.clone()).unwrap();
+            assert_eq!(recovery.phase, RebaseRecoveryPhase::Aborted);
+            assert_eq!(
+                fs::read(Path::new(&pause.sequencer_path).join(RETAINED_FILE)).unwrap(),
+                RETAINED_BYTES
+            );
+            assert!(!Path::new(&path).join(RETAINED_FILE).exists());
+        }
+        other => panic!("unknown subprocess operation {other}"),
+    }
+}
+
+fn run_recovery_subprocess(repo: &str, temporary: &Path, pause: &Path, operation: &str) {
+    let output =
+        test_support::test_process(&test_support::sibling_test("durable_recovery_subprocess"))
+            .arg("--nocapture")
+            .env(CHILD_REPOSITORY_ENV, repo)
+            .env(CHILD_OPERATION_ENV, operation)
+            .env(CHILD_PAUSE_ENV, pause)
+            .env("TMPDIR", temporary)
+            .env("TMP", temporary)
+            .env("TEMP", temporary)
+            .output()
+            .unwrap();
+    test_support::assert_one_test_ran(&output);
+}
+
+#[test]
+fn recovery_survives_process_restart_and_removal_of_original_temporary_root() {
+    for operation in ["continue", "abort"] {
+        let fixture = Fixture::new();
+        let before = fixture.snapshot();
+        let scratch = tempfile::tempdir().unwrap();
+        let original = scratch.path().join("original-shell");
+        let restarted = scratch.path().join("restarted-shell");
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&restarted).unwrap();
+        let pause_file = scratch.path().join("pause.json");
+        run_recovery_subprocess(fixture.path(), &original, &pause_file, "pause");
+        let pause: RebasePause = serde_json::from_slice(&fs::read(&pause_file).unwrap()).unwrap();
+        assert_eq!(
+            Path::new(&pause.sequencer_path).parent().unwrap(),
+            fixture.repository.path().canonicalize().unwrap().join(SEQUENCERS)
+        );
+        assert!(!Path::new(&pause.sequencer_path).starts_with(&original));
+        fs::remove_dir_all(&original).unwrap();
+        run_recovery_subprocess(fixture.path(), &restarted, &pause_file, operation);
+        if operation == "abort" {
+            assert_eq!(fixture.snapshot(), before);
+            assert!(Path::new(&pause.sequencer_path).is_dir());
+        } else {
+            assert!(!Path::new(&pause.sequencer_path).exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn durable_sequencer_root_cannot_redirect_into_an_external_directory() {
+    let fixture = Fixture::new();
+    let external = tempfile::tempdir().unwrap();
+    let before = fixture.snapshot();
+    std::os::unix::fs::symlink(external.path(), fixture.repository.path().join(SEQUENCERS))
+        .unwrap();
+    assert!(
+        engine_git::execute_rebase_plan(
+            fixture.path(),
+            fixture.plan.clone(),
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::StructuralPolicy::Enabled,
+        )
+        .is_err()
+    );
+    assert_eq!(fixture.snapshot(), before);
+    assert_eq!(fs::read_dir(external.path()).unwrap().count(), 0);
+    assert!(!fixture.repository.path().join(JOURNAL).exists());
+}
+
+#[test]
+fn explicit_cleanup_removes_only_the_bound_session_and_its_registration() {
+    let fixture = Fixture::new();
+    let selected = fixture.pause();
+    engine_git::abort_rebase(fixture.path(), selected.clone()).unwrap();
+    let other = fixture.pause();
+    fs::write(fixture.directory.path().join(FILE), b"source edits must remain\xff").unwrap();
+    let before = fixture.snapshot();
+    engine_git::cleanup_rebase_session(
+        fixture.path(),
+        selected.clone(),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.snapshot(), before);
+    assert!(!Path::new(&selected.sequencer_path).exists());
+    assert!(Path::new(&other.sequencer_path).is_dir());
+    let remaining = available_recoveries(fixture.path()).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].execution.pause.as_ref().unwrap().sequencer_path, other.sequencer_path);
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_cleanup_refuses_symlink_replacement_without_deleting_target() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let original = Path::new(&pause.sequencer_path);
+    let moved = original.with_file_name("preserved-session");
+    fs::rename(original, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, original).unwrap();
+    let state = fs::read(moved.join(SESSION)).unwrap();
+    assert!(
+        engine_git::cleanup_rebase_session(
+            fixture.path(),
+            pause.clone(),
+            engine_git::GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(moved.join(SESSION)).unwrap(), state);
+    fs::remove_file(original).unwrap();
+    fs::rename(moved, original).unwrap();
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+}
+
+#[test]
+fn malformed_and_temporary_registrations_do_not_hide_or_block_a_valid_session() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let journal = fixture.repository.path().join(JOURNAL);
+    let malformed = journal.join("corrupt.json");
+    let temporary = journal.join(".pending-interrupted");
+    fs::write(&malformed, b"{broken").unwrap();
+    fs::write(&temporary, b"partial").unwrap();
+    let entries = recovery_entries(fixture.path());
+    assert_eq!(entries.len(), 3);
+    let available = available_recoveries(fixture.path()).unwrap();
+    assert_eq!(available.len(), 1);
+    let unavailable = unavailable_recoveries(fixture.path());
+    assert_eq!(unavailable.len(), 2);
+    for entry in &unavailable {
+        assert_eq!(
+            entry.reason,
+            shared_types::RebaseRecoveryUnavailableReason::RegistrationInvalid
+        );
+        assert!(entry.sequencer_path.is_empty());
+        assert!(
+            [malformed.to_str().unwrap(), temporary.to_str().unwrap()]
+                .contains(&entry.registration_path.as_str())
+        );
+    }
+    let aborted = engine_git::abort_rebase(fixture.path(), pause.clone()).unwrap();
+    assert_eq!(aborted.phase, RebaseRecoveryPhase::Aborted);
+    engine_git::cleanup_rebase_session(
+        fixture.path(),
+        pause,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fs::read(malformed).unwrap(), b"{broken");
+    assert_eq!(fs::read(temporary).unwrap(), b"partial");
+    assert_eq!(recovery_entries(fixture.path()).len(), 2);
+}

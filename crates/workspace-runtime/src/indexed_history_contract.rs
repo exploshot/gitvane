@@ -152,7 +152,7 @@ fn status(value: &HistoryIndexStatus) -> bool {
 }
 fn valid_seed_ref(name: &str) -> bool {
     name.len() <= REF_BYTES
-        && (name.starts_with(REF_PREFIX) || git_engine::is_canonical_oid(name))
+        && (name.starts_with(REF_PREFIX) || engine_git::is_canonical_oid(name))
         && !name.chars().any(char::is_control)
 }
 fn owner_gap_directories(
@@ -232,7 +232,7 @@ impl ReadOperation {
             Self::ReleasePlan { .. } => true,
             Self::ConfiguredPullPolicy {} => true,
             Self::RejectedPush { request, list_limit } => {
-                (git_engine::PUSH_LOSS_LIST_LIMIT..=git_engine::PUSH_LOSS_EXPANDED_LIMIT)
+                (engine_git::PUSH_LOSS_LIST_LIMIT..=engine_git::PUSH_LOSS_EXPANDED_LIMIT)
                     .contains(list_limit)
                     && [&request.remote_name, &request.source_branch, &request.destination_branch]
                         .iter()
@@ -624,10 +624,10 @@ impl ReadResult {
             (Self::Coupling(sample), ReadOperation::Coupling { .. }) => match sample {
                 crate::repository_insights::CouplingSample::Unavailable { .. } => true,
                 crate::repository_insights::CouplingSample::Ready { window_commits, commits } => {
-                    *window_commits <= git_engine::COUPLING_WINDOW as u32
+                    *window_commits <= engine_git::COUPLING_WINDOW as u32
                         && commits.len() <= *window_commits as usize
                         && commits.iter().all(|commit| {
-                            commit.len() <= git_engine::COUPLING_FILE_CAP
+                            commit.len() <= engine_git::COUPLING_FILE_CAP
                                 && commit.iter().all(|path| {
                                     crate::repository_insights::valid_selection_path(path)
                                 })
@@ -814,12 +814,12 @@ impl ReadResult {
                         shared_types::RemoteCommitLoss::Unknown => true,
                         shared_types::RemoteCommitLoss::Cut { at_least } => {
                             value.remote_oid.is_some()
-                                && *at_least <= git_engine::PUSH_LOSS_MAX_COMMITS + 1
+                                && *at_least <= engine_git::PUSH_LOSS_MAX_COMMITS + 1
                         }
                         shared_types::RemoteCommitLoss::Known { commits, total, lost_total } => {
                             value.remote_oid.is_some()
                                 && commits.len() == (*total).min(*list_limit)
-                                && *total <= git_engine::PUSH_LOSS_MAX_COMMITS + 1
+                                && *total <= engine_git::PUSH_LOSS_MAX_COMMITS + 1
                                 && lost_total <= total
                                 && commits.iter().all(|commit| {
                                     sha(&commit.oid)
@@ -883,16 +883,16 @@ impl ReadResult {
                 plan.validated().is_ok()
             }
             (Self::HistorySearch(value), ReadOperation::HistorySearch { .. }) => {
-                value.examined <= git_engine::MAX_HISTORY_SEARCH_COMMITS
-                    && value.hits.len() <= git_engine::MAX_HISTORY_SEARCH_HITS
+                value.examined <= engine_git::MAX_HISTORY_SEARCH_COMMITS
+                    && value.hits.len() <= engine_git::MAX_HISTORY_SEARCH_HITS
                     && value.hits.len() <= value.examined as usize
                     && (!value.truncated
-                        || value.examined == git_engine::MAX_HISTORY_SEARCH_COMMITS
-                        || value.hits.len() == git_engine::MAX_HISTORY_SEARCH_HITS)
+                        || value.examined == engine_git::MAX_HISTORY_SEARCH_COMMITS
+                        || value.hits.len() == engine_git::MAX_HISTORY_SEARCH_HITS)
                     && value.hits.iter().all(|hit| {
-                        git_engine::is_canonical_oid(&hit.sha)
+                        engine_git::is_canonical_oid(&hit.sha)
                             && hit.summary.chars().count()
-                                <= git_engine::MAX_HISTORY_SEARCH_SUMMARY_CHARS
+                                <= engine_git::MAX_HISTORY_SEARCH_SUMMARY_CHARS
                     })
                     && value
                         .hits
@@ -906,23 +906,23 @@ impl ReadResult {
                 paths.iter().all(|path| file_path(path))
             }
             (Self::ListTree(entries), ReadOperation::ListTree { .. }) => {
-                entries.len() <= git_engine::MAX_TREE_ENTRIES
+                entries.len() <= engine_git::MAX_TREE_ENTRIES
                     && entries.iter().all(|entry| {
                         file_path(&entry.path)
                             && TREE_MODES.contains(&entry.mode.as_str())
                             && OBJECT_KINDS.contains(&entry.kind.as_str())
-                            && git_engine::is_canonical_oid(&entry.oid)
+                            && engine_git::is_canonical_oid(&entry.oid)
                     })
             }
             (Self::Archive(archive), ReadOperation::ArchiveTree { .. }) => {
-                archive.bytes.len() <= git_engine::MAX_ARCHIVE_BYTES
+                archive.bytes.len() <= engine_git::MAX_ARCHIVE_BYTES
             }
             (Self::Describe(_), ReadOperation::Describe { .. }) => true,
             (Self::FormattedCommits(texts), ReadOperation::FormatCommits { commits, .. }) => {
                 texts.len() == commits.len()
             }
             (Self::GrepTree(report), ReadOperation::GrepTree { .. }) => {
-                report.matches.len() <= git_engine::MAX_GREP_MATCHES
+                report.matches.len() <= engine_git::MAX_GREP_MATCHES
                     && report.matches.iter().all(|found| {
                         file_path(&found.path) && found.line > 0 && !found.text.contains('\n')
                     })
@@ -931,7 +931,7 @@ impl ReadResult {
                 report.hits.len() <= *limit as usize
                     && report.hits.iter().all(|hit| {
                         file_path(&hit.path)
-                            && git_engine::is_canonical_oid(&hit.blob_oid)
+                            && engine_git::is_canonical_oid(&hit.blob_oid)
                             && (1..=hit.last_line).contains(&hit.first_line)
                             && hit.score.is_finite()
                             && hit.text.len() <= MAX_CODE_HIT_TEXT_BYTES

@@ -100,7 +100,7 @@ pub(crate) async fn repository_binding(
     let state = match git_directory {
         None => MultiplanRepositoryState::NotOpenedLocally,
         Some(git_directory) => {
-            match git_engine::git_directory_unavailable_reason(Path::new(git_directory)) {
+            match engine_git::git_directory_unavailable_reason(Path::new(git_directory)) {
                 Some(reason) => MultiplanRepositoryState::Unavailable { reason },
                 None => MultiplanRepositoryState::Available,
             }
@@ -466,7 +466,7 @@ pub async fn create_from_stack(
     stack_id: &str,
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
-    let identity = git_engine::repository_identity(repository_path)?;
+    let identity = engine_git::repository_identity(repository_path)?;
     create_from_stack_at_identity(store, title, &identity, stack_id, now_ms).await
 }
 

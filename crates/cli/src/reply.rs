@@ -165,7 +165,7 @@ fn with_error_hint(error: &Error, message: String) -> String {
         Error::RebaseConflict { .. } | Error::MergeConflict { .. } => {
             format!("{message}{}", copy::CONFLICTS_NEXT_STEPS)
         }
-        Error::Git { detail, .. } if detail == git_engine::REBASE_MESSAGE_REQUIRED => {
+        Error::Git { detail, .. } if detail == engine_git::REBASE_MESSAGE_REQUIRED => {
             format!("{message}{}", copy::REWORD_NEXT_STEPS)
         }
         Error::StashMutationRefused {
@@ -443,7 +443,7 @@ impl Failure {
             Self::GitProcess { error, exit_code: status, .. }
                 if matches!(
                     error.as_ref(),
-                    Error::GitExit { operation: git_engine::DESCRIBE_OPERATION, .. }
+                    Error::GitExit { operation: engine_git::DESCRIBE_OPERATION, .. }
                 ) =>
             {
                 *status

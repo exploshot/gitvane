@@ -39,7 +39,7 @@ fn batch(target: &Target, structured: bool) -> Result<Output, Failure> {
         return Err(Error::Validation { reason: BATCH_WITHOUT_TEXT.to_owned() }.into());
     }
     let repository = target.local()?.repository_path()?;
-    git_engine::read_object_batch(repository, io::stdin().lock(), io::stdout().lock())?;
+    engine_git::read_object_batch(repository, io::stdin().lock(), io::stdout().lock())?;
     Output::new(COMMAND, &(), String::new())
 }
 

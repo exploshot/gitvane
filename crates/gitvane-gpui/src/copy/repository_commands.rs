@@ -105,7 +105,7 @@ pub fn rejected_push_cut(remote: &str, branch: &str, at_least: usize) -> String 
 }
 
 fn remote_commit_count(count: usize) -> String {
-    let limit = git_engine::PUSH_LOSS_MAX_COMMITS;
+    let limit = engine_git::PUSH_LOSS_MAX_COMMITS;
     if count > limit { super::commits_over_limit(limit) } else { super::commit_count(count) }
 }
 
@@ -128,7 +128,7 @@ pub fn rejected_push_protection_unknown(reason: &str) -> String {
 }
 
 pub fn rejected_push_more(total: usize, listed: usize) -> String {
-    let limit = git_engine::PUSH_LOSS_MAX_COMMITS;
+    let limit = engine_git::PUSH_LOSS_MAX_COMMITS;
     if total > limit {
         super::commits_more_over_limit(limit - listed)
     } else {

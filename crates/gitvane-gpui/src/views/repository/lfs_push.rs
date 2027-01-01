@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use git_engine::LfsPermission;
+use engine_git::LfsPermission;
 use gitvane_core::stack_submission::ConfirmedSubmission;
 use gpui::{App, Context};
 use shared_errors::Error;

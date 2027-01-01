@@ -14,7 +14,7 @@ Check the code and its tests before you rely on any description, this one includ
 | `crates/daemon-binding/` | Client side of the daemon's operations |
 | `crates/workspace-runtime/` | Repository operations shared by the app, `gv` and the daemon |
 | `crates/gitvane-core/` | Provider, pull request, review and account logic shared by the clients |
-| `crates/git-engine/` | Git reads and writes |
+| `crates/engine/git/` | Git reads and writes |
 | `crates/providers/` | Git hosts, issue trackers and sign-in |
 | `crates/providers/remote/` | SSH bootstrap and remote transport |
 | `crates/store/` | Caches and durable data, on `redb` |
@@ -56,7 +56,7 @@ make test-package PACKAGE=store TEST_TARGET=store_integration FILTER=commit_inde
 
 ## Boundaries
 
-- Git changes go through `git-engine`.
+- Git changes go through `engine-git`.
 - Requests to Git hosts and issue trackers live in `providers`.
 - Stored data goes through `store`. The stored layout is versioned: an incompatible change needs a
   migration.

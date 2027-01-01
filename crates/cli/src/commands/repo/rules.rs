@@ -151,17 +151,17 @@ fn confirmed(shown: &str) -> Result<(), Failure> {
 
 struct Repository {
     store: store::SqlStore,
-    metadata: git_engine::RepositoryMetadata,
+    metadata: engine_git::RepositoryMetadata,
     root: PathBuf,
 }
 
 impl Repository {
     fn open(target: &Target) -> Result<Self, Failure> {
-        let root = git_engine::discover_repository_root(target.local()?.path(), false)?;
+        let root = engine_git::discover_repository_root(target.local()?.path(), false)?;
         let path = root
             .to_str()
             .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
-        let metadata = git_engine::repository_metadata(path)?;
+        let metadata = engine_git::repository_metadata(path)?;
         let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
         Ok(Self { store, metadata, root })
     }

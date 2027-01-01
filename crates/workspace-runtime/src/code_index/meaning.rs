@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use git_engine::CodeIndexReader;
+use engine_git::CodeIndexReader;
 use shared_errors::{Error, Result};
 use store::{CODE_EMBEDDING_MODEL_BUDGET_BYTES, CodeEmbedding, CodeIndexStore, EmbeddingModel};
 

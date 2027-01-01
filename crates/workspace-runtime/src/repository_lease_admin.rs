@@ -69,7 +69,7 @@ fn run_backend(
     run_id: AgentRunId,
 ) -> Result<RepositoryLocalLeaseBackend, Error> {
     let worktree_path =
-        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
+        admission.common().join(engine_git::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
     RepositoryLocalLeaseBackend::for_run_worktree(scope, Arc::clone(admission), &worktree_path)
 }
 
@@ -104,7 +104,7 @@ pub fn inspect_live_worktree_leases(
     admission: Arc<RepositoryAdmission>,
 ) -> Result<Vec<RepositoryLeaseView>, Error> {
     let mut views = Vec::new();
-    for worktree in git_engine::list_worktrees(repository_str(&admission)?)?.iter() {
+    for worktree in engine_git::list_worktrees(repository_str(&admission)?)?.iter() {
         let canonical = worktree_identity(&admission, &worktree.path)?;
         let backend = RepositoryLocalLeaseBackend::for_local_worktree(
             Arc::clone(&scope),

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use git_engine::{
+use engine_git::{
     LocalPullRequest, LocalPullRequestId, LocalPullRequestState, OpenLocalPullRequestOutcome,
     RangeCommit, RevisionBlobSource,
 };
@@ -54,7 +54,7 @@ async fn record_written_commits(
     let sandboxed = run.required_isolation == IsolationClass::MicroVm;
     let commits = run_blocking(OPERATION, move || {
         let (base, head) = (&range.base_oid, &range.head_oid);
-        git_engine::worktree_created_commits(&worktree, base, head, started, sandboxed)
+        engine_git::worktree_created_commits(&worktree, base, head, started, sandboxed)
     })
     .await?;
     store
@@ -137,7 +137,7 @@ pub(crate) async fn is_checkout_of(
 }
 
 fn checkout_path(git_dir: &str) -> Result<String> {
-    git_engine::checkout_of_git_directory(git_dir)?
+    engine_git::checkout_of_git_directory(git_dir)?
         .into_os_string()
         .into_string()
         .map_err(|path| Error::RepositoryPathUnavailable { path: path.into() })
@@ -284,7 +284,7 @@ fn settle_local_merges(
         .map(|delivery| delivery.local_pull_request_id.clone())
         .collect();
     for id in waiting {
-        let opened = git_engine::open_local_pull_request(path, &LocalPullRequestId::parse(&id)?)?;
+        let opened = engine_git::open_local_pull_request(path, &LocalPullRequestId::parse(&id)?)?;
         let OpenLocalPullRequestOutcome::Found(LocalPullRequest {
             state: LocalPullRequestState::Merged,
             base_oid,

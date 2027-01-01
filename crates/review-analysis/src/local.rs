@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use git_engine::{ChangeSource, open_change_source};
+use engine_git::{ChangeSource, open_change_source};
 use shared_errors::{Result, ReviewOrderRuleSource};
 use shared_types::provider::ProviderKind;
 use shared_types::{

@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::Duration;
 
-use futures_util::{StreamExt, stream};
-use git_engine::{
+use engine_git::{
     CredentialRequest, CredentialSource, FailedObjects, GitCredential, LeftPointer, LfsFile,
     LfsLock, LfsObject, LfsObjectSource, LfsPermission, LfsServer, TransferAgent,
 };
+use futures_util::{StreamExt, stream};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers::lfs::agent::{AgentProcess, is_program_failure};
 use providers::lfs::checkout::{
@@ -108,7 +108,7 @@ impl LfsObjectSource for UndownloadedObjects {
 }
 
 pub fn leave_lfs_files_to_the_app() -> Result<()> {
-    git_engine::configure_lfs_objects(Arc::new(UndownloadedObjects))
+    engine_git::configure_lfs_objects(Arc::new(UndownloadedObjects))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,7 +214,7 @@ pub fn install_lfs_checkout(
     interactive: bool,
     reports: LfsReports,
 ) -> Result<()> {
-    git_engine::configure_lfs_objects(Arc::new(CheckoutObjects {
+    engine_git::configure_lfs_objects(Arc::new(CheckoutObjects {
         open_store: Arc::new(open_store),
         interactive,
         reports,
@@ -310,7 +310,7 @@ pub(crate) fn signed_in<T>(
     let credentials = match access.link {
         Some(open_store) => {
             let (metadata, _) =
-                git_engine::repository_metadata_with_common_pin(server.repo_path())?;
+                engine_git::repository_metadata_with_common_pin(server.repo_path())?;
             let open_store = Arc::clone(open_store);
             linked_repository_source(
                 Box::new(move || open_store()),
@@ -705,7 +705,7 @@ impl<'a> Session<'a> {
         }
         let bytes = downloaded?;
         let (repo_path, object) = (self.server.repo_path().to_owned(), object.clone());
-        run_blocking(move || git_engine::store_lfs_object(&repo_path, &object, &bytes)).await
+        run_blocking(move || engine_git::store_lfs_object(&repo_path, &object, &bytes)).await
     }
 }
 
@@ -722,7 +722,7 @@ async fn run_agent(
         let stored = match process.download(&object, action.as_ref(), &progress).await? {
             Ok(file) => {
                 let (repo_path, object) = (server.repo_path().to_owned(), object.clone());
-                run_blocking(move || git_engine::take_lfs_file(&repo_path, &object, &file)).await
+                run_blocking(move || engine_git::take_lfs_file(&repo_path, &object, &file)).await
             }
             Err(error) => Err(error),
         };

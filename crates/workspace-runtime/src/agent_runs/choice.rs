@@ -67,7 +67,7 @@ impl RunServices {
         }
         let commit = match record.run.worktree_path.as_deref() {
             Some(_) if record.resume_session_id.is_some() => return Ok(()),
-            Some(worktree) => git_engine::resolve_head_commit(worktree)?,
+            Some(worktree) => engine_git::resolve_head_commit(worktree)?,
             None => planned_run_commit(source, record.run.kind, &record.task_ref)?,
         };
         self.require_fork_confirmation(
@@ -201,9 +201,9 @@ impl RunServices {
         if self.resolve_isolation_choice_for_path(path)? != IsolationClass::Host {
             return Ok(());
         }
-        let head = git_engine::resolve_head_commit(path)?;
+        let head = engine_git::resolve_head_commit(path)?;
         self.require_fork_confirmation_for_path(path, head.as_deref())?;
-        let target = git_engine::resolve_revision(path, target_branch)?;
+        let target = engine_git::resolve_revision(path, target_branch)?;
         self.require_fork_confirmation_for_path(path, Some(&target))
     }
 
@@ -305,13 +305,13 @@ pub fn is_commit_confirmed_or_own(
     status_path: &str,
     head_commit: &str,
 ) -> Result<bool> {
-    if !git_engine::is_full_oid_hex(head_commit) {
+    if !engine_git::is_full_oid_hex(head_commit) {
         return Ok(false);
     }
     let repository_id = repository_id(common)?;
     let identity = repository_identity_from_directory(common)?;
     Ok(store::has_confirmed_fork_run(store, &repository_id, &identity, head_commit)?
-        || git_engine::is_own_commit(status_path, head_commit)?)
+        || engine_git::is_own_commit(status_path, head_commit)?)
 }
 
 pub fn require_fork_confirmation(
@@ -366,7 +366,7 @@ pub fn set_repository_choice(
 }
 
 pub fn confirm_fork_commit(store: &SqlStore, common: &Path, head_commit: &str) -> Result<()> {
-    if !git_engine::is_full_oid_hex(head_commit) {
+    if !engine_git::is_full_oid_hex(head_commit) {
         return Err(Error::Validation { reason: FORK_COMMIT_NOT_FULL_OID.to_owned() });
     }
     let identity = repository_identity_from_directory(common)?;

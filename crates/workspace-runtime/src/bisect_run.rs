@@ -90,7 +90,7 @@ pub async fn step(
     timeout_secs: u64,
     progress: Option<Arc<dyn FlowProgress>>,
 ) -> Result<BisectRunStepResult, Error> {
-    git_engine::validate_bisect_run_worktree(repository_path, worktree_path, None)?;
+    engine_git::validate_bisect_run_worktree(repository_path, worktree_path, None)?;
     if progress.as_ref().is_some_and(|progress| progress.cancel_requested()) {
         return Ok(BisectRunStepResult::Cancelled);
     }
@@ -136,7 +136,7 @@ pub async fn step(
         .program_path(BISECT_RUN_PROGRAM)
         .ok_or_else(|| Error::Validation { reason: PROGRAM_UNAVAILABLE.to_owned() })?;
     let path = Path::new(worktree_path);
-    let common = git_engine::repository_identity(repository_path)?;
+    let common = engine_git::repository_identity(repository_path)?;
     let identity =
         WorktreeDirectoryIdentity::capture(path).map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
@@ -202,7 +202,7 @@ impl RunLaunch {
             return Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged });
         }
         self.admission.with_binding(|| {
-            git_engine::validate_bisect_run_worktree(
+            engine_git::validate_bisect_run_worktree(
                 &self.repository_path,
                 &self.worktree_path,
                 Some(&self.commit_oid),

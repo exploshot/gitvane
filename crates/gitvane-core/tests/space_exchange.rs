@@ -421,7 +421,7 @@ async fn a_repository_linked_before_code_notes_sends_none() {
     let space = shared_space(&owner, &guest).await;
     let path = owner.path.to_str().unwrap();
     let repository = trust_scope_at(&owner.store, path).unwrap();
-    let root = git_engine::first_parent_root(path, "HEAD").unwrap();
+    let root = engine_git::first_parent_root(path, "HEAD").unwrap();
     let link = store::StoredSpaceLink { root, space: *space.as_bytes() };
     store::link_space_repository(&owner.store, &repository, &link, None).unwrap();
     add_note(&owner);

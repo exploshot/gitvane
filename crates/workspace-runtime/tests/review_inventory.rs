@@ -1,4 +1,4 @@
-use git_engine::{CredentialRequest, CredentialSource, GitCredential, missing_review_commits};
+use engine_git::{CredentialRequest, CredentialSource, GitCredential, missing_review_commits};
 use git_fixtures::commit_worktree as commit;
 use git2::Repository;
 use shared_errors::{Error, ReviewCaptureRejection};

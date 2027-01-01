@@ -28,7 +28,7 @@ const CONFIRMED_STOP_AT_MS: u64 = 1;
 const FIXTURE_PROVIDER_ID: &str = "00000000000000000000000000000001";
 const FIXTURE_PULL_REQUEST_ID: &str = "00000000000000000000000000000002";
 fn identity(repository: &Path, revision: &str) -> PreviewIdentity {
-    let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
+    let common = engine_git::repository_identity(repository.to_str().expect("repository path"))
         .expect("git directory");
     PreviewIdentity {
         repository_identity: RepositoryIdentity::from_directory(&common)
@@ -411,7 +411,7 @@ fn linked_pull_request_with_after_seed<T>(
     let account_id = store::RecordId::generate().expect("account id");
     let provider_id = store::RecordId::generate().expect("provider id");
     let pull_id = store::RecordId::generate().expect("pull id");
-    let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
+    let common = engine_git::repository_identity(repository.to_str().expect("repository path"))
         .expect("common directory");
     let provider = store::ProviderRepositoryRecord {
         id: provider_id.clone(),

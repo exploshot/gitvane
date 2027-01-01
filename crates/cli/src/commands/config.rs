@@ -50,20 +50,20 @@ pub fn run(command: ConfigCommand, target: &Target) -> Result<Output, Failure> {
     let repository = local.repository_path()?;
     match command {
         ConfigCommand::Get { key } => {
-            let value = git_engine::local_config_value(repository, &key)?;
+            let value = engine_git::local_config_value(repository, &key)?;
             let found = value.is_some();
             let text = value.iter().map(|value| format!("{value}\n")).collect();
-            let source = git_engine::included_local_value_source(repository, &key)?;
+            let source = engine_git::included_local_value_source(repository, &key)?;
             settled(GET_COMMAND, "get", Entry { key, value, source }, text, found)
         }
         ConfigCommand::Set { key, value, yes } => {
-            guarded(local, || git_engine::set_local_config_value(repository, &key, &value, yes))?;
+            guarded(local, || engine_git::set_local_config_value(repository, &key, &value, yes))?;
             let entry = Entry { key, value: Some(value), source: None };
             settled(SET_COMMAND, "set", entry, String::new(), true)
         }
         ConfigCommand::Unset { key } => {
             let removed =
-                guarded(local, || git_engine::unset_local_config_value(repository, &key))?;
+                guarded(local, || engine_git::unset_local_config_value(repository, &key))?;
             let entry = Entry { key, value: None, source: None };
             settled(UNSET_COMMAND, "unset", entry, String::new(), removed)
         }

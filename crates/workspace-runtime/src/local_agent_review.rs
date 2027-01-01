@@ -2,7 +2,7 @@ use crate::agent_runs::{RunServices, run_name};
 use crate::flow_live::RUN_WAIT;
 use crate::local_review_threads::ReviewThreads;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
-use git_engine::{LocalPullRequest, OpenLocalPullRequestOutcome};
+use engine_git::{LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, JobCancellationCause, Result};
@@ -423,9 +423,9 @@ fn pinned_pull_request(
     id: &str,
     expected_revision: &str,
 ) -> std::result::Result<(LocalPullRequest, Vec<DiffFile>), LocalAgentReviewAvailability> {
-    let id = git_engine::LocalPullRequestId::parse(id)
+    let id = engine_git::LocalPullRequestId::parse(id)
         .map_err(|_| LocalAgentReviewAvailability::PullRequestUnavailable)?;
-    let opened = git_engine::open_local_pull_request(repository_path, &id)
+    let opened = engine_git::open_local_pull_request(repository_path, &id)
         .map_err(|_| LocalAgentReviewAvailability::RepositoryUnavailable)?;
     let OpenLocalPullRequestOutcome::Found(record) = opened else {
         return Err(LocalAgentReviewAvailability::PullRequestUnavailable);
@@ -433,10 +433,10 @@ fn pinned_pull_request(
     if record.revision_oid != expected_revision {
         return Err(LocalAgentReviewAvailability::RevisionChanged);
     }
-    if record.state != git_engine::LocalPullRequestState::Open {
+    if record.state != engine_git::LocalPullRequestState::Open {
         return Err(LocalAgentReviewAvailability::PullRequestUnavailable);
     }
-    let files = git_engine::diff_tree_to_tree(repository_path, &record.base_oid, &record.head_oid)
+    let files = engine_git::diff_tree_to_tree(repository_path, &record.base_oid, &record.head_oid)
         .map_err(|_| LocalAgentReviewAvailability::DiffUnavailable)?;
     Ok((record, files))
 }
@@ -454,7 +454,7 @@ pub fn prepare_local_agent_review(
     if !path.is_absolute() {
         return Ok(Err(LocalAgentReviewAvailability::RepositoryUnavailable));
     }
-    match git_engine::repository_metadata(&request.repository_path) {
+    match engine_git::repository_metadata(&request.repository_path) {
         Ok(_) => {}
         Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
             return Ok(Err(LocalAgentReviewAvailability::RepositoryUnavailable));
@@ -663,12 +663,12 @@ pub async fn list_admitted_local_agent_reviews(
     repository_path: &str,
     local_pull_request_id: &str,
 ) -> Result<LocalAgentReviewListOutcome> {
-    let Ok(id) = git_engine::LocalPullRequestId::parse(local_pull_request_id) else {
+    let Ok(id) = engine_git::LocalPullRequestId::parse(local_pull_request_id) else {
         return Ok(LocalAgentReviewListOutcome::Unavailable(
             LocalAgentReviewAvailability::PullRequestUnavailable,
         ));
     };
-    match git_engine::open_local_pull_request(repository_path, &id) {
+    match engine_git::open_local_pull_request(repository_path, &id) {
         Ok(OpenLocalPullRequestOutcome::Found(_)) => {}
         Ok(OpenLocalPullRequestOutcome::Missing | OpenLocalPullRequestOutcome::Refused(_)) => {
             return Ok(LocalAgentReviewListOutcome::Unavailable(
@@ -744,7 +744,7 @@ pub fn accept_local_agent_suggestion(
             LocalAgentReviewAvailability::MalformedOutput,
         ));
     }
-    let id = git_engine::LocalPullRequestId::parse(local_pull_request_id)?;
+    let id = engine_git::LocalPullRequestId::parse(local_pull_request_id)?;
     let request = shared_types::CreateLocalReviewThreadRequest {
         repository_path: repository_path.to_owned(),
         local_pull_request_id: shared_types::LocalPullRequestId::new(local_pull_request_id),
@@ -770,13 +770,13 @@ pub fn accept_local_agent_suggestion(
 
 fn current_pull_request(
     repository_path: &str,
-    id: &git_engine::LocalPullRequestId,
+    id: &engine_git::LocalPullRequestId,
 ) -> std::result::Result<LocalPullRequest, LocalAgentReviewAvailability> {
-    match git_engine::open_local_pull_request(repository_path, id)
+    match engine_git::open_local_pull_request(repository_path, id)
         .map_err(|_| LocalAgentReviewAvailability::RepositoryUnavailable)?
     {
         OpenLocalPullRequestOutcome::Found(record)
-            if record.state == git_engine::LocalPullRequestState::Open =>
+            if record.state == engine_git::LocalPullRequestState::Open =>
         {
             Ok(record)
         }
@@ -798,7 +798,7 @@ fn suggestion_body(suggestion: &LocalAgentSuggestion) -> String {
 fn existing_suggestion_thread(
     store: &store::SqlStore,
     repository_path: &str,
-    id: &git_engine::LocalPullRequestId,
+    id: &engine_git::LocalPullRequestId,
     suggestion: &LocalAgentSuggestion,
 ) -> std::result::Result<Option<bool>, LocalAgentReviewAvailability> {
     let threads = ReviewThreads::open(store, repository_path, id)
@@ -845,9 +845,9 @@ async fn carry_pending_suggestions(
             .await
             .map_err(|_| LocalAgentReviewAvailability::StorageUnavailable);
     }
-    let id = git_engine::LocalPullRequestId::parse(local_pull_request_id)
+    let id = engine_git::LocalPullRequestId::parse(local_pull_request_id)
         .map_err(|_| LocalAgentReviewAvailability::PullRequestUnavailable)?;
-    let historical = git_engine::open_local_pull_request_revision(
+    let historical = engine_git::open_local_pull_request_revision(
         repository_path,
         &id,
         report.source_revision_oid.as_str(),
@@ -857,9 +857,9 @@ async fn carry_pending_suggestions(
         return Err(LocalAgentReviewAvailability::RevisionChanged);
     };
     let previous_files =
-        git_engine::diff_tree_to_tree(repository_path, &previous.base_oid, &previous.head_oid)
+        engine_git::diff_tree_to_tree(repository_path, &previous.base_oid, &previous.head_oid)
             .map_err(|_| LocalAgentReviewAvailability::DiffUnavailable)?;
-    let files = git_engine::diff_tree_to_tree(repository_path, &record.base_oid, &record.head_oid)
+    let files = engine_git::diff_tree_to_tree(repository_path, &record.base_oid, &record.head_oid)
         .map_err(|_| LocalAgentReviewAvailability::DiffUnavailable)?;
     let stale_suggestion_ids = report
         .suggestions
@@ -943,7 +943,7 @@ pub async fn settle_admitted_local_agent_suggestion(
     request: &SettleLocalAgentSuggestionRequest,
 ) -> Result<LocalAgentSuggestionOutcome> {
     let unavailable = LocalAgentSuggestionOutcome::Unavailable;
-    let Ok(id) = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())
+    let Ok(id) = engine_git::LocalPullRequestId::parse(request.local_pull_request_id.as_str())
     else {
         return Ok(unavailable(LocalAgentReviewAvailability::PullRequestUnavailable));
     };

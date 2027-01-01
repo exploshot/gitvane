@@ -106,7 +106,7 @@ fn record_scoped_name(key: &PullRequestSnapshotKey) -> String {
         .chain_update(key.number.to_string())
         .finalize();
     let mut name = format!("pr-threads-{digest:x}");
-    name.truncate(git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH);
+    name.truncate(engine_git::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH);
     name
 }
 

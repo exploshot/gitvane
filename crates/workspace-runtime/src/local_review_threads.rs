@@ -110,7 +110,7 @@ fn refused(reason: LocalReviewThreadRefusal) -> LocalReviewThreadMutationOutcome
 pub struct ReviewThreads<'a> {
     store: &'a SqlStore,
     path: &'a str,
-    record: git_engine::LocalPullRequest,
+    record: engine_git::LocalPullRequest,
     scope: ReviewScope,
     document: ReviewThreadDocument,
     legacy_pending: bool,
@@ -120,7 +120,7 @@ impl<'a> ReviewThreads<'a> {
     pub fn open(
         store: &'a SqlStore,
         path: &'a str,
-        id: &git_engine::LocalPullRequestId,
+        id: &engine_git::LocalPullRequestId,
     ) -> Result<Self> {
         let imported = import(store, path, id)?;
         Ok(Self {
@@ -133,7 +133,7 @@ impl<'a> ReviewThreads<'a> {
         })
     }
 
-    pub fn record(&self) -> &git_engine::LocalPullRequest {
+    pub fn record(&self) -> &engine_git::LocalPullRequest {
         &self.record
     }
 
@@ -168,7 +168,7 @@ impl<'a> ReviewThreads<'a> {
         if let Some(reason) = self.closed(&request.expected_revision_oid, true) {
             return Ok(refused(reason));
         }
-        let Some(anchor) = git_engine::local_review_anchor(
+        let Some(anchor) = engine_git::local_review_anchor(
             self.path,
             &self.record.base_oid,
             &self.record.head_oid,
@@ -253,7 +253,7 @@ impl<'a> ReviewThreads<'a> {
 
     fn changed_places(&self) -> Result<Vec<(DiffSide, String)>> {
         let files =
-            git_engine::diff_tree_to_tree(self.path, &self.record.base_oid, &self.record.head_oid)?;
+            engine_git::diff_tree_to_tree(self.path, &self.record.base_oid, &self.record.head_oid)?;
         let places = files.into_iter().flat_map(|file| {
             let old = file.old_path.map(|path| (DiffSide::Old, path));
             old.into_iter().chain(file.new_path.map(|path| (DiffSide::New, path)))
@@ -336,7 +336,7 @@ impl<'a> ReviewThreads<'a> {
                 observed_revision_oid: Some(self.revision()),
             });
         }
-        (writing && self.record.state != git_engine::LocalPullRequestState::Open)
+        (writing && self.record.state != engine_git::LocalPullRequestState::Open)
             .then_some(LocalReviewThreadRefusal::PullRequestNotOpen)
     }
 

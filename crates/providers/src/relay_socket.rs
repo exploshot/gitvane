@@ -1,8 +1,8 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
+use engine_git::network_timeouts::{MAX_SERVER_TIMEOUT_MILLISECONDS, NetworkTimeouts};
 use futures_util::{SinkExt, StreamExt};
-use git_engine::network_timeouts::{MAX_SERVER_TIMEOUT_MILLISECONDS, NetworkTimeouts};
 use reqwest::{
     StatusCode,
     header::{

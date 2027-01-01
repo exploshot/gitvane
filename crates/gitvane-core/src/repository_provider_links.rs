@@ -305,9 +305,9 @@ pub fn snapshot_remote_branch_review_at(
         .to_str()
         .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?;
     let snapshot =
-        git_engine::capture_remote_tracking_snapshot(canonical_git_dir, &remote_ref_name)?;
+        engine_git::capture_remote_tracking_snapshot(canonical_git_dir, &remote_ref_name)?;
     Ok(match snapshot {
-        git_engine::RemoteTrackingSnapshotOutcome::Snapshot(snapshot) => {
+        engine_git::RemoteTrackingSnapshotOutcome::Snapshot(snapshot) => {
             RemoteBranchReviewSnapshotOutcome::Snapshot(RemoteBranchReviewSnapshot {
                 canonical_git_dir: canonical_git_dir.to_string(),
                 remote_ref_name: snapshot.remote_ref_name,
@@ -316,12 +316,12 @@ pub fn snapshot_remote_branch_review_at(
                 observed_oid: snapshot.observed_oid,
             })
         }
-        git_engine::RemoteTrackingSnapshotOutcome::InvalidReference => {
+        engine_git::RemoteTrackingSnapshotOutcome::InvalidReference => {
             RemoteBranchReviewSnapshotOutcome::Unavailable(
                 RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
             )
         }
-        git_engine::RemoteTrackingSnapshotOutcome::MissingRemote => {
+        engine_git::RemoteTrackingSnapshotOutcome::MissingRemote => {
             RemoteBranchReviewSnapshotOutcome::Unavailable(
                 RemoteBranchReviewUnavailableReason::MissingSelectedRemote,
             )
@@ -489,7 +489,7 @@ impl RemoteBranchReviewSource<Error> for LocalRemoteBranchReviewSource<'_> {
         remote_ref_name: String,
     ) -> ReviewFuture<'_, RemoteBranchReviewSnapshotOutcome, Error> {
         Box::pin(async move {
-            let metadata = git_engine::repository_metadata(&repo_path)?;
+            let metadata = engine_git::repository_metadata(&repo_path)?;
             if metadata.common() != self.canonical_git_dir {
                 return Err(Error::Validation {
                     reason: REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED.to_string(),
@@ -699,7 +699,7 @@ where
 }
 
 pub fn partition_remote_identities(
-    remotes: &[git_engine::RemoteEntry],
+    remotes: &[engine_git::RemoteEntry],
 ) -> (Vec<RemoteRepositoryIdentitySnapshot>, Vec<UnrecognizedRemote>) {
     let mut identities = Vec::with_capacity(remotes.len());
     let mut failures = Vec::new();
@@ -728,13 +728,13 @@ pub fn repository_link_discovery(
     let repo_path = repo_path
         .to_str()
         .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?;
-    let remotes = with_configured_urls(git_engine::list_remote_url_views(repo_path)?);
+    let remotes = with_configured_urls(engine_git::list_remote_url_views(repo_path)?);
     repository_link_discovery_from_remotes(canonical_git_dir, &remotes)
 }
 
-fn with_configured_urls(views: git_engine::RemoteUrlViews) -> Vec<git_engine::RemoteEntry> {
-    let git_engine::RemoteUrlViews { mut effective, configured } = views;
-    let rewritten: Vec<git_engine::RemoteEntry> =
+fn with_configured_urls(views: engine_git::RemoteUrlViews) -> Vec<engine_git::RemoteEntry> {
+    let engine_git::RemoteUrlViews { mut effective, configured } = views;
+    let rewritten: Vec<engine_git::RemoteEntry> =
         configured.into_iter().filter(|entry| !effective.contains(entry)).collect();
     effective.extend(rewritten);
     effective
@@ -742,7 +742,7 @@ fn with_configured_urls(views: git_engine::RemoteUrlViews) -> Vec<git_engine::Re
 
 fn repository_link_discovery_from_remotes(
     canonical_git_dir: &Path,
-    remotes: &[git_engine::RemoteEntry],
+    remotes: &[engine_git::RemoteEntry],
 ) -> shared_errors::Result<RepositoryLinkDiscovery> {
     let utf8 = |path: &Path| {
         path.to_str()
@@ -777,7 +777,7 @@ pub fn discover_admitted_repository_link(
                 });
             }
             let remotes =
-                with_configured_urls(git_engine::list_remote_url_views_pinned(directory)?);
+                with_configured_urls(engine_git::list_remote_url_views_pinned(directory)?);
             repository_link_discovery_from_remotes(admission.common(), &remotes)
         })
         .map_err(|error| match error {
@@ -859,14 +859,14 @@ fn validated_local_worktree(common: &Path) -> Result<String, LocalRepositoryIdRe
         common.as_path()
     };
     let listing_path = listing_root.to_str().ok_or_else(unavailable)?;
-    let worktrees = git_engine::list_worktrees(listing_path).map_err(|_| unavailable())?;
+    let worktrees = engine_git::list_worktrees(listing_path).map_err(|_| unavailable())?;
     for worktree in worktrees {
         if worktree.unavailable_reason.is_some() {
             continue;
         }
         let path = Path::new(&worktree.path).canonicalize().map_err(|_| unavailable())?;
         let repo_path = path.to_str().ok_or_else(unavailable)?;
-        let metadata = git_engine::repository_metadata(repo_path).map_err(|_| unavailable())?;
+        let metadata = engine_git::repository_metadata(repo_path).map_err(|_| unavailable())?;
         if metadata.common() == common.as_path() {
             return Ok(repo_path.to_owned());
         }
@@ -1008,7 +1008,7 @@ pub async fn resolve_forward_link(
 
 pub async fn resolve_remote_forward_link(
     store: &store::SqlStore,
-    remotes: &[git_engine::RemoteEntry],
+    remotes: &[engine_git::RemoteEntry],
 ) -> Result<ForwardRepositoryLinkOutcome, Error> {
     let (identities, failures) = partition_remote_identities(remotes);
     resolve_forward_link_with_target(store, None, identities, failures).await
@@ -1016,7 +1016,7 @@ pub async fn resolve_remote_forward_link(
 
 pub async fn resolve_ownership_provider_kind(
     store: &store::SqlStore,
-    remotes: &[git_engine::RemoteEntry],
+    remotes: &[engine_git::RemoteEntry],
 ) -> Result<Option<ProviderKind>, Error> {
     let (identities, failures) = partition_remote_identities(remotes);
     if !failures.is_empty() {

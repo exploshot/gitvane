@@ -1,4 +1,4 @@
-use git_engine::{
+use engine_git::{
     MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, validated_team_document_identifier,
 };
 use iroh::endpoint::{Connection, Incoming, QuicTransportConfig, VarInt, presets::Minimal};
@@ -49,7 +49,7 @@ const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_T
 const MAX_PRESENCE_REQUEST_BYTES: usize =
     1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_PRESENCE_PAYLOAD_BYTES;
 
-pub use git_engine::Converged;
+pub use engine_git::Converged;
 
 pub trait TeamDocumentReplica: Send + Sync + 'static {
     fn converge(

@@ -83,10 +83,10 @@ struct FixtureWorld: Sendable {
         ahead: 2, behind: 1,
         files: [
             CompanionWorkFile(
-                key: "k1", path: "crates/git-engine/src/graph_pages.rs", staged: true, unstaged: false,
+                key: "k1", path: "crates/engine/git/src/graph_pages.rs", staged: true, unstaged: false,
                 untracked: false, conflicted: false),
             CompanionWorkFile(
-                key: "k2", path: "crates/git-engine/src/lib.rs", staged: false, unstaged: true,
+                key: "k2", path: "crates/engine/git/src/lib.rs", staged: false, unstaged: true,
                 untracked: false, conflicted: false),
             CompanionWorkFile(
                 key: "k3", path: "docs/graph-pages.md", staged: false, unstaged: true,
@@ -113,7 +113,7 @@ struct FixtureWorld: Sendable {
         case .discard:
             preview.name = ""
             preview.count = 1
-            preview.files = ["crates/git-engine/src/lib.rs"]
+            preview.files = ["crates/engine/git/src/lib.rs"]
         case .rebase:
             preview.name = "main"
             preview.target = workspace.branch
@@ -210,8 +210,8 @@ struct FixtureWorld: Sendable {
             CompanionToolCall(
                 callId: "t1", repository: "a", runId: "a1", runTitle: "Port the commit graph to indexed lanes",
                 fence: 1, sequence: 12, tool: "commit_proposal", argumentSha256: String(repeating: "5a", count: 32),
-                arguments: #"{"message":"refactor(git-engine): one lane table","files":["#
-                    + #"{"path":"crates/git-engine/src/lanes.rs","content":"pub struct Lanes {\n    rows: Vec<Lane>,\n}"}]}"#,
+                arguments: #"{"message":"refactor(engine-git): one lane table","files":["#
+                    + #"{"path":"crates/engine/git/src/lanes.rs","content":"pub struct Lanes {\n    rows: Vec<Lane>,\n}"}]}"#,
                 hiddenCharacters: 214, askedAtMs: ago(2), deadlineMs: ago(-8))
         ],
         reviews: [
@@ -261,8 +261,8 @@ struct FixtureWorld: Sendable {
                 conflicted: 1, staged: 1, unstaged: 2,
                 files: [
                     CompanionFile(path: "crates/store/src/engine/mod.rs", conflicted: true, staged: false, unstaged: false),
-                    CompanionFile(path: "crates/git-engine/src/graph_layout.rs", conflicted: false, staged: true, unstaged: true),
-                    CompanionFile(path: "crates/git-engine/tests/lanes.rs", conflicted: false, staged: false, unstaged: true),
+                    CompanionFile(path: "crates/engine/git/src/graph_layout.rs", conflicted: false, staged: true, unstaged: true),
+                    CompanionFile(path: "crates/engine/git/tests/lanes.rs", conflicted: false, staged: false, unstaged: true),
                 ])
         case "b":
             CompanionStatus(
@@ -290,7 +290,7 @@ struct FixtureWorld: Sendable {
             comments: ([
                 CompanionReviewComment(
                     author: "mira", body: "Does this keep the page alive while the reader still scrolls?",
-                    path: "crates/git-engine/src/graph_pages.rs", line: 88, thread: "t1",
+                    path: "crates/engine/git/src/graph_pages.rs", line: 88, thread: "t1",
                     resolved: true, createdAt: "2026-12-22T09:12:00Z", id: "c1", canReply: true,
                     canResolve: true, canEdit: false, canDelete: false),
                 CompanionReviewComment(
@@ -299,7 +299,7 @@ struct FixtureWorld: Sendable {
                     id: nil, canReply: false, canResolve: false, canEdit: false, canDelete: false),
                 CompanionReviewComment(
                     author: "ada", body: "I will rename this before the merge.",
-                    path: "crates/git-engine/src/graph_pages.rs", line: 89, thread: "t2",
+                    path: "crates/engine/git/src/graph_pages.rs", line: 89, thread: "t2",
                     resolved: false, createdAt: "2026-12-22T10:30:00Z", id: "c2", canReply: true,
                     canResolve: true, canEdit: true, canDelete: true),
             ] + Self.comments + replies).map(applied),
@@ -387,9 +387,9 @@ struct FixtureWorld: Sendable {
     }
 
     static let filePaths = [
-        "crates/git-engine/src/graph_pages.rs",
-        "crates/git-engine/src/commit_graph.rs",
-        "crates/git-engine/tests/pages.rs",
+        "crates/engine/git/src/graph_pages.rs",
+        "crates/engine/git/src/commit_graph.rs",
+        "crates/engine/git/tests/pages.rs",
     ]
 
     private func diff(
@@ -441,8 +441,8 @@ struct FixtureWorld: Sendable {
             I read graph_layout.rs and incremental_graph_layout.rs.
             Both keep their own lane table. I will move the shared part into lanes.rs.
 
-            Editing <repository>/crates/git-engine/src/lanes.rs
-            Editing <repository>/crates/git-engine/src/graph_layout.rs
+            Editing <repository>/crates/engine/git/src/lanes.rs
+            Editing <repository>/crates/engine/git/src/graph_layout.rs
             The lane of a merge parent was looked up twice per row. Now once.
             Next: the test for octopus merges.
             """

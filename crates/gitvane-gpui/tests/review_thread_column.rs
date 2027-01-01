@@ -481,7 +481,7 @@ fn open_agent_thread_shows_agents_on_the_filtered_bus_panel() {
         .block_on(session.open_repository(directory.path().join("repository")))
         .expect("repository");
     let common =
-        git_engine::repository_identity(repository.to_str().expect("path")).expect("common");
+        engine_git::repository_identity(repository.to_str().expect("path")).expect("common");
     let run = shared_types::AgentRunId::generate().expect("run");
     let seed = bus_seed::BusSeed::open(&data).expect("seed");
     let mut record = bus_seed::StoredAgentRun::running(&run.to_hex(), "owner", 1, None);

@@ -34,7 +34,7 @@ const MCP_BYTE_ARRAY_JSON_MULTIPLIER: usize = 4;
 const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
 const MAX_FRAME_ID_PREFIX_BYTES: usize = 4 * 1024;
 pub const MAX_LINE_BYTES: usize = MCP_BYTE_ARRAY_JSON_MULTIPLIER
-    * git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES
+    * engine_git::MAX_MERGED_CONFLICT_CONTENT_BYTES
     + MCP_FRAME_OVERHEAD_BYTES;
 pub const MAX_ARGUMENTS: usize = 64;
 const MIN_EMITTED_VALUES: usize = 1;
@@ -1979,7 +1979,7 @@ async fn run_contained(
     commands::run_with_placement(
         command,
         global,
-        git_engine::WorktreePlacement::ContainedInRepository,
+        engine_git::WorktreePlacement::ContainedInRepository,
         lease,
         true,
     )

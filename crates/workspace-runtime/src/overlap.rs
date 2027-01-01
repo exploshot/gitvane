@@ -29,7 +29,7 @@ impl OverlapIndex {
                 reason: "active worktree count exceeds the overlap bound".to_owned(),
             });
         }
-        let registered: BTreeMap<String, Worktree> = git_engine::list_worktrees(repo_path)?
+        let registered: BTreeMap<String, Worktree> = engine_git::list_worktrees(repo_path)?
             .into_iter()
             .map(|worktree| (worktree.path.clone(), worktree))
             .collect();
@@ -63,7 +63,7 @@ impl OverlapIndex {
                 continue;
             };
             let target = format!("refs/heads/{branch}");
-            match git_engine::resolve_revision(repo_path, &target) {
+            match engine_git::resolve_revision(repo_path, &target) {
                 Ok(head) => {
                     branch_heads.insert(owner.path.clone(), head);
                 }
@@ -95,7 +95,7 @@ impl OverlapIndex {
                 else {
                     continue;
                 };
-                let base = git_engine::resolve_merge_base(repo_path, left_head, right_head)?;
+                let base = engine_git::resolve_merge_base(repo_path, left_head, right_head)?;
                 let left_files = load_changed_ranges(
                     pair.0,
                     &base,
@@ -226,8 +226,8 @@ fn load_changed_ranges(
         unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
         return Ok(None);
     }
-    match git_engine::changed_ranges_bounded(&owner.path, base, MAX_CACHED_DIFF_BYTES) {
-        Ok(git_engine::BoundedChangedRanges::Complete { files, bytes: byte_count }) => {
+    match engine_git::changed_ranges_bounded(&owner.path, base, MAX_CACHED_DIFF_BYTES) {
+        Ok(engine_git::BoundedChangedRanges::Complete { files, bytes: byte_count }) => {
             record_truncation(&owner.path, &files, truncated);
             let bytes = serde_json::to_vec(&files)
                 .map_err(|_| Error::Validation { reason: GENERATION_ENCODING.to_owned() })?;
@@ -236,7 +236,7 @@ fn load_changed_ranges(
                 .insert((owner.path.clone(), base.to_owned()), Some((files.clone(), byte_count)));
             Ok(Some((files, byte_count)))
         }
-        Ok(git_engine::BoundedChangedRanges::Truncated) => {
+        Ok(engine_git::BoundedChangedRanges::Truncated) => {
             mark_cache_truncated(&owner.path, truncated);
             cached_diffs.insert(key, None);
             Ok(None)
@@ -262,10 +262,10 @@ fn mark_cache_truncated(owner: &str, truncated: &mut BTreeMap<String, OverlapTru
 }
 
 fn worktree_unavailable_reason(path: &str) -> Result<Option<OverlapUnavailableReason>, Error> {
-    match git_engine::repository_metadata(path) {
+    match engine_git::repository_metadata(path) {
         Ok(_) => Ok(None),
         Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
-            Ok(Some(match git_engine::repository_unavailable_reason(std::path::Path::new(path)) {
+            Ok(Some(match engine_git::repository_unavailable_reason(std::path::Path::new(path)) {
                 shared_types::RepositoryUnavailableReason::Missing => {
                     OverlapUnavailableReason::Missing
                 }

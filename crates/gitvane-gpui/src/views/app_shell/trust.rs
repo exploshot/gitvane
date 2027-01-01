@@ -50,7 +50,7 @@ impl AppShell {
         let checked = path.clone();
         let checking = cx
             .background_executor()
-            .spawn(async move { git_engine::discover_repository_root(&checked, false) });
+            .spawn(async move { engine_git::discover_repository_root(&checked, false) });
         cx.spawn(async move |shell, cx| {
             let found = checking.await;
             let applied = shell.update(cx, |shell, cx| {
@@ -103,7 +103,7 @@ impl AppShell {
         let Some(question) = self.trust.question.take() else {
             return;
         };
-        match git_engine::trust_folder(&question.folder) {
+        match engine_git::trust_folder(&question.folder) {
             Ok(()) => match question.then {
                 Some(then) => self.open_checked_repository(question.requested, cx, then),
                 None => self

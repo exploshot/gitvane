@@ -23,7 +23,7 @@ base64 = { workspace = true }
 dependency-insights = { workspace = true }
 unicode-width = { workspace = true }
 getrandom = { workspace = true }
-git-engine = { workspace = true }
+engine-git = { workspace = true }
 git2 = { workspace = true, optional = true, features = ["vendored-openssl"] }
 openssl = { workspace = true, optional = true, features = ["vendored"] }
 gitvane-core = { workspace = true }

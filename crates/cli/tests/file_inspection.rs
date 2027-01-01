@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const EXPECTED_HISTORY: usize = 2;
-const BEYOND_ONE_REPLY_BYTES: usize = git_engine::MAX_ARCHIVE_BYTES + 1;
+const BEYOND_ONE_REPLY_BYTES: usize = engine_git::MAX_ARCHIVE_BYTES + 1;
 const SLOW_TO_COMPRESS_BYTES: usize = 128 * 1024 * 1024;
 const PARTIAL_WAIT: Duration = Duration::from_secs(60);
 const PARTIAL_POLL: Duration = Duration::from_millis(2);
@@ -181,7 +181,7 @@ fn gv_archive_expands_export_subst_and_keeps_unknown_placeholders() {
 fn gv_archive_stops_an_expansion_that_outgrows_the_limit() {
     let fixture = repository();
     crate::common::commit_file(&fixture, ".gitattributes", "*.version export-subst\n");
-    let repeated = format!("$Format:{}$\n", "%B".repeat(git_engine::MAX_ARCHIVE_BYTES / 1024));
+    let repeated = format!("$Format:{}$\n", "%B".repeat(engine_git::MAX_ARCHIVE_BYTES / 1024));
     test_support::write_and_stage(&fixture.repo, "a.version", &repeated);
     let head = fixture.repo.head().unwrap().target().unwrap();
     test_support::commit_staged_to(

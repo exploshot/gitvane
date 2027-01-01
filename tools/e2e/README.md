@@ -5,7 +5,7 @@
 Run `make build-e2e-fixtures` on an engine matching the E2E runner architecture.
 Set `GITVANE_FIXTURE_BIN=dist/e2e/e2e_fixtures` to the exported executable.
 Repository creation
-and reference writes happen inside `git-engine`; the wrapper only selects the
+and reference writes happen inside `engine-git`; the wrapper only selects the
 fixtures and their destination.
 
 ```sh

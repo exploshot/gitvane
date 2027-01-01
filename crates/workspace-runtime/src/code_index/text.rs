@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use git_engine::BlobSymbol;
+use engine_git::BlobSymbol;
 
 use super::secrets::secret_lines;
 

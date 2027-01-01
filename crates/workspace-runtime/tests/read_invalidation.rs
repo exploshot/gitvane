@@ -61,7 +61,7 @@ fn spawn_status(
                 Some(path),
                 Some(job),
                 move |_| {
-                    let status = git_engine::get_repository_status(repository.to_str().unwrap())?;
+                    let status = engine_git::get_repository_status(repository.to_str().unwrap())?;
                     if let Some((entered, release)) = hold {
                         entered.send(()).unwrap();
                         release.recv_timeout(DEADLINE).unwrap();

@@ -27,7 +27,7 @@ pub fn local_key_vault() -> KeychainKeyVault {
     KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT)
 }
 
-pub fn skipped_entry_text(entry: &git_engine::SkippedTeamDocumentRef) -> String {
+pub fn skipped_entry_text(entry: &engine_git::SkippedTeamDocumentRef) -> String {
     match &entry.cause {
         Some(cause) => format!("{}: {} ({cause})", entry.ref_name, entry.reason),
         None => format!("{}: {}", entry.ref_name, entry.reason),
@@ -131,7 +131,7 @@ impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica 
         document: String,
         requester: team_docs::DeviceId,
         remote: Option<Vec<u8>>,
-    ) -> Result<git_engine::Converged> {
+    ) -> Result<engine_git::Converged> {
         self.0.converge(document, requester, remote).await
     }
 

@@ -320,7 +320,7 @@ async fn linked_repository_fixture()
     store.seed_provider_repository(repository.clone()).await.expect("repository stored");
     let checkout = directory.path().join("checkout");
     git2::Repository::init(&checkout).expect("local repository");
-    let git_dir = git_engine::repository_identity(checkout.to_str().expect("checkout path"))
+    let git_dir = engine_git::repository_identity(checkout.to_str().expect("checkout path"))
         .expect("repository identity");
     let local = store::RepositoryRecord {
         display_name: "checkout".to_owned(),

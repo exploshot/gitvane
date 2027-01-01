@@ -394,7 +394,7 @@ fn an_oversized_patch_file_is_refused_before_it_is_read() {
     let files = tempfile::tempdir().expect("files");
     let oversized = files.path().join("oversized.patch");
     std::fs::File::create(&oversized)
-        .and_then(|file| file.set_len(git_engine::MAX_PATCH_BYTES as u64 + 1))
+        .and_then(|file| file.set_len(engine_git::MAX_PATCH_BYTES as u64 + 1))
         .expect("sparse patch file");
     let refused = tokio.block_on(runtime.read_patch_file(oversized)).expect_err("refused");
     assert!(refused.to_string().contains("size limit"), "{refused}");

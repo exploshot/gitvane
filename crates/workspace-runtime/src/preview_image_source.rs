@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git_engine::{RevisionBlobReader, RevisionTreeListingTruncation};
+use engine_git::{RevisionBlobReader, RevisionTreeListingTruncation};
 use serde::Serialize;
 use shared_types::preview::PreviewRejection;
 

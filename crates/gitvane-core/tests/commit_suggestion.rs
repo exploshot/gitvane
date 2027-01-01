@@ -449,7 +449,7 @@ async fn nothing_staged_is_refused_in_the_shared_read() {
     let gathered = clean.clone().gather(false, new_hint()).await;
     for refused in [basis.expect_err("basis"), gathered.expect_err("material")] {
         assert!(
-            matches!(&refused, Error::Validation { reason } if reason == git_engine::EMPTY_INDEX),
+            matches!(&refused, Error::Validation { reason } if reason == engine_git::EMPTY_INDEX),
             "{refused:?}"
         );
     }

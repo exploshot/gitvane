@@ -1637,7 +1637,7 @@ impl ProviderReviewModel {
 
     pub fn shows_drawing_text(&self) -> bool {
         self.selected_file().is_some_and(|file| {
-            file.patch.is_some() && git_engine::is_drawing_path(file.path.as_bytes())
+            file.patch.is_some() && engine_git::is_drawing_path(file.path.as_bytes())
         })
     }
 
@@ -1660,11 +1660,11 @@ impl ProviderReviewModel {
         let image = [Some(&file.path), file.previous_path.as_ref()]
             .into_iter()
             .flatten()
-            .any(|path| git_engine::is_image_path(path.as_bytes()));
+            .any(|path| engine_git::is_image_path(path.as_bytes()));
         let lfs_text = self
             .parsed
             .peek(&file.path)
-            .is_some_and(|parsed| git_engine::is_lfs_text_pointer_change(&parsed));
+            .is_some_and(|parsed| engine_git::is_lfs_text_pointer_change(&parsed));
         (self.merge_base_of(&file.path).is_some() || image || lfs_text).then_some(())?;
         Some((
             self.shown_base()?.to_owned(),
@@ -1700,7 +1700,7 @@ impl ProviderReviewModel {
             && let Some(pointer) = self
                 .selected_file()
                 .and_then(|file| self.parsed.peek(&file.path))
-                .filter(|file| git_engine::is_lfs_text_pointer_change(file))
+                .filter(|file| engine_git::is_lfs_text_pointer_change(file))
         {
             file.hunks = pointer.hunks.clone();
         }

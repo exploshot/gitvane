@@ -37,17 +37,17 @@ pub fn create_stack_from_plan_impl(
     canonical: PathBuf,
 ) -> Result<Stack> {
     let repo_path = path_to_utf8_owned(&canonical)?;
-    let identity = path_to_utf8_owned(&git_engine::repository_identity(&repo_path)?)?;
+    let identity = path_to_utf8_owned(&engine_git::repository_identity(&repo_path)?)?;
     let draft = store::load_stack_plan_draft(&store, &identity)?
         .ok_or_else(|| Error::Validation { reason: NO_PLAN_DRAFT.to_string() })?;
     let display_name = validated_display_name(&draft.display_name)?;
     let trunk =
-        git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?
+        engine_git::StackRepository::open(&repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?
             .default_trunk_branch()?;
     let stack_id = StackId::new(store::RecordId::generate()?.as_str().to_string());
     reject_owned_branches(services, &store, &identity, &draft)?;
-    let sources: Vec<git_engine::StackPlanSource> = draft.layers.iter().map(plan_source).collect();
-    let materialized = git_engine::materialize_stack_plan(&repo_path, &trunk, &sources)?;
+    let sources: Vec<engine_git::StackPlanSource> = draft.layers.iter().map(plan_source).collect();
+    let materialized = engine_git::materialize_stack_plan(&repo_path, &trunk, &sources)?;
     let titles = layer_titles(&draft);
     let stack = plan_stack(stack_id, identity.clone(), display_name, &trunk, &materialized);
     let persisted = persist_plan(
@@ -83,7 +83,7 @@ fn persist_plan(
 }
 
 fn rollback_failure(
-    materialized: &[git_engine::MaterializedStackBranch],
+    materialized: &[engine_git::MaterializedStackBranch],
     original: &Error,
     rollback: &Error,
 ) -> Error {
@@ -225,7 +225,7 @@ pub fn layer_faults(
             .any(|(other, candidate)| other != position && layer_branch(candidate) == branch);
         if duplicate {
             Some(LAYER_BRANCH_DUPLICATE)
-        } else if !existing && git_engine::validated_branch_name(branch).is_err() {
+        } else if !existing && engine_git::validated_branch_name(branch).is_err() {
             Some(LAYER_BRANCH_INVALID)
         } else if existing && !known {
             Some(LAYER_BRANCH_GONE)
@@ -244,17 +244,17 @@ pub fn layer_faults(
     layers.iter().enumerate().map(|(position, layer)| fault(position, layer)).collect()
 }
 
-fn plan_source(layer: &store::StackPlanLayer) -> git_engine::StackPlanSource {
+fn plan_source(layer: &store::StackPlanLayer) -> engine_git::StackPlanSource {
     match &layer.source {
         store::StackPlanLayerSource::Existing { branch } => {
-            git_engine::StackPlanSource::Existing { branch: branch.clone() }
+            engine_git::StackPlanSource::Existing { branch: branch.clone() }
         }
-        store::StackPlanLayerSource::Commits { oids } => git_engine::StackPlanSource::Commits {
+        store::StackPlanLayerSource::Commits { oids } => engine_git::StackPlanSource::Commits {
             branch_name: layer.branch_name.clone(),
             oids: oids.clone(),
         },
         store::StackPlanLayerSource::Empty => {
-            git_engine::StackPlanSource::Empty { branch_name: layer.branch_name.clone() }
+            engine_git::StackPlanSource::Empty { branch_name: layer.branch_name.clone() }
         }
     }
 }
@@ -297,7 +297,7 @@ fn plan_stack(
     repository_identity: String,
     display_name: String,
     trunk_branch: &str,
-    materialized: &[git_engine::MaterializedStackBranch],
+    materialized: &[engine_git::MaterializedStackBranch],
 ) -> Stack {
     let mut nodes = Vec::with_capacity(materialized.len());
     let mut edges = Vec::with_capacity(materialized.len());
@@ -335,7 +335,7 @@ fn roll_back(
     repository_identity: &str,
     repo_path: &str,
     draft: &store::StackPlanDraft,
-    materialized: &[git_engine::MaterializedStackBranch],
+    materialized: &[engine_git::MaterializedStackBranch],
     titles: &[(String, String)],
 ) -> Result<()> {
     for (branch_name, _) in titles {
@@ -343,14 +343,14 @@ fn roll_back(
     }
     store::save_stack_plan_draft(store, repository_identity, draft)?;
     for branch in materialized.iter().filter(|branch| branch.created) {
-        git_engine::delete_branch(
+        engine_git::delete_branch(
             repo_path,
             &BranchDeleteRequest {
                 branch_name: branch.branch_name.clone(),
                 force: true,
                 expected_tip_oid: Some(branch.tip_oid.clone()),
             },
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )?;
     }
     Ok(())

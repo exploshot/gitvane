@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use git_engine::{
+use engine_git::{
     ReviewDiffFileEvidence, RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation,
 };
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ pub fn write_preview_configuration(
         Ok(yaml) => yaml,
         Err(rejection) => return PreviewExportOutcome::Rejected(rejection),
     };
-    match git_engine::export_preview_configuration_file(repository_path, proposal, &yaml) {
+    match engine_git::export_preview_configuration_file(repository_path, proposal, &yaml) {
         Ok(outcome) => outcome,
         Err(_) => PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository),
     }
@@ -519,7 +519,7 @@ fn changed_paths(
     repository_path: &str,
     [base, head]: [&str; 2],
 ) -> shared_errors::Result<BTreeSet<Vec<u8>>> {
-    let fork = match git_engine::resolve_merge_base(repository_path, base, head) {
+    let fork = match engine_git::resolve_merge_base(repository_path, base, head) {
         Ok(fork) => fork,
         Err(error) => return unranked_if_not_here(error),
     };
@@ -672,7 +672,7 @@ pub fn checkout_configuration(
     if reader.path_entry_exists(CONFIG_YAML)? || reader.path_entry_exists(CONFIG_YML)? {
         return Ok(None);
     }
-    Ok(match git_engine::read_preview_configuration_file(repository_path) {
+    Ok(match engine_git::read_preview_configuration_file(repository_path) {
         Ok(text) => text.map(|text| file_draft(&reader, &text, managed_image, context)),
         Err(rejection) => Some(Err(rejection)),
     })
@@ -734,7 +734,7 @@ pub fn preview_configuration(
 }
 
 pub(crate) fn configuration_has_comments(repository_path: &str) -> Result<bool, PreviewRejection> {
-    let Some(yaml) = git_engine::read_preview_configuration_file(repository_path)? else {
+    let Some(yaml) = engine_git::read_preview_configuration_file(repository_path)? else {
         return Ok(false);
     };
     read_preview_yaml(&yaml)?;
@@ -752,7 +752,7 @@ pub(crate) fn edit_preview_configuration(
     context: &ResolutionContext,
 ) -> shared_errors::Result<PreviewConfigurationOutcome> {
     let edited =
-        git_engine::read_preview_configuration_file(repository_path).and_then(|existing| {
+        engine_git::read_preview_configuration_file(repository_path).and_then(|existing| {
             edit_preview_yaml(existing.as_deref(), layers, edit, managed_image, context)
         });
     let (yaml, mut draft) = match edited {
@@ -765,7 +765,7 @@ pub(crate) fn edit_preview_configuration(
     }
     required_layers(&draft.proposal)?;
     let saved =
-        git_engine::save_preview_configuration_file(repository_path, &draft.proposal, &yaml)?;
+        engine_git::save_preview_configuration_file(repository_path, &draft.proposal, &yaml)?;
     Ok(match saved {
         PreviewExportOutcome::Exported => PreviewConfigurationOutcome::Draft(Box::new(draft)),
         PreviewExportOutcome::Rejected(rejection) => {

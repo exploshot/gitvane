@@ -11,7 +11,7 @@ use agents::{
     RepositoryLeaseStatus, RunBackendHandle, RunContext, RunHandle, RunLifecycle, RunTransition,
     RunnerLiveness, RunnerStopReport, RunnerStopVerdict, apply_run_transition,
 };
-use git_engine::AgentWorktreeIdentity;
+use engine_git::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 use shared_types::agent_runtime::{
     AgentRunId, IsolationClass, RunFailure, RunState, WorktreeDisposition, WorktreeId,

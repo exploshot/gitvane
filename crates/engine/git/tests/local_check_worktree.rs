@@ -1,0 +1,119 @@
+#![cfg(unix)]
+
+use engine_git::{
+    create_local_check_worktree, preview_source_context, recover_local_check_worktree,
+};
+use git2::{Repository, Signature};
+
+const AUTHOR: &str = "GitVane";
+const EMAIL: &str = "checks@gitvane.invalid";
+const MESSAGE: &str = "fixture";
+
+#[test]
+fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch() {
+    let (directory, repository) = test_support::repository();
+    let tree_oid = repository.treebuilder(None).expect("tree builder").write().expect("tree");
+    let tree = repository.find_tree(tree_oid).expect("tree");
+    let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
+    let head_oid = repository
+        .commit(Some("HEAD"), &signature, &signature, MESSAGE, &tree, &[])
+        .expect("fixture commit");
+    let path = directory.path().to_str().expect("fixture path");
+
+    let worktree = create_local_check_worktree(
+        path,
+        &head_oid.to_string(),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree");
+    let isolated = Repository::open(worktree.path()).expect("isolated repository");
+    assert!(isolated.head_detached().expect("head state"));
+    assert_eq!(isolated.head().expect("head").target(), Some(head_oid));
+
+    let references = repository
+        .references()
+        .expect("list references")
+        .map(|reference| reference.expect("reference").name().expect("reference name").to_owned())
+        .collect::<Vec<_>>();
+    assert!(!references.is_empty(), "source reference population");
+    let temporary_references = references
+        .iter()
+        .filter(|name| name.starts_with("refs/heads/gitvane/") || name.starts_with("refs/gitvane/"))
+        .collect::<Vec<_>>();
+    assert_eq!(temporary_references.len(), 0, "temporary reference population");
+
+    drop(isolated);
+    let worktree_path = worktree.path().to_path_buf();
+    let common_repository_path = worktree.common_repository_path().to_path_buf();
+    worktree.remove().expect("remove worktree");
+    assert!(!worktree_path.exists(), "worktree directory remains");
+    let common_repository = Repository::open(common_repository_path).expect("common repository");
+    assert_eq!(common_repository.worktrees().expect("list worktrees").len(), 0);
+    let hook = repository.path().join("hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    crate::common::script_fixture::write_executable(
+        &hook,
+        "#!/bin/sh\nwhile read old new reference; do printf '%s %s %s\\n' \"$old\" \"$new\" \"$reference\" >> hook-input; case \"$new\" in 0000000000000000000000000000000000000000) exit 1;; esac; done\n",
+    );
+    let error = match create_local_check_worktree(
+        path,
+        &head_oid.to_string(),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("temporary reference deletion must be refused"),
+    };
+    assert!(matches!(error, shared_errors::Error::ReferenceTransactionHookRejected { .. }));
+    assert_eq!(repository.worktrees().unwrap().len(), 0);
+    let references = repository.references().unwrap().map(Result::unwrap).collect::<Vec<_>>();
+    assert!(!references.is_empty());
+    assert!(references.iter().all(|reference| {
+        !reference.name().unwrap().starts_with("refs/heads/gitvane/local-checks/")
+    }));
+    let input = std::fs::read_to_string(directory.path().join("hook-input")).unwrap();
+    assert_eq!(input.lines().count(), 7);
+    assert!(
+        input.starts_with(&format!(
+            "{} {head_oid} refs/heads/gitvane/local-checks/",
+            "0".repeat(40)
+        ))
+    );
+    assert!(
+        input.contains(&format!("{head_oid} {} refs/heads/gitvane/local-checks/", "0".repeat(40)))
+    );
+}
+
+#[test]
+fn interrupted_local_check_worktree_with_independent_directory_name_is_recovered() {
+    let (directory, repository) = test_support::repository();
+    let tree_oid = repository.treebuilder(None).expect("tree builder").write().expect("tree");
+    let tree = repository.find_tree(tree_oid).expect("tree");
+    let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
+    let head_oid = repository
+        .commit(Some("HEAD"), &signature, &signature, MESSAGE, &tree, &[])
+        .expect("fixture commit");
+    let active_path = directory.path().to_str().expect("active path");
+    let workspace = create_local_check_worktree(
+        active_path,
+        &head_oid.to_string(),
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("managed workspace");
+    let (active_context, _) = preview_source_context(active_path).expect("active context");
+    let (managed_context, _) =
+        preview_source_context(workspace.path().to_str().expect("managed path"))
+            .expect("managed context");
+    assert_ne!(active_context, managed_context);
+    let common = workspace.common_repository_path().to_path_buf();
+    let name = workspace.name().to_owned();
+    let path = workspace.path().to_path_buf();
+    assert_ne!(path.file_name().and_then(|part| part.to_str()), Some(name.as_str()));
+    std::mem::forget(workspace);
+    assert_eq!(repository.worktrees().expect("registered worktrees").len(), 1);
+
+    recover_local_check_worktree(&common, &name, &path).expect("recovered workspace");
+    assert!(!path.exists());
+    assert_eq!(repository.worktrees().expect("registered worktrees").len(), 0);
+    assert_eq!(repository.head().expect("active head").target(), Some(head_oid));
+    recover_local_check_worktree(&common, &name, &path).expect("idempotent recovery");
+}

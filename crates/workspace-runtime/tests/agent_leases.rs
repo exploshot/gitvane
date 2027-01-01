@@ -37,7 +37,7 @@ fn repository(root: &Path) -> (PathBuf, PathBuf) {
         Some(path) => path,
         None => panic!("fixture repository path is not UTF-8"),
     };
-    let common = match git_engine::repository_identity(path) {
+    let common = match engine_git::repository_identity(path) {
         Ok(common) => common,
         Err(error) => panic!("failed to derive common repository path: {error}"),
     };

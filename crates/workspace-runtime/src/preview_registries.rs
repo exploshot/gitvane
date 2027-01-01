@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use git_engine::RevisionBlobReader;
+use engine_git::RevisionBlobReader;
 use shared_errors::Error;
 use shared_types::microvm::valid_egress_host_pattern;
 use shared_types::preview::{PREVIEW_TOOLCHAIN_REGISTRIES, PreviewProposal, PreviewRejection};

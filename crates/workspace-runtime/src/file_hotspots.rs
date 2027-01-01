@@ -75,7 +75,7 @@ pub fn from_indexed_commits(
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<FileHotspots> {
     checkpoint()?;
-    match git_engine::repository_metadata(repository_path) {
+    match engine_git::repository_metadata(repository_path) {
         Ok(_) => {}
         Err(error) if error.is_repository_unavailable() => {
             return Ok(unavailable("repository is unavailable"));
@@ -102,7 +102,7 @@ pub fn from_indexed_commits(
             }
             None => DiffTarget::EmptyTreeToTree { new_sha: commit.sha.clone() },
         };
-        let stats = git_engine::get_diff_file_stats_with_checkpoint(
+        let stats = engine_git::get_diff_file_stats_with_checkpoint(
             repository_path,
             &target,
             &[],

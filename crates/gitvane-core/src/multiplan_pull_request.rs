@@ -42,7 +42,7 @@ pub async fn prepare_multiplan_pull_request<Failure: From<Error>>(
     let repository_path = PathBuf::from(&target.repository_path);
     let identity_path = target.repository_path.clone();
     let canonical_git_dir =
-        run_blocking(IDENTITY_OPERATION, move || git_engine::repository_identity(&identity_path))
+        run_blocking(IDENTITY_OPERATION, move || engine_git::repository_identity(&identity_path))
             .await?;
     let discovery = discover_remotes(&repository_path, &canonical_git_dir).await?;
     let linked = resolve_linked_account(sql, discovery.clone()).await?;

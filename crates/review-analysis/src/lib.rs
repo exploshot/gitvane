@@ -26,7 +26,7 @@ pub use reconciliation::{
 };
 pub use script_paths::jsonc;
 
-use git_engine::{
+use engine_git::{
     AnchorRequest, ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, RevisionBlobReader,
     RevisionBlobSource, RevisionText, build_anchor, exact_tree_to_tree_review_evidence,
 };
@@ -37,7 +37,7 @@ use crate::ordering::{
 };
 use crate::phase::{PhaseTimer, PhaseTotal};
 use crate::tokens::{test_subject_stem, tokenize_hunk};
-use git_engine::syntax_facts::{SyntaxBudget, SyntaxFacts, syntax_facts, syntax_facts_supported};
+use engine_git::syntax_facts::{SyntaxBudget, SyntaxFacts, syntax_facts, syntax_facts_supported};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::account_registry::MAX_ACCOUNTS;
 use shared_types::pull_request_inbox::PrInboxStaleReason;

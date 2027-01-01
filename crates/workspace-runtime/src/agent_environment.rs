@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
+use engine_git::{RevisionBlobSource, RevisionTreeListingTruncation};
 use glob::{MatchOptions, Pattern};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -415,7 +415,7 @@ pub fn environment_target(repository: &Path, head: Option<String>) -> Result<Env
     let path = repository.to_str().ok_or_else(unavailable)?;
     let revision = head.ok_or_else(unavailable)?;
     let canonical = repository.canonicalize().map_err(|_| unavailable())?;
-    let metadata = git_engine::repository_metadata(canonical.to_str().ok_or_else(unavailable)?)?;
+    let metadata = engine_git::repository_metadata(canonical.to_str().ok_or_else(unavailable)?)?;
     let repository_id = metadata.common().to_str().ok_or_else(unavailable)?;
     Ok(EnvironmentTarget {
         path: path.to_owned(),

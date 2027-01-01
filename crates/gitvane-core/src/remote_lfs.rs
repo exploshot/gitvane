@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use git_engine::{
+use engine_git::{
     CredentialRequest, GitCredential, LeftPointer, LfsEndpointSource, LfsFile, LfsObject,
     LfsPermission, RemoteIntent, lfs_origin,
 };

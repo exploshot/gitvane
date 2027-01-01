@@ -19,7 +19,7 @@ A check with lints and tests, without any secret, runs on GitHub's runners after
 
 - Errors are typed and come from `shared-errors`. `unwrap`, `expect`, `panic!` and silent defaults are not used outside tests.
 - Tests live in files under `tests/`.
-- Git access goes through `git-engine`, network access through `providers`, stored data through `store`.
+- Git access goes through `engine-git`, network access through `providers`, stored data through `store`.
 - Everything from a provider, a repository or an agent is untrusted input and is validated.
 - Names explain the code; comments are rare and short.
 

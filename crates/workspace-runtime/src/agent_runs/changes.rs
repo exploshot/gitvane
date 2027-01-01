@@ -88,7 +88,7 @@ fn read_changes(
         && record.run.worktree_path.is_some()
         && record.worktree_admin_identity.is_some()
     {
-        git_engine::agent_worktree_changes(
+        engine_git::agent_worktree_changes(
             repository,
             &recorded_worktree_identity(record)?,
             planned.as_deref(),
@@ -103,7 +103,7 @@ fn read_changes(
     };
     match delivered {
         Some(commits) if matches!(worktree, AgentRunChanges::NoLongerAvailable { .. }) => {
-            git_engine::agent_commit_range_changes(
+            engine_git::agent_commit_range_changes(
                 repository,
                 &commits.base_oid,
                 &commits.head_oid,

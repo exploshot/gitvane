@@ -1015,7 +1015,7 @@ async fn saved_answers_go_when_ai_help_is_switched_off_or_the_yes_is_withdrawn()
     set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
     let engine = Arc::new(store::open_cache_engine(scratch.path()).expect("cache"));
     let answers = ExplainAnswers::Open(Arc::clone(&engine));
-    let identity = git_engine::repository_identity(&directory).expect("identity");
+    let identity = engine_git::repository_identity(&directory).expect("identity");
     let key = |repository: &str| store::ExplainAnswerKey {
         repository_id: repository.to_owned(),
         service: ADDRESS.to_owned(),

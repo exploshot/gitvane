@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use git_engine::OpenSequence;
+use engine_git::OpenSequence;
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationDefault,
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,

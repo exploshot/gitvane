@@ -4,7 +4,7 @@ use crate::reply::{Failure, OperationResult, Output, expect_read, result_mismatc
 use crate::target::Target;
 use crate::views;
 use clap::Args;
-use git_engine::MAX_STATS_PATHS;
+use engine_git::MAX_STATS_PATHS;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffFileStats, DiffFileSummary, DiffTarget};

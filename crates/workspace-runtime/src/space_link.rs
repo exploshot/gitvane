@@ -39,7 +39,7 @@ pub fn link(
         return Err(refuse(RelaySpaceError::NotStored));
     }
     let repository = trust_scope_at(store, path)?;
-    let root = git_engine::first_parent_root(path, HEAD)?;
+    let root = engine_git::first_parent_root(path, HEAD)?;
     let mut outcome = LinkOutcome::default();
     for clone in known_repositories(store)? {
         if matches!(Path::new(&clone).try_exists(), Ok(false)) {
@@ -93,7 +93,7 @@ fn known_repositories(store: &SqlStore) -> Result<BTreeSet<String>> {
 
 fn shares_root(store: &SqlStore, path: &str, repository: &str, root: &str) -> Result<bool> {
     Ok(trust_scope_at(store, path)? != repository
-        && git_engine::first_parent_root(path, HEAD)? == root)
+        && engine_git::first_parent_root(path, HEAD)? == root)
 }
 
 pub(crate) fn register_documents(
@@ -132,7 +132,7 @@ pub(crate) fn register_documents(
 
 pub(crate) fn review_scopes(store: &SqlStore, path: &str) -> Result<BTreeSet<String>> {
     let mut scopes: BTreeSet<String> = store::reviewed_branches(store)?.into_iter().collect();
-    for branch in git_engine::list_branch_refs(path)? {
+    for branch in engine_git::list_branch_refs(path)? {
         let name = match (branch.kind, &branch.remote_name) {
             (RefKind::LocalBranch, _) => Some(branch.name.as_str()),
             (RefKind::RemoteBranch, Some(remote)) => branch
@@ -144,8 +144,8 @@ pub(crate) fn review_scopes(store: &SqlStore, path: &str) -> Result<BTreeSet<Str
         scopes.extend(name.map(str::to_owned));
     }
     scopes.retain(|branch| !branch.is_empty() && branch.len() <= MAX_BRANCH_BYTES);
-    match git_engine::list_local_pull_requests(path)? {
-        git_engine::ListLocalPullRequestsOutcome::Listed(records) => {
+    match engine_git::list_local_pull_requests(path)? {
+        engine_git::ListLocalPullRequestsOutcome::Listed(records) => {
             scopes.extend(
                 records.iter().map(|record| {
                     format!("{LOCAL_PULL_REQUEST_SCOPE_PREFIX}{}", record.id.as_str())
@@ -153,7 +153,7 @@ pub(crate) fn review_scopes(store: &SqlStore, path: &str) -> Result<BTreeSet<Str
             );
             Ok(scopes)
         }
-        git_engine::ListLocalPullRequestsOutcome::Refused(reason) => {
+        engine_git::ListLocalPullRequestsOutcome::Refused(reason) => {
             Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) })
         }
     }

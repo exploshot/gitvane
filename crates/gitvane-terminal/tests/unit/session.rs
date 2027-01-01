@@ -359,7 +359,7 @@ mod lifecycle {
     #[test]
     fn agent_worktree_symlinks_and_invalid_sizes_are_rejected() {
         let directory = scratch();
-        let refused = directory.path().join(git_engine::AGENT_WORKTREE_DIRECTORY).join("worker");
+        let refused = directory.path().join(engine_git::AGENT_WORKTREE_DIRECTORY).join("worker");
         std::fs::create_dir_all(&refused).unwrap();
         let link = directory.path().join("linked");
         std::os::unix::fs::symlink(&refused, &link).unwrap();
@@ -379,7 +379,7 @@ mod lifecycle {
     #[test]
     fn an_agent_folder_starts_a_shell_only_with_the_host_run_permission() {
         let directory = scratch();
-        let folder = directory.path().join(git_engine::AGENT_WORKTREE_DIRECTORY).join("host");
+        let folder = directory.path().join(engine_git::AGENT_WORKTREE_DIRECTORY).join("host");
         std::fs::create_dir_all(&folder).unwrap();
         let refused = Session::spawn_resolved(request(&folder), shell()).err().expect("refused");
         assert_eq!(refused.code(), "terminal_directory_unavailable");

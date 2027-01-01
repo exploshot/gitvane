@@ -25,7 +25,7 @@ async fn source_edit_handlers_preserve_stale_save_and_hunk_validation() {
     let (_root, path, scope, scheduler) = fixture();
     let text = path.to_str().unwrap();
     let WorkingFileRead::Editable { version, .. } =
-        git_engine::read_working_file(text, "file.txt").unwrap()
+        engine_git::read_working_file(text, "file.txt").unwrap()
     else {
         panic!("fixture must be editable")
     };
@@ -50,7 +50,7 @@ async fn source_edit_handlers_preserve_stale_save_and_hunk_validation() {
     )
     .await;
     assert!(matches!(stale, Err(Error::WorkingFileStale { .. })));
-    let selection = git_engine::get_diff(text, &DiffTarget::WorkdirToIndex).unwrap()[0].hunks[0]
+    let selection = engine_git::get_diff(text, &DiffTarget::WorkdirToIndex).unwrap()[0].hunks[0]
         .selection
         .clone()
         .unwrap();
@@ -100,7 +100,7 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
             path.clone(),
             ReadOperation::BuildRebase { upstream_oid: upstream, head_oid: head.clone() },
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap()
@@ -115,7 +115,7 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
             path.clone(),
             ReadOperation::ParseRebase { plan },
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap()
@@ -151,7 +151,7 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
             path.clone(),
             ReadOperation::RebaseRecoveries {},
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap()
@@ -209,7 +209,7 @@ async fn retained_rebase_sequencer_resolves_merged_buffer_and_continues() {
         path.clone(),
         ReadOperation::BuildRebase { upstream_oid: upstream, head_oid: head },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -224,7 +224,7 @@ async fn retained_rebase_sequencer_resolves_merged_buffer_and_continues() {
         path.clone(),
         ReadOperation::ParseRebase { plan },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -249,7 +249,7 @@ async fn retained_rebase_sequencer_resolves_merged_buffer_and_continues() {
         path.clone(),
         ReadOperation::RebaseRecoveries {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -268,7 +268,7 @@ async fn retained_rebase_sequencer_resolves_merged_buffer_and_continues() {
         sequencer.clone(),
         ReadOperation::MergeConflicts {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -300,7 +300,7 @@ async fn retained_rebase_sequencer_resolves_merged_buffer_and_continues() {
         sequencer.clone(),
         ReadOperation::MergeConflicts {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()

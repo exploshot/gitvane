@@ -32,9 +32,9 @@ fn invalid() -> Error {
 }
 
 pub async fn registered_repository(store: &SqlStore, path: &Path) -> Result<RecordId> {
-    let root = git_engine::discover_repository_root(path, false)?;
+    let root = engine_git::discover_repository_root(path, false)?;
     let text = |path: &Path| path.to_str().map(str::to_owned).ok_or_else(invalid);
-    let identity = text(&git_engine::repository_identity(&text(&root)?)?)?;
+    let identity = text(&engine_git::repository_identity(&text(&root)?)?)?;
     let repository = store
         .find_repository_by_canonical_git_dir(LocalDirectoryPath::parse(&identity)?)
         .await?

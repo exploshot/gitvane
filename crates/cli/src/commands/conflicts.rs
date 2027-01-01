@@ -252,6 +252,6 @@ fn both_choice(
     conflict: &MergeConflict,
     ours_first: bool,
 ) -> Result<ConflictResolutionChoice, Failure> {
-    let content = git_engine::compose_conflict_both(conflict, ours_first)?;
+    let content = engine_git::compose_conflict_both(conflict, ours_first)?;
     Ok(ConflictResolutionChoice::Merged { content })
 }

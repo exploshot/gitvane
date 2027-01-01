@@ -1,5 +1,5 @@
 use crate::conflict_agent::{self, PausedNodeTarget};
-use git_engine::GitEnvironmentPolicy;
+use engine_git::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass, Result};
 use shared_types::AgentWorktreeLease;

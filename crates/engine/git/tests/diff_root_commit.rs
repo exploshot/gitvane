@@ -1,0 +1,117 @@
+use crate::common;
+
+use common::{commit_all, test_signature, write_file};
+use git2::{Oid, Repository};
+use shared_errors::Error;
+use shared_types::{DiffContextRequest, DiffFileStats, DiffFileStatus, DiffLineOrigin, DiffTarget};
+
+use test_support::stage_all as stage;
+
+fn root_fixture() -> (tempfile::TempDir, Repository, Oid) {
+    let (directory, repo) = test_support::repository();
+    write_file(directory.path(), "text.txt", "one\ntwo\nthree");
+    write_file(directory.path(), "empty.txt", "");
+    std::fs::write(directory.path().join("binary.dat"), b"\0binary\xff").unwrap();
+    stage(&repo);
+    let root = commit_all(&repo, "root", None);
+    (directory, repo, root)
+}
+
+#[test]
+fn root_text_binary_and_empty_files_are_additions_with_no_parent_or_unchanged_context() {
+    let (directory, repo, root) = root_fixture();
+    assert_eq!(repo.find_commit(root).unwrap().parent_count(), 0);
+    let path = directory.path().to_str().unwrap();
+    let target = DiffTarget::EmptyTreeToTree { new_sha: root.to_string() };
+    let files = engine_git::list_diff_files(path, &target).unwrap();
+    assert_eq!(files.len(), repo.find_commit(root).unwrap().tree().unwrap().len());
+    assert_eq!(files.len(), 3);
+    assert!(files.iter().all(|file| file.status == DiffFileStatus::Added));
+    let paths: Vec<_> = files.iter().map(|file| file.new_path.clone().unwrap()).collect();
+    let counts = engine_git::get_diff_file_stats(path, &target, &paths).unwrap();
+    assert_eq!(counts.len(), paths.len());
+    assert!(matches!(
+        counts[0],
+        DiffFileStats::Ready { additions: 0, deletions: 0, binary: true, .. }
+    ));
+    assert!(matches!(
+        counts[1],
+        DiffFileStats::Ready { additions: 0, deletions: 0, binary: false, .. }
+    ));
+    assert!(matches!(
+        counts[2],
+        DiffFileStats::Ready { additions: 3, deletions: 0, binary: false, .. }
+    ));
+    let text = engine_git::get_diff_file(path, &target, "text.txt").unwrap();
+    assert_eq!(text.hunks.len(), 1);
+    assert!(text.hunks[0].selection.is_none());
+    let lines: Vec<_> = text.hunks.iter().flat_map(|hunk| &hunk.lines).collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines.iter().all(|line| line.origin == DiffLineOrigin::Addition));
+    let context = text.context.unwrap();
+    assert_eq!(context.old_line_count, 0);
+    assert_eq!(context.new_line_count, 3);
+    assert!(context.old_path_bytes.is_none());
+    assert!(matches!(context.target, DiffTarget::EmptyTreeToTree { .. }));
+    assert!(matches!(
+        engine_git::get_diff_context(
+            path,
+            &DiffContextRequest { context, old_start: 1, new_start: 1, count: 1 }
+        ),
+        Err(Error::Diff { .. })
+    ));
+    let binary = engine_git::get_diff_file(path, &target, "binary.dat").unwrap();
+    assert!(binary.binary);
+    assert!(binary.hunks.is_empty());
+    assert!(binary.context_unavailable_reason.is_some());
+    assert_eq!(engine_git::get_diff(path, &target).unwrap().len(), files.len());
+    assert!(matches!(
+        engine_git::get_diff_file(path, &target, "missing.txt"),
+        Err(Error::Diff { .. })
+    ));
+}
+
+#[test]
+fn ordinary_and_merge_first_parent_comparisons_keep_their_existing_behavior() {
+    let (directory, repo, root) = root_fixture();
+    write_file(directory.path(), "text.txt", "next\n");
+    stage(&repo);
+    let next = commit_all(&repo, "next", Some(root));
+    let path = directory.path().to_str().unwrap();
+    let target = DiffTarget::TreeToTree { old_sha: root.to_string(), new_sha: next.to_string() };
+    let files = engine_git::list_diff_files(path, &target).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].status, DiffFileStatus::Modified);
+    let counts = engine_git::get_diff_file_stats(path, &target, &["text.txt".into()]).unwrap();
+    assert_eq!(counts.len(), files.len());
+    assert!(matches!(counts[0], DiffFileStats::Ready { additions: 1, deletions: 3, .. }));
+    let root_commit = repo.find_commit(root).unwrap();
+    let next_commit = repo.find_commit(next).unwrap();
+    let signature = test_signature();
+    let other = repo
+        .commit(
+            None,
+            &signature,
+            &signature,
+            "other",
+            &root_commit.tree().unwrap(),
+            &[&root_commit],
+        )
+        .unwrap();
+    let other_commit = repo.find_commit(other).unwrap();
+    let merge = repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "merge",
+            &next_commit.tree().unwrap(),
+            &[&next_commit, &other_commit],
+        )
+        .unwrap();
+    assert_eq!(repo.find_commit(merge).unwrap().parent_count(), 2);
+    let first = DiffTarget::TreeToTree { old_sha: next.to_string(), new_sha: merge.to_string() };
+    assert!(engine_git::list_diff_files(path, &first).unwrap().is_empty());
+    let second = DiffTarget::TreeToTree { old_sha: other.to_string(), new_sha: merge.to_string() };
+    assert_eq!(engine_git::list_diff_files(path, &second).unwrap().len(), files.len());
+}

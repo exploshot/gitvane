@@ -6,7 +6,7 @@ use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::{Args, ValueEnum};
-use git_engine::{InProgressOperations, current_author_signature};
+use engine_git::{InProgressOperations, current_author_signature};
 use shared_errors::Error;
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
 use shared_types::{

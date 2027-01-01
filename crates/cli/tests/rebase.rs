@@ -253,16 +253,16 @@ fn rebase_untracked_checkout_collision_matches_git_refusal() {
     );
     assert_eq!(fs::read_to_string(gv_fixture.path.join(UPSTREAM_FILE)).unwrap(), COLLISION_CONTENT);
     assert!(
-        !git_engine::in_progress_operations(git_fixture.path.to_str().unwrap())
+        !engine_git::in_progress_operations(git_fixture.path.to_str().unwrap())
             .map(|operations| operations.rebasing)
             .unwrap()
     );
     assert!(
-        !git_engine::in_progress_operations(gv_fixture.path.to_str().unwrap())
+        !engine_git::in_progress_operations(gv_fixture.path.to_str().unwrap())
             .map(|operations| operations.rebasing)
             .unwrap()
     );
-    let recoveries = git_engine::list_rebase_recoveries(gv_fixture.path.to_str().unwrap()).unwrap();
+    let recoveries = engine_git::list_rebase_recoveries(gv_fixture.path.to_str().unwrap()).unwrap();
     assert_eq!(recoveries.entries.len(), 0);
 }
 
@@ -270,7 +270,7 @@ fn rebase_untracked_checkout_collision_matches_git_refusal() {
 fn rebase_recoveries_lists_and_aborts_a_retained_edit_pause() {
     let fixture = build(false);
     let path = fixture.path.to_str().unwrap();
-    let mut plan = git_engine::build_rebase_plan(
+    let mut plan = engine_git::build_rebase_plan(
         path,
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
@@ -278,11 +278,11 @@ fn rebase_recoveries_lists_and_aborts_a_retained_edit_pause() {
     .unwrap();
     assert_eq!(plan.steps.len(), 2);
     plan.steps[0].action = shared_types::RebaseAction::Edit;
-    let execution = git_engine::execute_rebase_plan(
+    let execution = engine_git::execute_rebase_plan(
         path,
         plan,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(execution.pause.is_some());
@@ -306,12 +306,12 @@ fn signing_failure_restores_native_rebase_checkout() {
     drop(config);
     let original_tree = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree_id();
 
-    let result = git_engine::run_native_rebase(
+    let result = engine_git::run_native_rebase(
         fixture.path.to_str().unwrap(),
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
     );
 
     assert!(matches!(result, Err(shared_errors::Error::Rebase { .. })), "{result:?}");
@@ -452,7 +452,7 @@ fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
         common::assert_failure(&reply, "rebase_in_progress", "refused");
     }
     assert!(
-        git_engine::in_progress_operations(fixture.path.to_str().unwrap())
+        engine_git::in_progress_operations(fixture.path.to_str().unwrap())
             .map(|operations| operations.rebasing)
             .unwrap()
     );

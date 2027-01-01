@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use git_engine::{GitEnvironmentPolicy, TransportCheckpointPhase};
+use engine_git::{GitEnvironmentPolicy, TransportCheckpointPhase};
 use shared_errors::{
     CommitCause, CompanionRejection, Error, Result, StashMutationRefusal, SwitchMutationRefusal,
 };
@@ -98,7 +98,7 @@ impl Seen {
 
     fn signs_commits(&self) -> Result<bool> {
         let environment = GitEnvironmentPolicy::ScrubInherited;
-        let settings = git_engine::get_signing_settings(Some(&self.path), environment)?;
+        let settings = engine_git::get_signing_settings(Some(&self.path), environment)?;
         Ok(settings
             .effective
             .is_some_and(|held| held.commit_sign.value.as_deref() == Some(SIGNING_ENABLED)))
@@ -134,9 +134,9 @@ impl PushCheck {
     fn require(&self, path: &str) -> Result<()> {
         let environment = GitEnvironmentPolicy::HonourCaller;
         let target = if self.publish {
-            git_engine::publish_push_target(path, self.remembered.as_deref(), environment)
+            engine_git::publish_push_target(path, self.remembered.as_deref(), environment)
         } else {
-            git_engine::configured_push_target(path, environment)
+            engine_git::configured_push_target(path, environment)
         }?;
         if target_key(path, &target)? != self.seen {
             return Err(rejected(CompanionRejection::StateChanged));
@@ -180,7 +180,7 @@ pub(super) async fn push_target(
 
 fn target_key(path: &str, target: &PushRefspecRequest) -> Result<String> {
     let environment = GitEnvironmentPolicy::HonourCaller;
-    let address = git_engine::push_address_digest(path, &target.remote_name, environment)?;
+    let address = engine_git::push_address_digest(path, &target.remote_name, environment)?;
     let spelled =
         [&target.remote_name, &target.source_branch, &target.destination_branch, &address]
             .map(String::as_str)
@@ -205,8 +205,8 @@ pub(super) fn shown_target(check: &PushCheck, target: &PushRefspecRequest) -> Co
 }
 
 pub(super) fn head_of(path: &str) -> Result<(Option<String>, Option<String>)> {
-    match git_engine::resolve_head_state(path)? {
-        (None, None) => Ok((None, git_engine::unborn_branch(path)?)),
+    match engine_git::resolve_head_state(path)? {
+        (None, None) => Ok((None, engine_git::unborn_branch(path)?)),
         held => Ok(held),
     }
 }
@@ -327,7 +327,7 @@ impl RepositoryJob {
             .ok_or_else(|| rejected(CompanionRejection::IdentityMissing))?;
         let request = CommitRequest {
             message,
-            author: git_engine::current_author_signature(identity.name, identity.email)?,
+            author: engine_git::current_author_signature(identity.name, identity.email)?,
             author_date: None,
             committer_date: None,
             no_verify: false,
@@ -335,11 +335,11 @@ impl RepositoryJob {
         let operation = MutationOperation::CreateCommit { request };
         let committed = self
             .mutate(operation, move |path| {
-                let status = git_engine::get_repository_status(path)?;
+                let status = engine_git::get_repository_status(path)?;
                 if !status.entries.iter().any(is_staged) {
                     return Err(rejected(CompanionRejection::NothingStaged));
                 }
-                if git_engine::staged_fingerprint(path)? != seen {
+                if engine_git::staged_fingerprint(path)? != seen {
                     return Err(rejected(CompanionRejection::StateChanged));
                 }
                 Ok(())
@@ -398,7 +398,7 @@ impl RepositoryJob {
             MutationOperation::ApplyStash { request }
         };
         self.mutate(operation, move |path| {
-            if git_engine::stash_apply_would_conflict(path, &applied)? {
+            if engine_git::stash_apply_would_conflict(path, &applied)? {
                 return Err(rejected(CompanionRejection::StashConflicts));
             }
             Ok(())
@@ -719,7 +719,7 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
 }
 
 pub(super) fn operation_in_progress(path: &str) -> Result<bool> {
-    let running = git_engine::in_progress_operations(path)?;
+    let running = engine_git::in_progress_operations(path)?;
     Ok(running.merging
         || running.rebasing
         || running.cherry_picking
@@ -773,14 +773,14 @@ pub(super) fn list_id(root: &str, status: &RepositoryStatus) -> Result<String> {
 }
 
 fn same_files(path: &str, seen: &str) -> Result<()> {
-    if list_id(path, &git_engine::get_repository_status(path)?)? != seen {
+    if list_id(path, &engine_git::get_repository_status(path)?)? != seen {
         return Err(rejected(CompanionRejection::StateChanged));
     }
     Ok(())
 }
 
 fn same_file(path: &str, key: &str) -> Result<()> {
-    listed_entry(path, &git_engine::get_repository_status(path)?, key).map(drop)
+    listed_entry(path, &engine_git::get_repository_status(path)?, key).map(drop)
 }
 
 pub(super) fn listed_entry<'a>(
@@ -844,7 +844,7 @@ impl RepositoryReader {
                 }
                 Ok((
                     head_of(&local)?,
-                    git_engine::staged_fingerprint(&local)?,
+                    engine_git::staged_fingerprint(&local)?,
                     operation_in_progress(&local)?,
                     list_id(&local, &status)?,
                     files,

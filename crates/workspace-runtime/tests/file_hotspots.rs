@@ -33,7 +33,7 @@ fn fixture_churn_ranks_by_commits_lines_and_path_on_ties() {
     commit(path, "a.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n");
     commit(path, "b.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n");
     let repo = path.to_str().expect("UTF-8 path");
-    let commits = git_engine::get_commit_graph(repo).expect("indexed fixture commits");
+    let commits = engine_git::get_commit_graph(repo).expect("indexed fixture commits");
     assert_eq!(commits.len(), EXPECTED_COMMITS);
     let result =
         from_indexed_commits(repo, &commits, SINCE, &|| Ok(())).expect("hotspots computed");
@@ -60,7 +60,7 @@ fn missing_repository_returns_typed_unavailable_hotspots() {
     git(path, &["config", "user.email", "fixture@example.test"]);
     commit(path, "a.txt", "one\n");
     let repo = path.to_str().expect("UTF-8 path");
-    let commits = git_engine::get_commit_graph(repo).expect("fixture commits");
+    let commits = engine_git::get_commit_graph(repo).expect("fixture commits");
     assert!(!commits.is_empty());
     let missing = path.join("missing");
     let result =

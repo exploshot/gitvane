@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use git_engine::RepositoryWatchSnapshotReader;
+use engine_git::RepositoryWatchSnapshotReader;
 use providers_remote::{Cancellation, PendingInvalidation};
 use shared_errors::{Error, Result};
 use shared_types::remote_events::{
@@ -313,7 +313,7 @@ impl DaemonWatchHub {
         &self,
         repository: &BoundRepository,
         cancelled: Arc<AtomicBool>,
-    ) -> Result<(Arc<Mutex<RepositoryWatchSnapshotReader>>, git_engine::RepositoryWatchSnapshot)>
+    ) -> Result<(Arc<Mutex<RepositoryWatchSnapshotReader>>, engine_git::RepositoryWatchSnapshot)>
     {
         let scope = Arc::clone(&self.scope);
         let admission = repository.admission();
@@ -362,9 +362,9 @@ impl DaemonWatchHub {
         repository: &BoundRepository,
         cancelled: Arc<AtomicBool>,
         reader: Arc<Mutex<RepositoryWatchSnapshotReader>>,
-        previous: Arc<git_engine::RepositoryWatchSnapshot>,
+        previous: Arc<engine_git::RepositoryWatchSnapshot>,
         ref_changes: Option<Vec<String>>,
-    ) -> Result<git_engine::RepositoryWatchSnapshot> {
+    ) -> Result<engine_git::RepositoryWatchSnapshot> {
         let scope = Arc::clone(&self.scope);
         let admission = repository.admission();
         let authority = repository.clone();
@@ -390,8 +390,8 @@ impl DaemonWatchHub {
     }
 }
 pub(crate) fn build_invalidation(
-    previous: &git_engine::RepositoryWatchSnapshot,
-    current: &git_engine::RepositoryWatchSnapshot,
+    previous: &engine_git::RepositoryWatchSnapshot,
+    current: &engine_git::RepositoryWatchSnapshot,
     event: RemoteInvalidation,
     binding: &RemoteWatchBinding,
     epoch: u64,

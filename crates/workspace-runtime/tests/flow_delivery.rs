@@ -161,23 +161,23 @@ async fn deliver_with_authors(
     repository.checkout_head(None)?;
     std::fs::write(path.join(FILE_NAME), DIRTY_CONTENT)?;
     let index_tree = repository.index()?.write_tree()?;
-    let worktrees = git_engine::list_worktrees(&repository_path)?;
+    let worktrees = engine_git::list_worktrees(&repository_path)?;
     assert!(worktrees.len() >= POPULATION_FLOOR);
     assert!(worktrees.iter().all(|tree| tree.branch_name.as_deref() != Some(TARGET_BRANCH)));
-    let id = git_engine::LocalPullRequestId::parse(PR_ID)?;
-    let created = git_engine::create_local_pull_request(
+    let id = engine_git::LocalPullRequestId::parse(PR_ID)?;
+    let created = engine_git::create_local_pull_request(
         &repository_path,
-        &git_engine::CreateLocalPullRequestRequest {
+        &engine_git::CreateLocalPullRequestRequest {
             id: id.clone(),
             title: LABEL.to_owned(),
             base: base.to_string(),
             head: head.to_string(),
         },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )?;
-    assert!(matches!(created, git_engine::CreateLocalPullRequestOutcome::Created(_)));
+    assert!(matches!(created, engine_git::CreateLocalPullRequestOutcome::Created(_)));
     let store = Arc::new(store::open_app_sql_store(&directory.path().join("data"))?);
-    let common = git_engine::repository_identity(&repository_path)?;
+    let common = engine_git::repository_identity(&repository_path)?;
     let identity = LocalRepositoryIdentity::new(common.to_str().ok_or("common path is not UTF-8")?);
     store
         .record_local_check_run(
@@ -346,12 +346,12 @@ async fn deliver_with_authors(
     let tree = commit.tree()?;
     let entry = tree.get_name(FILE_NAME).ok_or("delivered file is missing")?;
     assert_eq!(repository.find_blob(entry.id())?.content(), HEAD_CONTENT);
-    let git_engine::OpenLocalPullRequestOutcome::Found(record) =
-        git_engine::open_local_pull_request(&repository_path, &id)?
+    let engine_git::OpenLocalPullRequestOutcome::Found(record) =
+        engine_git::open_local_pull_request(&repository_path, &id)?
     else {
         return Err("merged local PR is missing".into());
     };
-    assert_eq!(record.state, git_engine::LocalPullRequestState::Merged);
+    assert_eq!(record.state, engine_git::LocalPullRequestState::Merged);
     assert_eq!(record.merge_oid, Some(merged.to_string()));
     assert_eq!(repository.head()?.name()?, ACTIVE_REF);
     assert_eq!(repository.refname_to_id(ACTIVE_REF)?, base);

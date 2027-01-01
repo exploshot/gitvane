@@ -38,7 +38,7 @@ fn fixture() -> StackFixture {
         "feature",
         &common::signature(),
     );
-    let identity = git_engine::repository_identity(repository.path.to_str().unwrap()).unwrap();
+    let identity = engine_git::repository_identity(repository.path.to_str().unwrap()).unwrap();
     let payload = json!({
         "id": STACK_ID,
         "repositoryIdentity": identity.to_str().unwrap(),
@@ -61,7 +61,7 @@ fn dropped_changes_can_be_listed_and_reviewed() {
     let fixture = fixture();
     let data = fixture.data_dir.path();
     let repo = &fixture.repository.path;
-    let identity = git_engine::repository_identity(repo.to_str().unwrap()).unwrap();
+    let identity = engine_git::repository_identity(repo.to_str().unwrap()).unwrap();
     let identity = identity.to_str().unwrap().to_owned();
     let store = store::open_app_sql_store(data).unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

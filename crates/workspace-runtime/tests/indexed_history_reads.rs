@@ -143,7 +143,7 @@ impl Fixture {
             self.path.clone(),
             operation,
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
     }
@@ -163,7 +163,7 @@ impl Fixture {
             self.services.clone(),
             operation,
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .await
@@ -330,7 +330,7 @@ async fn pin_change_relayouts_before_serving_any_chunk() {
         .into_commit_range()
         .expect("range");
     assert_eq!(first.layout.len() + second.layout.len(), COMMITS);
-    let expected = git_engine::layout_commits(&initial.nodes, Some(&pin));
+    let expected = engine_git::layout_commits(&initial.nodes, Some(&pin));
     assert_eq!(expected.len(), COMMITS);
     assert_eq!(first.layout.into_iter().chain(second.layout).collect::<Vec<_>>(), expected);
 }
@@ -566,7 +566,7 @@ async fn invalid_indexed_requests_are_refused_before_repository_admission() {
                 ungranted_path.clone(),
                 operation,
                 None,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                engine_git::GitEnvironmentPolicy::ScrubInherited,
             )
             .await,
         );
@@ -589,7 +589,7 @@ async fn invalid_indexed_requests_are_refused_before_repository_admission() {
             pinned_sha: None,
         },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
     assert!(

@@ -560,7 +560,7 @@ pub(super) async fn runner_for_execution_path(
     store: Arc<store::SqlStore>,
     repository_path: &str,
 ) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
-    match git_engine::repository_metadata(repository_path) {
+    match engine_git::repository_metadata(repository_path) {
         Ok(_) => live_runner(store, repository_path).await,
         Err(error) if error.is_repository_unavailable() => {
             Ok(Arc::new(UnavailableRunner { repository_missing: true }))

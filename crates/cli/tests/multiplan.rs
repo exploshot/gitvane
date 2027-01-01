@@ -145,7 +145,7 @@ async fn multiplan_list_repo_resolves_registered_repository_from_root_subdirecto
     let owner_id = RecordId::generate().expect("owner id");
     let unrelated_id = RecordId::generate().expect("unrelated id");
     for (fixture, id) in [(&owner, &owner_id), (&unrelated, &unrelated_id)] {
-        let identity = git_engine::repository_identity(fixture.path.to_str().expect("repo path"))
+        let identity = engine_git::repository_identity(fixture.path.to_str().expect("repo path"))
             .expect("repository identity");
         store
             .seed_repository(RepositoryRecord {

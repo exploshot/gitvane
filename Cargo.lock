@@ -147,7 +147,7 @@ name = "agent-mcp"
 version = "0.1.0"
 dependencies = [
  "agents",
- "git-engine",
+ "engine-git",
  "git2",
  "rmcp",
  "serde",
@@ -168,8 +168,8 @@ dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
  "dispatch2",
+ "engine-git",
  "getrandom 0.3.4",
- "git-engine",
  "git2",
  "gitvane-core",
  "jiff 0.2.37",
@@ -1970,7 +1970,7 @@ name = "daemon-binding"
 version = "0.1.0"
 dependencies = [
  "agents",
- "git-engine",
+ "engine-git",
  "git2",
  "gitvane-core",
  "jiff 0.2.37",
@@ -2587,6 +2587,62 @@ name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
+
+[[package]]
+name = "engine-git"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "diesel",
+ "encoding_rs",
+ "flate2",
+ "getrandom 0.3.4",
+ "git2",
+ "glob",
+ "jiff 0.2.37",
+ "libc",
+ "openssl",
+ "percent-encoding",
+ "redb",
+ "regex",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha1",
+ "sha2 0.10.9",
+ "shared-errors",
+ "shared-types",
+ "store",
+ "syn 2.0.119",
+ "tar",
+ "team-docs",
+ "tempfile",
+ "test-support",
+ "tracing",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
+ "tree-sitter-go",
+ "tree-sitter-json",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+ "unicode-width 0.2.2",
+ "url",
+]
+
+[[package]]
+name = "engine-lore"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "lz4_flex",
+ "ruzstd",
+ "shared-errors",
+ "tempfile",
+ "toml 0.8.23",
+]
 
 [[package]]
 name = "ensure-cov"
@@ -3312,50 +3368,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 
 [[package]]
-name = "git-engine"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "diesel",
- "encoding_rs",
- "flate2",
- "getrandom 0.3.4",
- "git2",
- "glob",
- "jiff 0.2.37",
- "libc",
- "openssl",
- "percent-encoding",
- "redb",
- "regex",
- "rusqlite",
- "rustix",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "sha1",
- "sha2 0.10.9",
- "shared-errors",
- "shared-types",
- "store",
- "syn 2.0.119",
- "tar",
- "team-docs",
- "tempfile",
- "test-support",
- "tracing",
- "tree-sitter",
- "tree-sitter-c-sharp",
- "tree-sitter-go",
- "tree-sitter-json",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-typescript",
- "unicode-width 0.2.2",
- "url",
-]
-
-[[package]]
 name = "git2"
 version = "0.22.0"
 dependencies = [
@@ -3377,8 +3389,8 @@ dependencies = [
  "clap",
  "daemon-binding",
  "dependency-insights",
+ "engine-git",
  "getrandom 0.3.4",
- "git-engine",
  "git2",
  "gitvane-core",
  "libc",
@@ -3412,9 +3424,9 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "dependency-insights",
+ "engine-git",
  "futures-util",
  "getrandom 0.3.4",
- "git-engine",
  "git2",
  "http-body-util",
  "hyper",
@@ -3459,9 +3471,9 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "daemon-binding",
+ "engine-git",
  "futures-util",
  "getrandom 0.3.4",
- "git-engine",
  "git2",
  "gitvane-cli",
  "gitvane-core",
@@ -3496,7 +3508,7 @@ dependencies = [
  "chrono",
  "cpal",
  "dbus",
- "git-engine",
+ "engine-git",
  "gitvane-core",
  "gitvane-terminal",
  "gpui-base",
@@ -3539,7 +3551,7 @@ name = "gitvane-terminal"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
- "git-engine",
+ "engine-git",
  "libc",
  "parking_lot",
  "polling",
@@ -5748,18 +5760,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
-]
-
-[[package]]
-name = "lore-engine"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "lz4_flex",
- "ruzstd",
- "shared-errors",
- "tempfile",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -8129,10 +8129,10 @@ dependencies = [
  "dbus",
  "dbus-secret-service",
  "ed25519-dalek 2.2.0",
+ "engine-git",
  "flate2",
  "futures-util",
  "getrandom 0.3.4",
- "git-engine",
  "git2",
  "graphql_client",
  "httpdate",
@@ -8172,9 +8172,9 @@ name = "providers-remote"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "engine-git",
  "futures-util",
  "getrandom 0.3.4",
- "git-engine",
  "libc",
  "rustix",
  "serde",
@@ -8771,7 +8771,7 @@ dependencies = [
 name = "review-analysis"
 version = "0.1.0"
 dependencies = [
- "git-engine",
+ "engine-git",
  "git2",
  "serde",
  "serde_json",
@@ -9924,9 +9924,9 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "store"
 version = "0.1.0"
 dependencies = [
+ "engine-git",
  "flate2",
  "getrandom 0.3.4",
- "git-engine",
  "half",
  "jiff 0.2.37",
  "libc",
@@ -12987,14 +12987,14 @@ dependencies = [
  "block2 0.6.2",
  "dbus",
  "dependency-insights",
+ "engine-git",
+ "engine-lore",
  "futures-util",
  "getrandom 0.3.4",
- "git-engine",
  "git2",
  "glob",
  "jiff 0.2.37",
  "libc",
- "lore-engine",
  "notify 7.0.0",
  "postcard",
  "redb",

@@ -2,7 +2,7 @@ use crate::model::RepositoryKind;
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
 use crate::symbols;
-use git_engine::AgentWorktreeHoldings;
+use engine_git::AgentWorktreeHoldings;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, rgb};
 use shared_types::RepositoryAgentChoice;

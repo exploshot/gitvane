@@ -56,7 +56,7 @@ test('the package with the most test work gets one more thread while CPUs are fr
   const cases = [[10, 4, 3], [9, 4, 3], [8, 4, 2], [2, 2, 1], [198, 4, 3], [10, 1, 9]]
   let checked = 0
   for (const [jobs, gates, expected] of cases) {
-    const heaviest = sizePackageTestThreads(jobs, gates, 'git-engine')
+    const heaviest = sizePackageTestThreads(jobs, gates, 'engine-git')
     const other = sizePackageTestThreads(jobs, gates, 'gitvane-cli')
     assert.equal(heaviest, expected)
     assert.equal(other, sizeRustTestThreads(jobs, gates))

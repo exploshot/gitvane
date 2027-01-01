@@ -57,7 +57,7 @@ pub fn compare_subject(old: &str, new: &str, path: Option<&str>) -> String {
 }
 
 pub fn code_search_unsearched(commits: u32) -> String {
-    super::code_search_unsearched_line(commits, git_engine::MAX_HISTORY_SEARCH_COMMITS)
+    super::code_search_unsearched_line(commits, engine_git::MAX_HISTORY_SEARCH_COMMITS)
 }
 
 pub fn worktree_tooltip(path: &str, reason: &str) -> String {

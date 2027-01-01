@@ -89,15 +89,15 @@ fn conflicted_rebase(path: &Path) -> std::path::PathBuf {
     rebase_commit(&repository, "one\n");
     let head = rebase_commit(&repository, "two\n");
     let mut plan =
-        git_engine::build_rebase_plan(path.to_str().unwrap(), &base.to_string(), &head.to_string())
+        engine_git::build_rebase_plan(path.to_str().unwrap(), &base.to_string(), &head.to_string())
             .unwrap();
     assert_eq!(plan.steps.len(), REPLAY_STEP_COUNT);
     plan.steps[0].action = RebaseAction::Drop;
-    match git_engine::execute_rebase_plan(
+    match engine_git::execute_rebase_plan(
         path.to_str().unwrap(),
         plan,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
     )
     .unwrap_err()
     {

@@ -210,10 +210,10 @@ fn main() {
     gpui::set_child_command_filter(shared_types::child_environment::clean);
     workspace_runtime::agent_run_launch::run_host_relay_helper();
     gitvane_core::model_providers::model_login_browser_helper();
-    if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+    if let Err(error) = unsafe { engine_git::network_timeouts::configure_network_timeouts() } {
         fail(STAGE_NETWORK, error);
     }
-    if let Err(error) = git_engine::configure_promisor_credentials(Arc::new(GitConfigCredentials)) {
+    if let Err(error) = engine_git::configure_promisor_credentials(Arc::new(GitConfigCredentials)) {
         fail(STAGE_NETWORK, error);
     }
     let clock = StartupClock::start();
@@ -459,7 +459,7 @@ fn main() {
                 }
             }
             quit::exit_if_still_running_after(quit::LAST_RESORT_EXIT_BUDGET);
-            git_engine::finish_open_changes();
+            engine_git::finish_open_changes();
             quit::exit_if_still_running_after(quit::EXIT_BUDGET);
             let stop_watch = account_watch.gitvane_stop_watch();
             let shutdown = (!fallback_gate.drained()).then(|| {

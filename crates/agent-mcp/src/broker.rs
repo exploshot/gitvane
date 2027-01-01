@@ -1,7 +1,7 @@
 use crate::server::CODE_NOTE_TOOL;
 use crate::{now_ms, rejected};
 use agents::RepositoryLeaseFence;
-use git_engine::GitEnvironmentPolicy;
+use engine_git::GitEnvironmentPolicy;
 use shared_errors::{AgentToolingRejection, Result};
 use shared_types::agent_tooling::{
     GitVaneTool, RunToolGrant, ToolCallInput, ToolCallOutput, ToolDecision, ToolDecisionSource,

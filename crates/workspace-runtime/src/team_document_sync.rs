@@ -7,7 +7,7 @@ use crate::team_document_access::{
 };
 use crate::team_document_generations::{Generations, Offered, Settlement, later_generations};
 use crate::transport::LazyPublication;
-use git_engine::Converged;
+use engine_git::Converged;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use std::collections::HashSet;
@@ -27,7 +27,7 @@ pub struct TeamDocumentSyncOutcome {
     pub peer: u64,
     pub merged_updates: usize,
     pub records: usize,
-    pub skipped: Vec<git_engine::SkippedTeamDocumentRef>,
+    pub skipped: Vec<engine_git::SkippedTeamDocumentRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +87,7 @@ impl TeamDocumentReplica {
             Arc::clone(&self.gate),
             &identity,
             move |path, checkpoint| {
-                checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
+                checkpoint(engine_git::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
                 let store = store::open_peer_sql_store(&data_dir)?;
                 let trust_scope = crate::team_identity::trust_scope(&store, &common_directory)?;
                 let trusted = crate::team_identity::trusted_device_set(&store, &trust_scope)?;
@@ -157,7 +157,7 @@ impl TeamDocumentReplica {
                 register_documents(&store, path, &trust_scope, Some(&name))?;
                 let snapshot = SignedUpdate::seal(&key, &name, &merged.document.snapshot()?)?;
                 if store::git_publishing_refusal(&store, &trust_scope)?.is_none() {
-                    git_engine::publish_team_document(
+                    engine_git::publish_team_document(
                         path,
                         &name,
                         &peer_ref_name(peer),
@@ -186,7 +186,7 @@ where
     T: Serialize + Clone + Send + 'static,
     W: FnOnce(
             &str,
-            &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
+            &dyn Fn(engine_git::TransportCheckpointPhase) -> Result<(), Error>,
         ) -> Result<T, Error>
         + Send
         + 'static,
@@ -216,7 +216,7 @@ where
                     publication.enter_for(phase)?;
                     publication.checkpoint()
                 };
-                let synced = git_engine::with_repository_binding(
+                let synced = engine_git::with_repository_binding(
                     admission.canonical(),
                     admission.metadata(),
                     || work(path, &checkpoint),
@@ -293,10 +293,10 @@ fn merge_local_updates(
     own_device: DeviceId,
     replica: &NamedReplica,
     trusted: &HashSet<DeviceId>,
-    skipped: &mut Vec<git_engine::SkippedTeamDocumentRef>,
+    skipped: &mut Vec<engine_git::SkippedTeamDocumentRef>,
 ) -> Result<Vec<VerifiedUpdate>, Error> {
     let own_peer = peer_ref_name(peer);
-    let reads = git_engine::read_team_document_updates(path, &replica.name)?;
+    let reads = engine_git::read_team_document_updates(path, &replica.name)?;
     if let Some(own) =
         reads.skipped.iter().find(|entry| entry.peer.as_deref() == Some(own_peer.as_str()))
     {
@@ -319,7 +319,7 @@ fn merge_local_updates(
         match merge {
             Ok(opened) => merged.push(opened),
             Err(Error::TeamDocument { reason }) if !own_signed => {
-                skipped.push(git_engine::SkippedTeamDocumentRef {
+                skipped.push(engine_git::SkippedTeamDocumentRef {
                     ref_name: update.ref_name,
                     peer: Some(update.peer),
                     reason,
@@ -355,19 +355,19 @@ pub(crate) fn synchronise(
     path: &str,
     request: &TeamDocumentSyncRequest,
     local: LocalPeer<'_>,
-    credentials: &dyn git_engine::CredentialSource,
-    checkpoint: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
-    environment: git_engine::GitEnvironmentPolicy,
+    credentials: &dyn engine_git::CredentialSource,
+    checkpoint: &dyn Fn(engine_git::TransportCheckpointPhase) -> Result<(), Error>,
+    environment: engine_git::GitEnvironmentPolicy,
 ) -> Result<TeamDocumentSyncOutcome, Error> {
     let LocalPeer { peer_id, common, data_dir, vault } = local;
-    checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
+    checkpoint(engine_git::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
     let store = store::open_peer_sql_store(data_dir)?;
     let trust_scope = &crate::team_identity::trust_scope(&store, Path::new(common))?;
     let key = crate::team_identity::local_device_key(&store, vault, trust_scope)?;
     let trusted = crate::team_identity::trusted_device_set(&store, trust_scope)?;
     NamedReplica::open(&request.document, peer_id)?;
     require_claimable_document(&store, &request.document, trust_scope, request.take_ownership)?;
-    git_engine::fetch_team_documents(path, &request.remote_name, credentials, environment)?;
+    engine_git::fetch_team_documents(path, &request.remote_name, credentials, environment)?;
     let own = key.device_id();
     let generations = Generations::load(&store)?;
     let mut upcoming = generations.live(&store, &request.document)?.into_iter().next();
@@ -384,7 +384,7 @@ pub(crate) fn synchronise(
         let peer_id = store::repository_document_peer(&store, common, &document)?;
         let peer = peer_ref_name(peer_id);
         let replica = NamedReplica::open(&document, peer_id)?;
-        git_engine::seed_team_document_ref(path, &request.remote_name, &document, &peer)?;
+        engine_git::seed_team_document_ref(path, &request.remote_name, &document, &peer)?;
         let skipped = &mut outcome.skipped;
         let merged =
             merge_local_updates(path, trust_scope, peer_id, own, &replica, &trusted, skipped)?;
@@ -393,8 +393,8 @@ pub(crate) fn synchronise(
         register_documents(&store, path, trust_scope, Some(&document))?;
         require_git_publishing(&store, trust_scope)?;
         let sealed = SignedUpdate::seal(&key, &document, &replica.document.snapshot()?)?;
-        git_engine::publish_team_document(path, &document, &peer, &sealed)?;
-        git_engine::push_team_document(
+        engine_git::publish_team_document(path, &document, &peer, &sealed)?;
+        engine_git::push_team_document(
             path,
             &request.remote_name,
             &document,

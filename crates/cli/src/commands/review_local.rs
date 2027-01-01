@@ -364,7 +364,7 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                     local_review_quality::advance(
                         &path,
                         request,
-                        git_engine::GitEnvironmentPolicy::HonourCaller,
+                        engine_git::GitEnvironmentPolicy::HonourCaller,
                     )
                 })
                 .await;
@@ -386,7 +386,7 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                         &common,
                         sql.as_ref(),
                         request,
-                        git_engine::GitEnvironmentPolicy::HonourCaller,
+                        engine_git::GitEnvironmentPolicy::HonourCaller,
                     ))
                 })
                 .await;

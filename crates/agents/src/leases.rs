@@ -469,7 +469,7 @@ impl LeaseService {
         validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
         self.core.now()?;
         let id = LeaseId::create()?;
-        let run_worktrees = worktree.common.join(git_engine::AGENT_WORKTREE_DIRECTORY);
+        let run_worktrees = worktree.common.join(engine_git::AGENT_WORKTREE_DIRECTORY);
         self.core.transact(&worktree.ledger, |ledger| {
             if let Some(lease) = ledger.leases.iter().find(|lease| {
                 let outside_runs =

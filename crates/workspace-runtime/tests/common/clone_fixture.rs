@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use git_engine::{CredentialSource, MissingCredentialSource, RepositoryCredentials};
+use engine_git::{CredentialSource, MissingCredentialSource, RepositoryCredentials};
 use shared_types::remote_clone::{
     CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl, RemoteCloneRequest,
 };

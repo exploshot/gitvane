@@ -275,7 +275,7 @@ fn oversized_added_asset_has_notice_rows_and_rejects_an_older_preview() {
     use shared_types::{DiffBlob, UassetSummaryRead, WorkingBlob};
 
     let path = "added.uasset";
-    let size = git_engine::MAX_UASSET_BLOB_BYTES as u64 + 1;
+    let size = engine_git::MAX_UASSET_BLOB_BYTES as u64 + 1;
     let changed = DiffFile {
         old_path: None,
         new_path: Some(path.into()),

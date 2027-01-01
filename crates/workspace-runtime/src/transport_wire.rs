@@ -86,7 +86,7 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                 && request.target.as_ref().is_none_or(|target| {
                     text_valid(&target.remote_name, MAX_NAME_BYTES)
                         && text_valid(&target.branch_name, MAX_NAME_BYTES)
-                        && git_engine::is_full_oid_hex(&target.expected_oid)
+                        && engine_git::is_full_oid_hex(&target.expected_oid)
                 })
         }
         TransportOperation::DeleteRemoteBranch { request } => {
@@ -95,7 +95,7 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                 && request
                     .expected_remote_oid
                     .as_ref()
-                    .is_none_or(|oid| git_engine::is_full_oid_hex(oid))
+                    .is_none_or(|oid| engine_git::is_full_oid_hex(oid))
         }
         TransportOperation::RemoteTip { remote_name, branch_name } => {
             text_valid(remote_name, MAX_NAME_BYTES) && text_valid(branch_name, MAX_NAME_BYTES)
@@ -106,7 +106,7 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
         }
         TransportOperation::TeamDocumentSync { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
-                && git_engine::validated_team_document_identifier(&request.document).is_ok()
+                && engine_git::validated_team_document_identifier(&request.document).is_ok()
         }
         TransportOperation::Push { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
@@ -119,11 +119,11 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                 && request
                     .expected_local_oid
                     .as_ref()
-                    .is_none_or(|oid| git_engine::is_full_oid_hex(oid))
+                    .is_none_or(|oid| engine_git::is_full_oid_hex(oid))
                 && request
                     .expected_remote_oid
                     .as_ref()
-                    .is_none_or(|oid| git_engine::is_full_oid_hex(oid))
+                    .is_none_or(|oid| engine_git::is_full_oid_hex(oid))
         }
         TransportOperation::AddSubtree { request } => {
             text_valid(&request.prefix, MAX_REFSPEC_BYTES)

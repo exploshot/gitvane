@@ -32,7 +32,7 @@ type LeaseTestResult<T> = Result<T, Box<dyn std::error::Error>>;
 fn change_lease_device_records(path: &std::path::Path) -> LeaseTestResult<()> {
     let repository =
         path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
-    let common = git_engine::repository_identity(repository)?;
+    let common = engine_git::repository_identity(repository)?;
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -85,12 +85,12 @@ fn setup() -> (tempfile::TempDir, Arc<RepositoryScope>, PathBuf) {
 
 fn linked_worktree(path: &std::path::Path, name: &str) -> PathBuf {
     let linked = path.join(name);
-    git_engine::add_worktree(
+    engine_git::add_worktree(
         path.to_str().unwrap(),
         name,
         name,
         name,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     linked.canonicalize().unwrap()
@@ -156,7 +156,7 @@ fn request(path: &std::path::Path) -> RepositoryLeaseAcquire {
     )
     .unwrap();
     RepositoryLeaseAcquire::new(
-        git_engine::repository_identity(path.to_str().unwrap()).unwrap(),
+        engine_git::repository_identity(path.to_str().unwrap()).unwrap(),
         path.to_path_buf(),
         holder,
     )
@@ -169,7 +169,7 @@ fn current_status(
 ) -> LeaseTestResult<agents::RepositoryLeaseStatus> {
     let repository =
         path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
-    let common = git_engine::repository_identity(repository)?;
+    let common = engine_git::repository_identity(repository)?;
     let inspected = backend.inspect(&common)?.status();
     let current = backend
         .current_record()?
@@ -259,7 +259,7 @@ fn separate_scope_recognizes_released_lease_from_another_worktree_without_repair
         )
         .unwrap();
     let backend_b = lease_backend(scope_b, &worktree_b);
-    let common = git_engine::repository_identity(worktree_b.to_str().unwrap()).unwrap();
+    let common = engine_git::repository_identity(worktree_b.to_str().unwrap()).unwrap();
     let control = common.join("gitvane-lease-control");
     let before = std::fs::metadata(&control).unwrap();
     assert_eq!(
@@ -360,7 +360,7 @@ fn retained_backend_refuses_a_swapped_common_directory_without_replacement_write
     let (root, scope, path) = setup();
     let request = request(&path);
     let backend = lease_backend(scope, &path);
-    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let common = engine_git::repository_identity(path.to_str().unwrap()).unwrap();
     let retained = root.path().join("retained-common-directory");
     let marker = b"foreign replacement directory bytes";
     std::fs::rename(&common, &retained).unwrap();
@@ -378,7 +378,7 @@ fn revoked_admission_refuses_publication_entry_and_checkpoint_without_control_wr
     let (_root, scope, path) = setup();
     let backend = lease_backend(scope.clone(), &path);
     let permit = backend.try_acquire(request(&path)).unwrap();
-    let control = git_engine::repository_identity(path.to_str().unwrap())
+    let control = engine_git::repository_identity(path.to_str().unwrap())
         .unwrap()
         .join("gitvane-lease-control");
     let before_entry = std::fs::read(&control).unwrap();
@@ -391,7 +391,7 @@ fn revoked_admission_refuses_publication_entry_and_checkpoint_without_control_wr
     let backend = lease_backend(scope.clone(), &path);
     let permit = backend.try_acquire(request(&path)).unwrap();
     let publication = permit.enter_publication().unwrap();
-    let control = git_engine::repository_identity(path.to_str().unwrap())
+    let control = engine_git::repository_identity(path.to_str().unwrap())
         .unwrap()
         .join("gitvane-lease-control");
     let before_checkpoint = std::fs::read(&control).unwrap();
@@ -406,7 +406,7 @@ fn symlinked_control_record_refuses_and_preserves_foreign_bytes() {
     let (root, scope, path) = setup();
     let foreign = root.path().join("foreign-record");
     std::fs::write(&foreign, b"foreign bytes").unwrap();
-    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let common = engine_git::repository_identity(path.to_str().unwrap()).unwrap();
     std::os::unix::fs::symlink(&foreign, common.join("gitvane-lease-control")).unwrap();
     let backend = lease_backend(scope, &path);
     assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::StateUnavailable)));
@@ -418,7 +418,7 @@ fn symlinked_lock_refuses_and_preserves_foreign_bytes() {
     let (root, scope, path) = setup();
     let foreign = root.path().join("foreign-lock");
     std::fs::write(&foreign, b"foreign bytes").unwrap();
-    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let common = engine_git::repository_identity(path.to_str().unwrap()).unwrap();
     std::os::unix::fs::symlink(&foreign, common.join("gitvane-lease.lock")).unwrap();
     let backend = lease_backend(scope, &path);
     assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::StateUnavailable)));
@@ -430,7 +430,7 @@ fn replaced_established_control_refuses_and_preserves_foreign_bytes() {
     let (root, scope, path) = setup();
     let permit = lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap();
     permit.release().unwrap();
-    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let common = engine_git::repository_identity(path.to_str().unwrap()).unwrap();
     let control = common.join("gitvane-lease-control");
     std::fs::remove_file(&control).unwrap();
     std::fs::write(&control, FOREIGN_CONTROL_BYTES).unwrap();
@@ -472,7 +472,7 @@ fn initialization_crash_states_recover_or_refuse_without_reset() {
                     LeaseError::StateUnavailable
                         | LeaseError::RepositoryLeaseMalformedControlRecord { .. }
                 ));
-                let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+                let common = engine_git::repository_identity(path.to_str().unwrap()).unwrap();
                 let lock = std::fs::read(common.join("gitvane-lease.lock")).unwrap();
                 assert!(matches!(
                     backend.try_acquire(request(&path)),
@@ -491,7 +491,7 @@ fn transition_crash_states_advance_without_foreign_reset() {
         let (_root, scope, path) = setup();
         let backend = lease_backend(scope, &path);
         let first = backend.try_acquire(request(&path)).unwrap();
-        let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+        let common = engine_git::repository_identity(path.to_str().unwrap()).unwrap();
         let control = common.join("gitvane-lease-control");
         let first_fence = first.grant().record().fence().get();
         first.release().unwrap();
@@ -536,7 +536,7 @@ fn transition_crash_states_advance_without_foreign_reset() {
 fn successor_contention_during_establishment_does_not_name_released_predecessor() {
     if let Some(path) = std::env::var_os(CHILD_PATH) {
         let path = std::path::Path::new(&path);
-        let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+        let common = engine_git::repository_identity(path.to_str().unwrap()).unwrap();
         let lock = std::fs::OpenOptions::new()
             .read(true)
             .write(true)

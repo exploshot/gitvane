@@ -15,7 +15,7 @@ multiwriter-soak = []
 
 [dependencies]
 half = { workspace = true }
-git-engine = { workspace = true }
+engine-git = { workspace = true }
 serde = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

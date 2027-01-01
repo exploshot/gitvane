@@ -135,7 +135,7 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
         let destination_path = destination_dir.path().canonicalize().unwrap();
         let destination_url = destination_path.to_str().unwrap();
         if pull {
-            git_engine::add_subtree_with_remote(
+            engine_git::add_subtree_with_remote(
                 destination_url,
                 &shared_types::SubtreeAddRequest {
                     prefix: SUBTREE_PREFIX.to_owned(),
@@ -145,8 +145,8 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
                     address_confirmed: false,
                     configured_remote: None,
                 },
-                &git_engine::MissingCredentialSource,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                &engine_git::MissingCredentialSource,
+                engine_git::GitEnvironmentPolicy::ScrubInherited,
                 &|| Ok(()),
             )
             .unwrap();
@@ -199,7 +199,7 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
         let authority = TransportAuthority::new(
             scope,
             admission,
-            Arc::new(git_engine::MissingCredentialSource),
+            Arc::new(engine_git::MissingCredentialSource),
             crate::memory_key_vault::memory_vault(),
             workspace_runtime::app_data::app_data_dir().unwrap(),
         );
@@ -209,7 +209,7 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
             operation,
             None,
             gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
             move |_| {
                 let call = checkpoint_calls.fetch_add(1, Ordering::SeqCst) + 1;
                 if call >= SUBTREE_REVOKE_CHECKPOINT {
@@ -299,34 +299,34 @@ fn merge_cleanup_hook_rejection_preserves_branch_and_linked_worktree() {
     let (_root, path, _, _) = fixture();
     let repo = git2::Repository::open(&path).unwrap();
     branch_with_new_commit(&repo, "finished");
-    let linked = git_engine::add_worktree(
+    let linked = engine_git::add_worktree(
         path.to_str().unwrap(),
         "finished-worktree",
         "finished-worktree",
         "finished",
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let path_text = path.to_str().unwrap();
-    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
-    git_engine::start_merge(
+    let candidate = engine_git::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    engine_git::start_merge(
         path_text,
         "refs/heads/finished",
         false,
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
     )
     .unwrap();
     let hook = repo.path().join("hooks/reference-transaction");
     std::fs::write(&hook, "#!/bin/sh\nif [ \"$1\" = prepared ]; then exit 1; fi\n").unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let error = git_engine::cleanup_branch(
+    let error = engine_git::cleanup_branch(
         path_text,
         &candidate,
-        &git_engine::BranchCleanupCondition::Head,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &engine_git::BranchCleanupCondition::Head,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::BranchMutationRefused { .. }));
@@ -341,12 +341,12 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
     let (_root, path, _, _) = fixture();
     let repo = git2::Repository::open(&path).unwrap();
     branch_with_new_commit(&repo, "finished");
-    let linked = git_engine::add_worktree(
+    let linked = engine_git::add_worktree(
         path.to_str().unwrap(),
         "finished-worktree",
         "finished-worktree",
         "finished",
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let ignored = std::path::Path::new(&linked.worktree.path).join("private.env");
@@ -355,14 +355,14 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
     std::fs::write(&ignored, "keep this secret\n").unwrap();
     std::fs::write(&second_ignored, "keep this too\n").unwrap();
     let path_text = path.to_str().unwrap();
-    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
-    git_engine::start_merge(
+    let candidate = engine_git::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    engine_git::start_merge(
         path_text,
         "refs/heads/finished",
         true,
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -370,17 +370,17 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
     assert!(!report.entries.is_empty());
     let finished = report.entries.iter().find(|entry| entry.branch_name == "finished").unwrap();
     assert!(matches!(finished.verdict, shared_types::BranchHygieneVerdict::Landed { .. }));
-    let hygiene_condition = git_engine::BranchCleanupCondition::Hygiene {
+    let hygiene_condition = engine_git::BranchCleanupCondition::Hygiene {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
         verdict: Box::new(finished.verdict.clone()),
         include_ignored: true,
     };
-    let error = git_engine::cleanup_branch(
+    let error = engine_git::cleanup_branch(
         path_text,
         &candidate,
-        &git_engine::BranchCleanupCondition::Head,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &engine_git::BranchCleanupCondition::Head,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::WorktreeRemoveIgnored { count: 2, .. }));
@@ -389,11 +389,11 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
     assert!(repo.find_reference("refs/heads/finished").is_ok());
     assert!(git2::Repository::open(&linked.worktree.path).is_ok());
 
-    let hygiene_result = git_engine::cleanup_branch(
+    let hygiene_result = engine_git::cleanup_branch(
         path_text,
         &candidate,
         &hygiene_condition,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     assert!(hygiene_result.branch_deleted);
@@ -408,23 +408,23 @@ fn merge_cleanup_preserves_untracked_file_created_by_reference_hook() {
     let (_root, path, _, _) = fixture();
     let repo = git2::Repository::open(&path).unwrap();
     branch_with_new_commit(&repo, "finished");
-    let linked = git_engine::add_worktree(
+    let linked = engine_git::add_worktree(
         path.to_str().unwrap(),
         "finished-worktree",
         "finished-worktree",
         "finished",
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
     let path_text = path.to_str().unwrap();
-    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
-    git_engine::start_merge(
+    let candidate = engine_git::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    engine_git::start_merge(
         path_text,
         "refs/heads/finished",
         false,
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
     )
     .unwrap();
     repo.config().unwrap().set_str("status.showUntrackedFiles", "no").unwrap();
@@ -437,11 +437,11 @@ fn merge_cleanup_preserves_untracked_file_created_by_reference_hook() {
     .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let error = git_engine::cleanup_branch(
+    let error = engine_git::cleanup_branch(
         path_text,
         &candidate,
-        &git_engine::BranchCleanupCondition::Head,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &engine_git::BranchCleanupCondition::Head,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::BranchMutationRefused { .. }));
@@ -456,32 +456,32 @@ fn merge_cleanup_refuses_locked_registration_before_removing_checkout() {
     let repo = git2::Repository::open(&path).unwrap();
     branch_with_new_commit(&repo, "finished");
     let path_text = path.to_str().unwrap();
-    let linked = git_engine::add_worktree(
+    let linked = engine_git::add_worktree(
         path_text,
         "finished-worktree",
         "finished-worktree",
         "finished",
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
-    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
-    git_engine::start_merge(
+    let candidate = engine_git::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    engine_git::start_merge(
         path_text,
         "refs/heads/finished",
         false,
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::StructuralPolicy::Enabled,
     )
     .unwrap();
     let registration = repo.find_worktree("finished-worktree").unwrap();
     registration.lock(Some("in use")).unwrap();
 
-    let error = git_engine::cleanup_branch(
+    let error = engine_git::cleanup_branch(
         path_text,
         &candidate,
-        &git_engine::BranchCleanupCondition::Head,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &engine_git::BranchCleanupCondition::Head,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::WorktreeRemoveLocked { .. }));
@@ -534,12 +534,12 @@ fn merge_cleanup_refuses_a_branch_not_merged_into_head() {
     let repo = git2::Repository::open(&path).unwrap();
     branch_with_new_commit(&repo, "unmerged");
     let path_text = path.to_str().unwrap();
-    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "unmerged").unwrap();
-    let error = git_engine::cleanup_branch(
+    let candidate = engine_git::validate_merge_cleanup_branch(path_text, "unmerged").unwrap();
+    let error = engine_git::cleanup_branch(
         path_text,
         &candidate,
-        &git_engine::BranchCleanupCondition::Head,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &engine_git::BranchCleanupCondition::Head,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
     assert!(matches!(error, Error::BranchMutationRefused { .. }));
@@ -572,7 +572,7 @@ async fn active_run_lease_allows_other_worktree_creation_stage_and_commit() {
     let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
     let run_id = shared_types::agent_runtime::AgentRunId::generate().unwrap();
-    let run_path = git_engine::agent_worktree_path(path.to_str().unwrap(), run_id).unwrap();
+    let run_path = engine_git::agent_worktree_path(path.to_str().unwrap(), run_id).unwrap();
     let mut run =
         gate.acquire_run_lease(admission, "agent-run", "fixture-task", &run_path).unwrap();
     run.release_checkout_coordination().unwrap();
@@ -585,7 +585,7 @@ async fn active_run_lease_allows_other_worktree_creation_stage_and_commit() {
             name: "parallel".into(),
             worktree_path: "parallel".into(),
             branch_name: "parallel".into(),
-            placement: git_engine::WorktreePlacement::OutsideRepository,
+            placement: engine_git::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -721,11 +721,11 @@ async fn a_deletion_whose_undo_step_stays_incomplete_names_the_last_commit() {
     std::fs::remove_file(&journal).unwrap();
     repository.branch("unfinished-worktree", &head, false).unwrap();
     let base_ref = repository.head().unwrap().shorthand().unwrap().to_owned();
-    let observed_verdict = git_engine::classify_local_branch(
+    let observed_verdict = engine_git::classify_local_branch(
         path.to_str().unwrap(),
         &base_ref,
         "unfinished-worktree",
-        git_engine::BranchHygieneLimits::standard(),
+        engine_git::BranchHygieneLimits::standard(),
     )
     .unwrap();
     let removal = MutationOperation::RemoveBranchAndWorktree {
@@ -771,7 +771,7 @@ async fn a_rebase_plan_that_paused_is_one_undo_step_after_continue() {
     }
     let head = repository.head().unwrap().target().unwrap();
     let mut plan =
-        git_engine::build_rebase_plan(&text, &base.to_string(), &head.to_string()).unwrap();
+        engine_git::build_rebase_plan(&text, &base.to_string(), &head.to_string()).unwrap();
     plan.steps[1].action = shared_types::RebaseAction::Edit;
     let pause = execute_mutation(
         scope.clone(),
@@ -786,7 +786,7 @@ async fn a_rebase_plan_that_paused_is_one_undo_step_after_continue() {
     .unwrap()
     .pause
     .unwrap();
-    assert!(git_engine::list_undo_steps(&text).unwrap().entries.is_empty());
+    assert!(engine_git::list_undo_steps(&text).unwrap().entries.is_empty());
     let sequencer = git2::Repository::open(&pause.sequencer_path).unwrap();
     std::fs::write(sequencer.workdir().unwrap().join("file.txt"), "edited\n").unwrap();
     let mut index = sequencer.index().unwrap();
@@ -796,7 +796,7 @@ async fn a_rebase_plan_that_paused_is_one_undo_step_after_continue() {
         .await
         .unwrap();
     assert_ne!(repository.head().unwrap().target().unwrap(), head);
-    let steps = git_engine::list_undo_steps(&text).unwrap().entries;
+    let steps = engine_git::list_undo_steps(&text).unwrap().entries;
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].kind, shared_types::UndoKind::Rebase);
     assert_eq!(steps[0].status, shared_types::UndoStepStatus::Applied);
@@ -821,21 +821,21 @@ async fn all_ten_mutations_preserve_real_git_effects() {
     let text = path.to_str().unwrap();
     std::fs::write(path.join("file.txt"), "changed\n").unwrap();
     run!(MutationOperation::StageFile { path: "file.txt".into() });
-    assert_eq!(git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap().len(), 1);
+    assert_eq!(engine_git::get_diff(text, &DiffTarget::IndexToHead).unwrap().len(), 1);
     run!(MutationOperation::UnstageFile { path: "file.txt".into() });
-    assert!(git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap().is_empty());
-    let selection = git_engine::get_diff(text, &DiffTarget::WorkdirToIndex).unwrap()[0].hunks[0]
+    assert!(engine_git::get_diff(text, &DiffTarget::IndexToHead).unwrap().is_empty());
+    let selection = engine_git::get_diff(text, &DiffTarget::WorkdirToIndex).unwrap()[0].hunks[0]
         .selection
         .clone()
         .unwrap();
     run!(MutationOperation::StageHunk { selection });
-    assert_eq!(git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap().len(), 1);
-    let selection = git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap()[0].hunks[0]
+    assert_eq!(engine_git::get_diff(text, &DiffTarget::IndexToHead).unwrap().len(), 1);
+    let selection = engine_git::get_diff(text, &DiffTarget::IndexToHead).unwrap()[0].hunks[0]
         .selection
         .clone()
         .unwrap();
     run!(MutationOperation::UnstageHunk { selection });
-    assert!(git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap().is_empty());
+    assert!(engine_git::get_diff(text, &DiffTarget::IndexToHead).unwrap().is_empty());
     run!(MutationOperation::StageFile { path: "file.txt".into() });
     let first = run!(MutationOperation::CreateCommit { request: commit("created") })
         .into_create_commit()
@@ -1049,7 +1049,7 @@ async fn staging_a_file_with_conflict_markers_asks_first() {
     std::fs::write(path.join("README.rst"), "Install\n=======\n").unwrap();
     let readme = MutationOperation::StageFile { path: "README.rst".into() };
     execute_mutation(scope, &scheduler, path.clone(), readme, None).await.unwrap();
-    let kept_only = git_engine::refuse_staged_markers(path.to_str().unwrap(), false);
+    let kept_only = engine_git::refuse_staged_markers(path.to_str().unwrap(), false);
     assert!(
         matches!(&kept_only, Err(Error::ConflictMarkers { files }) if files.len() == 1),
         "{kept_only:?}"
@@ -1120,7 +1120,7 @@ async fn removing_a_worktree_with_its_branch_can_be_undone_for_the_branch() {
         name: "linked".into(),
         worktree_path: "linked".into(),
         branch_name: "topic".into(),
-        placement: git_engine::WorktreePlacement::ContainedInRepository,
+        placement: engine_git::WorktreePlacement::ContainedInRepository,
     };
     let added = execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), add, None)
         .await

@@ -162,10 +162,10 @@ fn auto_fetch(
     let question = if by_hand || ask {
         None
     } else {
-        git_engine::automatic_fetch_question(
+        engine_git::automatic_fetch_question(
             local.repository_path()?,
             &remote,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            engine_git::GitEnvironmentPolicy::HonourCaller,
         )?
     };
     if let Some(digest) = &allow
@@ -220,7 +220,7 @@ fn mutation_output(
     command: &'static str,
     operation: &'static str,
     result: &MutationResult,
-    outcome: &git_engine::RemoteMutationOutcome,
+    outcome: &engine_git::RemoteMutationOutcome,
 ) -> Result<Output, Failure> {
     if outcome.exit_code != crate::reply::EXIT_SUCCESS {
         return Err(Failure::GitProcess {

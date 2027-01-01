@@ -48,7 +48,7 @@ async fn amended_parent_and_child_keep_the_recorded_child_fork() {
     let child = commit_on(&repository, CHILD, &[parent], "child");
     let canonical = path.canonicalize().expect("canonical path");
     let repo_path = canonical.to_str().expect("path is UTF-8").to_owned();
-    let identity = git_engine::repository_identity(&repo_path).expect("repository identity");
+    let identity = engine_git::repository_identity(&repo_path).expect("repository identity");
     let stack = Stack {
         id: StackId::new(STACK_ID.to_string()),
         repository_identity: identity.to_str().expect("identity is UTF-8").to_string(),

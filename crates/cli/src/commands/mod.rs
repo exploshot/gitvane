@@ -692,7 +692,7 @@ pub enum Command {
     },
 }
 
-type LogStreamArguments = (bool, git_engine::LogFilter, bool, Vec<String>);
+type LogStreamArguments = (bool, engine_git::LogFilter, bool, Vec<String>);
 
 fn log_stream_arguments(command: Command) -> Result<LogStreamArguments, Failure> {
     let Command::Log {
@@ -724,7 +724,7 @@ fn log_stream_arguments(command: Command) -> Result<LogStreamArguments, Failure>
     if !paths.is_empty() {
         return Err(log_stream_selection_error());
     }
-    let filter = git_engine::LogFilter { author, since, until, ..git_engine::LogFilter::default() };
+    let filter = engine_git::LogFilter { author, since, until, ..engine_git::LogFilter::default() };
     Ok((graph, filter, oneline, refs))
 }
 
@@ -787,7 +787,7 @@ where
     Box::pin(naming_left_files(run_with_placement_and_close(
         command,
         global,
-        git_engine::WorktreePlacement::UserChosenPath,
+        engine_git::WorktreePlacement::UserChosenPath,
         None,
         false,
         close,
@@ -797,7 +797,7 @@ where
 pub(crate) fn run_with_placement(
     command: Command,
     global: &GlobalArgs,
-    placement: git_engine::WorktreePlacement,
+    placement: engine_git::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
     mcp: bool,
 ) -> Pin<Box<impl Future<Output = Result<Output, Failure>>>> {
@@ -818,7 +818,7 @@ fn on_heap<Built: Future>(build: impl FnOnce() -> Built) -> Pin<Box<Built>> {
 async fn run_with_placement_and_close<Close, Closed>(
     command: Command,
     global: &GlobalArgs,
-    placement: git_engine::WorktreePlacement,
+    placement: engine_git::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
     mcp: bool,
     close: Close,
@@ -1032,7 +1032,7 @@ async fn dispatch(
     command: Command,
     target: &Target,
     global: &GlobalArgs,
-    placement: git_engine::WorktreePlacement,
+    placement: engine_git::WorktreePlacement,
     mcp: bool,
 ) -> Result<Output, Failure> {
     match command {

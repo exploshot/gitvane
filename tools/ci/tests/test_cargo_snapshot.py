@@ -55,10 +55,10 @@ if args[0] == 'metadata':
         {'id': 'vendor', 'name': 'vendor', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'vendor' / 'fixture' / 'Cargo.toml')},
         {'name': 'registry-dependency', 'version': '1.0.0', 'source': 'registry+fixture'},
     ]
-    if os.environ.get('FAKE_GIT_ENGINE'):
-        workspace_members.append('git-engine')
-        packages.append({'id': 'git-engine', 'name': 'git-engine', 'version': '1.0.0',
-                         'source': None, 'manifest_path': str(root / 'crates' / 'git-engine' / 'Cargo.toml')})
+    if os.environ.get('FAKE_ENGINE_GIT'):
+        workspace_members.append('engine-git')
+        packages.append({'id': 'engine-git', 'name': 'engine-git', 'version': '1.0.0',
+                         'source': None, 'manifest_path': str(root / 'crates' / 'engine-git' / 'Cargo.toml')})
     dropped = os.environ.get('DROP_PACKAGE')
     if dropped:
         workspace_members = [member for member in workspace_members if member != dropped]
@@ -71,7 +71,7 @@ elif args[0] == 'clean':
     if os.environ.get('FAIL_CLEAN'):
         sys.exit(4)
     artifact.unlink(missing_ok=True)
-    if 'git-engine' in args:
+    if 'engine-git' in args:
         (root / 'target' / 'debug' / 'gitvane-structural-helper').unlink(missing_ok=True)
 else:
     artifact.parent.mkdir(parents=True, exist_ok=True)

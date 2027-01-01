@@ -17,7 +17,7 @@ use rustix::io::Errno;
 #[cfg(unix)]
 use rustix::process::{Pid, Signal, kill_process_group};
 
-use git_engine::{
+use engine_git::{
     CredentialConfig, CredentialRequest, CredentialSource, GitCredential, RemoteScheme,
     RepositoryCredentials, RepositoryHelpers, SecretBytes, credential_config,
 };
@@ -626,8 +626,8 @@ impl CredentialSource for GitConfigCredentialSource {
         self.fetch_choices.get(remote_name).cloned()
     }
 
-    fn ssh_transport(&self, _: &CredentialRequest) -> Result<git_engine::SshTransport> {
-        Ok(git_engine::SshTransport::UserConfig)
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<engine_git::SshTransport> {
+        Ok(engine_git::SshTransport::UserConfig)
     }
 
     fn interactive_credentials(&self) -> bool {
@@ -678,12 +678,12 @@ impl GitConfigCredentialSource {
         if request.remote().scheme() == RemoteScheme::Ssh {
             if request.allowed().ssh_agent {
                 return Ok(GitCredential::SshAgent {
-                    username: git_engine::ssh_login_user(request)?,
+                    username: engine_git::ssh_login_user(request)?,
                 });
             }
             if request.allowed().username {
                 return Ok(GitCredential::Username {
-                    username: git_engine::ssh_login_user(request)?,
+                    username: engine_git::ssh_login_user(request)?,
                 });
             }
             return Err(missing(request));

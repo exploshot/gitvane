@@ -1,4 +1,4 @@
-use git_engine::{
+use engine_git::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, GitEnvironmentPolicy,
     LocalPullRequestId, OpenLocalPullRequestOutcome, create_local_pull_request,
@@ -55,7 +55,7 @@ fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
     commit_blobs(repository, None, parent, &[(FILE, content)], "fixture")
 }
 
-fn fixture() -> (TempDir, String, git_engine::LocalPullRequest) {
+fn fixture() -> (TempDir, String, engine_git::LocalPullRequest) {
     let (directory, repository) = git_fixtures::repository();
     let base = commit(&repository, None, "keep\nold\nbase-tail\n");
     let head = commit(&repository, Some(base), "keep\nnew\nhead-tail\n");
@@ -91,7 +91,7 @@ fn settlement(
     }
 }
 
-fn advance_head(path: &str, record: &git_engine::LocalPullRequest) {
+fn advance_head(path: &str, record: &engine_git::LocalPullRequest) {
     let id = LocalPullRequestId::parse(ID).expect("id");
     let OpenLocalPullRequestOutcome::Found(current) =
         open_local_pull_request(path, &id).expect("PR")
@@ -104,7 +104,7 @@ fn advance_head(path: &str, record: &git_engine::LocalPullRequest) {
         Some(Oid::from_str(&record.head_oid).expect("head")),
         "keep\nadvanced\n",
     );
-    let advanced = git_engine::advance_local_pull_request_head(
+    let advanced = engine_git::advance_local_pull_request_head(
         path,
         &AdvanceLocalPullRequestHeadRequest {
             id,
@@ -297,7 +297,7 @@ async fn retry_marks_only_changed_pending_anchor_stale() {
         Some(Oid::from_str(&record.head_oid).expect("head")),
         "keep\nnew\nchanged-tail\n",
     );
-    let advanced = git_engine::advance_local_pull_request_head(
+    let advanced = engine_git::advance_local_pull_request_head(
         &path,
         &AdvanceLocalPullRequestHeadRequest {
             id: LocalPullRequestId::parse(ID).expect("id"),

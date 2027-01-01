@@ -155,7 +155,7 @@ async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population()
     ));
     let repo = path.to_str().unwrap().to_owned();
     let snapshot =
-        git_engine::capture_commit_history_snapshot(&repo, None, || admitted.checkpoint()).unwrap();
+        engine_git::capture_commit_history_snapshot(&repo, None, || admitted.checkpoint()).unwrap();
     let token = snapshot.identity().to_owned();
     service.start_admitted_history(repo, None, admitted.clone(), false).unwrap();
     started.await.unwrap();
@@ -229,7 +229,7 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
     );
     let repo = path.to_str().unwrap().to_owned();
     let snapshot =
-        git_engine::capture_commit_history_snapshot(&repo, None, || admission.checkpoint())
+        engine_git::capture_commit_history_snapshot(&repo, None, || admission.checkpoint())
             .unwrap();
     let token = snapshot.identity().to_owned();
     service.start_admitted_history(repo, None, admission.clone(), false).unwrap();
@@ -241,7 +241,7 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
     git(other.path(), &["commit", "--allow-empty", "-m", "distinct foreign history"]);
     let other_repository = git2::Repository::open(other.path()).unwrap();
     let other_sha = other_repository.head().unwrap().target().unwrap().to_string();
-    let other_snapshot = git_engine::capture_commit_history_snapshot(
+    let other_snapshot = engine_git::capture_commit_history_snapshot(
         other.path().to_str().unwrap(),
         None,
         || Ok(()),
@@ -326,7 +326,7 @@ async fn failed_worker_replays_its_typed_git_error_on_every_surface() {
         }),
     );
     let snapshot =
-        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+        engine_git::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
     let token = snapshot.identity().to_owned();
     service.start_snapshot(repo.clone(), None, snapshot, admission.clone(), false).expect("start");
     settled(&service).await;
@@ -339,7 +339,7 @@ async fn failed_worker_replays_its_typed_git_error_on_every_surface() {
             .expect_err("range replays the worker failure"),
     ];
     let snapshot =
-        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+        engine_git::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
     replays.push(
         service
             .start_snapshot(repo.clone(), None, snapshot, admission, false)

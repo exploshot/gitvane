@@ -611,7 +611,7 @@ impl AdapterSnapshotSource {
         from: Option<String>,
         head_oid: &str,
         base_oid: &str,
-    ) -> Result<git_engine::ManagedReviewCommitDelta, Error> {
+    ) -> Result<engine_git::ManagedReviewCommitDelta, Error> {
         let range_commits = match self.current_request(head_oid).await?.commit_count {
             Some(count) => usize::try_from(count)
                 .map_err(|_| Error::Validation { reason: COMMIT_COUNT_INVALID.to_owned() })?,
@@ -629,18 +629,18 @@ impl AdapterSnapshotSource {
         let settings_store = Arc::clone(&self.store);
         tokio::task::spawn_blocking(move || {
             let quota_bytes = offline_quota_bytes(&settings_store)?;
-            let root = git_engine::ManagedReviewRoot::open(&app_data_dir)?;
-            let control = git_engine::ManagedReviewControl::new()
+            let root = engine_git::ManagedReviewRoot::open(&app_data_dir)?;
+            let control = engine_git::ManagedReviewControl::new()
                 .with_protected(protected)
                 .with_sandbox_quota(quota_bytes);
-            let lease = git_engine::ensure_managed_review_repository(
+            let lease = engine_git::ensure_managed_review_repository(
                 &root,
                 &request,
                 &credentials,
                 &control,
             )?;
             drop(lease);
-            git_engine::managed_review_commit_nodes_since(
+            engine_git::managed_review_commit_nodes_since(
                 &root,
                 &request,
                 &control,

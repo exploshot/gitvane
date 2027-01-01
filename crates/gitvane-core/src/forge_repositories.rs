@@ -66,7 +66,7 @@ async fn cloned_identities(
             if LoreRepository::containing(Path::new(&path)).is_some() {
                 continue;
             }
-            let remotes = match git_engine::list_remotes(&path) {
+            let remotes = match engine_git::list_remotes(&path) {
                 Ok(remotes) => remotes,
                 Err(
                     error @ (Error::RepositoryNotFound { .. }

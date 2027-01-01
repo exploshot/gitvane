@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use git_engine::GitEnvironmentPolicy;
+use engine_git::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
@@ -66,7 +66,7 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
 const METADATA_REFRESH_RETRIES: usize = 3;
 const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
 
-pub type InProgressOperations = git_engine::InProgressOperations;
+pub type InProgressOperations = engine_git::InProgressOperations;
 
 pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
 
@@ -80,9 +80,9 @@ pub struct IssuePrefixSources {
 }
 
 pub fn issue_prefix_sources(path: &str) -> Result<IssuePrefixSources, Error> {
-    let branches = git_engine::list_branch_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
-    let snapshot = git_engine::capture_commit_graph_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
-    let commits = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
+    let branches = engine_git::list_branch_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
+    let snapshot = engine_git::capture_commit_graph_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
+    let commits = engine_git::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
     let summaries = commits.nodes.into_iter().map(|commit| commit.summary).collect();
     Ok(IssuePrefixSources { branches, summaries })
 }
@@ -475,10 +475,10 @@ pub enum ReadOperation {
     },
     ArchiveTree {
         revision: String,
-        format: git_engine::ArchiveFormat,
+        format: engine_git::ArchiveFormat,
     },
     Describe {
-        spec: git_engine::DescribeSpec,
+        spec: engine_git::DescribeSpec,
     },
     GrepTree {
         pattern: String,
@@ -504,7 +504,7 @@ pub enum ReadOperation {
         request: GraphPageRequest,
         positive_refs: Vec<String>,
         #[serde(default)]
-        filter: git_engine::LogFilter,
+        filter: engine_git::LogFilter,
         graph: bool,
         oneline: bool,
         cursor_budget_bytes: usize,
@@ -563,7 +563,7 @@ pub enum ReadResult {
     AutomaticFetchStatus(AutomaticFetchStatus),
     ResolveRepositoryProviderLink(Vec<RemoteEntry>),
     RejectedPush(shared_types::RejectedPush),
-    RemoteShow(git_engine::RemoteShowOutcome),
+    RemoteShow(engine_git::RemoteShowOutcome),
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
     ConfiguredPushTarget(shared_types::PushRefspecRequest),
@@ -578,7 +578,7 @@ pub enum ReadResult {
     MergeConflicts(Vec<MergeConflict>),
     StructuralMergePaths(Vec<String>),
     RebaseRecoveries(RebaseRecoveryListing),
-    InProgressOperations(git_engine::InProgressOperations),
+    InProgressOperations(engine_git::InProgressOperations),
     WaitingRebaseStep(Option<shared_types::RebaseStepMessage>),
     PreviewBranchIntegration(BranchIntegrationPreview),
     BranchIntegrationSessions(Vec<BranchIntegrationSession>),
@@ -606,7 +606,7 @@ pub enum ReadResult {
     DependencyLocations(DependencyLocations),
     DependencyUsages(DependencyUsageReport),
     DependencyBumpPlan(DependencyBumpPlan),
-    StashShowConfig(git_engine::StashShowConfig),
+    StashShowConfig(engine_git::StashShowConfig),
     StashShowPatch(String),
     CommitPatch(String),
     Changelog(crate::changelog::ChangelogReport),
@@ -625,7 +625,7 @@ pub enum ReadResult {
     BranchRemoteContainment(Vec<shared_types::BranchRemoteContainment>),
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
-    Tags(git_engine::TagList),
+    Tags(engine_git::TagList),
     TagObject(String),
     ResolveHeadState((Option<String>, Option<String>)),
     ResolveHeadCommit(Option<String>),
@@ -633,7 +633,7 @@ pub enum ReadResult {
     ResolveMergeBase(String),
     IsAncestor(bool),
     Status(RepositoryStatus),
-    StatusSnapshot(git_engine::StatusSnapshot),
+    StatusSnapshot(engine_git::StatusSnapshot),
     ChangeToken(String),
     Diff(Vec<DiffFile>),
     DiffFiles(Vec<DiffFileSummary>),
@@ -650,13 +650,13 @@ pub enum ReadResult {
     WorkingFile(WorkingFileRead),
     FileHistory(Vec<FileHistoryEntry>),
     FileAtRevision(Vec<u8>),
-    Archive(git_engine::ArchivedTree),
+    Archive(engine_git::ArchivedTree),
     ListFiles(Vec<String>),
-    ReadObject(git_engine::ObjectRead),
+    ReadObject(engine_git::ObjectRead),
     BundleVerify(shared_types::BundleReport),
-    ListTree(Vec<git_engine::TreeEntry>),
-    GrepTree(git_engine::GrepReport),
-    Describe(git_engine::DescribeOutcome),
+    ListTree(Vec<engine_git::TreeEntry>),
+    GrepTree(engine_git::GrepReport),
+    Describe(engine_git::DescribeOutcome),
     CodeSearch(CodeSearchReport),
     CodeIndexBuild(CodeIndexReport),
     FileBlame(FileBlame),
@@ -978,7 +978,7 @@ impl ReadResult {
         into_release_plan => ReleasePlan: Box<shared_types::release_flow::ReleasePreview>,
         into_rejected_push => RejectedPush: shared_types::RejectedPush,
         into_configured_pull_policy => ConfiguredPullPolicy: Option<shared_types::PullPolicy>,
-        into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
+        into_show_remote => RemoteShow: engine_git::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
         into_branch_push_target => BranchPushTarget: shared_types::PushRefspecRequest,
@@ -988,7 +988,7 @@ impl ReadResult {
         into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
         into_structural_merge_paths => StructuralMergePaths: Vec<String>,
         into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
-        into_in_progress_operations => InProgressOperations: git_engine::InProgressOperations,
+        into_in_progress_operations => InProgressOperations: engine_git::InProgressOperations,
         into_waiting_rebase_step => WaitingRebaseStep: Option<shared_types::RebaseStepMessage>,
         into_preview_branch_integration => PreviewBranchIntegration: BranchIntegrationPreview,
         into_branch_integration_sessions => BranchIntegrationSessions: Vec<BranchIntegrationSession>,
@@ -1016,7 +1016,7 @@ impl ReadResult {
         into_dependency_locations => DependencyLocations: DependencyLocations,
         into_dependency_usages => DependencyUsages: DependencyUsageReport,
         into_dependency_bump_plan => DependencyBumpPlan: DependencyBumpPlan,
-        into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
+        into_stash_show_config => StashShowConfig: engine_git::StashShowConfig,
         into_stash_show_patch => StashShowPatch: String,
         into_create_patch_from_commit => CommitPatch: String,
         into_list_split_blocks => ListSplitBlocks: shared_types::split_changes::SplitBlocks,
@@ -1032,7 +1032,7 @@ impl ReadResult {
         into_branch_remote_containment => BranchRemoteContainment: Vec<shared_types::BranchRemoteContainment>,
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
         into_prepare_branch_cleanup => PrepareBranchCleanup: crate::branch_hygiene::BranchCleanupPreparation,
-        into_tags => Tags: git_engine::TagList,
+        into_tags => Tags: engine_git::TagList,
         into_tag_object => TagObject: String,
         into_configured_fetch_refspecs => ConfiguredFetchRefspecs: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
@@ -1041,7 +1041,7 @@ impl ReadResult {
         into_resolve_head_commit => ResolveHeadCommit: Option<String>,
         into_resolve_revision => ResolveRevision: String,
         into_status => Status: RepositoryStatus,
-        into_status_snapshot => StatusSnapshot: git_engine::StatusSnapshot,
+        into_status_snapshot => StatusSnapshot: engine_git::StatusSnapshot,
         into_change_token => ChangeToken: String,
         into_diff => Diff: Vec<DiffFile>,
         into_diff_files => DiffFiles: Vec<DiffFileSummary>,
@@ -1061,13 +1061,13 @@ impl ReadResult {
         into_working_file => WorkingFile: WorkingFileRead,
         into_file_history => FileHistory: Vec<FileHistoryEntry>,
         into_file_at_revision => FileAtRevision: Vec<u8>,
-        into_archive => Archive: git_engine::ArchivedTree,
+        into_archive => Archive: engine_git::ArchivedTree,
         into_list_files => ListFiles: Vec<String>,
-        into_read_object => ReadObject: git_engine::ObjectRead,
+        into_read_object => ReadObject: engine_git::ObjectRead,
         into_bundle_verify => BundleVerify: shared_types::BundleReport,
-        into_list_tree => ListTree: Vec<git_engine::TreeEntry>,
-        into_grep_tree => GrepTree: git_engine::GrepReport,
-        into_describe => Describe: git_engine::DescribeOutcome,
+        into_list_tree => ListTree: Vec<engine_git::TreeEntry>,
+        into_grep_tree => GrepTree: engine_git::GrepReport,
+        into_describe => Describe: engine_git::DescribeOutcome,
         into_formatted_commits => FormattedCommits: Vec<String>,
         into_code_search => CodeSearch: CodeSearchReport,
         into_code_index_build => CodeIndexBuild: CodeIndexReport,
@@ -1254,9 +1254,9 @@ impl ReadResult {
 
 #[derive(Clone, Default)]
 pub struct ReadServices {
-    pub remote_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
+    pub remote_credentials: Option<Arc<dyn engine_git::CredentialSource>>,
     pub graph_cache: Option<Arc<GraphCacheService>>,
-    pub graph_pages: Option<Arc<Mutex<git_engine::GraphPageStore>>>,
+    pub graph_pages: Option<Arc<Mutex<engine_git::GraphPageStore>>>,
     pub history_index: Option<Arc<HistoryIndexService>>,
     pub review_store: Option<ReviewStoreSource>,
     pub code_index: Option<Arc<CodeIndexService>>,
@@ -1544,14 +1544,14 @@ fn submodule_workdir(
 ) -> Result<String, Error> {
     crate::subproject_path::validate_subproject_path(Path::new(path), Path::new(submodule_path))?;
     let shared_types::SubmoduleCheckout::Available { workdir_path, .. } =
-        git_engine::inspect_submodule(path, submodule_path, checkpoint)?.checkout
+        engine_git::inspect_submodule(path, submodule_path, checkpoint)?.checkout
     else {
         return Err(Error::Validation { reason: SUBMODULE_NOT_CHECKED_OUT.to_owned() });
     };
     Ok(workdir_path)
 }
 
-fn graph_pages(services: &ReadServices) -> Result<&Arc<Mutex<git_engine::GraphPageStore>>, Error> {
+fn graph_pages(services: &ReadServices) -> Result<&Arc<Mutex<engine_git::GraphPageStore>>, Error> {
     services
         .graph_pages
         .as_ref()
@@ -1596,7 +1596,7 @@ fn dispatch_explained_read(
 ) -> Result<ReadResult, Error> {
     let asked = format!("{operation:?}");
     dispatch_read(path, operation, services, authority, environment, checkpoint, progress)
-        .map_err(|error| git_engine::explain_missing_content(path, &asked, error))
+        .map_err(|error| engine_git::explain_missing_content(path, &asked, error))
 }
 
 fn dispatch_read(
@@ -1634,7 +1634,7 @@ fn dispatch_read(
             let history = history_index(services)?;
             let index =
                 history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
-            let staged_paths = git_engine::staged_paths(path)?;
+            let staged_paths = engine_git::staged_paths(path)?;
             let sample =
                 history.message_insights_sample(&admission, &index.snapshot, staged_paths)?;
             Ok(ReadResult::MessageInsights(analyze_sample(&sample, message.as_deref())))
@@ -1644,14 +1644,14 @@ fn dispatch_read(
             let history = history_index(services)?;
             let index =
                 history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
-            let staged_paths = git_engine::staged_paths(path)?;
+            let staged_paths = engine_git::staged_paths(path)?;
             let sample =
                 history.message_insights_sample(&admission, &index.snapshot, staged_paths)?;
             Ok(ReadResult::MessageInsightsSample(sample))
         }
         ReadOperation::HistorySearch { request } => {
             let sent = Cell::new(0);
-            let outcome = git_engine::search_history(path, &request, |completed, hits| {
+            let outcome = engine_git::search_history(path, &request, |completed, hits| {
                 if let Some(found) = &services.history_hits {
                     let unsent = hits.iter().skip(sent.replace(hits.len()));
                     for hit in unsent {
@@ -1776,10 +1776,10 @@ fn dispatch_read(
             };
             let index = history_index(services)?;
             let history = authority.history_admission();
-            let (sha, position) = if git_engine::is_canonical_oid(&revision) {
+            let (sha, position) = if engine_git::is_canonical_oid(&revision) {
                 let position = index.position(&history, &snapshot, &revision, checkpoint)?;
                 let sha = if position.is_none() {
-                    git_engine::resolve_revision(path, &revision)?
+                    engine_git::resolve_revision(path, &revision)?
                 } else {
                     revision.clone()
                 };
@@ -1790,7 +1790,7 @@ fn dispatch_read(
                 };
                 (sha, position)
             } else {
-                let sha = git_engine::resolve_revision(path, &revision)?;
+                let sha = engine_git::resolve_revision(path, &revision)?;
                 let position = index.position(&history, &snapshot, &sha, checkpoint)?;
                 (sha, position)
             };
@@ -1852,49 +1852,49 @@ fn dispatch_read(
             )?;
             validated(ReadResult::GraphHeatRange(range), &request)
         }
-        ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
+        ReadOperation::Remotes {} => engine_git::list_remotes(path).map(ReadResult::Remotes),
         ReadOperation::AutomaticFetchStatus {} => {
-            git_engine::automatic_fetch_status(path, environment)
+            engine_git::automatic_fetch_status(path, environment)
                 .map(ReadResult::AutomaticFetchStatus)
         }
         ReadOperation::ResolveRepositoryProviderLink {} => {
-            git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
+            engine_git::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
         }
         ReadOperation::ReleasePlan { request } => {
-            git_engine::release_preview(path, &request, environment)
+            engine_git::release_preview(path, &request, environment)
                 .map(|preview| ReadResult::ReleasePlan(Box::new(preview)))
         }
         ReadOperation::RejectedPush { request, list_limit } => {
             let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
-                reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
+                reason: engine_git::REMOTE_SHOW_CREDENTIALS_REQUIRED,
             })?;
-            git_engine::rejected_push(path, &request, list_limit, source, environment)
+            engine_git::rejected_push(path, &request, list_limit, source, environment)
                 .map(ReadResult::RejectedPush)
         }
         ReadOperation::RemoteShow { name } => {
             let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
-                reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
+                reason: engine_git::REMOTE_SHOW_CREDENTIALS_REQUIRED,
             })?;
-            git_engine::show_remote(path, &name, source, environment, checkpoint)
+            engine_git::show_remote(path, &name, source, environment, checkpoint)
                 .map(ReadResult::RemoteShow)
         }
         ReadOperation::ConfiguredFetchRefspecs { remote_name } => {
-            git_engine::configured_fetch_refspecs(path, &remote_name, environment)
+            engine_git::configured_fetch_refspecs(path, &remote_name, environment)
                 .map(ReadResult::ConfiguredFetchRefspecs)
         }
         ReadOperation::ConfiguredPullPolicy {} => {
-            git_engine::configured_pull_policy(path, None, environment)
+            engine_git::configured_pull_policy(path, None, environment)
                 .map(ReadResult::ConfiguredPullPolicy)
         }
         ReadOperation::ConfiguredPushTarget {} => {
-            git_engine::configured_push_target(path, environment)
+            engine_git::configured_push_target(path, environment)
                 .map(ReadResult::ConfiguredPushTarget)
         }
         ReadOperation::PublishPushTarget { remote_name } => {
-            git_engine::publish_push_target(path, remote_name.as_deref(), environment)
+            engine_git::publish_push_target(path, remote_name.as_deref(), environment)
                 .map(ReadResult::PublishPushTarget)
         }
-        ReadOperation::BranchPushTarget { branch, remembered } => git_engine::branch_push_target(
+        ReadOperation::BranchPushTarget { branch, remembered } => engine_git::branch_push_target(
             path,
             branch.as_deref(),
             remembered.as_deref(),
@@ -1902,53 +1902,53 @@ fn dispatch_read(
         )
         .map(ReadResult::BranchPushTarget),
         ReadOperation::PushMappedRemote { remote_name } => {
-            git_engine::reject_push_mapped_remote(path, &remote_name, environment)
+            engine_git::reject_push_mapped_remote(path, &remote_name, environment)
                 .map(ReadResult::PushMappedRemote)
         }
         ReadOperation::HistoryReorderPreflight { branch_name } => {
-            git_engine::history_reorder_preflight(path, &branch_name)
+            engine_git::history_reorder_preflight(path, &branch_name)
                 .map(ReadResult::HistoryReorderPreflight)
         }
         ReadOperation::BuildRebase { upstream_oid, head_oid } => {
-            git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)
+            engine_git::build_rebase_plan(path, &upstream_oid, &head_oid)
                 .map(ReadResult::BuildRebase)
         }
         ReadOperation::RebaseAvailability { upstream_oid, head_oid } => {
-            git_engine::rebase_availability(path, &upstream_oid, &head_oid)
+            engine_git::rebase_availability(path, &upstream_oid, &head_oid)
                 .map(ReadResult::RebaseAvailability)
         }
         ReadOperation::ParseRebase { plan } => {
-            git_engine::parse_rebase_plan(path, plan).map(ReadResult::ParseRebase)
+            engine_git::parse_rebase_plan(path, plan).map(ReadResult::ParseRebase)
         }
         ReadOperation::MergeRecovery {} => {
-            git_engine::merge_recovery_state(path).map(ReadResult::MergeRecovery)
+            engine_git::merge_recovery_state(path).map(ReadResult::MergeRecovery)
         }
         ReadOperation::MergeConflicts {} => {
-            git_engine::get_merge_conflicts(path).map(ReadResult::MergeConflicts)
+            engine_git::get_merge_conflicts(path).map(ReadResult::MergeConflicts)
         }
         ReadOperation::StructuralMergePaths {} => {
-            git_engine::structurally_resolved_merge_paths(path)
+            engine_git::structurally_resolved_merge_paths(path)
                 .map(ReadResult::StructuralMergePaths)
         }
         ReadOperation::RebaseRecoveries {} => {
-            git_engine::list_rebase_recoveries(path).map(ReadResult::RebaseRecoveries)
+            engine_git::list_rebase_recoveries(path).map(ReadResult::RebaseRecoveries)
         }
         ReadOperation::InProgressOperations {} => {
-            git_engine::in_progress_operations(path).map(ReadResult::InProgressOperations)
+            engine_git::in_progress_operations(path).map(ReadResult::InProgressOperations)
         }
         ReadOperation::WaitingRebaseStep {} => {
-            git_engine::waiting_rebase_step(path).map(ReadResult::WaitingRebaseStep)
+            engine_git::waiting_rebase_step(path).map(ReadResult::WaitingRebaseStep)
         }
         ReadOperation::PreviewBranchIntegration { source_ref, target_ref } => {
-            git_engine::preview_branch_integration_scoped(path, &source_ref, target_ref.as_deref())
+            engine_git::preview_branch_integration_scoped(path, &source_ref, target_ref.as_deref())
                 .map(ReadResult::PreviewBranchIntegration)
         }
         ReadOperation::BranchIntegrationSessions {} => {
-            git_engine::list_branch_integration_sessions(path)
+            engine_git::list_branch_integration_sessions(path)
                 .map(ReadResult::BranchIntegrationSessions)
         }
         ReadOperation::BranchIntegrationMovedCommits { source_oid, target_oid, offset, limit } => {
-            git_engine::list_branch_integration_moved_commits(
+            engine_git::list_branch_integration_moved_commits(
                 path,
                 &source_oid,
                 &target_oid,
@@ -1962,7 +1962,7 @@ fn dispatch_read(
             worktree_path,
             request,
             pause,
-        } => git_engine::get_branch_integration_conflicts(
+        } => engine_git::get_branch_integration_conflicts(
             path,
             source_worktree_path.as_deref(),
             &worktree_path,
@@ -1971,9 +1971,9 @@ fn dispatch_read(
         )
         .map(ReadResult::BranchIntegrationConflicts),
 
-        ReadOperation::Worktrees {} => git_engine::list_worktrees(path).map(ReadResult::Worktrees),
+        ReadOperation::Worktrees {} => engine_git::list_worktrees(path).map(ReadResult::Worktrees),
         ReadOperation::WorktreeState { worktree_path } => {
-            let state = git_engine::get_worktree_state(path, &worktree_path)?;
+            let state = engine_git::get_worktree_state(path, &worktree_path)?;
             if !state.worktree.prunable {
                 let resolved = Path::new(&state.worktree.path);
                 if resolved != authority.admission.canonical() {
@@ -1988,7 +1988,7 @@ fn dispatch_read(
             let total = u32::try_from(paths.len())
                 .map_err(|_| Error::Validation { reason: READ_PROGRESS_TOO_LARGE.to_owned() })?;
             let rows_started = Cell::new(0_u32);
-            let mut states = git_engine::get_worktree_states_with_hook(
+            let mut states = engine_git::get_worktree_states_with_hook(
                 path,
                 &paths,
                 |_| {
@@ -2001,7 +2001,7 @@ fn dispatch_read(
                     crate::status_cache::read_status(
                         worktree,
                         crate::status_cache::StatusLookup::Use,
-                        || git_engine::get_repository_status_with_checkpoint(worktree, checkpoint),
+                        || engine_git::get_repository_status_with_checkpoint(worktree, checkpoint),
                     )
                 },
                 checkpoint,
@@ -2016,16 +2016,16 @@ fn dispatch_read(
             Ok(ReadResult::WorktreeStates(states))
         }
         ReadOperation::PreviewBisect { request } => {
-            git_engine::preview_bisect(path, &request, environment).map(ReadResult::PreviewBisect)
+            engine_git::preview_bisect(path, &request, environment).map(ReadResult::PreviewBisect)
         }
         ReadOperation::BisectStates {} => {
-            git_engine::read_bisect_states(path, environment, checkpoint)
+            engine_git::read_bisect_states(path, environment, checkpoint)
                 .map(ReadResult::BisectStates)
         }
         ReadOperation::PossibleBisectCommits { bad, good, skipped, first_parent, paths } => {
-            git_engine::possible_bisect_commits(
+            engine_git::possible_bisect_commits(
                 path,
-                &git_engine::BisectRangeQuery {
+                &engine_git::BisectRangeQuery {
                     bad: &bad,
                     good: &good,
                     first_parent,
@@ -2038,40 +2038,40 @@ fn dispatch_read(
             .map(ReadResult::PossibleBisectCommits)
         }
         ReadOperation::Submodules {} => {
-            git_engine::list_submodules(path, checkpoint).map(ReadResult::Submodules)
+            engine_git::list_submodules(path, checkpoint).map(ReadResult::Submodules)
         }
         ReadOperation::SubmoduleInspection { submodule_path } => {
-            git_engine::inspect_submodule(path, &submodule_path, checkpoint)
+            engine_git::inspect_submodule(path, &submodule_path, checkpoint)
                 .map(ReadResult::SubmoduleInspection)
         }
         ReadOperation::SubmoduleRefs { submodule_path } => {
             let workdir_path = submodule_workdir(path, &submodule_path, checkpoint)?;
-            git_engine::with_child_repository_binding(&workdir_path, || {
-                git_engine::list_branch_refs(&workdir_path)
+            engine_git::with_child_repository_binding(&workdir_path, || {
+                engine_git::list_branch_refs(&workdir_path)
             })
             .map(ReadResult::SubmoduleRefs)
         }
         ReadOperation::SubmoduleHistory { submodule_path, head, limit } => {
             let workdir_path = submodule_workdir(path, &submodule_path, checkpoint)?;
             let pages = graph_pages(services)?;
-            let page = git_engine::with_child_repository_binding(&workdir_path, || {
+            let page = engine_git::with_child_repository_binding(&workdir_path, || {
                 log_page(
                     &workdir_path,
                     &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit },
-                    git_engine::LogPageSelection {
+                    engine_git::LogPageSelection {
                         positive_refs: &[head],
-                        filter: &git_engine::LogFilter::default(),
+                        filter: &engine_git::LogFilter::default(),
                         graph: false,
                     },
                     pages,
-                    git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+                    engine_git::MAX_STREAMED_LOG_CURSOR_BYTES,
                     environment,
                     checkpoint,
                 )
             })?;
             Ok(ReadResult::LogPage { page, text: None })
         }
-        ReadOperation::FormatCommits { commits, template, date } => git_engine::format_commits(
+        ReadOperation::FormatCommits { commits, template, date } => engine_git::format_commits(
             path,
             &commits,
             &template,
@@ -2081,15 +2081,15 @@ fn dispatch_read(
         )
         .map(ReadResult::FormattedCommits),
         ReadOperation::Subtrees {} => {
-            git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
+            engine_git::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
         }
-        ReadOperation::Stashes {} => git_engine::list_stashes(path).map(ReadResult::Stashes),
-        ReadOperation::Discards {} => git_engine::list_discards(path).map(ReadResult::Discards),
+        ReadOperation::Stashes {} => engine_git::list_stashes(path).map(ReadResult::Stashes),
+        ReadOperation::Discards {} => engine_git::list_discards(path).map(ReadResult::Discards),
         ReadOperation::ListUndoSteps {} => {
-            git_engine::list_undo_steps(path).map(ReadResult::ListUndoSteps)
+            engine_git::list_undo_steps(path).map(ReadResult::ListUndoSteps)
         }
         ReadOperation::HistoryPurges {} => {
-            git_engine::history_purge::list_history_purges(Path::new(path))
+            engine_git::history_purge::list_history_purges(Path::new(path))
                 .map(ReadResult::HistoryPurges)
         }
         ReadOperation::HistorySize { scope } => {
@@ -2198,10 +2198,10 @@ fn dispatch_read(
             )
         }
         ReadOperation::StashShowConfig {} => {
-            git_engine::stash_show_config(path).map(ReadResult::StashShowConfig)
+            engine_git::stash_show_config(path).map(ReadResult::StashShowConfig)
         }
         ReadOperation::StashShowPatch { old_sha, new_sha, untracked_sha } => {
-            git_engine::stash_show_patch(
+            engine_git::stash_show_patch(
                 path,
                 old_sha.as_deref(),
                 &new_sha,
@@ -2211,19 +2211,19 @@ fn dispatch_read(
         }
 
         ReadOperation::ListSplitBlocks {} => {
-            git_engine::list_split_blocks(path).map(ReadResult::ListSplitBlocks)
+            engine_git::list_split_blocks(path).map(ReadResult::ListSplitBlocks)
         }
         ReadOperation::CommitIdentity {} => {
-            git_engine::get_commit_identity(path, environment).map(ReadResult::CommitIdentity)
+            engine_git::get_commit_identity(path, environment).map(ReadResult::CommitIdentity)
         }
         ReadOperation::CommitMessageRules {} => {
-            git_engine::commit_message_rules(path, environment).map(ReadResult::CommitMessageRules)
+            engine_git::commit_message_rules(path, environment).map(ReadResult::CommitMessageRules)
         }
         ReadOperation::CommitPatch { commit_oid } => {
-            git_engine::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)
+            engine_git::create_patch_from_commit(path, &commit_oid).map(ReadResult::CommitPatch)
         }
         ReadOperation::Changelog { from_ref, to_ref } => {
-            let commits = git_engine::read_changelog_commits(path, &from_ref, &to_ref)?
+            let commits = engine_git::read_changelog_commits(path, &from_ref, &to_ref)?
                 .into_iter()
                 .map(|commit| crate::changelog::ChangelogCommit {
                     oid: commit.oid,
@@ -2234,15 +2234,15 @@ fn dispatch_read(
             Ok(ReadResult::Changelog(crate::changelog::group_commits(&from_ref, &to_ref, commits)))
         }
         ReadOperation::DestructivePreview { operation } => {
-            git_engine::preview_destructive_operation(path, &operation, checkpoint)
+            engine_git::preview_destructive_operation(path, &operation, checkpoint)
                 .map(ReadResult::DestructivePreview)
         }
         ReadOperation::ContextTarget { commit_oid, branch_name } => {
-            git_engine::inspect_context_target(path, &commit_oid, branch_name.as_deref())
+            engine_git::inspect_context_target(path, &commit_oid, branch_name.as_deref())
                 .map(ReadResult::ContextTarget)
         }
         ReadOperation::UnmergedBranches { names } => {
-            git_engine::unmerged_branches(path, &names, checkpoint)
+            engine_git::unmerged_branches(path, &names, checkpoint)
                 .map(ReadResult::UnmergedBranches)
         }
 
@@ -2252,24 +2252,24 @@ fn dispatch_read(
                 .as_ref()
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_CACHE_UNAVAILABLE.to_string() })?;
             let snapshot =
-                git_engine::capture_commit_graph_refs_filtered(path, seed_filter.as_ref())?;
+                engine_git::capture_commit_graph_refs_filtered(path, seed_filter.as_ref())?;
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
         ReadOperation::Branches {} => {
-            Ok(ReadResult::Branches(git_engine::list_branches_with_checkpoint(path, checkpoint)?))
+            Ok(ReadResult::Branches(engine_git::list_branches_with_checkpoint(path, checkpoint)?))
         }
         ReadOperation::IssuePrefixSources {} => {
             issue_prefix_sources(path).map(ReadResult::IssuePrefixSources)
         }
         ReadOperation::BranchRemoteContainment {} => {
-            git_engine::list_branch_remote_containment(path)
+            engine_git::list_branch_remote_containment(path)
                 .map(ReadResult::BranchRemoteContainment)
         }
         ReadOperation::BranchesContaining { revision } => Ok(ReadResult::Branches(
-            git_engine::list_branches_containing(path, &revision, checkpoint)?,
+            engine_git::list_branches_containing(path, &revision, checkpoint)?,
         )),
         ReadOperation::BranchRefs {} => {
-            Ok(ReadResult::Branches(git_engine::list_branch_refs(path)?))
+            Ok(ReadResult::Branches(engine_git::list_branch_refs(path)?))
         }
         ReadOperation::PrepareBranchCleanup {
             base_ref,
@@ -2303,47 +2303,47 @@ fn dispatch_read(
                 },
             )?))
         }
-        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
+        ReadOperation::Tags {} => Ok(ReadResult::Tags(engine_git::list_tags(path, environment)?)),
         ReadOperation::TagObject { name } => {
-            git_engine::tag_object(path, &name).map(ReadResult::TagObject)
+            engine_git::tag_object(path, &name).map(ReadResult::TagObject)
         }
         ReadOperation::ResolveHeadState {} => {
-            git_engine::resolve_head_state(path).map(ReadResult::ResolveHeadState)
+            engine_git::resolve_head_state(path).map(ReadResult::ResolveHeadState)
         }
         ReadOperation::ResolveHeadCommit {} => {
-            git_engine::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
+            engine_git::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
         }
         ReadOperation::ResolveRevision { revision } => {
-            git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
+            engine_git::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
         }
         ReadOperation::IsAncestor { ancestor_sha, descendant_sha } => {
-            git_engine::is_ancestor(path, &ancestor_sha, &descendant_sha)
+            engine_git::is_ancestor(path, &ancestor_sha, &descendant_sha)
                 .map(ReadResult::IsAncestor)
         }
         ReadOperation::ResolveMergeBase { base_sha, head_sha } => {
-            git_engine::resolve_merge_base(path, &base_sha, &head_sha)
+            engine_git::resolve_merge_base(path, &base_sha, &head_sha)
                 .map(ReadResult::ResolveMergeBase)
         }
         ReadOperation::Status {} => Ok(ReadResult::Status(crate::status_cache::read_status(
             path,
             crate::status_cache::StatusLookup::Use,
-            || git_engine::get_repository_status_with_checkpoint(path, checkpoint),
+            || engine_git::get_repository_status_with_checkpoint(path, checkpoint),
         )?)),
         ReadOperation::RefreshedStatus {} => {
             Ok(ReadResult::Status(crate::status_cache::read_status(
                 path,
                 crate::status_cache::StatusLookup::Bypass,
-                || git_engine::get_refreshing_repository_status(path, checkpoint),
+                || engine_git::get_refreshing_repository_status(path, checkpoint),
             )?))
         }
         ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(
-            git_engine::get_status_snapshot_with_checkpoint(path, &paths, checkpoint)?,
+            engine_git::get_status_snapshot_with_checkpoint(path, &paths, checkpoint)?,
         )),
         ReadOperation::ChangeToken {} => {
-            Ok(ReadResult::ChangeToken(git_engine::get_repository_change_token(path)?))
+            Ok(ReadResult::ChangeToken(engine_git::get_repository_change_token(path)?))
         }
         ReadOperation::Diff { target } => {
-            let files = git_engine::get_diff_with_progress(
+            let files = engine_git::get_diff_with_progress(
                 path,
                 &target,
                 checkpoint,
@@ -2352,7 +2352,7 @@ fn dispatch_read(
             Ok(ReadResult::Diff(files))
         }
         ReadOperation::WorktreeWipDiff { target_ref } => {
-            Ok(ReadResult::Diff(git_engine::get_worktree_wip_diff_with_progress(
+            Ok(ReadResult::Diff(engine_git::get_worktree_wip_diff_with_progress(
                 path,
                 &target_ref,
                 checkpoint,
@@ -2360,7 +2360,7 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::DiffFiles { target, tracked_only } => {
-            Ok(ReadResult::DiffFiles(git_engine::list_diff_files_filtered_with_progress(
+            Ok(ReadResult::DiffFiles(engine_git::list_diff_files_filtered_with_progress(
                 path,
                 &target,
                 tracked_only,
@@ -2370,7 +2370,7 @@ fn dispatch_read(
         }
         ReadOperation::DiffStats { target, paths, tracked_only } => Ok(ReadResult::DiffStats(
             DIFF_STATS_CACHE.get_or_compute(path, &target, &paths, || {
-                git_engine::get_diff_file_stats_with_checkpoint(
+                engine_git::get_diff_file_stats_with_checkpoint(
                     path,
                     &target,
                     &paths,
@@ -2380,16 +2380,16 @@ fn dispatch_read(
             })?,
         )),
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
-            git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
+            engine_git::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),
-        ReadOperation::HistoryCut {} => git_engine::history_cut(path).map(ReadResult::HistoryCut),
+        ReadOperation::HistoryCut {} => engine_git::history_cut(path).map(ReadResult::HistoryCut),
         ReadOperation::LfsFilesLeft { only_failed } => {
             crate::lfs_files::take_left_files(Path::new(path), only_failed)
                 .map(ReadResult::LfsFilesLeft)
         }
         ReadOperation::LfsDownloadInfo { blob_oid, preview, remote_name } => {
-            let object = git_engine::lfs_object_to_download(path, &blob_oid, preview)?;
-            let remotes = git_engine::list_remotes(path)?;
+            let object = engine_git::lfs_object_to_download(path, &blob_oid, preview)?;
+            let remotes = engine_git::list_remotes(path)?;
             let name = match remote_name.as_deref() {
                 Some(name) => name,
                 None => default_remote_name(&remotes, None).ok_or(Error::LfsDownload {
@@ -2397,7 +2397,7 @@ fn dispatch_read(
                     reason: shared_errors::LfsDownloadRefusal::NoRemote,
                 })?,
             };
-            let endpoint = git_engine::remote_workspace_lfs_endpoint(path, name)?;
+            let endpoint = engine_git::remote_workspace_lfs_endpoint(path, name)?;
             Ok(ReadResult::LfsDownloadInfo(shared_types::RemoteLfsDownloadInfo {
                 oid: object.oid().to_owned(),
                 size: object.size(),
@@ -2406,31 +2406,31 @@ fn dispatch_read(
             }))
         }
         ReadOperation::ImageBlob { oid } => {
-            Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
+            Ok(ReadResult::ImageBlob(engine_git::read_image_blob(path, &oid)?))
         }
         ReadOperation::UassetSummary { source } => {
-            Ok(ReadResult::UassetSummary(git_engine::read_uasset_summary(path, &source)?))
+            Ok(ReadResult::UassetSummary(engine_git::read_uasset_summary(path, &source)?))
         }
         ReadOperation::SoundBlob { source } => {
-            Ok(ReadResult::SoundBlob(git_engine::read_sound_blob(path, &source)?))
+            Ok(ReadResult::SoundBlob(engine_git::read_sound_blob(path, &source)?))
         }
         ReadOperation::TableText { source } => {
-            Ok(ReadResult::TableText(git_engine::read_table_blob(path, &source)?))
+            Ok(ReadResult::TableText(engine_git::read_table_blob(path, &source)?))
         }
         ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path } => {
-            let fork_point = git_engine::resolve_merge_base(path, &base_oid, &head_oid)?;
-            Ok(ReadResult::ReviewFileDiff(git_engine::checked_review_file_diff(
+            let fork_point = engine_git::resolve_merge_base(path, &base_oid, &head_oid)?;
+            Ok(ReadResult::ReviewFileDiff(engine_git::checked_review_file_diff(
                 path,
                 &fork_point,
                 &head_oid,
                 &file,
                 previous_path.as_deref(),
-                git_engine::ReviewDiffContent::Display,
+                engine_git::ReviewDiffContent::Display,
                 checkpoint,
             )?))
         }
         ReadOperation::ReviewFiles { base_oid, head_oid } => {
-            let fork_point = git_engine::resolve_merge_base(path, &base_oid, &head_oid)?;
+            let fork_point = engine_git::resolve_merge_base(path, &base_oid, &head_oid)?;
             Ok(ReadResult::ReviewFiles(crate::review_inventory::local_review_files(
                 path,
                 &fork_point,
@@ -2438,7 +2438,7 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::DiffPath { target, path: file, ignore_whitespace } => {
-            Ok(ReadResult::DiffPath(git_engine::get_diff_path_whitespace_with_checkpoint(
+            Ok(ReadResult::DiffPath(engine_git::get_diff_path_whitespace_with_checkpoint(
                 path,
                 &target,
                 &file,
@@ -2447,10 +2447,10 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::DiffContext { request } => {
-            Ok(ReadResult::DiffContext(git_engine::get_diff_context(path, &request)?))
+            Ok(ReadResult::DiffContext(engine_git::get_diff_context(path, &request)?))
         }
         ReadOperation::WorkingFile { path: file } => {
-            Ok(ReadResult::WorkingFile(git_engine::read_working_file(path, &file)?))
+            Ok(ReadResult::WorkingFile(engine_git::read_working_file(path, &file)?))
         }
         ReadOperation::FileHistory { path: file, revision } => {
             let history_admission =
@@ -2465,19 +2465,19 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::FileAtRevision { path: file, revision } => {
-            Ok(ReadResult::FileAtRevision(git_engine::file_at_revision(path, &revision, &file)?))
+            Ok(ReadResult::FileAtRevision(engine_git::file_at_revision(path, &revision, &file)?))
         }
         ReadOperation::ListFiles { revision, pathspecs } => Ok(ReadResult::ListFiles(
-            git_engine::list_files(path, revision.as_deref(), &pathspecs)?,
+            engine_git::list_files(path, revision.as_deref(), &pathspecs)?,
         )),
         ReadOperation::ReadObject { object, content } => {
-            Ok(ReadResult::ReadObject(git_engine::read_object(path, &object, content)?))
+            Ok(ReadResult::ReadObject(engine_git::read_object(path, &object, content)?))
         }
         ReadOperation::BundleVerify { file } => {
-            Ok(ReadResult::BundleVerify(git_engine::bundle_verify(path, &file)?))
+            Ok(ReadResult::BundleVerify(engine_git::bundle_verify(path, &file)?))
         }
         ReadOperation::ListTree { revision, path: tree_path, recursive } => {
-            Ok(ReadResult::ListTree(git_engine::list_tree(
+            Ok(ReadResult::ListTree(engine_git::list_tree(
                 path,
                 &revision,
                 tree_path.as_deref(),
@@ -2485,13 +2485,13 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::ArchiveTree { revision, format } => {
-            Ok(ReadResult::Archive(git_engine::archive_tree(path, &revision, format, checkpoint)?))
+            Ok(ReadResult::Archive(engine_git::archive_tree(path, &revision, format, checkpoint)?))
         }
         ReadOperation::Describe { spec } => {
-            Ok(ReadResult::Describe(git_engine::describe(path, &spec, checkpoint)?))
+            Ok(ReadResult::Describe(engine_git::describe(path, &spec, checkpoint)?))
         }
         ReadOperation::GrepTree { pattern, revision, pathspecs } => Ok(ReadResult::GrepTree(
-            git_engine::grep_tree(path, &pattern, revision.as_deref(), &pathspecs, checkpoint)?,
+            engine_git::grep_tree(path, &pattern, revision.as_deref(), &pathspecs, checkpoint)?,
         )),
         ReadOperation::CodeSearch { query, limit } => {
             let common = authority.admission.common();
@@ -2548,13 +2548,13 @@ fn dispatch_read(
                 .filter(|_| request.seed_filter.is_none() && positive_refs.is_empty())
             {
                 let (seed_filter, positive_refs) = if graph {
-                    git_engine::capture_streamed_log_selection(path, cursor)?
+                    engine_git::capture_streamed_log_selection(path, cursor)?
                 } else {
                     let pages = pages
                         .lock()
                         .map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
                     if pages.is_portable() {
-                        git_engine::capture_streamed_log_selection(path, cursor)?
+                        engine_git::capture_streamed_log_selection(path, cursor)?
                     } else {
                         pages.retained_log_selection(cursor)?
                     }
@@ -2564,14 +2564,14 @@ fn dispatch_read(
                 (request, positive_refs)
             };
             let render_input = if graph && (filter.paths.is_empty() || positive_refs.is_empty()) {
-                git_engine::capture_graph_render_state(path, request.cursor.as_ref())?
+                engine_git::capture_graph_render_state(path, request.cursor.as_ref())?
             } else {
                 None
             };
             let page = log_page(
                 path,
                 &request,
-                git_engine::LogPageSelection {
+                engine_git::LogPageSelection {
                     positive_refs: &positive_refs,
                     filter: &filter,
                     graph,
@@ -2588,14 +2588,14 @@ fn dispatch_read(
                     .as_ref()
                     .map_or(&[][..], |selection| selection.hidden_refs.as_slice());
                 if filter.paths.is_empty() || positive_refs.is_empty() {
-                    Some(git_engine::render_graph_page_with_input_state(
+                    Some(engine_git::render_graph_page_with_input_state(
                         path,
                         render_input.as_ref(),
                         &page,
                         oneline,
                         hidden,
                         &filter,
-                        git_engine::GraphPageLimits::default().parent_walk_options(environment),
+                        engine_git::GraphPageLimits::default().parent_walk_options(environment),
                     )?)
                 } else {
                     let row = match page.layout.first() {
@@ -2609,9 +2609,9 @@ fn dispatch_read(
                     };
                     let commits =
                         page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
-                    Some(git_engine::render_stock_log(
+                    Some(engine_git::render_stock_log(
                         path,
-                        git_engine::StockLogOptions {
+                        engine_git::StockLogOptions {
                             graph: true,
                             oneline,
                             skip: row,
@@ -2652,9 +2652,9 @@ fn dispatch_read(
                     };
                     let commits =
                         page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
-                    Some(git_engine::render_stock_log(
+                    Some(engine_git::render_stock_log(
                         path,
-                        git_engine::StockLogOptions {
+                        engine_git::StockLogOptions {
                             graph: false,
                             oneline,
                             skip: if anchored { 0 } else { row },
@@ -2731,7 +2731,7 @@ pub fn grant_read_worktree_states(
 fn graph_page(
     path: &str,
     request: &GraphPageRequest,
-    pages: &Mutex<git_engine::GraphPageStore>,
+    pages: &Mutex<engine_git::GraphPageStore>,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
     let mut worker = {
@@ -2749,20 +2749,20 @@ fn graph_page(
 fn log_page(
     path: &str,
     request: &GraphPageRequest,
-    selection: git_engine::LogPageSelection<'_>,
-    pages: &Mutex<git_engine::GraphPageStore>,
+    selection: engine_git::LogPageSelection<'_>,
+    pages: &Mutex<engine_git::GraphPageStore>,
     cursor_budget_bytes: usize,
     environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
-    let git_engine::LogPageSelection { positive_refs, filter, graph } = selection;
+    let engine_git::LogPageSelection { positive_refs, filter, graph } = selection;
     if graph {
         let portable =
-            git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
+            engine_git::GraphPageStore::new_portable(engine_git::GraphPageLimits::default())?;
         return portable.streamed_log_page_with_cursor_budget(
             path,
             request,
-            git_engine::LogPageSelection { positive_refs, filter, graph: true },
+            engine_git::LogPageSelection { positive_refs, filter, graph: true },
             cursor_budget_bytes,
             environment,
             checkpoint,
@@ -2775,7 +2775,7 @@ fn log_page(
             return pages.streamed_log_page_with_cursor_budget(
                 path,
                 request,
-                git_engine::LogPageSelection { positive_refs, filter, graph },
+                engine_git::LogPageSelection { positive_refs, filter, graph },
                 cursor_budget_bytes,
                 environment,
                 checkpoint,
@@ -2783,12 +2783,12 @@ fn log_page(
         }
     }
     if request.cursor.is_none() {
-        let session = git_engine::GraphPageSession::capture_for_log(
+        let session = engine_git::GraphPageSession::capture_for_log(
             path,
-            git_engine::GraphPageLimits::default(),
+            engine_git::GraphPageLimits::default(),
             request.limit,
             request.seed_filter.as_ref(),
-            git_engine::LogPageSelection { positive_refs, filter, graph },
+            engine_git::LogPageSelection { positive_refs, filter, graph },
             environment,
             checkpoint,
         )?;

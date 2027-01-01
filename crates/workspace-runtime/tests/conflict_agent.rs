@@ -106,7 +106,7 @@ fn repoint_during_accept_cannot_resolve_a_foreign_repository() {
     verified.pin_proposal(&bundle, &mut proposal).expect("pinned proposal");
     let result = verified.accept_with(&bundle, proposal, true, |path, pin, resolutions| {
         repoint_to_foreign(root.path(), &alias);
-        git_engine::resolve_merge_conflicts_pinned(path, pin, resolutions)
+        engine_git::resolve_merge_conflicts_pinned(path, pin, resolutions)
     });
     assert!(result.is_ok(), "verified worktree remains the resolution target: {result:?}");
     let foreign = root.path().join("foreign");
@@ -170,7 +170,7 @@ fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution()
         let foreign = Repository::init(&foreign_path).expect("foreign repository");
         commit_file(&foreign, &foreign_path.join(CONFLICT_FILE), FOREIGN_CONTENT, "HEAD");
         std::os::unix::fs::symlink(&foreign_path, &paused_path).expect("swap paused path");
-        git_engine::resolve_merge_conflicts_pinned(path, pin, resolutions)
+        engine_git::resolve_merge_conflicts_pinned(path, pin, resolutions)
     });
     assert!(matches!(
         result,

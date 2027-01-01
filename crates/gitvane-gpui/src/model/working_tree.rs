@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use git_engine::MAX_STATS_PATHS;
+use engine_git::MAX_STATS_PATHS;
 use gpui::SharedString;
 use shared_types::{
     CommitIdentity, DiffFileStats, DiffTarget, HunkSelection, RepositoryStatus,
@@ -175,7 +175,7 @@ fn distinct_paths(rows: &[Rc<WorkingRow>]) -> usize {
 pub type WorkingSelection = (WorkingGroup, String);
 
 fn literal_pathspec(path: String) -> String {
-    if matches!(git_engine::is_raw_path_identity(&path), Ok(true)) {
+    if matches!(engine_git::is_raw_path_identity(&path), Ok(true)) {
         path
     } else {
         format!(":(literal){path}")

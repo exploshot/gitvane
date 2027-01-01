@@ -12,7 +12,7 @@ test = false
 
 [dependencies]
 alacritty_terminal = { workspace = true }
-git-engine = { workspace = true }
+engine-git = { workspace = true }
 libc = { workspace = true }
 parking_lot = { workspace = true }
 polling = { workspace = true }

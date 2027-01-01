@@ -48,7 +48,7 @@ pub fn analyze_with_worktree(
             .collect(),
     };
     let repository_path = directory.path().to_str().expect("fixture path");
-    let evidence = git_engine::exact_tree_to_tree_review_evidence(
+    let evidence = engine_git::exact_tree_to_tree_review_evidence(
         repository_path,
         &inventory.scope.base_oid,
         &inventory.scope.head_oid,

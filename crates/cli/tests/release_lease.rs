@@ -1,4 +1,4 @@
-use git_engine::structural_helper::resolve_helper_path_for_executable;
+use engine_git::structural_helper::resolve_helper_path_for_executable;
 use gitvane_cli::release_lease::{
     REPLACED_EXECUTABLE_SUFFIX, hold_release, resolve_running_executable,
 };

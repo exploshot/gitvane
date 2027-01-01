@@ -344,7 +344,7 @@ fn worker_lives(record: &AgentRunRecord) -> Result<bool> {
     if !common.try_exists().map_err(files)? {
         return Ok(false);
     }
-    let root = git_engine::discover_repository_root(common, false)?;
+    let root = engine_git::discover_repository_root(common, false)?;
     let scope = Arc::new(RepositoryScope::default());
     let identity = repository_identity_from_directory(&root)?;
     scope.grant_repository_identity(identity, &root, GrantSource::HostConfiguration)?;

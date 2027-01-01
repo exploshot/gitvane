@@ -267,14 +267,14 @@ async fn a_colocated_repository_refuses_each_listed_write_and_admits_the_rest() 
         let outcome = execute_guarded_transport(
             scope.clone(),
             &scheduler,
-            Arc::new(git_engine::MissingCredentialSource),
+            Arc::new(engine_git::MissingCredentialSource),
             crate::memory_key_vault::memory_vault(),
             gate.clone(),
             TransportRequest {
                 path: path.clone(),
                 operation,
                 job: None,
-                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
                 data_dir: root.path().join("data"),
             },
         )

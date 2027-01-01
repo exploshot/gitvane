@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use git_engine::network_timeouts::{CONNECT_TIMEOUT_ENV, SERVER_TIMEOUT_ENV};
+use engine_git::network_timeouts::{CONNECT_TIMEOUT_ENV, SERVER_TIMEOUT_ENV};
 
 #[test]
 fn startup_rejects_invalid_network_limits_before_other_initialization() {

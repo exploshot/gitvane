@@ -19,7 +19,7 @@ use dependency_insights::revision::{
     document_limit, included_documents, is_document_of,
 };
 use dependency_insights::usage::{Declarations, UsageIndex};
-use git_engine::{
+use engine_git::{
     FirstParentWindow, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
     RevisionTreeListingTruncation, TreeScan,
 };
@@ -139,8 +139,8 @@ impl DependencyIndex {
         revision: &str,
         ecosystems: Vec<Ecosystem>,
     ) -> Result<Arc<RevisionIndex>> {
-        let repository = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
-        let oid = git_engine::resolve_revision(path, revision)?;
+        let repository = engine_git::repository_identity(path)?.to_string_lossy().into_owned();
+        let oid = engine_git::resolve_revision(path, revision)?;
         let key = (repository.clone(), oid.clone(), ecosystems.clone());
         memo(&self.revisions, key, DEPENDENCY_INDEX_CAPACITY, || {
             Ok(RevisionIndex { repository, oid, ecosystems, ..RevisionIndex::default() })
@@ -176,11 +176,11 @@ impl DependencyIndex {
         )?;
         read.notices.extend(apply_lockfile_licenses(&mut read.inventory, &lockfiles));
         if !read.inventory.nodes.iter().any(awaits_installed_license)
-            || !git_engine::resolve_revision(path, CHECKED_OUT).is_ok_and(|head| head == entry.oid)
+            || !engine_git::resolve_revision(path, CHECKED_OUT).is_ok_and(|head| head == entry.oid)
         {
             return Ok(read);
         }
-        let root = git_engine::discover_repository_root(Path::new(path), false)?;
+        let root = engine_git::discover_repository_root(Path::new(path), false)?;
         let mut hasher = DefaultHasher::new();
         lockfiles.hash(&mut hasher);
         let locks = hasher.finish();
@@ -342,8 +342,8 @@ pub fn stored_inventory(
     cache: &Engine,
 ) -> Result<Option<DependencyInventoryRead>> {
     let read = (|| {
-        let repository = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
-        let oid = git_engine::resolve_revision(path, revision)?;
+        let repository = engine_git::repository_identity(path)?.to_string_lossy().into_owned();
+        let oid = engine_git::resolve_revision(path, revision)?;
         let stored = store::latest_dependency_inventory(cache, &repository, &oid, ecosystems)?;
         Ok(stored.map(|read| scoped(&read, ecosystems)))
     })();
@@ -547,7 +547,7 @@ impl UsageScan {
     ) -> Result<()> {
         let select = self.index.selector();
         let index = &mut self.index;
-        git_engine::scan_tree(
+        engine_git::scan_tree(
             path,
             revision,
             pathspecs,
@@ -741,7 +741,7 @@ fn working_documents(path: &str, manifest: &str) -> Result<(Documents, String)> 
     let mut documents = Documents::new();
     let mut current = None;
     for relative in ancestor_paths(manifest, names) {
-        if let Some(text) = git_engine::read_project_file(root, &relative, limit)? {
+        if let Some(text) = engine_git::read_project_file(root, &relative, limit)? {
             if relative == manifest {
                 current = Some(text.clone());
             }
@@ -771,7 +771,7 @@ pub fn apply_bump(path: &str, plan: &DependencyBumpPlan) -> Result<usize> {
             },
         });
     }
-    git_engine::write_project_files(path, &plan.files, &[manifest])
+    engine_git::write_project_files(path, &plan.files, &[manifest])
 }
 
 pub async fn fetch_dependency_inventory<R, F>(
@@ -1183,7 +1183,7 @@ fn origin_at(
 ) -> Result<DependencyOriginOutcome> {
     let entry = index.revision(path, revision.as_str())?;
     let window = memo(&entry.window, (), SINGLE_ENTRY, || {
-        git_engine::first_parent_window(path, &entry.oid, ORIGIN_WALK_COMMIT_CAP)
+        engine_git::first_parent_window(path, &entry.oid, ORIGIN_WALK_COMMIT_CAP)
     })?;
     let key = (entry.repository.clone(), manifest.to_owned(), identity.ecosystem);
     let origin = memo(&index.origins, key, ORIGIN_WALK_CAPACITY, || {

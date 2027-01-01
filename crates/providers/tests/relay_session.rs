@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use engine_git::network_timeouts::NetworkTimeouts;
 use futures_util::{SinkExt, StreamExt};
-use git_engine::network_timeouts::NetworkTimeouts;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{
     BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_REPLACE_SEQS, RelaySession, RelaySessionEvent,

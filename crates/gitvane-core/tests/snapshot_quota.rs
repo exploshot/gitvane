@@ -38,7 +38,7 @@ fn key(number: u64) -> PullRequestSnapshotKey {
 fn footprint(number: u64, pinned: bool, opened_at: i64) -> SnapshotFootprint {
     SnapshotFootprint {
         key: key(number),
-        repository: git_engine::ManagedReviewKey::parse(HOST, REMOTE_ID).expect("key"),
+        repository: engine_git::ManagedReviewKey::parse(HOST, REMOTE_ID).expect("key"),
         pinned,
         opened_at,
         body_bytes: SNAPSHOT_BYTES,
@@ -196,7 +196,7 @@ async fn footprints_of(sql: &store::SqlStore) -> Vec<SnapshotFootprint> {
         .into_iter()
         .map(|manifest| SnapshotFootprint {
             body_bytes: SNAPSHOT_BYTES,
-            repository: git_engine::ManagedReviewKey::parse(HOST, REMOTE_ID).expect("key"),
+            repository: engine_git::ManagedReviewKey::parse(HOST, REMOTE_ID).expect("key"),
             pinned: manifest.pinned,
             opened_at: manifest.opened_at,
             key: manifest.key,

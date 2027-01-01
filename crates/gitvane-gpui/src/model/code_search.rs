@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use git_engine::{LogFilter, MIN_OID_PREFIX_CHARS};
+use engine_git::{LogFilter, MIN_OID_PREFIX_CHARS};
 use shared_errors::Result;
 use shared_types::{
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, HistorySearchRequest,

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use git_engine::{CodeIndexReader, is_raw_path_identity};
+use engine_git::{CodeIndexReader, is_raw_path_identity};
 use providers::ai_help_client::{
     AiHelpAnswer, address_allowed, ask_question, is_loopback_address, list_models, may_cost_money,
 };
@@ -201,7 +201,7 @@ pub(crate) fn material_candidate_for_file(file: &DiffFile) -> Option<MaterialCan
             omission: Some(MaterialOmission::SecretLooking),
         });
     }
-    if file.binary || git_engine::is_lfs_pointer_change(file) {
+    if file.binary || engine_git::is_lfs_pointer_change(file) {
         return Some(MaterialCandidate { path, content: BINARY_MARKER.to_vec(), omission: None });
     }
     let content = rendered_file_content(file);
@@ -549,12 +549,12 @@ fn utf8_path(path: &Path) -> Result<String> {
 }
 
 pub(crate) fn repository_directory(folder: &Path) -> Result<String> {
-    utf8_path(&git_engine::discover_repository_root(folder, false)?)
+    utf8_path(&engine_git::discover_repository_root(folder, false)?)
 }
 
 pub(crate) fn repository_cache_identity(folder: &Path) -> Result<String> {
     let text = utf8_path(folder)?;
-    utf8_path(&git_engine::repository_identity(&text)?)
+    utf8_path(&engine_git::repository_identity(&text)?)
 }
 
 pub(crate) fn text_candidate(entry: &str, text: String) -> Option<MaterialCandidate> {

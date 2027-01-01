@@ -136,8 +136,8 @@ impl TokenArgs {
 
     pub fn source(
         &self,
-        remote: git_engine::RemoteIdentity,
-        intent: git_engine::RemoteIntent,
+        remote: engine_git::RemoteIdentity,
+        intent: engine_git::RemoteIntent,
     ) -> Result<EnvFileCredentialSource, Failure> {
         match (&self.token_env, &self.token_file) {
             (Some(name), None) => Ok(EnvFileCredentialSource::from_env(remote, intent, name)?),
@@ -165,9 +165,9 @@ impl TokenArgs {
         if !self.selected() {
             return Ok(None);
         }
-        let remote = git_engine::RemoteIdentity::parse(web_origin)?;
+        let remote = engine_git::RemoteIdentity::parse(web_origin)?;
         Ok(Some(
-            self.source(remote.clone(), git_engine::RemoteIntent::Fetch)?
+            self.source(remote.clone(), engine_git::RemoteIntent::Fetch)?
                 .provider_token_for(&remote)?,
         ))
     }
@@ -766,7 +766,7 @@ const LOSS_CUT: &str = "Older commits are not here, so the loss cannot be counte
 const PULL_FIRST: &str = "To keep them, run gv pull and then gv push.\n";
 
 fn counted(count: usize) -> String {
-    let limit = git_engine::PUSH_LOSS_MAX_COMMITS;
+    let limit = engine_git::PUSH_LOSS_MAX_COMMITS;
     if count > limit { format!("more than {limit}") } else { count.to_string() }
 }
 

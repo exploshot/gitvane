@@ -204,9 +204,9 @@ fn mcp_lease_take_cannot_bypass_integration_preview_receipts() {
 }
 
 const INLINE_CONFLICT_COUNT: usize = 5;
-const INLINE_CONFLICT_BYTES: usize = git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES / 4;
+const INLINE_CONFLICT_BYTES: usize = engine_git::MAX_MERGED_CONFLICT_CONTENT_BYTES / 4;
 const _: () = assert!(
-    INLINE_CONFLICT_COUNT * INLINE_CONFLICT_BYTES <= git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES
+    INLINE_CONFLICT_COUNT * INLINE_CONFLICT_BYTES <= engine_git::MAX_MERGED_CONFLICT_BATCH_BYTES
 );
 const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
 const MERGED_CONTENT_BYTE: u8 = b'x';

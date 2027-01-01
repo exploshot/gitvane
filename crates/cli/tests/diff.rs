@@ -138,7 +138,7 @@ fn stat_reports_added_and_deleted_line_counts() {
 fn repository_root_path_keeps_all_diff_stats_and_names() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
-    let changed = git_engine::list_diff_files(
+    let changed = engine_git::list_diff_files(
         fixture.path.to_str().unwrap(),
         &shared_types::DiffTarget::WorkdirToIndex,
     )

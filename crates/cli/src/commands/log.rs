@@ -160,7 +160,7 @@ pub async fn dispatch(target: &Target, args: LogArgs) -> Result<Output, Failure>
         }
         return follow(target, &path).await;
     }
-    let filter = git_engine::LogFilter { author, since, until, ..git_engine::LogFilter::default() };
+    let filter = engine_git::LogFilter { author, since, until, ..engine_git::LogFilter::default() };
     let request = LogRequest { limit, cursor, graph, filter, oneline, refs, paths };
     if patch {
         return patches(target, request, every_parent).await;
@@ -307,7 +307,7 @@ async fn search(
         text.push_str(&format!("{}\n", copy::LOG_SEARCH_TRUNCATED));
     }
     if outcome.unread > 0 {
-        let unread = copy::log_unread(outcome.unread, git_engine::MAX_HISTORY_SEARCH_COMMITS);
+        let unread = copy::log_unread(outcome.unread, engine_git::MAX_HISTORY_SEARCH_COMMITS);
         text.push_str(&format!("{unread}\n"));
     }
     if outcome.older_absent {
@@ -349,7 +349,7 @@ struct WalkOptions {
     limit: Option<u32>,
     cursor: Option<GraphCursor>,
     graph: bool,
-    filter: git_engine::LogFilter,
+    filter: engine_git::LogFilter,
     oneline: bool,
     refs: Vec<String>,
     render_text: bool,
@@ -357,7 +357,7 @@ struct WalkOptions {
 
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
     let limit: u32 = value.parse().map_err(|_| validation(LIMIT_NOT_A_NUMBER))?;
-    let bound = git_engine::GraphPageLimits::default().max_page_nodes;
+    let bound = engine_git::GraphPageLimits::default().max_page_nodes;
     if limit == 0 || limit > bound {
         return Err(Error::Validation { reason: format!("{LIMIT_OUT_OF_RANGE} (1..={bound})") });
     }
@@ -377,7 +377,7 @@ struct LogRequest {
     limit: Option<u32>,
     cursor: Option<GraphCursor>,
     graph: bool,
-    filter: git_engine::LogFilter,
+    filter: engine_git::LogFilter,
     oneline: bool,
     refs: Vec<String>,
     paths: Vec<String>,
@@ -652,9 +652,9 @@ async fn path_history(
             Error::RevisionFileNotFound { revision: revision.clone(), path: path.clone() }.into()
         );
     }
-    let filter = git_engine::LogFilter {
+    let filter = engine_git::LogFilter {
         paths: tree_paths(target, &paths)?,
-        ..git_engine::LogFilter::default()
+        ..engine_git::LogFilter::default()
     };
     let options = WalkOptions {
         limit: None,
@@ -773,7 +773,7 @@ async fn path_history_entries(
 pub async fn stream(
     target: &Target,
     graph: bool,
-    filter: git_engine::LogFilter,
+    filter: engine_git::LogFilter,
     oneline: bool,
     refs: Vec<String>,
     mut emit: impl FnMut(&str) -> Result<(), Failure>,
@@ -786,7 +786,7 @@ pub async fn stream(
 pub async fn stream_json(
     target: &Target,
     graph: bool,
-    filter: git_engine::LogFilter,
+    filter: engine_git::LogFilter,
     oneline: bool,
     refs: Vec<String>,
     mut emit: impl FnMut(&Output) -> Result<(), Failure>,
@@ -926,7 +926,7 @@ fn checked_log_operation(
     target: &Target,
     request: GraphPageRequest,
     selection: &LogSelection,
-    filter: &git_engine::LogFilter,
+    filter: &engine_git::LogFilter,
     graph: bool,
     oneline: bool,
     cursor_budget_bytes: usize,
@@ -966,7 +966,7 @@ fn log_cursor_budget(
     target: &Target,
     refs_digest: &str,
     limit: u32,
-    filter: &git_engine::LogFilter,
+    filter: &engine_git::LogFilter,
     graph: bool,
     oneline: bool,
 ) -> Result<usize, Failure> {
@@ -990,7 +990,7 @@ fn log_cursor_budget(
     let available = bound
         .checked_sub(bytes)
         .ok_or_else(|| validation("log request exceeds the input bound"))?;
-    Ok(available.min(git_engine::MAX_STREAMED_LOG_CURSOR_BYTES))
+    Ok(available.min(engine_git::MAX_STREAMED_LOG_CURSOR_BYTES))
 }
 
 pub(super) fn append_truncation(text: &mut String, reason: GraphTruncation) {

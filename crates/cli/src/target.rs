@@ -210,8 +210,8 @@ pub enum PathDisplay {
 
 impl PathDisplay {
     pub fn path(&self, value: &str) -> Result<String, Failure> {
-        match git_engine::readable_path(value) {
-            Some(name) => Ok(git_engine::marked_name(value, &self.relative(&name)?)),
+        match engine_git::readable_path(value) {
+            Some(name) => Ok(engine_git::marked_name(value, &self.relative(&name)?)),
             None => self.relative(value),
         }
     }
@@ -564,7 +564,7 @@ impl Target {
             Self::Local(local) => {
                 let path = local.repository_path()?;
                 if local.display_directory.starts_with(&local.path)
-                    && git_engine::status_relative_paths(path)?
+                    && engine_git::status_relative_paths(path)?
                 {
                     Ok(PathDisplay::CurrentDirectory {
                         root: local.path.clone(),
@@ -610,7 +610,7 @@ impl Target {
     ) -> Result<ReadResult, Failure> {
         let operation = ReadOperation::RejectedPush {
             request: request.clone(),
-            list_limit: git_engine::PUSH_LOSS_LIST_LIMIT,
+            list_limit: engine_git::PUSH_LOSS_LIST_LIMIT,
         };
         let Self::Local(local) = self else { return self.read(operation).await };
         let transport = TransportOperation::PushRefspec { request };
@@ -628,7 +628,7 @@ impl Target {
             local.path.clone(),
             operation,
             None,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            engine_git::GitEnvironmentPolicy::HonourCaller,
         )
         .await?)
     }
@@ -979,7 +979,7 @@ impl Target {
             .path
             .to_str()
             .ok_or_else(|| Error::RepositoryPathUnavailable { path: local.path.clone() })?;
-        let source = git_engine::submodule_update_source(repository, &submodule_path)?
+        let source = engine_git::submodule_update_source(repository, &submodule_path)?
             .ok_or(Error::RepositoryNotInSession { path: None })?;
         let endpoint = parse_repository_endpoint(&source)
             .map_err(|_| Error::RepositoryNotInSession { path: None })?;
@@ -1005,7 +1005,7 @@ impl Target {
             workspace_runtime::mutations::AdmittedMutationRequest {
                 operation,
                 job: None,
-                environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+                environment: engine_git::GitEnvironmentPolicy::HonourCaller,
                 submodule_source: Some(bound_source),
                 data_dir: data_dir::app_data_dir()?,
             },
@@ -1024,20 +1024,20 @@ impl Target {
     pub fn push_identity(
         &self,
         remote_name: &str,
-    ) -> Result<Option<git_engine::RemoteIdentity>, Failure> {
+    ) -> Result<Option<engine_git::RemoteIdentity>, Failure> {
         let path = self.local_path(TOKEN_REMOTE_UNSUPPORTED)?;
-        Ok(git_engine::configured_remote_credential_identity(
+        Ok(engine_git::configured_remote_credential_identity(
             path,
             remote_name,
-            git_engine::RemoteIntent::Push,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            engine_git::RemoteIntent::Push,
+            engine_git::GitEnvironmentPolicy::HonourCaller,
         )?)
     }
 
     pub fn configured_fetch_remote(&self) -> Result<String, Failure> {
         let path = self.local_path(FETCH_REMOTE_UNSUPPORTED)?;
         let remote =
-            git_engine::pull_remote_name(path, git_engine::GitEnvironmentPolicy::HonourCaller)?;
+            engine_git::pull_remote_name(path, engine_git::GitEnvironmentPolicy::HonourCaller)?;
         Ok(match remote {
             Some(remote) if remote != LOCAL_REMOTE => remote,
             _ => DEFAULT_FETCH_REMOTE.to_owned(),
@@ -1263,13 +1263,13 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
     match &global.repo {
         Some(path) => {
             let selected = canonicalized_repository_path(path, path.canonicalize())?;
-            let root = git_engine::discover_repository_root(&selected, false)
-                .map_err(git_engine::explain_missing_repository)?;
+            let root = engine_git::discover_repository_root(&selected, false)
+                .map_err(engine_git::explain_missing_repository)?;
             Ok((root, selected, current))
         }
         None => {
-            let root = git_engine::discover_repository_root(&current, true)
-                .map_err(git_engine::explain_missing_repository)?;
+            let root = engine_git::discover_repository_root(&current, true)
+                .map_err(engine_git::explain_missing_repository)?;
             let invocation =
                 if current.starts_with(&root) { current.clone() } else { root.clone() };
             Ok((root, invocation, current))
@@ -1329,7 +1329,7 @@ impl Local {
     ) -> Result<Self, Failure> {
         let canonical =
             canonicalized_repository_path(&repository, std::fs::canonicalize(&repository))?;
-        git_engine::configure_repository_selection(&canonical, honor_repository_environment)?;
+        engine_git::configure_repository_selection(&canonical, honor_repository_environment)?;
         let identity = repository_identity_from_directory(&canonical)?;
         let scope = Arc::new(RepositoryScope::default());
         scope.grant_repository_identity(identity, &canonical, GrantSource::HostConfiguration)?;
@@ -1343,7 +1343,7 @@ impl Local {
             None => admission,
         });
         let pages =
-            git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
+            engine_git::GraphPageStore::new_portable(engine_git::GraphPageLimits::default())?;
         let cache = Arc::new(store::open_in_memory()?);
         let graph_cache = GraphCacheService::new(Arc::clone(&cache))?;
         let scheduler = GitScheduler::new(Default::default())?;
@@ -1494,7 +1494,7 @@ impl Local {
         &self,
         operation: &TransportOperation,
         token: &TokenArgs,
-    ) -> Result<Arc<dyn git_engine::CredentialSource>, Failure> {
+    ) -> Result<Arc<dyn engine_git::CredentialSource>, Failure> {
         if token.selected()
             && let Some(credentials) = self.credentials(operation, token)?
         {
@@ -1524,7 +1524,7 @@ impl Local {
             self.path.clone(),
             operation,
             None,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            engine_git::GitEnvironmentPolicy::HonourCaller,
         )
         .await?)
     }
@@ -1541,7 +1541,7 @@ impl Local {
             self.path.clone(),
             operation,
             Some(job.clone()),
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            engine_git::GitEnvironmentPolicy::HonourCaller,
         );
         tokio::pin!(read);
         let mut interval = tokio::time::interval(DIFF_PROGRESS_POLL);
@@ -1590,7 +1590,7 @@ impl Local {
             .ok_or_else(|| Error::RepositoryPathUnavailable { path: self.path.clone() })?;
         let admission = self.admission()?;
         let captured =
-            git_engine::capture_commit_history_snapshot(repository, seed_filter, || {
+            engine_git::capture_commit_history_snapshot(repository, seed_filter, || {
                 self.scope.validate_repository_admission(&admission)
             })?;
         if captured.identity() != snapshot {
@@ -1620,7 +1620,7 @@ impl Local {
             None,
             Arc::clone(&self.gate),
             workspace_runtime::mutations::GuardedMutationSettings {
-                environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+                environment: engine_git::GitEnvironmentPolicy::HonourCaller,
                 data_dir: workspace_runtime::app_data::app_data_dir()?,
             },
         )
@@ -1689,7 +1689,7 @@ impl Local {
         Ok((response.result.into_team_document_sync()?, response.warning))
     }
 
-    pub(crate) fn default_credentials(&self) -> Arc<dyn git_engine::CredentialSource> {
+    pub(crate) fn default_credentials(&self) -> Arc<dyn engine_git::CredentialSource> {
         gitvane_core::stack_submission_session::linked_repository_source(
             Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),
             self.common_directory.clone(),
@@ -1700,7 +1700,7 @@ impl Local {
     async fn execute_transport(
         &self,
         operation: TransportOperation,
-        credentials: Arc<dyn git_engine::CredentialSource>,
+        credentials: Arc<dyn engine_git::CredentialSource>,
     ) -> shared_errors::Result<TransportResult> {
         execute_guarded_transport(
             self.scope(),
@@ -1712,7 +1712,7 @@ impl Local {
                 path: self.path.clone(),
                 operation,
                 job: None,
-                environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+                environment: engine_git::GitEnvironmentPolicy::HonourCaller,
                 data_dir: workspace_runtime::app_data::app_data_dir()?,
             },
         )
@@ -1723,23 +1723,23 @@ impl Local {
         &self,
         operation: &TransportOperation,
         token: &TokenArgs,
-    ) -> Result<Option<Arc<dyn git_engine::CredentialSource>>, Failure> {
+    ) -> Result<Option<Arc<dyn engine_git::CredentialSource>>, Failure> {
         let path = self
             .path
             .to_str()
             .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
         let (name, intent) = match operation {
             TransportOperation::Fetch { request } | TransportOperation::Unshallow { request } => {
-                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Fetch)
+                (Some(request.remote_name.clone()), engine_git::RemoteIntent::Fetch)
             }
             TransportOperation::FetchMissing { .. } => {
-                (git_engine::promisor_remote_name(path)?, git_engine::RemoteIntent::Fetch)
+                (engine_git::promisor_remote_name(path)?, engine_git::RemoteIntent::Fetch)
             }
             TransportOperation::UpdateSubmodule { submodule_path } => {
-                let remote = git_engine::submodule_credential_identity(path, submodule_path)?;
+                let remote = engine_git::submodule_credential_identity(path, submodule_path)?;
                 return match remote {
                     Some(remote) => {
-                        Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Fetch)?)))
+                        Ok(Some(Arc::new(token.source(remote, engine_git::RemoteIntent::Fetch)?)))
                     }
                     None => Ok(None),
                 };
@@ -1747,32 +1747,32 @@ impl Local {
             TransportOperation::Pull { .. }
             | TransportOperation::PullAbortingConflicts { .. }
             | TransportOperation::PullWithChanges { .. } => (
-                git_engine::pull_remote_name(path, git_engine::GitEnvironmentPolicy::HonourCaller)?,
-                git_engine::RemoteIntent::Fetch,
+                engine_git::pull_remote_name(path, engine_git::GitEnvironmentPolicy::HonourCaller)?,
+                engine_git::RemoteIntent::Fetch,
             ),
             TransportOperation::Push { request } => {
-                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+                (Some(request.remote_name.clone()), engine_git::RemoteIntent::Push)
             }
             TransportOperation::PushRefspec { request } => {
-                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+                (Some(request.remote_name.clone()), engine_git::RemoteIntent::Push)
             }
             TransportOperation::PushSubtree { request } => {
-                return match git_engine::subtree_push_credential_identity(
+                return match engine_git::subtree_push_credential_identity(
                     path,
                     request,
-                    git_engine::GitEnvironmentPolicy::HonourCaller,
+                    engine_git::GitEnvironmentPolicy::HonourCaller,
                 )? {
                     Some(remote) => {
-                        Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?)))
+                        Ok(Some(Arc::new(token.source(remote, engine_git::RemoteIntent::Push)?)))
                     }
                     None => Ok(None),
                 };
             }
             TransportOperation::AddSubmodule { request } => {
-                let address = git_engine::submodule_address(path, &request.url)?;
-                return match git_engine::remote_credential_identity(address.as_str())? {
+                let address = engine_git::submodule_address(path, &request.url)?;
+                return match engine_git::remote_credential_identity(address.as_str())? {
                     Some(remote) => {
-                        Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Fetch)?)))
+                        Ok(Some(Arc::new(token.source(remote, engine_git::RemoteIntent::Fetch)?)))
                     }
                     None => Ok(None),
                 };
@@ -1784,26 +1784,26 @@ impl Local {
                 return subtree_fetch_credentials(path, &request.remote_url, token);
             }
             TransportOperation::DeleteRemoteBranch { request } => {
-                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+                (Some(request.remote_name.clone()), engine_git::RemoteIntent::Push)
             }
             TransportOperation::RemoteTip { remote_name, .. } => {
-                (Some(remote_name.clone()), git_engine::RemoteIntent::Push)
+                (Some(remote_name.clone()), engine_git::RemoteIntent::Push)
             }
             TransportOperation::RemoteRefs { remote_name, .. } => {
-                (Some(remote_name.clone()), git_engine::RemoteIntent::Fetch)
+                (Some(remote_name.clone()), engine_git::RemoteIntent::Fetch)
             }
             TransportOperation::TeamDocumentSync { request } => {
-                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+                (Some(request.remote_name.clone()), engine_git::RemoteIntent::Push)
             }
         };
         let Some(name) = name else {
             return Err(Error::Validation { reason: TOKEN_UPSTREAM_MISSING.to_owned() }.into());
         };
-        match git_engine::configured_remote_credential_identity(
+        match engine_git::configured_remote_credential_identity(
             path,
             &name,
             intent,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            engine_git::GitEnvironmentPolicy::HonourCaller,
         )? {
             Some(remote) => Ok(Some(Arc::new(token.source(remote, intent)?))),
             None => Ok(None),
@@ -1815,14 +1815,14 @@ fn subtree_fetch_credentials(
     path: &str,
     remote_url: &str,
     token: &TokenArgs,
-) -> Result<Option<Arc<dyn git_engine::CredentialSource>>, Failure> {
-    let source = git_engine::subtree_source(
+) -> Result<Option<Arc<dyn engine_git::CredentialSource>>, Failure> {
+    let source = engine_git::subtree_source(
         path,
         remote_url,
-        git_engine::GitEnvironmentPolicy::HonourCaller,
+        engine_git::GitEnvironmentPolicy::HonourCaller,
     )?;
-    match git_engine::remote_credential_identity(&source.url)? {
-        Some(remote) => Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Fetch)?))),
+    match engine_git::remote_credential_identity(&source.url)? {
+        Some(remote) => Ok(Some(Arc::new(token.source(remote, engine_git::RemoteIntent::Fetch)?))),
         None => Ok(None),
     }
 }
@@ -1883,7 +1883,7 @@ fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {
 }
 
 pub async fn settle_transport_result(
-    source: Arc<dyn git_engine::CredentialSource>,
+    source: Arc<dyn engine_git::CredentialSource>,
     result: shared_errors::Result<TransportResult>,
 ) -> Result<TransportResponse, Failure> {
     let settlement = settle_credentials_off_runtime(source, result).await;
@@ -2100,7 +2100,7 @@ impl Remote {
         let path = repository
             .to_str()
             .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
-        let metadata = git_engine::repository_metadata(path)?;
+        let metadata = engine_git::repository_metadata(path)?;
         if !run_hosts.contains(&run_host_directory(metadata.common())) {
             return Ok(None);
         }

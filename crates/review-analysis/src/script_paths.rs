@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use git_engine::RevisionBlobReader as Reader;
+use engine_git::RevisionBlobReader as Reader;
 use serde::Deserialize;
 use shared_errors::CodeIndexSkip::{self, MalformedSyntax, NodeBudget, Oversize};
 use shared_errors::{Error, Result};

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git_engine::RevisionBlobReader;
+use engine_git::RevisionBlobReader;
 use serde_json::{Map, Value};
 use shared_types::microvm::{GuestArchitecture, host_guest_architecture};
 use shared_types::preview::{PreviewRejection, command_words, validate_preview_path};

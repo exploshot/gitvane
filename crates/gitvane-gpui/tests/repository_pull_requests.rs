@@ -1442,10 +1442,10 @@ fn linked_repository_keeps_local_pull_requests() {
         REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_SELECTOR, local_pull_request_row_id,
     };
     let mut listing = pull_request_support::linked_listing(vec![pull_request(NUMBER_FIRST, false)]);
-    listing.local = LocalListing::Listed(vec![git_engine::LocalPullRequest {
-        id: git_engine::LocalPullRequestId::parse("local-review").expect("local id"),
+    listing.local = LocalListing::Listed(vec![engine_git::LocalPullRequest {
+        id: engine_git::LocalPullRequestId::parse("local-review").expect("local id"),
         title: "Local change".into(),
-        state: git_engine::LocalPullRequestState::Open,
+        state: engine_git::LocalPullRequestState::Open,
         base_oid: "a".repeat(40),
         head_oid: "b".repeat(40),
         revision: 1,
@@ -1554,11 +1554,11 @@ fn crowded_local_section_opens_create_modal_without_hiding_remote_rows() {
     let mut listing = pull_request_support::linked_listing(vec![pull_request(NUMBER_FIRST, false)]);
     listing.local = LocalListing::Listed(
         (0..LOCAL_COUNT)
-            .map(|index| git_engine::LocalPullRequest {
-                id: git_engine::LocalPullRequestId::parse(&format!("local-{index}"))
+            .map(|index| engine_git::LocalPullRequest {
+                id: engine_git::LocalPullRequestId::parse(&format!("local-{index}"))
                     .expect("local id"),
                 title: format!("Local change {index}"),
-                state: git_engine::LocalPullRequestState::Open,
+                state: engine_git::LocalPullRequestState::Open,
                 base_oid: "a".repeat(40),
                 head_oid: "b".repeat(40),
                 revision: 1,

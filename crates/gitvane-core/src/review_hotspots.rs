@@ -25,13 +25,13 @@ pub fn analyze_with_repository_hotspots(
     inventory: &ReviewAnalysisInventory,
     rules: ReviewOrderRuleInput<'_>,
     analyzed_at: i64,
-    local_evidence: Vec<git_engine::ReviewDiffFileEvidence>,
+    local_evidence: Vec<engine_git::ReviewDiffFileEvidence>,
     callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let since = analyzed_at.checked_sub(REVIEW_HOTSPOT_WINDOW_SECONDS).ok_or_else(|| {
         shared_errors::Error::Validation { reason: REVIEW_HOTSPOT_TIME_OUT_OF_RANGE.to_owned() }
     })?;
-    let commits = match git_engine::get_commit_graph(repo_path) {
+    let commits = match engine_git::get_commit_graph(repo_path) {
         Ok(commits) => commits,
         Err(error) => {
             let availability = hotspot_error(error)?;
@@ -45,7 +45,7 @@ pub fn analyze_with_repository_hotspots(
             );
         }
     };
-    let availability = if commits.len() >= git_engine::MAX_COMMIT_GRAPH_NODES {
+    let availability = if commits.len() >= engine_git::MAX_COMMIT_GRAPH_NODES {
         ReviewHotspotInput::Unavailable { reason: REVIEW_HOTSPOT_GRAPH_LIMIT.to_owned() }
     } else {
         match from_indexed_commits(repo_path, &commits, since, &|| Ok(())) {

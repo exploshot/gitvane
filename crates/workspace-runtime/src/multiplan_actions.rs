@@ -320,7 +320,7 @@ pub async fn open_pull_request_target(
     let repository_path = repository_path(store, &pr.repository_id).await?;
     let (path, revision) = (repository_path.clone(), branch_ref.to_owned());
     let head_oid =
-        run_blocking(HEAD_OPERATION, move || git_engine::resolve_revision(&path, &revision))
+        run_blocking(HEAD_OPERATION, move || engine_git::resolve_revision(&path, &revision))
             .await?;
     Ok(OpenPullRequestTarget {
         repository_path,

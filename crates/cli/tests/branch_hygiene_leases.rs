@@ -742,7 +742,7 @@ fn hygiene_preflight_separates_refusals_and_faults_and_continues() {
                 paths.push(path);
             }
             assert_eq!(
-                git_engine::list_worktrees(fixture.path.to_str().unwrap()).unwrap().len(),
+                engine_git::list_worktrees(fixture.path.to_str().unwrap()).unwrap().len(),
                 4
             );
             let refused = git2::Repository::open(&paths[0]).unwrap();

@@ -105,7 +105,7 @@ async fn scoped_bus_fixture() -> ScopedBusFixture {
     let foreign_id = AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]);
     let foreign_text = foreign_id.to_hex();
     let repository_id =
-        git_engine::repository_identity(repository.path.to_str().expect("repository path"))
+        engine_git::repository_identity(repository.path.to_str().expect("repository path"))
             .expect("common directory")
             .to_str()
             .expect("common path")

@@ -168,7 +168,7 @@ fn repository_state(path: Option<&str>) -> MultiplanRepositoryState {
         Some(path) if !Path::new(path).is_absolute() => MultiplanRepositoryState::Unavailable {
             reason: RepositoryUnavailableReason::InvalidRepository,
         },
-        Some(path) => match git_engine::git_directory_unavailable_reason(Path::new(path)) {
+        Some(path) => match engine_git::git_directory_unavailable_reason(Path::new(path)) {
             None => MultiplanRepositoryState::Available,
             Some(reason) => MultiplanRepositoryState::Unavailable { reason },
         },

@@ -1,4 +1,4 @@
-use git_engine::{RemoteIdentity, RemoteScheme, is_scp_like_remote_url};
+use engine_git::{RemoteIdentity, RemoteScheme, is_scp_like_remote_url};
 use shared_errors::{Error, Result};
 
 const SCHEME_SEPARATOR: &str = "://";

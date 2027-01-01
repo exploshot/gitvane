@@ -305,7 +305,7 @@ pub(super) async fn seed_worktree(
     let run_id = queued.run.run_id;
     let preparing = apply_transition(&fixture.store, queued, prepare).await;
     let worktree_id = WorktreeId::generate().expect("worktree id");
-    let identity = git_engine::create_agent_worktree(repository_path, run_id, worktree_id)
+    let identity = engine_git::create_agent_worktree(repository_path, run_id, worktree_id)
         .expect("real agent worktree");
     let checkout = identity.canonical_path.clone();
     let active = apply_transition(

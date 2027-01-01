@@ -44,18 +44,18 @@ TEXT_WORD = re.compile(r'[A-Za-z]{2,}')
 INFO_LINE_NAME = re.compile(r'ABOUT_\w+_(?:WHAT|CHANGE|DEFAULT)')
 LOSS_WARNING_NAME = re.compile(r'DISCARD_\w+|\w+_ABORT_WARNING')
 COPY_ITEM = re.compile(r'\b(?:const(?:\s+fn)?|static|fn)\s+(\w+)\s*[:(<]|"((?:[^"\\]|\\.)*)"', re.S)
-LFS_FILTER_PATH = 'crates/git-engine/src/external_filter.rs'
-LFS_HOOK_PATH = 'crates/git-engine/src/pre_push_hook.rs'
+LFS_FILTER_PATH = 'crates/engine/git/src/external_filter.rs'
+LFS_HOOK_PATH = 'crates/engine/git/src/pre_push_hook.rs'
 LFS_HOOK_SEARCH = 'hooks::hook_mentions(repo, environment, HookName::PrePush, &LFS_CALLS)'
 LFS_PROGRAM_NAMES = {LFS_FILTER_PATH: 1, LFS_HOOK_PATH: 2}
 LFS_PROGRAM_LITERAL = re.compile(r'"(?:[^"\n]*/)?git[- ]lfs(?=["\s])')
 LFS_PROGRAM_CONSTANT = 'LFS_PROGRAM'
 LFS_PROGRAM_COMPARISON = 'ends_with(LFS_PROGRAM)'
-GV_TEXT_CRATES = ('shared-errors', 'gitvane-core', 'gitvane-gpui', 'git-engine')
+GV_TEXT_CRATES = ('shared-errors', 'gitvane-core', 'gitvane-gpui', 'engine/git')
 GV_COMMAND_TEXT = re.compile(r'\bgv(?: [a-z]|: )')
 GV_TEXTS_LEFT = {
-    'crates/git-engine/src/ref_write.rs': 1,
-    'crates/git-engine/src/sequence_state.rs': 1,
+    'crates/engine/git/src/ref_write.rs': 1,
+    'crates/engine/git/src/sequence_state.rs': 1,
     'crates/gitvane-gpui/locales/en/agent_channels.ftl': 3,
     'crates/gitvane-gpui/locales/en/agent_runs.ftl': 1,
     'crates/gitvane-gpui/locales/en/jobs.ftl': 1,
@@ -87,7 +87,7 @@ SHELL_ARGUMENT = r'\s*\)?\s*(?:,|\.arg\()\s*&?\s*(?:' + RUST_STRING + '|' + RUST
 FORMER_NAMES_PATH = 'crates/providers/src/former_names.rs'
 FORMER_NAME_PREFIX = 'com.gitvane'
 PRIVATE_ID = re.compile(r'(?<![\w-])(?:NGG|ngg|GIT|CL)-(?:A-)?\d+')
-PRIVATE_ID_ALLOWED = {('crates/git-engine/src/rebase.rs', 'NGG-' '50')}
+PRIVATE_ID_ALLOWED = {('crates/engine/git/src/rebase.rs', 'NGG-' '50')}
 PRIVATE_ID_SKIPPED = {'vendor', 'target', 'dist', 'node_modules', '__pycache__'}
 GIT_START_EXEMPT = 'crates/test-support/'
 GIT_START_ALLOWED = {

@@ -15,7 +15,7 @@ pub fn list_repository_leases(
     repo_path: &str,
     leases: &LeaseService,
 ) -> Result<Vec<AgentWorktreeLease>, Error> {
-    let common = git_engine::repository_identity(repo_path)?;
+    let common = engine_git::repository_identity(repo_path)?;
     list_leases_where(leases, |entry| entry.common == common)
 }
 

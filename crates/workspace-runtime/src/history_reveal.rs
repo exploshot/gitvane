@@ -279,8 +279,8 @@ pub fn first_window_preview(
     path: &str,
     seed_filter: Option<&GraphSeedFilter>,
 ) -> Result<GraphPage> {
-    let (nodes, refs) = git_engine::capture_first_window_preview(path, seed_filter)?;
-    let mut layout = git_engine::IncrementalGraphLayout::default();
+    let (nodes, refs) = engine_git::capture_first_window_preview(path, seed_filter)?;
+    let mut layout = engine_git::IncrementalGraphLayout::default();
     let (mut rows, resolved) = layout.push_batch(0, &nodes, &|_| Ok(true))?;
     crate::history_index::attach_resolved_edges(&nodes, &mut rows, resolved)?;
     let open_lanes = layout.open_lanes(&rows)?;

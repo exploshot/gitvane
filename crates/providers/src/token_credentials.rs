@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::contract::auth::ApiToken;
 use crate::git_config_credentials::missing;
-use git_engine::{
+use engine_git::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,
     SecretBytes,
 };

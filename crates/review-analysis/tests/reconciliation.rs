@@ -222,7 +222,7 @@ fn degrades_patch_counter_and_raw_line_mismatches_to_local_evidence() {
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
+        engine_git::exact_tree_to_tree_review_evidence(
             fixture.directory.path().to_str().expect("fixture path"),
             &raw.inventory.scope.base_oid,
             &raw.inventory.scope.head_oid,
@@ -283,7 +283,7 @@ fn degrades_provider_omitted_coverage_to_local_line_evidence() {
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
+        engine_git::exact_tree_to_tree_review_evidence(
             fixture.directory.path().to_str().expect("fixture path"),
             &reconciled.inventory.scope.base_oid,
             &reconciled.inventory.scope.head_oid,
@@ -325,7 +325,7 @@ fn degrades_a_truncated_provider_page_to_local_line_evidence() {
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
+        engine_git::exact_tree_to_tree_review_evidence(
             fixture.directory.path().to_str().expect("fixture path"),
             &reconciled.inventory.scope.base_oid,
             &reconciled.inventory.scope.head_oid,
@@ -421,7 +421,7 @@ fn analyzes_unavailable_non_utf8_local_evidence_without_anchors() {
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
+        engine_git::exact_tree_to_tree_review_evidence(
             directory.path().to_str().expect("fixture path"),
             &reconciled.inventory.scope.base_oid,
             &reconciled.inventory.scope.head_oid,

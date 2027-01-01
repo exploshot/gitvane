@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use texts::Caption;
 
-use git_engine::{TableCell, TableDiff, TableFormat, TableRow};
-use git_engine::{diff_table_texts, table_format};
+use engine_git::{TableCell, TableDiff, TableFormat, TableRow};
+use engine_git::{diff_table_texts, table_format};
 use shared_errors::Result;
 use shared_types::{DiffBlob, DiffEncoding, DiffFile, DiffFileStatus, text_safety};
 

@@ -70,7 +70,7 @@ impl MicroVmSession {
         let (mut guard, mut spec, verified) = tokio::task::spawn_blocking(move || {
             let cancel = match &spec.launch_fence {
                 Some(fence) => fence.cancel_handle(),
-                None => git_engine::CloneCancelHandle::new(),
+                None => engine_git::CloneCancelHandle::new(),
             };
             let share =
                 WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence, &cancel)?;

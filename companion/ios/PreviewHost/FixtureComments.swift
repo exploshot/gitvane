@@ -77,7 +77,7 @@ extension FixtureWorld {
         > [!WARNING]
         > **2 problems** need attention before this can be merged.
 
-        <b>Coverage</b> fell by <code>0.4 %</code> in <strong>git-engine</strong>.
+        <b>Coverage</b> fell by <code>0.4 %</code> in <strong>engine-git</strong>.
 
         | Check | Result | Time |
         |---|---|---|

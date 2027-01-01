@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use git_engine::RepositoryWatchImpact;
+use engine_git::RepositoryWatchImpact;
 use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
@@ -438,11 +438,11 @@ impl RepositoryWatchService {
             replaced_subscription(&state, &request.owner)?;
             next_subscription(&mut state)?
         };
-        let paths = git_engine::repository_watch_paths(repo_path)?;
+        let paths = engine_git::repository_watch_paths(repo_path)?;
         let watched_paths: HashSet<PathBuf> = paths.iter().cloned().collect();
         let remote = matches!(self.profile, WatchProfile::Remote);
         let recovery_ancestors = if remote {
-            let recovery_root = git_engine::repository_recovery_ref_watch_root(repo_path)?;
+            let recovery_root = engine_git::repository_recovery_ref_watch_root(repo_path)?;
             let recovery_parent = recovery_root
                 .parent()
                 .ok_or_else(|| invalid(ERR_RECOVERY_ROOT_NO_PARENT))?
@@ -451,9 +451,9 @@ impl RepositoryWatchService {
         } else {
             None
         };
-        let common = git_engine::repository_identity(repo_path)?;
+        let common = engine_git::repository_identity(repo_path)?;
         let recovery_watch_roots = if remote {
-            git_engine::repository_recovery_watch_roots(repo_path)?
+            engine_git::repository_recovery_watch_roots(repo_path)?
         } else {
             Vec::new()
         };
@@ -526,7 +526,7 @@ impl RepositoryWatchService {
             remote.then(|| Arc::new(Mutex::new(Some(BTreeSet::new()))));
         let callback_ref_changes = ref_changes.clone();
         let callback_common =
-            if remote { Some(git_engine::repository_identity(repo_path)?) } else { None };
+            if remote { Some(engine_git::repository_identity(repo_path)?) } else { None };
         let relevance = watch_relevance(repo_path, remote)?;
         let new_directories: NewDirectories = Arc::new(Mutex::new(Vec::new()));
         let callback_new_directories = Arc::clone(&new_directories);
@@ -1026,7 +1026,7 @@ struct RecoveryWorker {
     root: PathBuf,
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
-    relevance: Option<git_engine::RepositoryWatchRelevance>,
+    relevance: Option<engine_git::RepositoryWatchRelevance>,
     new_directories: NewDirectories,
     recovery: Option<RecoveryCoverage>,
     ref_changes: Option<RefChanges>,
@@ -1111,11 +1111,11 @@ fn emit_terminal(
 }
 
 fn repository_unavailable(event: &mut RepositoryWatchEvent) -> Result<bool, Error> {
-    match git_engine::repository_metadata(&event.repo_path) {
+    match engine_git::repository_metadata(&event.repo_path) {
         Ok(_) => Ok(false),
         Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
             event.error = Some(error.to_string());
-            event.unavailable_reason = Some(git_engine::repository_unavailable_reason(
+            event.unavailable_reason = Some(engine_git::repository_unavailable_reason(
                 std::path::Path::new(&event.repo_path),
             ));
             event.ref_changes = None;
@@ -1292,8 +1292,8 @@ fn status_pause(
 fn watch_relevance(
     repo_path: &str,
     remote: bool,
-) -> Result<git_engine::RepositoryWatchRelevance, Error> {
-    let relevance = git_engine::repository_watch_relevance(repo_path)?;
+) -> Result<engine_git::RepositoryWatchRelevance, Error> {
+    let relevance = engine_git::repository_watch_relevance(repo_path)?;
     Ok(if remote { relevance.with_unknown_metadata_relevant() } else { relevance })
 }
 
@@ -1324,7 +1324,7 @@ fn skip_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, Error> {
 
 fn watch_tree(
     watcher: &mut RecommendedWatcher,
-    relevance: Option<&git_engine::RepositoryWatchRelevance>,
+    relevance: Option<&engine_git::RepositoryWatchRelevance>,
     start: PathBuf,
     walked: &mut HashSet<PathBuf>,
 ) -> Result<u32, Error> {

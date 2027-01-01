@@ -372,7 +372,7 @@ async fn run_automatic(
     let state = select(target, &states, selection)?.clone();
     readable(&state)?;
     let repository_path = target.repository_path()?.to_owned();
-    git_engine::validate_bisect_run_worktree(&repository_path, &state.worktree_path, None)?;
+    engine_git::validate_bisect_run_worktree(&repository_path, &state.worktree_path, None)?;
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let common = local.common_directory().to_path_buf();
     let guest =

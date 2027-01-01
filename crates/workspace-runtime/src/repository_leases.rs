@@ -235,7 +235,7 @@ impl RepositoryLocalLeaseBackend {
         };
         if !worktree_path.is_absolute()
             || worktree_path.parent()
-                != Some(admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).as_path())
+                != Some(admission.common().join(engine_git::AGENT_WORKTREE_DIRECTORY).as_path())
         {
             return Err(invalid());
         }
@@ -945,7 +945,7 @@ fn recorded_worktree_belongs(worktree: &Path, common: &Path) -> bool {
     let Some(path) = worktree.to_str() else {
         return false;
     };
-    match git_engine::repository_identity(path) {
+    match engine_git::repository_identity(path) {
         Ok(identity) => identity == common,
         Err(_) => matches!(worktree.try_exists(), Ok(false)),
     }

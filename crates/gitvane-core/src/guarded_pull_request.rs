@@ -175,7 +175,7 @@ impl PreparedPullRequest {
                     let git_dir_text = git_dir.to_str().ok_or_else(|| {
                         Error::RepositoryPathUnavailable { path: git_dir.clone() }
                     })?;
-                    let checkout = git_engine::checkout_of_git_directory(git_dir_text)?;
+                    let checkout = engine_git::checkout_of_git_directory(git_dir_text)?;
                     repository_link_discovery(&checkout, &git_dir)
                 })
                 .await?

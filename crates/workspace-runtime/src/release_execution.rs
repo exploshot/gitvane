@@ -543,7 +543,7 @@ impl Step<'_> {
 
 impl FlowNodeRunner for ReleaseFlowRunner {
     fn admit_repository(&self, repository_path: &str) -> Result<()> {
-        git_engine::repository_metadata(repository_path).map(|_| ())
+        engine_git::repository_metadata(repository_path).map(|_| ())
     }
 
     fn execute<'a>(

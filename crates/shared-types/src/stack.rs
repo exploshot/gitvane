@@ -758,7 +758,7 @@ pub struct StackNavigationPosition {
     pub count: u32,
 }
 
-// gate_open is derived by git_engine::stack_navigation_view
+// gate_open is derived by engine_git::stack_navigation_view
 // and blocks nothing.
 stack_type!(record StackNavigationJoin {
     pub secondary_parents: Vec<StackNavigationLink>,

@@ -46,8 +46,8 @@ pub async fn run(target: &Target, args: LsFilesArgs) -> Result<Output, Failure> 
         if nul {
             text.push_str(path);
         } else {
-            let shown = match git_engine::readable_path(path) {
-                Some(name) => git_engine::marked_name(path, &name),
+            let shown = match engine_git::readable_path(path) {
+                Some(name) => engine_git::marked_name(path, &name),
                 None => path.clone(),
             };
             push_path(&mut text, path, &shown, false);
@@ -65,7 +65,7 @@ fn from_current_directory(target: &Target, pathspecs: Vec<String>) -> Result<Vec
     let mut resolved = pathspec_arguments(&pathspecs, target)?;
     if resolved.iter().any(String::is_empty) {
         resolved
-            .retain(|spec| git_engine::split_pathspec_magic(spec).0.contains(EXCLUDE_MAGIC_WORD));
+            .retain(|spec| engine_git::split_pathspec_magic(spec).0.contains(EXCLUDE_MAGIC_WORD));
     }
     Ok(resolved)
 }

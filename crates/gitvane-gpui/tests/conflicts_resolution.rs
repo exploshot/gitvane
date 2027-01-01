@@ -804,7 +804,7 @@ fn choices_of_a_stash_conflict_come_back_after_a_restart(cx: &mut TestAppContext
     let (shell, _, window, database) = repository_mount::mount_with_store(cx, &tokio, root.path());
     let key = repository.canonicalize().expect("repository");
     let key = key.to_str().expect("path");
-    let conflicts = git_engine::get_merge_conflicts(key).expect("conflicts");
+    let conflicts = engine_git::get_merge_conflicts(key).expect("conflicts");
     let mut stashed = ConflictsModel::new(ConflictScope::Stash("stash".to_owned()), &conflicts);
     assert!(stashed.choose(ConflictSide::Theirs));
     let kept = stashed.kept_choices().expect("kept");

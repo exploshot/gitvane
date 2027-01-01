@@ -2,7 +2,7 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Args;
-use git_engine::{LeftPointer, LfsFile, LfsPermission};
+use engine_git::{LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::lfs_checkout::{
     LfsReports, install_lfs_checkout, left_pointer_lines, split_questions,
 };

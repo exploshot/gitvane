@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use git_engine::signing::{
+use engine_git::signing::{
     COMMIT_KEY, FALSE, FORMAT_KEY, KEY_KEY, PROGRAM_KEY, SSH_PROGRAM_KEY, TAG_KEY, TRUE,
     USER_EMAIL_KEY, USER_NAME_KEY,
 };
@@ -150,7 +150,7 @@ pub fn signing_rows(settings: &SigningSettings) -> Vec<SigningRow> {
 
 pub fn load(repository: Option<&Path>) -> Result<Vec<SigningRow>> {
     let path = repository.map(readable).transpose()?;
-    git_engine::get_signing_settings(path, git_engine::GitEnvironmentPolicy::ScrubInherited)
+    engine_git::get_signing_settings(path, engine_git::GitEnvironmentPolicy::ScrubInherited)
         .map(|settings| signing_rows(&settings))
 }
 
@@ -161,7 +161,7 @@ fn readable(path: &Path) -> Result<&str> {
 pub fn current_identity(repository: Option<&Path>) -> Result<(IdentityValues, IdentityValues)> {
     let path = repository.map(readable).transpose()?;
     let settings =
-        git_engine::get_signing_settings(path, git_engine::GitEnvironmentPolicy::ScrubInherited)?;
+        engine_git::get_signing_settings(path, engine_git::GitEnvironmentPolicy::ScrubInherited)?;
     let everywhere = settings.global.identity;
     let effective = match settings.effective {
         Some(effective) => {
@@ -175,7 +175,7 @@ pub fn current_identity(repository: Option<&Path>) -> Result<(IdentityValues, Id
 pub fn write_commit_identity(identity: CommitIdentity, repository: Option<&Path>) -> Result<()> {
     let path = repository.map(readable).transpose()?;
     for (key, value) in [(USER_NAME_KEY, &identity.name), (USER_EMAIL_KEY, &identity.email)] {
-        git_engine::check_identity_value(path, key, value)?;
+        engine_git::check_identity_value(path, key, value)?;
     }
     write_commit_setting(SigningKey::UserName, SettingValue::Text(identity.name), repository)?;
     write_commit_setting(SigningKey::UserEmail, SettingValue::Text(identity.email), repository)
@@ -223,8 +223,8 @@ pub fn write_commit_setting(
     };
     match repository {
         Some(path) if key.is_identity() => {
-            git_engine::set_repository_identity_value(readable(path)?, config_key, &written)
+            engine_git::set_repository_identity_value(readable(path)?, config_key, &written)
         }
-        _ => git_engine::set_global_signing_value(config_key, &written),
+        _ => engine_git::set_global_signing_value(config_key, &written),
     }
 }

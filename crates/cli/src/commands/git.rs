@@ -102,11 +102,11 @@ const JSON_OVERHEAD_BYTES: usize = 1024 * 1024;
 const JSON_STRING_ESCAPE_MULTIPLIER: usize = 6;
 const JSON_BYTE_ARRAY_MULTIPLIER: usize = 4;
 const FILE_SAVE_INPUT_BYTES: usize =
-    JSON_STRING_ESCAPE_MULTIPLIER * git_engine::MAX_EDIT_BYTES + JSON_OVERHEAD_BYTES;
+    JSON_STRING_ESCAPE_MULTIPLIER * engine_git::MAX_EDIT_BYTES + JSON_OVERHEAD_BYTES;
 const REBASE_PLAN_INPUT_BYTES: usize =
-    JSON_STRING_ESCAPE_MULTIPLIER * git_engine::MAX_EDIT_BYTES + JSON_OVERHEAD_BYTES;
+    JSON_STRING_ESCAPE_MULTIPLIER * engine_git::MAX_EDIT_BYTES + JSON_OVERHEAD_BYTES;
 const CONFLICT_INPUT_BYTES: usize =
-    JSON_BYTE_ARRAY_MULTIPLIER * git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES + JSON_OVERHEAD_BYTES;
+    JSON_BYTE_ARRAY_MULTIPLIER * engine_git::MAX_MERGED_CONFLICT_BATCH_BYTES + JSON_OVERHEAD_BYTES;
 const STDIN_PATH: &str = "-";
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum GitCommand {
@@ -690,7 +690,7 @@ async fn patch(
             let patch = read_input(
                 patch,
                 input_file,
-                git_engine::MAX_PATCH_BYTES,
+                engine_git::MAX_PATCH_BYTES,
                 target,
                 mcp_input_scope,
             )?;
@@ -714,7 +714,7 @@ async fn patch(
 async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         DiffCommand::File { path, staged } => {
-            let path = if git_engine::is_raw_path_identity(&path)? {
+            let path = if engine_git::is_raw_path_identity(&path)? {
                 path
             } else {
                 target.path_argument(&path)?

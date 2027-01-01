@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 #[cfg(unix)]
 use std::{fs::File, os::unix::fs::MetadataExt};
 
-use git_engine::VerifiedWorkdirFile;
+use engine_git::VerifiedWorkdirFile;
 use shared_errors::Error;
 
 const OPEN_WORKDIR_FILE_FAILED: &str =
@@ -84,7 +84,7 @@ pub fn open_workdir_file<E: Display>(
     path: &str,
     handoff: impl FnOnce(&Path) -> Result<(), E>,
 ) -> Result<(), Error> {
-    let verified = git_engine::resolve_workdir_file_for_open(repo_path, path)?;
+    let verified = engine_git::resolve_workdir_file_for_open(repo_path, path)?;
     handoff_verified_workdir_file(&verified, WorkdirFileAction::Open, handoff)
 }
 
@@ -93,7 +93,7 @@ pub fn reveal_workdir_file<E: Display>(
     path: &str,
     handoff: impl FnOnce(&Path) -> Result<(), E>,
 ) -> Result<(), Error> {
-    let verified = git_engine::resolve_workdir_file(repo_path, path)?;
+    let verified = engine_git::resolve_workdir_file(repo_path, path)?;
     handoff_verified_workdir_file(&verified, WorkdirFileAction::Reveal, handoff)
 }
 
@@ -127,10 +127,10 @@ fn bound_workdir_file<E: Display>(
 ) -> Result<(), Error> {
     let verified = match action {
         WorkdirFileAction::Open => {
-            git_engine::resolve_workdir_file_for_open_at(directory, repo_path, path)?
+            engine_git::resolve_workdir_file_for_open_at(directory, repo_path, path)?
         }
         WorkdirFileAction::Reveal => {
-            git_engine::resolve_workdir_file_at(directory, repo_path, path)?
+            engine_git::resolve_workdir_file_at(directory, repo_path, path)?
         }
     };
     let target = verified.reverified_path()?;

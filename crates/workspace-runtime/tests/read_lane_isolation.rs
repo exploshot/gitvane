@@ -116,7 +116,7 @@ async fn interactive_read_during_background_submission(
             path.clone(),
             interactive(&path),
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         ),
     )
     .await;
@@ -205,7 +205,7 @@ async fn background_review_fetch_allows_repository_reads_and_excludes_other_muta
             path.clone(),
             ReadOperation::WorktreeState { worktree_path: path.to_str().unwrap().to_owned() },
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         ),
     )
     .await
@@ -224,7 +224,7 @@ async fn background_review_fetch_allows_repository_reads_and_excludes_other_muta
             path.clone(),
             ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         ),
     )
     .await
@@ -243,7 +243,7 @@ async fn background_review_fetch_allows_repository_reads_and_excludes_other_muta
             path,
             ReadOperation::ChangeToken {},
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         ),
     )
     .await
@@ -288,7 +288,7 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
         path.clone(),
         ReadOperation::ChangeToken {},
         Some(actual.clone()),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     ));
     let queued = tokio::time::timeout(
         DEADLINE,
@@ -354,7 +354,7 @@ async fn listings_and_state_reads_start_while_general_and_heavy_reads_of_a_repos
                 path.clone(),
                 operation,
                 None,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                engine_git::GitEnvironmentPolicy::ScrubInherited,
             ),
         )
         .await

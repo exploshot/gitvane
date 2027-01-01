@@ -1,4 +1,4 @@
-use git_engine::validated_team_document_identifier;
+use engine_git::validated_team_document_identifier;
 use shared_errors::{Error, TeamDocumentRejection};
 use store::open_peer_sql_store;
 use team_docs::{DeviceId, DeviceKey};

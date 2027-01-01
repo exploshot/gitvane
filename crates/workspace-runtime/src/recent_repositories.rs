@@ -332,10 +332,10 @@ pub fn classify(
                 continue;
             }
             Ok(RepositoryEndpoint::Local { .. }) => {
-                Some(match git_engine::repository_metadata(&entry.path) {
+                Some(match engine_git::repository_metadata(&entry.path) {
                     Ok(_) => local_availability(&entry.path, recorded)?,
                     Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
-                        match git_engine::repository_unavailable_reason(std::path::Path::new(
+                        match engine_git::repository_unavailable_reason(std::path::Path::new(
                             &entry.path,
                         )) {
                             RepositoryUnavailableReason::Missing => {

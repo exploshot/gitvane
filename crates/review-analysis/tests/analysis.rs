@@ -170,8 +170,8 @@ fn inventory_with_file_count(
 fn evidence(
     directory: &Path,
     inventory: &ReviewAnalysisInventory,
-) -> Vec<git_engine::ReviewDiffFileEvidence> {
-    git_engine::exact_tree_to_tree_review_evidence(
+) -> Vec<engine_git::ReviewDiffFileEvidence> {
+    engine_git::exact_tree_to_tree_review_evidence(
         directory.to_str().expect("fixture path is UTF-8"),
         &inventory.scope.base_oid,
         &inventory.scope.head_oid,
@@ -310,7 +310,7 @@ fn oversized_anchor_revision_fails_before_publication_begins() {
     let fixture = fixture();
     let repository = Repository::open(fixture.directory.path()).expect("open fixture repository");
     let unchanged_line = "xxxxx\n";
-    let unchanged_line_count = git_engine::MAX_BLOB_TEXT_BYTES / unchanged_line.len() + 1;
+    let unchanged_line_count = engine_git::MAX_BLOB_TEXT_BYTES / unchanged_line.len() + 1;
     let oversized_prefix = unchanged_line.repeat(unchanged_line_count);
     fs::write(
         fixture.directory.path().join("src/oversized.txt"),

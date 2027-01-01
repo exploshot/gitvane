@@ -749,7 +749,7 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
         "head",
     );
     let repository_path = path.to_str().expect("repository path").to_owned();
-    let common = git_engine::repository_identity(&repository_path).expect("common directory");
+    let common = engine_git::repository_identity(&repository_path).expect("common directory");
     let cache = fixture
         .store
         .register_pull_request_cache(store::PullRequestCacheRegistration {
@@ -854,19 +854,19 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
         run.updated_at_ms = created;
         fixture.connection.put_run(&run).expect("run");
         assert!(matches!(
-            git_engine::create_local_pull_request(
+            engine_git::create_local_pull_request(
                 &repository_path,
-                &git_engine::CreateLocalPullRequestRequest {
-                    id: git_engine::LocalPullRequestId::parse(&format!("local-{run_id}"))
+                &engine_git::CreateLocalPullRequestRequest {
+                    id: engine_git::LocalPullRequestId::parse(&format!("local-{run_id}"))
                         .expect("local PR id"),
                     title: "Published".to_owned(),
                     base: base.to_string(),
                     head: head.to_string(),
                 },
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                engine_git::GitEnvironmentPolicy::ScrubInherited,
             )
             .expect("local PR"),
-            git_engine::CreateLocalPullRequestOutcome::Created(_)
+            engine_git::CreateLocalPullRequestOutcome::Created(_)
         ));
     }
     assert!(
@@ -1269,7 +1269,7 @@ async fn local_review_comments_reach_the_run_that_wrote_the_change() {
     let directory = TempDir::new().expect("temp directory");
     git2::Repository::init(directory.path()).expect("repository");
     let repository = directory.path().to_str().expect("path").to_owned();
-    let common = git_engine::repository_identity(&repository).expect("identity");
+    let common = engine_git::repository_identity(&repository).expect("identity");
     let author = review_run(&fixture, RUN_QUEUED, Some(("accept", 50)));
     let id = author.to_hex();
     let mut run = stored_run(&id, GROUP_ONE, RUN_QUEUED, false, None);

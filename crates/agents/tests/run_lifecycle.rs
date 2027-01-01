@@ -12,7 +12,7 @@ use agents::{
     RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeaseScope,
     RepositoryLeaseStatus, RunLifecycle, RunTransition, apply_run_transition,
 };
-use git_engine::AgentWorktreeIdentity;
+use engine_git::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
     AgentRunId, IsolationClass, RunAttempt, RunFailure, RunKind, RunState, RunStepKind,
@@ -179,7 +179,7 @@ async fn filtered_worktree_refuses_microvm_before_launch() {
         initial.run.required_isolation = isolation;
         let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
         store.insert_agent_run(initial).await.expect("insert run");
-        let lease_path = common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id().to_hex());
+        let lease_path = common.join(engine_git::AGENT_WORKTREE_DIRECTORY).join(run_id().to_hex());
         let lease = Arc::new(permit(&common, &lease_path, FIRST_FENCE));
         let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(LostRunner));
         let prepared = lifecycle
@@ -197,7 +197,7 @@ async fn filtered_worktree_refuses_microvm_before_launch() {
             .await
             .expect("create worktree");
         let worktree =
-            git_engine::identify_agent_worktree(repository_text, run_id()).expect("identity");
+            engine_git::identify_agent_worktree(repository_text, run_id()).expect("identity");
         std::fs::write(worktree.canonical_path.join(".gitattributes"), FILTER_ATTRIBUTES)
             .expect("attributes");
         std::fs::write(worktree.canonical_path.join(FILTERED_FILE), INITIAL_CONTENT)
@@ -280,7 +280,7 @@ async fn another_runs_lease_cannot_create_worktree() {
     let repository_path = scratch.path().join("repository");
     let repository = git2::Repository::init(&repository_path).expect("repository");
     let repository_id = repository.commondir().canonicalize().expect("common dir");
-    let root = repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    let root = repository_id.join(engine_git::AGENT_WORKTREE_DIRECTORY);
     let other_run_id = AgentRunId::from_bytes(OTHER_RUN_ID_BYTES);
     let other_path = root.join(other_run_id.to_hex());
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
@@ -428,7 +428,7 @@ async fn orphan_recovery_refuses_an_unmatched_worktree() {
     let repository_path = scratch.path().join("repository");
     let repository = git2::Repository::init(&repository_path).expect("repository");
     let repository_id = repository.commondir().canonicalize().expect("common dir");
-    let runs_root = repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    let runs_root = repository_id.join(engine_git::AGENT_WORKTREE_DIRECTORY);
     std::fs::create_dir(&runs_root).expect("agent root");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     store

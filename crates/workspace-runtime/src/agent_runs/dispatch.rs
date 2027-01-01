@@ -1378,7 +1378,7 @@ impl RunServices {
             .canonical_path
             .to_str()
             .ok_or_else(|| run_error(AgentRunError::EnvironmentRepositoryUnavailable))?;
-        let head = git_engine::resolve_head_commit(worktree_path)?;
+        let head = engine_git::resolve_head_commit(worktree_path)?;
         if prepared.resume_session_id.is_none() {
             self.require_fork_confirmation(
                 prepared.run.required_isolation,
@@ -1607,7 +1607,7 @@ impl RunServices {
             return Ok(retained);
         }
         let record = self.store.get_agent_run(run_id).await?;
-        match self.remove_run_worktree(&record, git_engine::remove_clean_agent_worktree).await {
+        match self.remove_run_worktree(&record, engine_git::remove_clean_agent_worktree).await {
             Ok(removed) => Ok(removed),
             Err(error) => {
                 tracing::warn!(%error, "the worktree of a cancelled preparation stays");

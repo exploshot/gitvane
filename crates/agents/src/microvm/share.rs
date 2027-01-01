@@ -1,5 +1,5 @@
 use crate::RepositoryLeaseFence;
-use git_engine::{
+use engine_git::{
     AgentWorktreeIdentity, CloneCancelHandle, discard_unstarted_microvm_worktree_gitdir,
     inspect_agent_worktree, stage_microvm_worktree_gitdir,
 };
@@ -37,7 +37,7 @@ const DIRECTORY_FLAGS: OFlags =
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
 const CHALLENGE_FILE_PREFIX: &str = ".gitvane-share-";
-const MOUNT_NONCE_FILE: &str = git_engine::MICROVM_MOUNT_NONCE_FILE;
+const MOUNT_NONCE_FILE: &str = engine_git::MICROVM_MOUNT_NONCE_FILE;
 const MOUNT_NONCE_MODE: RawMode = 0o600;
 const STAGED_READ_BUFFER_BYTES: usize = 64 * 1024;
 

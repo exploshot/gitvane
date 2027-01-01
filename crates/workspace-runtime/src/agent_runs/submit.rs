@@ -333,7 +333,7 @@ impl RunServices {
     pub(super) fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
         self.current_launch()?;
         let admission = self.scope.admit(Path::new(&request.repository_path))?;
-        git_engine::require_without_jujutsu(admission.canonical(), admission.common())?;
+        engine_git::require_without_jujutsu(admission.canonical(), admission.common())?;
         let required = self.resolve_isolation_choice(admission.common())?;
         admit_review_run(self.store.as_ref(), admission.common(), &request, required)?;
         if required == IsolationClass::Host {

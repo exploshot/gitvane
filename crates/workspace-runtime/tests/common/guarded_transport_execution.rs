@@ -26,7 +26,7 @@ pub async fn execute_transport(
     scheduler: &GitScheduler,
     path: PathBuf,
     operation: TransportOperation,
-    credentials: Arc<dyn git_engine::CredentialSource>,
+    credentials: Arc<dyn engine_git::CredentialSource>,
     job: Option<JobId>,
 ) -> Result<TransportResult, Error> {
     let admission = Arc::new(scope.admit(&path)?);
@@ -44,7 +44,7 @@ pub async fn execute_transport(
         operation,
         job,
         gate,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
         |_| Ok(()),
     )
     .await

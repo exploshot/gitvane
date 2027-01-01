@@ -61,7 +61,7 @@ async fn preflight(fixture: &Fixture, branch_name: &str) -> Result<HistoryReorde
         fixture.path.clone(),
         ReadOperation::HistoryReorderPreflight { branch_name: branch_name.to_string() },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .and_then(|result| result.into_history_reorder_preflight())

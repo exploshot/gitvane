@@ -41,7 +41,7 @@ fn recovery_operation(
     operation_id: &str,
 ) -> Result<(String, store::RecordId, StackOperation)> {
     let path = repo_path.to_str().ok_or_else(|| invalid(INVALID_RECOVERY_OPERATION))?;
-    let identity_path = git_engine::repository_identity(path)?;
+    let identity_path = engine_git::repository_identity(path)?;
     let identity = identity_path.to_str().ok_or_else(|| invalid(INVALID_RECOVERY_OPERATION))?;
     let record_id = store::RecordId::parse(operation_id)?;
     let record = block_on(store.find_stack_operation(record_id.clone(), identity.to_owned()))?
@@ -79,7 +79,7 @@ pub fn recover_uncertain_submission(
     store: &store::SqlStore,
     repo_path: &Path,
     operation_id: &str,
-    credentials: &dyn git_engine::CredentialSource,
+    credentials: &dyn engine_git::CredentialSource,
 ) -> Result<StackOperation> {
     let path = repo_path.to_str().ok_or_else(|| invalid(INVALID_RECOVERY_OPERATION))?;
     let (identity, record_id, operation) = recovery_operation(store, repo_path, operation_id)?;
@@ -131,7 +131,7 @@ pub fn recover_uncertain_submission(
     }
     let branches = vec![layer.branch_name.clone()];
     let observations =
-        git_engine::observe_remote_branch_tips(path, remote_name, &branches, credentials)?;
+        engine_git::observe_remote_branch_tips(path, remote_name, &branches, credentials)?;
     let [observed] = observations.as_slice() else {
         return Err(invalid(INVALID_REMOTE_OBSERVATION));
     };
@@ -146,7 +146,7 @@ pub fn recover_uncertain_submission_with_provider(
     store: &store::SqlStore,
     repo_path: &Path,
     operation_id: &str,
-    credentials: &dyn git_engine::CredentialSource,
+    credentials: &dyn engine_git::CredentialSource,
     provider: &dyn crate::stack_submission::SubmissionProvider,
 ) -> Result<StackOperation> {
     let (identity, record_id, operation) = recovery_operation(store, repo_path, operation_id)?;

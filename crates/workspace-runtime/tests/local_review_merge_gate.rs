@@ -40,22 +40,22 @@ async fn fixture() -> Fixture {
     repository.reference(TARGET, base, true, "target").expect("target");
     repository.set_head_detached(base).expect("detach");
     let path = repository_path.to_str().expect("path").to_owned();
-    let created = git_engine::create_local_pull_request(
+    let created = engine_git::create_local_pull_request(
         &path,
-        &git_engine::CreateLocalPullRequestRequest {
-            id: git_engine::LocalPullRequestId::parse(ID).expect("id"),
+        &engine_git::CreateLocalPullRequestRequest {
+            id: engine_git::LocalPullRequestId::parse(ID).expect("id"),
             title: "review".to_owned(),
             base: base.to_string(),
             head: head.to_string(),
         },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("create");
-    let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
+    let engine_git::CreateLocalPullRequestOutcome::Created(record) = created else {
         panic!("local PR refused");
     };
     let store = store::open_app_sql_store(directory.path()).expect("store");
-    let common = git_engine::repository_identity(&path).expect("common");
+    let common = engine_git::repository_identity(&path).expect("common");
     store
         .record_local_check_run(
             LocalRepositoryIdentity::new(common.to_str().expect("common path")),
@@ -78,7 +78,7 @@ async fn fixture() -> Fixture {
 }
 
 fn open_thread(fixture: &Fixture) {
-    let id = git_engine::LocalPullRequestId::parse(ID).expect("id");
+    let id = engine_git::LocalPullRequestId::parse(ID).expect("id");
     let outcome = ReviewThreads::open(&fixture.store, &fixture.path, &id)
         .expect("open")
         .create(&CreateLocalReviewThreadRequest {
@@ -102,7 +102,7 @@ async fn merge_opening_thread_at(
     fixture: &Fixture,
     opening_call: usize,
 ) -> MergeLocalPullRequestOutcome {
-    let common = git_engine::repository_identity(&fixture.path).expect("common");
+    let common = engine_git::repository_identity(&fixture.path).expect("common");
     let calls = Cell::new(0);
     workspace_runtime::local_review_quality::merge_on_target_with_checkpoint(
         std::path::Path::new(&fixture.path),
@@ -118,7 +118,7 @@ async fn merge_opening_thread_at(
             squash_message: None,
         },
         &fixture.base.to_string(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
         || {
             calls.set(calls.get() + 1);
             if calls.get() == opening_call {

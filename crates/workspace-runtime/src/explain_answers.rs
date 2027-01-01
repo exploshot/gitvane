@@ -39,7 +39,7 @@ impl ExplainAnswers {
             ForgottenAnswers::All => self.forget_where(|_| true),
             ForgottenAnswers::Repository(directory) if is_remote_endpoint(directory) => Ok(()),
             ForgottenAnswers::Repository(directory) => {
-                let identity = git_engine::repository_identity(directory).ok();
+                let identity = engine_git::repository_identity(directory).ok();
                 let folder = Path::new(directory);
                 self.forget_where(|id| belongs_to(id, folder, identity.as_deref()))
             }

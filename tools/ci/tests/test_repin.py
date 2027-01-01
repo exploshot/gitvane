@@ -111,7 +111,7 @@ fn unix_only() {}
                 lane = mock.Mock(CONSOLIDATED_TESTS={'sample': ('target', 1)})
                 repin.populate(lane, repin.run_names(lane))
         with self.assertRaisesRegex(ValueError, 'empty digest population'):
-            repin.digest(['commit_row_actions::only'], 'git-engine')
+            repin.digest(['commit_row_actions::only'], 'engine-git')
 
     def test_check_reports_drift_without_writing_and_repin_updates_it(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -183,8 +183,8 @@ impl<'a> CodeNotes<'a> {
         identity: &CodeNoteIdentity,
     ) -> Result<CodeNoteOverview> {
         let unrooted = !self.has_document()?
-            || git_engine::is_shallow_repository(self.path)?
-            || git_engine::resolve_head_commit(self.path)?.is_none();
+            || engine_git::is_shallow_repository(self.path)?
+            || engine_git::resolve_head_commit(self.path)?.is_none();
         if unrooted {
             return Ok(CodeNoteOverview::default());
         }
@@ -230,7 +230,7 @@ impl<'a> CodeNotes<'a> {
     }
 
     pub fn add(&self, vault: &dyn KeyVault, draft: CodeNoteDraft) -> Result<AuthoredCodeNote> {
-        let head = git_engine::resolve_revision(self.path, HEAD)?;
+        let head = engine_git::resolve_revision(self.path, HEAD)?;
         let id =
             random_hex::<NOTE_ID_BYTES>().map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
         let now = timestamp()?;
@@ -239,7 +239,7 @@ impl<'a> CodeNotes<'a> {
             Some(_) => return Err(rejected(TeamDocumentRejection::ThreadLineZero)),
             None => (0, 0),
         };
-        let blob = git_engine::working_blob_oid(self.path, &draft.path)?.ok_or_else(|| {
+        let blob = engine_git::working_blob_oid(self.path, &draft.path)?.ok_or_else(|| {
             Error::RevisionFileNotFound {
                 revision: WORKING_TREE.to_owned(),
                 path: draft.path.clone(),
@@ -345,7 +345,7 @@ impl<'a> CodeNotes<'a> {
     }
 
     pub fn document(&self) -> Result<Option<String>> {
-        if git_engine::is_shallow_repository(self.path)? {
+        if engine_git::is_shallow_repository(self.path)? {
             return Ok(None);
         }
         self.document_name().map(Some)
@@ -379,7 +379,7 @@ impl<'a> CodeNotes<'a> {
     }
 
     fn comparable_oid(&self, file: &str) -> Result<Option<String>> {
-        match git_engine::working_blob_oid(self.path, file) {
+        match engine_git::working_blob_oid(self.path, file) {
             Ok(oid) => Ok(oid),
             Err(Error::Git { .. }) => Ok(None),
             Err(error) => Err(error),
@@ -402,7 +402,7 @@ impl<'a> CodeNotes<'a> {
     }
 
     fn document_name(&self) -> Result<String> {
-        let root = git_engine::first_parent_root(self.path, HEAD)?;
+        let root = engine_git::first_parent_root(self.path, HEAD)?;
         let kind = TeamDocumentKind::CodeNotes;
         Ok(DocumentIdentity::new(&root, kind, CODE_NOTES_SCOPE)?.name())
     }

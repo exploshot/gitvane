@@ -129,8 +129,8 @@ impl DashboardSource for FakeSource {
         })
     }
 
-    fn operations(&self, _path: String) -> DashboardFuture<'_, git_engine::InProgressOperations> {
-        Box::pin(async move { Ok(git_engine::InProgressOperations::default()) })
+    fn operations(&self, _path: String) -> DashboardFuture<'_, engine_git::InProgressOperations> {
+        Box::pin(async move { Ok(engine_git::InProgressOperations::default()) })
     }
 
     fn branches(&self, _path: String) -> DashboardFuture<'_, Vec<BranchRef>> {

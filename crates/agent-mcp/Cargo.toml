@@ -14,7 +14,7 @@ agents = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 workspace-runtime = { workspace = true }
-git-engine = { workspace = true }
+engine-git = { workspace = true }
 store = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

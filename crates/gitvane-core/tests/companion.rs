@@ -2187,7 +2187,7 @@ async fn a_phone_is_told_that_the_computer_left_tags_out_of_its_own_list() {
     let mut packed = String::from("# pack-refs with: sorted\n");
     let mut bytes = 0;
     for index in 0.. {
-        if bytes > git_engine::MAX_LIST_TAG_BYTES {
+        if bytes > engine_git::MAX_LIST_TAG_BYTES {
             break;
         }
         let name = format!("{folder}/{folder}/{index:06}");
@@ -2603,8 +2603,8 @@ fn leave_for_later(worked: &Worked, branch: &str) {
         expected_branch: Some(branch.to_owned()),
     };
     let path = worked.browsed.directory.path().to_str().unwrap();
-    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
-    git_engine::switch_with_changes(path, &request, environment).unwrap();
+    let environment = engine_git::GitEnvironmentPolicy::ScrubInherited;
+    engine_git::switch_with_changes(path, &request, environment).unwrap();
 }
 
 #[tokio::test]
@@ -2812,9 +2812,9 @@ async fn a_discard_from_the_phone_leaves_a_copy_that_can_be_restored() {
 
     assert_eq!(worked.content(), "one\n");
     let path = worked.browsed.directory.path().to_str().unwrap();
-    let saved = git_engine::list_discards(path).unwrap().entries;
+    let saved = engine_git::list_discards(path).unwrap().entries;
     assert_eq!(saved.len(), 1);
-    git_engine::restore_discard(path, &saved[0].id).unwrap();
+    engine_git::restore_discard(path, &saved[0].id).unwrap();
     assert_eq!(worked.content(), "local\n");
 }
 
@@ -3127,7 +3127,7 @@ async fn a_restack_that_would_conflict_is_not_offered_and_moves_nothing() {
     worked.repository.set_head(&format!("refs/heads/{SIDE}")).unwrap();
     worked.checkout();
     let path = worked.browsed.directory.path().canonicalize().unwrap();
-    let identity = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let identity = engine_git::repository_identity(path.to_str().unwrap()).unwrap();
     let stack = Stack {
         id: StackId::new("phone".to_owned()),
         repository_identity: identity.to_str().unwrap().to_owned(),

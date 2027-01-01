@@ -1050,5 +1050,5 @@ fn build_plan(
 
 pub fn lost_unlisted(commits: &[shared_types::RemoteOnlyCommit], lost_total: usize) -> bool {
     let listed = commits.iter().filter(|commit| commit.would_be_lost).count();
-    listed != lost_total.min(git_engine::PUSH_LOSS_EXPANDED_LIMIT)
+    listed != lost_total.min(engine_git::PUSH_LOSS_EXPANDED_LIMIT)
 }

@@ -371,7 +371,7 @@ async fn require_repository_binding(
         .find_repository(id)
         .await?
         .ok_or_else(|| rejected(MultiplanRejection::RepositoryUnavailable))?;
-    let metadata = git_engine::repository_metadata(repository_path)?;
+    let metadata = engine_git::repository_metadata(repository_path)?;
     if metadata.common() != Path::new(repository.canonical_git_dir.as_str()) {
         return Err(rejected(MultiplanRejection::BuildUnavailable));
     }
@@ -382,7 +382,7 @@ pub async fn repository_memberships(
     store: &store::SqlStore,
     repository_path: &str,
 ) -> Result<Vec<(String, String)>> {
-    let metadata = git_engine::repository_metadata(repository_path)?;
+    let metadata = engine_git::repository_metadata(repository_path)?;
     let common = metadata
         .common()
         .to_str()
@@ -515,19 +515,19 @@ fn merged_delivery_recovery(execution: &FlowExecution) -> Result<bool> {
     if !recorded {
         return Ok(false);
     }
-    let id = git_engine::LocalPullRequestId::parse(&id)?;
+    let id = engine_git::LocalPullRequestId::parse(&id)?;
     let artifact =
-        match git_engine::open_local_pull_request(&execution.package.repository_path, &id)? {
-            git_engine::OpenLocalPullRequestOutcome::Found(artifact) => artifact,
-            git_engine::OpenLocalPullRequestOutcome::Missing => return Ok(false),
-            git_engine::OpenLocalPullRequestOutcome::Refused(_) => {
+        match engine_git::open_local_pull_request(&execution.package.repository_path, &id)? {
+            engine_git::OpenLocalPullRequestOutcome::Found(artifact) => artifact,
+            engine_git::OpenLocalPullRequestOutcome::Missing => return Ok(false),
+            engine_git::OpenLocalPullRequestOutcome::Refused(_) => {
                 return Err(rejected(MultiplanRejection::BuildUnavailable));
             }
         };
-    if artifact.state != git_engine::LocalPullRequestState::Merged {
+    if artifact.state != engine_git::LocalPullRequestState::Merged {
         return Ok(false);
     }
-    let target = git_engine::resolve_revision(
+    let target = engine_git::resolve_revision(
         &execution.package.repository_path,
         &execution.package.target_branch,
     )?;
@@ -537,7 +537,7 @@ fn merged_delivery_recovery(execution: &FlowExecution) -> Result<bool> {
         .ok_or_else(|| rejected(MultiplanRejection::BuildUnavailable))?;
     if merged != target
         && (node.kind == FlowNodeType::DeliveryIntegrate
-            || git_engine::resolve_merge_base(&execution.package.repository_path, merged, &target)?
+            || engine_git::resolve_merge_base(&execution.package.repository_path, merged, &target)?
                 != merged)
     {
         return Err(rejected(MultiplanRejection::BuildUnavailable));
@@ -697,17 +697,17 @@ pub(crate) async fn reconcile_merged_artifact(
     {
         return Ok(false);
     }
-    let id = git_engine::LocalPullRequestId::parse(&id)?;
-    match git_engine::open_local_pull_request(&execution.package.repository_path, &id)? {
-        git_engine::OpenLocalPullRequestOutcome::Found(artifact) => {
-            if artifact.state != git_engine::LocalPullRequestState::Merged {
+    let id = engine_git::LocalPullRequestId::parse(&id)?;
+    match engine_git::open_local_pull_request(&execution.package.repository_path, &id)? {
+        engine_git::OpenLocalPullRequestOutcome::Found(artifact) => {
+            if artifact.state != engine_git::LocalPullRequestState::Merged {
                 return Ok(false);
             }
             store.set_multiplan_merged_from_artifact(execution.id.clone(), now_ms()?).await?;
             Ok(true)
         }
-        git_engine::OpenLocalPullRequestOutcome::Missing => Ok(false),
-        git_engine::OpenLocalPullRequestOutcome::Refused(_) => {
+        engine_git::OpenLocalPullRequestOutcome::Missing => Ok(false),
+        engine_git::OpenLocalPullRequestOutcome::Refused(_) => {
             Err(rejected(MultiplanRejection::BuildUnavailable))
         }
     }
@@ -826,7 +826,7 @@ async fn build_target(
         if pull_request.state != store::PullRequestState::Open {
             return Err(rejected(MultiplanRejection::BuildUnavailable));
         }
-        let head = git_engine::resolve_revision(repository_path, &branch)
+        let head = engine_git::resolve_revision(repository_path, &branch)
             .map_err(|_| rejected(MultiplanRejection::BuildUnavailable))?;
         if head != pull_request.head_oid.as_str() {
             return Err(rejected(MultiplanRejection::BuildUnavailable));

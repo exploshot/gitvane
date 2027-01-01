@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use engine_git::{FailedObjects, LfsLock, LfsObject, LfsServer};
 use futures_util::{StreamExt, stream};
-use git_engine::{FailedObjects, LfsLock, LfsObject, LfsServer};
 use providers::lfs::checkout::{PlannedUpload, UploadContent};
 use shared_errors::{Error, LfsDownloadRefusal, Result};
 use tokio::runtime::{Builder, Runtime};
@@ -166,7 +166,7 @@ impl Upload<'_, '_> {
         let mut absent = Vec::new();
         for (object, plan) in missing {
             let repo_path = self.session.repo_path();
-            match git_engine::lfs_file_to_send(repo_path, &object, &checkpoint)? {
+            match engine_git::lfs_file_to_send(repo_path, &object, &checkpoint)? {
                 Some(file) => {
                     let sent = Arc::clone(self.transfer.received());
                     let content = UploadContent::new(file, object.size(), sent);

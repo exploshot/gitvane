@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use lore_engine::{Checkpoint, LoreChangedFile, LoreFileAction, LoreFileContents, LoreRevision};
+use engine_lore::{Checkpoint, LoreChangedFile, LoreFileAction, LoreFileContents, LoreRevision};
 use shared_errors::{Error, ForeignRepositoryKind};
 use shared_types::{
     CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLine, DiffLineOrigin,
@@ -41,7 +41,7 @@ impl LoreRepository {
 
     pub fn containing(path: &Path) -> Option<Self> {
         let missing = Error::RepositoryNotFound { path: path.to_path_buf() };
-        let found = Self::named_by(&git_engine::explain_missing_repository(missing))?;
+        let found = Self::named_by(&engine_git::explain_missing_repository(missing))?;
         let inside_git = path.ancestors().any(|folder| folder.join(GIT_DIRECTORY).exists());
         (!inside_git).then_some(found)
     }
@@ -101,7 +101,7 @@ impl LoreRepository {
             }
             ReadOperation::FileAtRevision { path, revision } => {
                 let revision = self.commit(revision, checkpoint)?.sha;
-                lore_engine::file_at(&self.root, &revision, path, checkpoint)
+                engine_lore::file_at(&self.root, &revision, path, checkpoint)
                     .map(ReadResult::FileAtRevision)
             }
             _ => Err(self.refusal()),
@@ -111,20 +111,20 @@ impl LoreRepository {
     pub fn commit(&self, revision: &str, checkpoint: Checkpoint<'_>) -> Result<CommitNode, Error> {
         let not_found = || Error::RevisionNotFound { revision: revision.to_owned() };
         if revision == HEAD_REVISION {
-            let head = lore_engine::history(&self.root, None, 1, checkpoint)?;
+            let head = engine_lore::history(&self.root, None, 1, checkpoint)?;
             return head.revisions.into_iter().next().map(commit_node).ok_or_else(not_found);
         }
         let wanted = revision.to_ascii_lowercase();
         if wanted.len() == REVISION_ID_LENGTH {
-            return lore_engine::revision(&self.root, &wanted, checkpoint).map(commit_node);
+            return engine_lore::revision(&self.root, &wanted, checkpoint).map(commit_node);
         }
         let mut found = None;
         let mut awaited = None;
         while !wanted.is_empty() {
-            let page = lore_engine::history(
+            let page = engine_lore::history(
                 &self.root,
                 awaited.as_deref(),
-                lore_engine::MAX_HISTORY_REVISIONS,
+                engine_lore::MAX_HISTORY_REVISIONS,
                 checkpoint,
             )?;
             for revision in page.revisions.into_iter().filter(|one| one.id.starts_with(&wanted)) {
@@ -154,7 +154,7 @@ impl LoreRepository {
             let distinct: BTreeSet<&String> = lanes.iter().flatten().collect();
             distinct.into_iter().cloned().collect::<Vec<_>>()
         });
-        let history = lore_engine::history(
+        let history = engine_lore::history(
             &self.root,
             awaited.as_deref(),
             request.limit as usize,
@@ -166,7 +166,7 @@ impl LoreRepository {
         }
         let has_more = !history.awaited.is_empty();
         let nodes: Vec<_> = history.revisions.into_iter().map(commit_node).collect();
-        let (layout, mut lanes) = git_engine::layout_streamed(&nodes, None, row, lanes);
+        let (layout, mut lanes) = engine_git::layout_streamed(&nodes, None, row, lanes);
         while lanes.last().is_some_and(Option::is_none) {
             lanes.pop();
         }
@@ -187,7 +187,7 @@ impl LoreRepository {
     }
 
     fn status(&self, checkpoint: Checkpoint<'_>) -> Result<RepositoryStatus, Error> {
-        let history = lore_engine::history(&self.root, None, 1, checkpoint)?;
+        let history = engine_lore::history(&self.root, None, 1, checkpoint)?;
         Ok(RepositoryStatus {
             head: None,
             head_sha: history.head,
@@ -209,7 +209,7 @@ impl LoreRepository {
             DiffTarget::TreeToTree { old_sha, new_sha } => (Some(old_sha), new_sha),
             _ => return Err(self.refusal()),
         };
-        if lore_engine::revision(&self.root, revision, checkpoint)?.parents.first() != parent {
+        if engine_lore::revision(&self.root, revision, checkpoint)?.parents.first() != parent {
             return Err(Error::Validation { reason: NOT_A_PARENT.to_owned() });
         }
         Ok(revision)
@@ -220,7 +220,7 @@ impl LoreRepository {
         target: &DiffTarget,
         checkpoint: Checkpoint<'_>,
     ) -> Result<Vec<DiffFileSummary>, Error> {
-        let changed = lore_engine::changed_files(
+        let changed = engine_lore::changed_files(
             &self.root,
             self.compared_revision(target, checkpoint)?,
             checkpoint,
@@ -233,7 +233,7 @@ impl LoreRepository {
         target: &DiffTarget,
         checkpoint: Checkpoint<'_>,
     ) -> Result<Vec<DiffFile>, Error> {
-        let changes = lore_engine::file_changes(
+        let changes = engine_lore::file_changes(
             &self.root,
             self.compared_revision(target, checkpoint)?,
             checkpoint,
@@ -262,7 +262,7 @@ impl LoreRepository {
         if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead) {
             return Ok(Vec::new());
         }
-        let changes = lore_engine::file_changes(
+        let changes = engine_lore::file_changes(
             &self.root,
             self.compared_revision(target, checkpoint)?,
             checkpoint,
@@ -282,12 +282,12 @@ impl LoreRepository {
         checkpoint: Checkpoint<'_>,
     ) -> Result<DiffFile, Error> {
         let revision = self.compared_revision(target, checkpoint)?;
-        let file = lore_engine::changed_files(&self.root, revision, checkpoint)?
+        let file = engine_lore::changed_files(&self.root, revision, checkpoint)?
             .files
             .into_iter()
             .find(|file| file.path == path)
             .ok_or_else(|| Error::RevisionNotFound { revision: revision.to_owned() })?;
-        let contents = lore_engine::file_contents(&self.root, revision, path, checkpoint)?;
+        let contents = engine_lore::file_contents(&self.root, revision, path, checkpoint)?;
         diff_file(file, &contents, &DiffBudget::new(checkpoint))
     }
 }
@@ -343,7 +343,7 @@ fn position_of(cursor: &GraphCursor) -> Result<(usize, Vec<Option<String>>), Err
         .map(|(index, lane)| {
             let is_revision = lane.len() == REVISION_ID_LENGTH
                 && lane.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-            match (index < lore_engine::MAX_AWAITED_REVISIONS, lane.is_empty(), is_revision) {
+            match (index < engine_lore::MAX_AWAITED_REVISIONS, lane.is_empty(), is_revision) {
                 (true, true, _) => Ok(None),
                 (true, false, true) => Ok(Some(lane.to_owned())),
                 _ => Err(rejected()),
@@ -467,7 +467,7 @@ fn diff_file(
     budget.room_for(sides.into_iter().flatten().filter(|byte| **byte == LINE_BREAK).count())?;
     let old_path = file.old_path.as_deref().map(Path::new);
     let new_path = file.new_path.as_deref().map(Path::new);
-    let hunks = git_engine::buffer_hunks(
+    let hunks = engine_git::buffer_hunks(
         (old_path, side(&contents.before)),
         (new_path, side(&contents.after)),
         &|| budget.line(),

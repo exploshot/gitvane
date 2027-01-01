@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use git_engine::{RevisionBlobSource, StackRepository};
+use engine_git::{RevisionBlobSource, StackRepository};
 use providers::contract::dto::WriteOutcome;
 use providers::contract::identity;
 use providers::transport::pagination::PageCursor;
@@ -329,7 +329,7 @@ pub async fn offer_pull_request(
 }
 
 fn upstream_remote(checkout: &Path, head: &str) -> Result<Option<String>> {
-    let refs = git_engine::list_branch_refs(path_text(checkout)?)?;
+    let refs = engine_git::list_branch_refs(path_text(checkout)?)?;
     let upstream = refs
         .iter()
         .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == head)
@@ -355,7 +355,7 @@ pub(crate) fn offered_text(
     kind: ProviderKind,
 ) -> Result<Text> {
     let path = path_text(checkout)?;
-    let refs = git_engine::list_branch_refs(path)?;
+    let refs = engine_git::list_branch_refs(path)?;
     let tip = |branches: &[(&str, &str)], wanted: &str| {
         branches.iter().find(|(name, _)| *name == wanted).map(|(_, oid)| (*oid).to_owned())
     };
@@ -427,7 +427,7 @@ fn published_on<'a>(refs: &'a [BranchRef], remote: &str) -> Vec<(&'a str, &'a st
 }
 
 fn commit_messages(path: &str, base_oid: &str, head_oid: &str) -> Result<Vec<String>> {
-    match git_engine::read_changelog_commits(path, base_oid, head_oid) {
+    match engine_git::read_changelog_commits(path, base_oid, head_oid) {
         Ok(commits) => Ok(commits
             .into_iter()
             .filter(|commit| !commit.is_merge)

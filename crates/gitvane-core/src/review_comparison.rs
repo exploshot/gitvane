@@ -70,7 +70,7 @@ pub async fn prepare_review_comparison(
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
             let path = admitted_path(&admission, LINKED_PATH_UNAVAILABLE)?;
-            git_engine::resolve_merge_base(path, &base_oid, &head_oid)
+            engine_git::resolve_merge_base(path, &base_oid, &head_oid)
         })
     })
     .await

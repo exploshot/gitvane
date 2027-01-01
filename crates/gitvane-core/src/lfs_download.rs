@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::recover_lock;
-use git_engine::{
+use engine_git::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
     GitEnvironmentPolicy, LfsObject, MissingCredentialSource, RemoteIntent,
 };
@@ -183,7 +183,7 @@ fn resolved_remote_name(repo_path: &str, requested: Option<&str>) -> Result<Stri
     if let Some(name) = requested {
         return Ok(name.to_owned());
     }
-    let remotes = git_engine::list_remotes(repo_path)?;
+    let remotes = engine_git::list_remotes(repo_path)?;
     crate::review_checkout::default_remote_name(&remotes, None)
         .map(str::to_owned)
         .ok_or(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::NoRemote })
@@ -213,12 +213,12 @@ fn prepare_download(
     open_store: StoreOpener,
     common_directory: PathBuf,
 ) -> Result<Prepared> {
-    let object = git_engine::lfs_object_to_download(repo_path, &request.blob_oid, request.preview)?;
-    if git_engine::lfs_object_is_stored(repo_path, &object)? {
+    let object = engine_git::lfs_object_to_download(repo_path, &request.blob_oid, request.preview)?;
+    if engine_git::lfs_object_is_stored(repo_path, &object)? {
         return Ok(Prepared::AlreadyPresent { size: object.size() });
     }
     let remote_name = resolved_remote_name(repo_path, request.remote_name.as_deref())?;
-    let source = git_engine::lfs_endpoint_source(
+    let source = engine_git::lfs_endpoint_source(
         repo_path,
         &remote_name,
         GitEnvironmentPolicy::HonourCaller,
@@ -308,7 +308,7 @@ pub async fn download_lfs_object(
     let blocking_repo_path = repo_path.to_owned();
     let blocking_object = object.clone();
     run_blocking(move || {
-        git_engine::store_lfs_object(&blocking_repo_path, &blocking_object, &bytes)
+        engine_git::store_lfs_object(&blocking_repo_path, &blocking_object, &bytes)
     })
     .await?;
     drop(reservation);

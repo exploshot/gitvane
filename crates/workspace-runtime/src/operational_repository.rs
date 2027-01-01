@@ -128,7 +128,7 @@ pub fn open_repository_tracked(
                 &canonical,
                 store::DurableGrantee::Gui,
             )
-            .map_err(git_engine::explain_missing_repository)?;
+            .map_err(engine_git::explain_missing_repository)?;
             (epoch, PriorDurableGrant::Recorded(prior))
         }
         [old] => {
@@ -142,7 +142,7 @@ pub fn open_repository_tracked(
                 &canonical,
                 GrantSource::UserDialog,
             )
-            .map_err(git_engine::explain_missing_repository)?;
+            .map_err(engine_git::explain_missing_repository)?;
             let canonical_path = text.to_owned();
             (epoch, PriorDurableGrant::Rekeyed { recorded_identity, canonical_path })
         }
@@ -342,7 +342,7 @@ pub fn restore_repository_grant_with_store(
             ) {
                 Ok(_) => Ok(RestoredGrant::Rekeyed),
                 Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
-                    Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(
+                    Ok(RestoredGrant::Unavailable(engine_git::repository_unavailable_reason(
                         canonical,
                     )))
                 }

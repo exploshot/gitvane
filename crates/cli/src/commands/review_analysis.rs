@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Subcommand;
-use git_engine::open_change_source;
+use engine_git::open_change_source;
 use gitvane_core::review_analysis::{
     FitGap, FitReport, HunkWalk, WalkUnit, current_review_analysis_scope,
     get_review_analysis_manifest, get_review_analysis_page, get_review_file_diff_for_review,
@@ -155,7 +155,7 @@ fn repository_scope_path(chosen: Option<&std::path::Path>) -> Result<String, Fai
         None => std::env::current_dir()
             .map_err(|error| repo_error(CURRENT_DIRECTORY_OPERATION, None, error))?,
     };
-    let root = git_engine::discover_repository_root(&start, true)?;
+    let root = engine_git::discover_repository_root(&start, true)?;
     Ok(root.to_string_lossy().into_owned())
 }
 
@@ -182,7 +182,7 @@ async fn repository_scope(global: &GlobalArgs) -> Result<Arc<RepositoryScope>, F
     if global.repo.is_none() {
         let current = std::env::current_dir()
             .map_err(|error| repo_error(CURRENT_DIRECTORY_OPERATION, None, error))?;
-        match git_engine::discover_repository_root(&current, true) {
+        match engine_git::discover_repository_root(&current, true) {
             Ok(_) => {}
             Err(Error::RepositoryNotFound { .. }) => {
                 return Ok(Arc::new(RepositoryScope::default()));

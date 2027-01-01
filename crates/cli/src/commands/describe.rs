@@ -1,7 +1,7 @@
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use clap::Args;
-use git_engine::{DEFAULT_DIRTY_MARK, DESCRIBE_OPERATION, DescribeOutcome, DescribeSpec};
+use engine_git::{DEFAULT_DIRTY_MARK, DESCRIBE_OPERATION, DescribeOutcome, DescribeSpec};
 use shared_errors::Error;
 use workspace_runtime::reads::ReadOperation;
 

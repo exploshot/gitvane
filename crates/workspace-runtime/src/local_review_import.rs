@@ -17,7 +17,7 @@ const MIGRATION_OPERATION: &str = "migrate_local_pull_request_manifest";
 const REVIEW_MISSING: &str = "local pull request was not found";
 
 pub(crate) struct ImportedThreads {
-    pub record: git_engine::LocalPullRequest,
+    pub record: engine_git::LocalPullRequest,
     pub scope: ReviewScope,
     pub document: ReviewThreadDocument,
     pub legacy_pending: bool,
@@ -59,28 +59,28 @@ fn converted(thread: LocalReviewThread) -> ReviewThread {
 pub(crate) fn import(
     store: &SqlStore,
     path: &str,
-    id: &git_engine::LocalPullRequestId,
+    id: &engine_git::LocalPullRequestId,
 ) -> Result<ImportedThreads> {
-    let record = match git_engine::open_local_pull_request(path, id)? {
-        git_engine::OpenLocalPullRequestOutcome::Found(record) => record,
-        git_engine::OpenLocalPullRequestOutcome::Missing => {
+    let record = match engine_git::open_local_pull_request(path, id)? {
+        engine_git::OpenLocalPullRequestOutcome::Found(record) => record,
+        engine_git::OpenLocalPullRequestOutcome::Missing => {
             return Err(Error::RecordNotFound {
                 table: REVIEW_REF_TABLE,
                 detail: REVIEW_MISSING.to_owned(),
             });
         }
-        git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
+        engine_git::OpenLocalPullRequestOutcome::Refused(reason) => {
             return Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) });
         }
     };
-    let legacy = match git_engine::list_local_review_threads(path, id, &record.revision_oid)? {
-        git_engine::ListLocalReviewThreadsOutcome::Listed { legacy_threads, .. } => legacy_threads,
-        git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
+    let legacy = match engine_git::list_local_review_threads(path, id, &record.revision_oid)? {
+        engine_git::ListLocalReviewThreadsOutcome::Listed { legacy_threads, .. } => legacy_threads,
+        engine_git::ListLocalReviewThreadsOutcome::Refused(reason) => {
             return Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) });
         }
     };
     let scope = ReviewScope::LocalPullRequest {
-        root: git_engine::first_parent_root(path, &record.base_oid)?,
+        root: engine_git::first_parent_root(path, &record.base_oid)?,
         id: id.as_str().to_owned(),
     };
     let document = load_scoped::<Threads>(store, &scope)?;
@@ -102,19 +102,19 @@ pub(crate) fn import(
 
 pub(crate) fn migrated_revision_oid(
     path: &str,
-    id: &git_engine::LocalPullRequestId,
-    record: &git_engine::LocalPullRequest,
+    id: &engine_git::LocalPullRequestId,
+    record: &engine_git::LocalPullRequest,
 ) -> Result<String> {
-    match git_engine::migrate_local_pull_request_manifest(
+    match engine_git::migrate_local_pull_request_manifest(
         path,
         id,
         &record.revision_oid,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )? {
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(migrated) => {
+        engine_git::AdvanceLocalPullRequestHeadOutcome::Advanced(migrated) => {
             Ok(migrated.revision_oid)
         }
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(refusal) => {
+        engine_git::AdvanceLocalPullRequestHeadOutcome::Refused(refusal) => {
             Err(Error::Validation {
                 reason: format!("local pull request migration refused: {refusal:?}"),
             })
@@ -133,7 +133,7 @@ pub(crate) fn migration_failure(error: &Error) -> LocalReviewProjectionFailure {
 fn reanchor(
     store: &SqlStore,
     path: &str,
-    record: &git_engine::LocalPullRequest,
+    record: &engine_git::LocalPullRequest,
     (scope, document): (&ReviewScope, &ReviewThreadDocument),
 ) -> Result<bool> {
     let mut changed = false;
@@ -186,16 +186,16 @@ fn reanchor(
     Ok(changed)
 }
 
-fn predecessor_head_oids(path: &str, record: &git_engine::LocalPullRequest) -> Result<Vec<String>> {
+fn predecessor_head_oids(path: &str, record: &engine_git::LocalPullRequest) -> Result<Vec<String>> {
     let mut heads = Vec::new();
     let mut current = record.clone();
-    while let Some(predecessor_oid) = git_engine::local_pull_request_predecessor_revision_oid(
+    while let Some(predecessor_oid) = engine_git::local_pull_request_predecessor_revision_oid(
         path,
         &current.revision_oid,
         current.revision,
     )? {
-        let git_engine::OpenLocalPullRequestOutcome::Found(predecessor) =
-            git_engine::open_local_pull_request_revision(path, &current.id, &predecessor_oid)?
+        let engine_git::OpenLocalPullRequestOutcome::Found(predecessor) =
+            engine_git::open_local_pull_request_revision(path, &current.id, &predecessor_oid)?
         else {
             return Err(malformed_record());
         };
@@ -207,10 +207,10 @@ fn predecessor_head_oids(path: &str, record: &git_engine::LocalPullRequest) -> R
 
 fn reconciled(
     path: &str,
-    record: &git_engine::LocalPullRequest,
+    record: &engine_git::LocalPullRequest,
     source: &ThreadAnchor,
 ) -> Result<ThreadAnchor> {
-    let (mut anchor, outcome) = git_engine::reconcile_local_review_anchor(
+    let (mut anchor, outcome) = engine_git::reconcile_local_review_anchor(
         path,
         &record.base_oid,
         &source.anchor.head_oid,
@@ -225,7 +225,7 @@ fn reconciled(
 }
 
 fn orphaned_at_head(
-    record: &git_engine::LocalPullRequest,
+    record: &engine_git::LocalPullRequest,
     source: &ThreadAnchor,
     outcome: LocalReviewAnchorOutcome,
 ) -> ThreadAnchor {

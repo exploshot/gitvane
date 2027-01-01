@@ -925,8 +925,8 @@ fn undo_fixture() -> (tempfile::TempDir, tokio::runtime::Runtime, std::path::Pat
 
 fn record_undo_git(repository: &Path, kind: shared_types::UndoKind, args: &[&str]) {
     let path = repository.to_str().expect("path");
-    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
-    let scope = git_engine::UndoScope {
+    let environment = engine_git::GitEnvironmentPolicy::ScrubInherited;
+    let scope = engine_git::UndoScope {
         kind,
         label: "test step".into(),
         head: true,
@@ -936,9 +936,9 @@ fn record_undo_git(repository: &Path, kind: shared_types::UndoKind, args: &[&str
         continuation: false,
     };
     let pending =
-        git_engine::begin_undo(path, scope, environment).expect("begin").expect("pending");
+        engine_git::begin_undo(path, scope, environment).expect("begin").expect("pending");
     crate::git_fixture::git(repository, args);
-    git_engine::finish_undo(path, pending, environment).expect("finish");
+    engine_git::finish_undo(path, pending, environment).expect("finish");
 }
 
 fn undo_jobs_idle(
@@ -1072,7 +1072,7 @@ fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
         copy::UNDO_LOADING.as_str()
     );
     let empty =
-        git_engine::list_undo_steps(repository.to_str().expect("path")).expect("empty listing");
+        engine_git::list_undo_steps(repository.to_str().expect("path")).expect("empty listing");
     assert!(empty.entries.is_empty());
     view.update(window, |view, cx| {
         view.0.listing = Some(Ok(empty));
@@ -1091,7 +1091,7 @@ fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
         "second",
     );
     record_undo_git(&repository, shared_types::UndoKind::ResetSoft, &["reset", "--soft", "HEAD^"]);
-    let listing = git_engine::list_undo_steps(repository.to_str().expect("path")).expect("listing");
+    let listing = engine_git::list_undo_steps(repository.to_str().expect("path")).expect("listing");
     assert_eq!(listing.entries.len(), 1);
     view.update(window, |view, cx| {
         view.0.listing = Some(Ok(listing));
@@ -1180,7 +1180,7 @@ fn git_undo_redo_keys_work_outside_inputs_and_leave_inputs_and_modals_alone() {
         ("Mod+Shift+KeyZ", &second, &before, &fields[..1]),
     ] {
         let key = Chord::parse(chord).expect("chord").keystroke(Platform::current());
-        let steps = git_engine::list_undo_steps(repository.to_str().expect("path"))
+        let steps = engine_git::list_undo_steps(repository.to_str().expect("path"))
             .expect("steps before key");
         assert_eq!(steps.entries.len(), 1);
         for (field, context) in fields {
@@ -1193,7 +1193,7 @@ fn git_undo_redo_keys_work_outside_inputs_and_leave_inputs_and_modals_alone() {
             undo_jobs_idle(window, &dashboard);
             assert_eq!(git(&repository, &["rev-parse", "HEAD"]), *current);
             assert_eq!(
-                git_engine::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
+                engine_git::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
                 steps
             );
         }
@@ -1218,7 +1218,7 @@ fn git_undo_redo_keys_work_outside_inputs_and_leave_inputs_and_modals_alone() {
         undo_jobs_idle(window, &dashboard);
         assert_eq!(git(&repository, &["rev-parse", "HEAD"]), *current);
         assert_eq!(
-            git_engine::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
+            engine_git::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
             steps
         );
         click(window, SOURCE_CANCEL_ID.into());
@@ -1250,7 +1250,7 @@ fn git_undo_redo_keys_work_outside_inputs_and_leave_inputs_and_modals_alone() {
         undo_jobs_idle(window, &dashboard);
         assert_eq!(git(&repository, &["rev-parse", "HEAD"]), *current);
         assert_eq!(
-            git_engine::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
+            engine_git::list_undo_steps(repository.to_str().expect("path")).expect("steps"),
             steps
         );
         click(window, DISCARDS_CLOSE_ID.into());

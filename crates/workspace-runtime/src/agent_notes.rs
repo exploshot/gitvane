@@ -108,7 +108,7 @@ impl AgentNoteWriter<'_> {
 
     fn require_lines(&self, path: &str, lines: Option<(u32, u32)>) -> Result<()> {
         let Some((start, end)) = lines else { return Ok(()) };
-        let held = git_engine::working_line_count(self.worktree, path)?;
+        let held = engine_git::working_line_count(self.worktree, path)?;
         let fits = held.is_some_and(|count| usize::try_from(end).is_ok_and(|end| end <= count));
         if start == 0 || start > end || !fits {
             return Err(rejected(TeamDocumentRejection::MalformedRecord));

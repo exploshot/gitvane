@@ -243,7 +243,7 @@ pub struct ServiceRun {
     lease: RepositoryLocalLeasePermit,
     root: Arc<tempfile::TempDir>,
     checkout: PathBuf,
-    worktree: git_engine::AgentWorktreeIdentity,
+    worktree: engine_git::AgentWorktreeIdentity,
     record: AgentRunRecord,
 }
 
@@ -370,7 +370,7 @@ impl MicroVmBundle {
         store: &Arc<SqlStore>,
         gateway: Arc<dyn SessionGateway>,
         run_id: AgentRunId,
-        (checkout, worktree): (PathBuf, git_engine::AgentWorktreeIdentity),
+        (checkout, worktree): (PathBuf, engine_git::AgentWorktreeIdentity),
         attach: impl FnOnce(SessionArtifacts) -> SessionArtifacts,
     ) -> Result<(SessionSpec, SessionServices)> {
         let description = SessionDescription::new(
@@ -873,10 +873,10 @@ pub async fn prepare_service_run(
     let run_id = AgentRunId::generate()?;
     let worktree_id = WorktreeId::generate()?;
     let (checkout, worktree) =
-        git_engine::create_private_builder_worktree(root.path(), run_id, worktree_id)?;
+        engine_git::create_private_builder_worktree(root.path(), run_id, worktree_id)?;
     let checkout_path =
         checkout.to_str().ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
-    let run_folder = git_engine::agent_worktree_path(checkout_path, run_id)?;
+    let run_folder = engine_git::agent_worktree_path(checkout_path, run_id)?;
     let lease = hold_service_run_lease(&checkout, &run_folder)?;
     let mut record = builder_run_record(run_id, &checkout, &worktree, kind, task_ref)?;
     record.run.display_name = display_name;
@@ -919,7 +919,7 @@ fn hold_service_run_lease(
 fn builder_run_record(
     run_id: AgentRunId,
     checkout: &Path,
-    worktree: &git_engine::AgentWorktreeIdentity,
+    worktree: &engine_git::AgentWorktreeIdentity,
     kind: RunKind,
     task_ref: String,
 ) -> Result<AgentRunRecord> {

@@ -16,8 +16,8 @@ use dependency_insights::policy::{
     update_kind,
 };
 use dependency_insights::revision;
+use engine_git::RevisionBlobSource;
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use git_engine::RevisionBlobSource;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
     CONAN_LOCK, GO_WORK_FILE, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, VCPKG_CONFIGURATION,
@@ -456,9 +456,9 @@ where
         .to_owned();
     let (from, through) = period.into_inner();
     let bounds =
-        run_blocking(PERIOD_OPERATION, move || git_engine::period_bounds(&root, from, through))
+        run_blocking(PERIOD_OPERATION, move || engine_git::period_bounds(&root, from, through))
             .await?;
-    let Some(git_engine::PeriodBounds { head, base }) = bounds else {
+    let Some(engine_git::PeriodBounds { head, base }) = bounds else {
         return Ok(None);
     };
     let new_sha = head.clone();
@@ -524,7 +524,7 @@ fn working_documents(
         paths.iter().flat_map(|path| origin_documents(path)).filter(searched).collect();
     wanted.extend(license_sources().map(str::to_owned));
     let mut incomplete = None;
-    match git_engine::resolve_revision(root, WORKING_BASE_REVISION) {
+    match engine_git::resolve_revision(root, WORKING_BASE_REVISION) {
         Ok(oid) => {
             let source = RevisionBlobSource::open(root)?;
             let (listing, cut) = list_documents(&source.revision(&oid)?, ecosystems)?;
@@ -539,7 +539,7 @@ fn working_documents(
     }
     let mut documents = BTreeMap::new();
     for path in wanted {
-        match git_engine::read_working_file(root, &path)? {
+        match engine_git::read_working_file(root, &path)? {
             WorkingFileRead::Editable { content, .. } => {
                 documents.insert(path, content.into_bytes());
             }
@@ -1392,7 +1392,7 @@ where
         require_online(&settings)?;
         let path = workspace_runtime::repository_settings::identity(repository)?;
         let policies =
-            crate::dependency_policy::read(state, &git_engine::repository_identity(path)?)?;
+            crate::dependency_policy::read(state, &engine_git::repository_identity(path)?)?;
         let head = &head_rows.direct;
         let visible: Vec<_> = head
             .iter()

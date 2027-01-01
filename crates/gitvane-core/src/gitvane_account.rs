@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::space_log::{RelaySpaceAccount, SpaceConnection};
 use crate::team_document_endpoint::local_key_vault;
-use git_engine::network_timeouts::NetworkTimeouts;
+use engine_git::network_timeouts::NetworkTimeouts;
 use team_docs::{DeviceId, KeyVault};
 use tokio::sync::{Mutex, broadcast};
 use workspace_runtime::blocking::run_blocking;

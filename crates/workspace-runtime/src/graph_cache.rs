@@ -103,16 +103,16 @@ impl GraphCacheService {
 
     pub fn load(
         &self,
-        snapshot: &git_engine::CommitGraphRefSnapshot,
+        snapshot: &engine_git::CommitGraphRefSnapshot,
     ) -> Result<Arc<Vec<CommitNode>>, Error> {
         let mut tips: Vec<_> =
             snapshot.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect();
         tips.extend(snapshot.shallow_boundaries().map(|oid| (SHALLOW_CACHE_DISCRIMINATOR, oid)));
-        let limit = git_engine::INITIAL_COMMIT_GRAPH_NODES.to_string();
+        let limit = engine_git::INITIAL_COMMIT_GRAPH_NODES.to_string();
         tips.push((INITIAL_WINDOW_CACHE_DISCRIMINATOR, &limit));
         let key = store::commit_graph_cache_key(snapshot.repository_id(), &tips);
         self.load_with(snapshot.repository_id(), &key, |cached| {
-            git_engine::get_initial_commit_graph_from_snapshot_with_cache(snapshot, cached)
+            engine_git::get_initial_commit_graph_from_snapshot_with_cache(snapshot, cached)
         })
     }
 
@@ -120,7 +120,7 @@ impl GraphCacheService {
         &self,
         repository_id: &str,
         cache_key: &[u8],
-        compute: impl FnOnce(Vec<CommitNode>) -> Result<git_engine::CommitGraphBuild, Error>,
+        compute: impl FnOnce(Vec<CommitNode>) -> Result<engine_git::CommitGraphBuild, Error>,
     ) -> Result<Arc<Vec<CommitNode>>, Error> {
         let (sequence, previous_nodes, memo_hit) = {
             let mut state =

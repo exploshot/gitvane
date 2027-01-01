@@ -36,7 +36,7 @@ use crate::instrumentation::{
 };
 use crate::model::{ReleaseStopRequest, ReleaseSubject};
 use crate::space_backend::SpaceBackend;
-use git_engine::{GitEnvironmentPolicy, LeftPointer, LfsFile, LfsPermission};
+use engine_git::{GitEnvironmentPolicy, LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
@@ -782,7 +782,7 @@ async fn read_retried<T: Send + 'static>(
 }
 
 pub struct DeferredListings {
-    pub tags: Listing<git_engine::TagList>,
+    pub tags: Listing<engine_git::TagList>,
     pub worktrees: Listing<Vec<Worktree>>,
     pub submodules: Listing<SubmoduleListing>,
     pub history_cut: Result<Vec<String>>,
@@ -846,7 +846,7 @@ async fn diff_of_file(
 ) -> Result<DiffFile> {
     let read = ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
     let files = session.load(path, read).await?.into_diff_path()?;
-    git_engine::select_diff_file(files, &file)
+    engine_git::select_diff_file(files, &file)
 }
 
 pub(crate) async fn transport_on(
@@ -2027,9 +2027,9 @@ impl RepositoryRuntime {
         let trunk_path = path.clone();
         let trunk = self.blocking(STACK_PLAN_TRUNK_OPERATION, move || {
             let repo_path = repository_text(&trunk_path)?;
-            let repository = git_engine::StackRepository::open(
+            let repository = engine_git::StackRepository::open(
                 repo_path,
-                git_engine::STACK_ANCESTRY_MAX_COMMITS,
+                engine_git::STACK_ANCESTRY_MAX_COMMITS,
             )?;
             repository.default_trunk_branch()
         });
@@ -2621,7 +2621,7 @@ impl RepositoryRuntime {
     pub fn watch_baseline(&self, path: PathBuf) -> RuntimeFuture<String> {
         self.blocking(WATCH_OPERATION, move || {
             local_path(&path)?;
-            git_engine::get_watch_token(path_text(&path)?)
+            engine_git::get_watch_token(path_text(&path)?)
         })
     }
 
@@ -2650,7 +2650,7 @@ async fn history_log(
     path: PathBuf,
     hidden_refs: Vec<String>,
     positive_refs: Vec<String>,
-    filter: git_engine::LogFilter,
+    filter: engine_git::LogFilter,
 ) -> Result<HistorySearchOutcome> {
     let operation = ReadOperation::LogPage {
         request: GraphPageRequest {
@@ -2663,7 +2663,7 @@ async fn history_log(
         filter,
         graph: false,
         oneline: false,
-        cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+        cursor_budget_bytes: engine_git::MAX_STREAMED_LOG_CURSOR_BYTES,
     };
     let page = session.load(path, operation).await?.into_log_page()?;
     Ok(HistorySearchOutcome {

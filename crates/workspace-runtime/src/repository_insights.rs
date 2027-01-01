@@ -260,7 +260,7 @@ pub fn coupling_sample(
     repo_path: &str,
     cache: Option<&store::StoreHandle>,
 ) -> Result<CouplingSample> {
-    let head = match git_engine::coupling_head(repo_path) {
+    let head = match engine_git::coupling_head(repo_path) {
         Ok(head) => head,
         Err(error) => return repository_unavailable(error),
     };
@@ -272,7 +272,7 @@ pub fn coupling_sample_at_head(
     cache: Option<&store::StoreHandle>,
     resolved_head: Option<&str>,
 ) -> Result<CouplingSample> {
-    let repository = match git_engine::repository_identity(repo_path) {
+    let repository = match engine_git::repository_identity(repo_path) {
         Ok(path) => match path.to_str() {
             Some(path) => path.to_owned(),
             None => {
@@ -283,7 +283,7 @@ pub fn coupling_sample_at_head(
         },
         Err(error) => return repository_unavailable(error),
     };
-    let repository = match git_engine::history_cut(repo_path) {
+    let repository = match engine_git::history_cut(repo_path) {
         Ok(cut) => format!("{repository}{}", cut.join(" ")),
         Err(error) => return repository_unavailable(error),
     };
@@ -294,28 +294,28 @@ pub fn coupling_sample_at_head(
     let since =
         cached.as_ref().map(|snapshot| snapshot.head.as_str()).filter(|head| !head.is_empty());
     let had_cache = since.is_some();
-    let walk = match git_engine::coupling_commits(repo_path, resolved_head, since) {
+    let walk = match engine_git::coupling_commits(repo_path, resolved_head, since) {
         Ok(walk) => walk,
         Err(error) => return repository_unavailable(error),
     };
-    let can_extend = walk.incremental && walk.commits.len() <= git_engine::COUPLING_WINDOW;
+    let can_extend = walk.incremental && walk.commits.len() <= engine_git::COUPLING_WINDOW;
     let (head, commits) = if can_extend {
         let mut commits = walk.commits;
         if let Some(snapshot) = cached {
             commits.extend(snapshot.commits);
         }
-        commits.truncate(git_engine::COUPLING_WINDOW);
+        commits.truncate(engine_git::COUPLING_WINDOW);
         (walk.head, commits)
     } else {
         let fresh = if had_cache {
-            match git_engine::coupling_commits(repo_path, resolved_head, None) {
+            match engine_git::coupling_commits(repo_path, resolved_head, None) {
                 Ok(walk) => walk,
                 Err(error) => return repository_unavailable(error),
             }
         } else {
             walk
         };
-        (fresh.head, fresh.commits.into_iter().take(git_engine::COUPLING_WINDOW).collect())
+        (fresh.head, fresh.commits.into_iter().take(engine_git::COUPLING_WINDOW).collect())
     };
     let snapshot = CouplingSnapshot { head, commits };
     if let Some(database) = cache {
@@ -337,7 +337,7 @@ pub fn sample(commits: &[CouplingCommit]) -> CouplingSample {
         window_commits: commits.len() as u32,
         commits: commits
             .iter()
-            .filter(|commit| commit.files.len() <= git_engine::COUPLING_FILE_CAP)
+            .filter(|commit| commit.files.len() <= engine_git::COUPLING_FILE_CAP)
             .map(|commit| commit.files.clone())
             .collect(),
     }

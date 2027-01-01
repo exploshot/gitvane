@@ -6,7 +6,7 @@ use crate::{
     PublicationPermit, RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLimits,
     WorkerTiming, WorktreeHandle,
 };
-use git_engine::{
+use engine_git::{
     AgentWorktreeIdentity, CloneCancelHandle, agent_worktree_path, create_agent_worktree,
     identify_agent_worktree, inspect_agent_worktree, refuse_filtered_agent_worktree,
     remove_clean_agent_worktree, repository_identity,

@@ -73,7 +73,7 @@ fn cherry_pick_resolves_with_existing_conflict_command_and_continues_remaining_c
         json_in(&fixture.path, ["cherry-pick", &picks[0].to_string(), &picks[1].to_string()]);
     assert_ne!(exit, 0, "{reply}");
     assert!(reply["result"]["data"]["conflict"].is_string(), "{reply}");
-    assert!(git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
+    assert!(engine_git::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
     let (exit, conflicts) = json_in(&fixture.path, ["conflicts", "list"]);
     assert_eq!(exit, 0, "{conflicts}");
     let conflicts = conflicts["result"]["data"].as_array().unwrap();
@@ -87,7 +87,7 @@ fn cherry_pick_resolves_with_existing_conflict_command_and_continues_remaining_c
     assert_eq!(history[2], target);
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), PICKED_CONTENT);
     assert_eq!(fs::read_to_string(fixture.path.join(AFTER_PATH)).unwrap(), AFTER_CONTENT);
-    assert!(!git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
+    assert!(!engine_git::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn cherry_pick_abort_restores_head_before_an_already_applied_prefix() {
     assert!(reply["result"]["data"]["conflict"].is_string(), "{reply}");
     assert_ne!(fixture.repo.head().unwrap().target(), Some(target));
     assert!(fixture.path.join(AFTER_PATH).exists());
-    let conflicts = git_engine::get_merge_conflicts(fixture.path.to_str().unwrap()).unwrap();
+    let conflicts = engine_git::get_merge_conflicts(fixture.path.to_str().unwrap()).unwrap();
     assert!(!conflicts.is_empty());
     let (exit, reply) = json_in(&fixture.path, ["cherry-pick", "--abort"]);
     assert_eq!(exit, 0, "{reply}");
@@ -108,7 +108,7 @@ fn cherry_pick_abort_restores_head_before_an_already_applied_prefix() {
     assert_eq!(fixture.repo.head().unwrap().target(), Some(target));
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), TARGET_CONTENT);
     assert!(!fixture.path.join(AFTER_PATH).exists());
-    assert!(!git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
+    assert!(!engine_git::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
 }
 
 #[test]
@@ -118,12 +118,12 @@ fn cherry_pick_skip_applies_the_next_commit_and_preserves_ours() {
         json_in(&fixture.path, ["cherry-pick", &picks[0].to_string(), &picks[1].to_string()]);
     assert_ne!(exit, 0, "{reply}");
     assert!(reply["result"]["data"]["conflict"].is_string(), "{reply}");
-    assert!(git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
+    assert!(engine_git::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
     json_ok(&fixture.path, ["cherry-pick", "--skip"], "cherry-pick", "skipCherryPick");
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.parent_id(0).unwrap(), target);
     assert_eq!(head.message().unwrap(), SECOND_MESSAGE);
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), TARGET_CONTENT);
     assert_eq!(fs::read_to_string(fixture.path.join(AFTER_PATH)).unwrap(), AFTER_CONTENT);
-    assert!(!git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
+    assert!(!engine_git::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
 }

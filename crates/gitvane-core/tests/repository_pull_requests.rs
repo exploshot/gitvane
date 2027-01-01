@@ -155,7 +155,7 @@ async fn forge_listing_reports_broken_local_config_and_keeps_healthy_clone_match
     std::fs::write(broken.join(".git/config"), "[broken\n").expect("broken config written");
     let healthy = healthy.to_str().expect("healthy path").to_owned();
     let broken = broken.to_str().expect("broken path").to_owned();
-    let reason = git_engine::list_remotes(&broken).expect_err("config cannot be read").to_string();
+    let reason = engine_git::list_remotes(&broken).expect_err("config cannot be read").to_string();
     let page = list_forge_repositories(
         &Source,
         "account",

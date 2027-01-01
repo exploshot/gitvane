@@ -92,17 +92,17 @@ fn credential_source_fixture(
 }
 
 #[cfg(unix)]
-fn fixture_credential_request() -> git_engine::CredentialRequest {
-    git_engine::CredentialRequest::for_remote_url(
+fn fixture_credential_request() -> engine_git::CredentialRequest {
+    engine_git::CredentialRequest::for_remote_url(
         "https://auth-fixture.invalid/repository.git",
         None,
-        git_engine::AllowedCredentialKinds {
+        engine_git::AllowedCredentialKinds {
             default_helper: false,
             username: false,
             ssh_agent: false,
             user_pass_plaintext: true,
         },
-        git_engine::RemoteIntent::Fetch,
+        engine_git::RemoteIntent::Fetch,
     )
     .unwrap()
 }
@@ -110,13 +110,13 @@ fn fixture_credential_request() -> git_engine::CredentialRequest {
 #[cfg(unix)]
 #[tokio::test]
 async fn local_auth_failure_erases_helper_credential_without_masking_error() {
-    use git_engine::CredentialSource;
+    use engine_git::CredentialSource;
 
     let script = "#!/bin/sh\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword=secret\\n'; elif [ \"$1\" = erase ]; then echo erase >> ../erased; sleep 6; fi\n";
     let (temp, _environment, source) = credential_source_fixture(script);
     assert!(matches!(
         source.credential(&fixture_credential_request()).unwrap(),
-        git_engine::GitCredential::UserPassPlaintext { .. }
+        engine_git::GitCredential::UserPassPlaintext { .. }
     ));
     let error = shared_errors::Error::Authentication {
         host: "auth-fixture.invalid".to_owned(),

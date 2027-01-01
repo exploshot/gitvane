@@ -418,7 +418,7 @@ async fn preview_open_without_resources_preserves_authorization_and_foreign_owne
         Arc::new(|_, _| unreachable!()),
         Arc::new(UnusedValues),
     );
-    let common = git_engine::repository_metadata(&fixture.request.repository_path)
+    let common = engine_git::repository_metadata(&fixture.request.repository_path)
         .unwrap()
         .common()
         .to_path_buf();
@@ -560,7 +560,7 @@ fn missing_recovery_repository_preserves_the_error() {
         "/missing/gitvane/repository/.git",
         "check-0123456789abcdef0123456789abcdef",
         std::env::temp_dir()
-            .join(git_engine::LOCAL_CHECK_WORKTREE_ROOT_PREFIX)
+            .join(engine_git::LOCAL_CHECK_WORKTREE_ROOT_PREFIX)
             .join("check-0123456789abcdef0123456789abcdef")
             .to_str()
             .expect("managed path"),
@@ -1043,7 +1043,7 @@ fn launch_fixture_from(
     std::fs::write(directory.path().join("web/src/Card.vue"), "component").expect("Vue source");
     let base = commit(&repository, directory.path(), BASE_CONTENT).to_string();
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
-    let common = git_engine::repository_identity(directory.path().to_str().expect("path"))
+    let common = engine_git::repository_identity(directory.path().to_str().expect("path"))
         .expect("common repository");
     let repository_identity =
         shared_types::RepositoryIdentity::from_directory(&common).expect("repository identity");
@@ -1644,7 +1644,7 @@ async fn preview_open_retains_the_preflight_error_alongside_open_data() {
         Arc::new(InstalledGuestLayers),
     );
     let expected = service.preflight().await.unwrap_err();
-    let common = git_engine::repository_metadata(&fixture.request.repository_path).unwrap();
+    let common = engine_git::repository_metadata(&fixture.request.repository_path).unwrap();
     let opened = service
         .open_review(
             common.common(),

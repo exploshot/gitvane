@@ -259,7 +259,7 @@ async fn review_tab_mcp_bind_refuses_to_move_an_unadmitted_provider_link() {
         .expect("initial link query")
         .expect("initial link");
     let selected_common =
-        git_engine::repository_identity(selected.path.to_str().expect("selected repository path"))
+        engine_git::repository_identity(selected.path.to_str().expect("selected repository path"))
             .expect("selected common directory");
     let refused = bind_review_tab_repository(
         &sql,

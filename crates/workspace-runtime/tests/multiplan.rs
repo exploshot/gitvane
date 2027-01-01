@@ -664,23 +664,23 @@ async fn cancellation_during_multiplan_merge_preparation_preserves_refs() {
         &signature,
     );
     repository.set_head_detached(base).expect("detach");
-    let engine_id = git_engine::LocalPullRequestId::parse(&id).expect("id");
+    let engine_id = engine_git::LocalPullRequestId::parse(&id).expect("id");
     assert!(matches!(
-        git_engine::create_local_pull_request(
+        engine_git::create_local_pull_request(
             &fixture.path,
-            &git_engine::CreateLocalPullRequestRequest {
+            &engine_git::CreateLocalPullRequestRequest {
                 id: engine_id.clone(),
                 title: "Approved work".to_owned(),
                 base: base.to_string(),
                 head: head.to_string(),
             },
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            engine_git::GitEnvironmentPolicy::ScrubInherited
         )
         .expect("create"),
-        git_engine::CreateLocalPullRequestOutcome::Created(_)
+        engine_git::CreateLocalPullRequestOutcome::Created(_)
     ));
-    let before = git_engine::open_local_pull_request(&fixture.path, &engine_id).expect("before");
-    let common = git_engine::repository_identity(&fixture.path).expect("common");
+    let before = engine_git::open_local_pull_request(&fixture.path, &engine_id).expect("before");
+    let common = engine_git::repository_identity(&fixture.path).expect("common");
     fixture
         .store
         .record_local_check_run(
@@ -715,7 +715,7 @@ async fn cancellation_during_multiplan_merge_preparation_preserves_refs() {
             squash_message: None,
         },
         &base.to_string(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
         || {
             checkpoints.set(checkpoints.get() + 1);
             if checkpoints.get() == 1 {
@@ -730,7 +730,7 @@ async fn cancellation_during_multiplan_merge_preparation_preserves_refs() {
     assert_eq!(checkpoints.get(), 2);
     assert_eq!(repository.refname_to_id(&execution.package.target_branch).expect("target"), base);
     assert_eq!(
-        git_engine::open_local_pull_request(&fixture.path, &engine_id).expect("after"),
+        engine_git::open_local_pull_request(&fixture.path, &engine_id).expect("after"),
         before
     );
 }

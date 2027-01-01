@@ -124,11 +124,11 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
     let admission = Arc::new(scope.admit(&linked).expect("linked admission"));
     let common = admission.common().to_str().expect("common path").to_owned();
     let run_lease_path =
-        git_engine::agent_worktree_path(main.to_str().expect("main path"), run_id())
+        engine_git::agent_worktree_path(main.to_str().expect("main path"), run_id())
             .expect("run worktree path");
     let run_identity = if started {
         Some(
-            git_engine::create_agent_worktree(
+            engine_git::create_agent_worktree(
                 main.to_str().expect("main path"),
                 run_id(),
                 WorktreeId::from_bytes([WORKTREE_SEED; 16]),

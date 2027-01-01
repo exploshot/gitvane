@@ -205,7 +205,7 @@ impl Launch {
     }
 
     fn prepare(&self) -> Result<std::fs::File> {
-        let repository = git_engine::discover_repository_root(&self.common, false)?;
+        let repository = engine_git::discover_repository_root(&self.common, false)?;
         let repository =
             repository.to_str().ok_or(Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
         let config = json!({
@@ -705,7 +705,7 @@ async fn configured_host(common: &Path) -> Result<Option<RunHost>> {
         match session(&runtime).await {
             Ok(Some(client)) => {
                 let served = client.repository_grants().repositories.iter().find(|repository| {
-                    git_engine::repository_metadata(&repository.repository_path)
+                    engine_git::repository_metadata(&repository.repository_path)
                         .is_ok_and(|metadata| metadata.common() == common)
                 });
                 if let Some(repository) = served {

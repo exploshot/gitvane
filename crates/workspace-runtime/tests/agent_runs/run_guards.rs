@@ -142,7 +142,7 @@ pub(super) fn hold_run_lease_as(
     owner: &str,
 ) -> RepositoryLocalLeasePermit {
     let admission = Arc::new(scope.admit(path).expect("admission"));
-    let worktree = git_engine::agent_worktree_path(path.to_str().expect("UTF-8 path"), run_id)
+    let worktree = engine_git::agent_worktree_path(path.to_str().expect("UTF-8 path"), run_id)
         .expect("run worktree path");
     let leases = Arc::new(
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
@@ -300,7 +300,7 @@ async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
     let run_id = queued.run.run_id;
     apply_transition(&fixture.store, &queued, &released_lease(&fixture, run_id)).await;
     let worktree_id = WorktreeId::generate().expect("worktree ID");
-    let orphan = git_engine::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
+    let orphan = engine_git::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
         .expect("orphan worktree");
     let artifact = orphan.canonical_path.join(CLEANUP_DIRTY_FILE);
     std::fs::write(&artifact, CLEANUP_DIRTY_FILE).expect("dirty artifact");
@@ -319,7 +319,7 @@ async fn an_orphan_that_is_no_longer_a_repository_does_not_stop_reconciliation()
     let run_id = queued.run.run_id;
     apply_transition(&fixture.store, &queued, &released_lease(&fixture, run_id)).await;
     let worktree_id = WorktreeId::generate().expect("worktree ID");
-    let orphan = git_engine::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
+    let orphan = engine_git::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
         .expect("orphan worktree");
     let elsewhere = tempfile::tempdir().expect("plain folder");
     let pointer = format!("gitdir: {}\n", elsewhere.path().display());
@@ -336,7 +336,7 @@ async fn a_run_cancelled_before_its_worktree_was_adopted_keeps_it_listed() {
     let lease = released_lease(&fixture, run_id);
     let prepared = apply_transition(&fixture.store, &queued, &lease).await;
     let worktree_id = WorktreeId::generate().expect("worktree ID");
-    git_engine::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
+    engine_git::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
         .expect("orphan worktree");
     let cancelling =
         apply_transition(&fixture.store, &prepared, &RunTransition::CancelRequested).await;
@@ -366,7 +366,7 @@ async fn the_clean_worktree_of_a_lost_automatic_review_is_removed() {
     apply_transition(&fixture.store, &queued, &released_lease(&fixture, run_id)).await;
     let worktree_id = WorktreeId::generate().expect("worktree ID");
     let orphan =
-        git_engine::create_agent_worktree(path, run_id, worktree_id).expect("orphan worktree");
+        engine_git::create_agent_worktree(path, run_id, worktree_id).expect("orphan worktree");
     assert!(orphan.canonical_path.exists());
     with_guest_runner(&fixture).reconcile().await.expect("recovered orphan");
     let settled = stored(&fixture, run_id).await;
@@ -389,7 +389,7 @@ async fn reused_worktree_path_never_reattaches_old_run() {
     std::fs::remove_dir_all(checkout.parent().expect("run directory")).expect("run directory");
     let worktree_id = WorktreeId::generate().expect("worktree ID");
     let replacement =
-        git_engine::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
+        engine_git::create_agent_worktree(repository_path(&fixture), run_id, worktree_id)
             .expect("replacement worktree");
     assert_eq!(replacement.canonical_path, checkout);
     assert_ne!(record.run.worktree_id, Some(worktree_id));
@@ -548,7 +548,7 @@ async fn a_run_left_preparing_by_a_closed_app_is_ended_when_the_next_app_lists_i
     let ActiveWorktreeRun { checkout, .. } =
         seed_worktree(&fixture, repository_path(&fixture), &queued, &lease).await;
     let staged = checkout.join(".gitvane-microvm-stage-left");
-    let nonce = checkout.join(git_engine::MICROVM_MOUNT_NONCE_FILE);
+    let nonce = checkout.join(engine_git::MICROVM_MOUNT_NONCE_FILE);
     std::fs::create_dir(&staged).expect("staged directory");
     std::fs::write(&nonce, b"nonce").expect("mount nonce");
     let unreadable = queued_run(&fixture).await;
@@ -816,7 +816,7 @@ async fn idle_run_with_unread_result(fixture: &Fixture) -> AgentRunId {
         .await
         .expect("admitted run");
     let worktree_id = WorktreeId::generate().expect("worktree id");
-    let identity = git_engine::create_agent_worktree(repository_path(fixture), run_id, worktree_id)
+    let identity = engine_git::create_agent_worktree(repository_path(fixture), run_id, worktree_id)
         .expect("agent worktree");
     let created = RunTransition::WorktreeCreated(identity);
     let active = apply_transition(&fixture.store, &preparing, &created).await;

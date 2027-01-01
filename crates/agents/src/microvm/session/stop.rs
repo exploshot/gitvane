@@ -126,7 +126,7 @@ pub(super) async fn stop_inner_with_failure(
         let worktree_valid =
             lock(&inner.share, id)?.as_ref().is_some_and(|share| share.revalidate().is_ok());
         if !worktree_valid
-            || git_engine::reconcile_microvm_worktree_gitdir(&inner.worktree_path).is_err()
+            || engine_git::reconcile_microvm_worktree_gitdir(&inner.worktree_path).is_err()
         {
             residue.push(residue_item(ResidueKind::Overlay, id));
         }

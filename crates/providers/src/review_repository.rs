@@ -1,4 +1,4 @@
-use git_engine::{
+use engine_git::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, ManagedReviewKey,
     ManagedReviewRemote, RemoteIdentity, RemoteIntent, RemoteScheme, SecretBytes,
 };

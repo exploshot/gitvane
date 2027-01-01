@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use git_engine::Converged;
+use engine_git::Converged;
 use gitvane_core::space_presence::{drive_presence, exchange_programme_presence};
 use gitvane_core::team_document_endpoint::{
     PeerDocumentReplica, TeamDocumentFailure, bind_team_endpoint, local_key_vault,

@@ -1467,7 +1467,7 @@ pub async fn run_with_services(
                             repository_path,
                             &record,
                             sql.as_ref(),
-                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                            engine_git::GitEnvironmentPolicy::HonourCaller,
                             yes,
                         ))
                     },

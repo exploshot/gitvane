@@ -77,7 +77,7 @@ async fn read(
         path,
         operation,
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()
@@ -97,7 +97,7 @@ async fn read_with_job(
         path,
         operation,
         Some(job),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()

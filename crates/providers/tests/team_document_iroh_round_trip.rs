@@ -1,4 +1,4 @@
-use git_engine::{SkippedTeamDocumentRef, publish_team_document, read_team_document_updates};
+use engine_git::{SkippedTeamDocumentRef, publish_team_document, read_team_document_updates};
 use git2::Repository;
 use providers::team_document_iroh::{
     Converged, PresenceExchange, TeamDocumentEndpoint, TeamDocumentReplica,

@@ -24,8 +24,8 @@ const ARCHIVE_REVISION_HELP: &str = "Revision whose tree is archived";
 pub struct ArchiveArgs {
     #[arg(value_name = "REV", help = ARCHIVE_REVISION_HELP, value_parser = crate::parse_text)]
     pub rev: String,
-    #[arg(long, help = ARCHIVE_FORMAT_HELP, value_parser = git_engine::ArchiveFormat::parse)]
-    pub format: git_engine::ArchiveFormat,
+    #[arg(long, help = ARCHIVE_FORMAT_HELP, value_parser = engine_git::ArchiveFormat::parse)]
+    pub format: engine_git::ArchiveFormat,
     #[arg(short = 'o', long, value_name = "FILE", help = ARCHIVE_OUTPUT_HELP, value_parser = crate::parse_text)]
     pub output: String,
 }
@@ -46,7 +46,7 @@ struct UntilEnding<'file>(&'file mut File);
 
 impl Write for UntilEnding<'_> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        if git_engine::is_ending() {
+        if engine_git::is_ending() {
             return Err(io::Error::other(INTERRUPTED));
         }
         self.0.write(buffer)
@@ -64,7 +64,7 @@ fn write_atomically(
     let temporary =
         PathBuf::from(format!("{}.{}.{TEMPORARY_SUFFIX}", output.display(), std::process::id()));
     let failed = |error: std::io::Error| Failure::from(write_error(output, error.to_string()));
-    let change = git_engine::OpenChange::begin(WRITE_OPERATION)?;
+    let change = engine_git::OpenChange::begin(WRITE_OPERATION)?;
     let mut file = File::create_new(&temporary).map_err(failed)?;
     let written = write(UntilEnding(&mut file)).and_then(|()| {
         let bytes = file.stream_position().map_err(failed)?;
@@ -93,7 +93,7 @@ pub async fn run(target: &Target, args: ArchiveArgs) -> Result<Output, Failure> 
         Target::Local(local) => {
             let repository = local.repository_path()?;
             write_atomically(Path::new(&output), |file| {
-                let (mut sink, kept) = git_engine::archive_tree_into(
+                let (mut sink, kept) = engine_git::archive_tree_into(
                     repository,
                     &revision,
                     format,

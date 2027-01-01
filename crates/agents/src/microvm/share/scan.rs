@@ -1,4 +1,4 @@
-use git_engine::MICROVM_WORKTREE_GIT_DIRECTORY;
+use engine_git::MICROVM_WORKTREE_GIT_DIRECTORY;
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, openat, readlinkat, statat};
 #[cfg(target_os = "linux")]
 use rustix::fs::{StatxFlags, statx};

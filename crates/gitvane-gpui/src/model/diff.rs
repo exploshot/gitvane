@@ -282,7 +282,7 @@ impl Media {
     fn matches(self, path: &str) -> bool {
         match self {
             Self::Uasset => is_uasset_path(path),
-            Self::Sound => git_engine::is_sound_path(path.as_bytes()),
+            Self::Sound => engine_git::is_sound_path(path.as_bytes()),
         }
     }
 }
@@ -314,9 +314,9 @@ fn lfs_download_target(
 
 pub fn lfs_preview_limit_bytes(preview: LfsPreviewUse) -> u64 {
     match preview {
-        LfsPreviewUse::Image | LfsPreviewUse::Text => git_engine::MAX_IMAGE_BLOB_BYTES as u64,
-        LfsPreviewUse::Uasset => git_engine::MAX_UASSET_BLOB_BYTES as u64,
-        LfsPreviewUse::Sound => git_engine::MAX_SOUND_BLOB_BYTES as u64,
+        LfsPreviewUse::Image | LfsPreviewUse::Text => engine_git::MAX_IMAGE_BLOB_BYTES as u64,
+        LfsPreviewUse::Uasset => engine_git::MAX_UASSET_BLOB_BYTES as u64,
+        LfsPreviewUse::Sound => engine_git::MAX_SOUND_BLOB_BYTES as u64,
     }
 }
 
@@ -516,7 +516,7 @@ pub fn image_preview(read: ImageBlobRead, drawing: bool, renderer: SvgRenderer) 
     let notice = |notice| (ImagePreview::Notice(notice), None);
     match read {
         ImageBlobRead::Ready { mime_type, bytes, .. }
-            if drawing && mime_type == git_engine::EXCALIDRAW_MIME =>
+            if drawing && mime_type == engine_git::EXCALIDRAW_MIME =>
         {
             (drawing_preview(&bytes), None)
         }
@@ -650,12 +650,12 @@ pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -
         (Some(old), Some(new)) if old != new => {
             format!(
                 "{}{}{}",
-                git_engine::shown_path(old),
+                engine_git::shown_path(old),
                 symbols::SPACED_ARROW,
-                git_engine::shown_path(new)
+                engine_git::shown_path(new)
             )
         }
-        _ => git_engine::shown_path(&current_path(old_path, new_path)),
+        _ => engine_git::shown_path(&current_path(old_path, new_path)),
     }
 }
 
@@ -740,7 +740,7 @@ fn reverts_whole(file: &DiffFile) -> bool {
 }
 
 fn revert_blocked(file: &DiffFile) -> Option<::texts::Text> {
-    let limit = git_engine::MAX_REVERT_FILE_BYTES as u64;
+    let limit = engine_git::MAX_REVERT_FILE_BYTES as u64;
     let old = file.old_blob.as_ref().and_then(|blob| blob.lfs);
     let too_large = [&file.old_blob, &file.new_blob].into_iter().flatten().any(|blob| {
         blob.bytes > limit
@@ -831,18 +831,18 @@ fn named(file: &DiffFile, known: fn(&[u8]) -> bool) -> bool {
 }
 
 pub fn is_uasset_path(path: &str) -> bool {
-    git_engine::is_uasset_path(path.as_bytes())
+    engine_git::is_uasset_path(path.as_bytes())
 }
 
 fn previewable(file: &DiffFile) -> bool {
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
     let opaque = file.binary || lfs_status(file).is_some() || (moved && file.hunks.is_empty());
-    named(file, git_engine::is_drawing_path) || (opaque && named(file, git_engine::is_image_path))
+    named(file, engine_git::is_drawing_path) || (opaque && named(file, engine_git::is_image_path))
 }
 
 fn picture_id(file: &DiffFile, blob: &Option<DiffBlob>) -> Option<PictureId> {
     let oid = blob.as_ref()?.oid.clone()?;
-    Some(PictureId { oid, drawing: named(file, git_engine::is_drawing_path) })
+    Some(PictureId { oid, drawing: named(file, engine_git::is_drawing_path) })
 }
 
 fn shown_as(file: &DiffFile, media: Media) -> bool {

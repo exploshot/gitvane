@@ -34,7 +34,7 @@ where
         .run_mutation(interruption, Some(common), Some(job), move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
-            git_engine::require_without_jujutsu(admission.canonical(), admission.common())?;
+            engine_git::require_without_jujutsu(admission.canonical(), admission.common())?;
             let guard = gate.acquire(Arc::clone(&admission))?;
             guard.checkpoint()?;
             let canonical = admission.canonical().to_path_buf();

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use git_engine::{
+use engine_git::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
     RemoteIntent,
 };

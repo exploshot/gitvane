@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use git_engine::GitEnvironmentPolicy;
+use engine_git::GitEnvironmentPolicy;
 use git_fixtures::{commit_files, test_signature};
 use store::{SpaceHash, StoredSpaceLink};
 use tempfile::TempDir;

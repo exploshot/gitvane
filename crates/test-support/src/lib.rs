@@ -42,7 +42,7 @@ const ISOLATED_GIT_CONFIG: [&str; 8] = [
 pub const TEST_AUTHOR_NAME: &str = "Test Author";
 pub const TEST_AUTHOR_EMAIL: &str = "author@example.test";
 
-const SCRATCH_PREFIX: &str = "ngg-git-engine-test";
+const SCRATCH_PREFIX: &str = "ngg-engine-git-test";
 const INITIAL_SEQUENCE: u64 = 0;
 const SEQUENCE_INCREMENT: u64 = 1;
 static NEXT_SCRATCH_ID: AtomicU64 = AtomicU64::new(INITIAL_SEQUENCE);

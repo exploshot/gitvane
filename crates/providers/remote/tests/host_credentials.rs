@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use git_engine::{
+use engine_git::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIntent,
 };
 use providers_remote::HostSshAgent;

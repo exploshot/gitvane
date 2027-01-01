@@ -62,7 +62,7 @@ pub(crate) struct RepositoryMark {
 impl RepositoryMark {
     pub(crate) fn of(common: &Path) -> Result<Self> {
         let repository = repository_identity_from_directory(common)?.as_str().to_owned();
-        Ok(Self { repository, id: git_engine::repository_instance_id(common)? })
+        Ok(Self { repository, id: engine_git::repository_instance_id(common)? })
     }
 }
 
@@ -75,7 +75,7 @@ pub(crate) fn recognise(store: &SqlStore, mark: RepositoryMark) -> Result<String
 }
 
 pub fn trust_scope_at(store: &SqlStore, path: &str) -> Result<String> {
-    trust_scope(store, git_engine::repository_metadata(path)?.common())
+    trust_scope(store, engine_git::repository_metadata(path)?.common())
 }
 
 fn document_trust_scope(store: &SqlStore, document: &str) -> Result<String> {
@@ -176,7 +176,7 @@ pub fn create_graph_document(
     admission: &RepositoryAdmission,
     document: &str,
 ) -> Result<ChangeSummary> {
-    git_engine::validated_team_document_identifier(document)?;
+    engine_git::validated_team_document_identifier(document)?;
     if TeamDocumentKind::for_document(document).is_some() {
         return Err(rejected(TeamDocumentRejection::ReservedIdentifier));
     }

@@ -305,7 +305,7 @@ pub async fn run_with_service(
 }
 
 async fn waiting_calls(repository_path: &str) -> Result<Vec<HostedToolCall>, Failure> {
-    let repository = git_engine::repository_metadata(repository_path)?;
+    let repository = engine_git::repository_metadata(repository_path)?;
     let owner = RunOwners::default().shared(repository.common()).await;
     Ok(owner.waiting_tool_calls().await?)
 }

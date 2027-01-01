@@ -3,7 +3,7 @@ set -euo pipefail
 
 mode="${1:?expected fast or scale}"
 root="${2:?expected fixture root}"
-binary="${GITVANE_FIXTURE_BIN:?set GITVANE_FIXTURE_BIN to the built git-engine e2e_fixtures binary}"
+binary="${GITVANE_FIXTURE_BIN:?set GITVANE_FIXTURE_BIN to the built engine-git e2e_fixtures binary}"
 
 case "$mode" in
   fast)

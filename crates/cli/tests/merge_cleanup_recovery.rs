@@ -165,7 +165,7 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool, detache
     }));
     assert!(affected_position < unrelated_position);
     let tracked_content = std::fs::read(affected.join(common::TRACKED)).unwrap();
-    let staged = git_engine::stage_merge_cleanup_worktree_with(
+    let staged = engine_git::stage_merge_cleanup_worktree_with(
         &fixture.repo,
         affected.to_str().unwrap(),
         AFFECTED_BRANCH,
@@ -173,7 +173,7 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool, detache
     )
     .unwrap();
     let staging = staged.parent().unwrap();
-    let journal = git_engine::merge_cleanup_journal_path(staging).unwrap();
+    let journal = engine_git::merge_cleanup_journal_path(staging).unwrap();
     let pointer = fixture.repo.path().join(format!(
         "{JOURNAL_POINTER_PREFIX}{}",
         journal.file_name().unwrap().to_str().unwrap()
@@ -249,14 +249,14 @@ struct VanishedQuarantine {
 }
 
 fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
-    use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};
+    use engine_git::staged_directory_removal::{SnapshotEntry, SnapshotKind};
     use std::os::unix::fs::MetadataExt;
 
     let checkout = fixture.temp.path().join(VANISHED_CHECKOUT);
     std::fs::create_dir(&checkout).unwrap();
     std::fs::write(checkout.join(common::TRACKED), b"tracked").unwrap();
     std::fs::write(checkout.join(FINDER_METADATA), RECORDED_FINDER_BYTES).unwrap();
-    let staged = git_engine::stage_merge_cleanup_worktree_with(
+    let staged = engine_git::stage_merge_cleanup_worktree_with(
         &fixture.repo,
         checkout.to_str().unwrap(),
         VANISHED_BRANCH,
@@ -273,7 +273,7 @@ fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
     for entry in &mut entries {
         entry.record(&recovery).unwrap();
     }
-    let journal = git_engine::merge_cleanup_journal_path(&staging).unwrap();
+    let journal = engine_git::merge_cleanup_journal_path(&staging).unwrap();
     let staged = std::fs::metadata(&recovery).unwrap();
     let mut record: Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
     record["snapshot"] = serde_json::to_value(&entries).unwrap();

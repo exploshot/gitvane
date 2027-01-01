@@ -45,7 +45,7 @@ impl RejectedPushState {
             configured_policy: Ok(None),
             loading: false,
             selected_policy: PullPolicy::Merge,
-            list_limit: git_engine::PUSH_LOSS_LIST_LIMIT,
+            list_limit: engine_git::PUSH_LOSS_LIST_LIMIT,
             failure: None,
             pulling: false,
         }
@@ -241,10 +241,10 @@ impl RepositoryView {
                 has_comparison = true;
                 default_branch = *is_default_branch;
                 needs_expand = lost_unlisted(commits, *lost_total);
-                if !needs_expand && *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT {
+                if !needs_expand && *lost_total > engine_git::PUSH_LOSS_EXPANDED_LIMIT {
                     summary.push(' ');
                     summary
-                        .push_str(&copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT));
+                        .push_str(&copy::rejected_push_limit(engine_git::PUSH_LOSS_EXPANDED_LIMIT));
                 }
                 rows = commits
                     .iter()
@@ -254,7 +254,7 @@ impl RepositoryView {
                     })
                     .collect();
                 if *total > commits.len()
-                    && self.rejected_push.list_limit < git_engine::PUSH_LOSS_EXPANDED_LIMIT
+                    && self.rejected_push.list_limit < engine_git::PUSH_LOSS_EXPANDED_LIMIT
                 {
                     let expand = cx.entity();
                     rows.push(
@@ -265,7 +265,7 @@ impl RepositoryView {
                             press_if(!self.rejected_push.pulling, move |_, _, cx| {
                                 expand.update(cx, |view, cx| {
                                     view.rejected_push.list_limit =
-                                        git_engine::PUSH_LOSS_EXPANDED_LIMIT;
+                                        engine_git::PUSH_LOSS_EXPANDED_LIMIT;
                                     view.load_rejected_push(cx);
                                 });
                             }),

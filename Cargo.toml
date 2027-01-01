@@ -5,7 +5,7 @@ members = [
     "crates/shared-errors",
     "crates/shared-types",
     "crates/webview-wire",
-    "crates/git-engine",
+    "crates/engine/git",
     "crates/gitvane-core",
     "crates/review-analysis",
     "crates/dependency-insights",
@@ -25,7 +25,7 @@ members = [
     "crates/gitvane-gpui",
     "crates/companion-client-ffi",
     "crates/gitvane-terminal",
-    "crates/lore-engine",
+    "crates/engine/lore",
 ]
 
 [workspace.package]
@@ -65,8 +65,8 @@ notify = "=7.0.0"
 shared-errors = { path = "crates/shared-errors" }
 shared-types = { path = "crates/shared-types" }
 webview-wire = { path = "crates/webview-wire" }
-git-engine = { path = "crates/git-engine" }
-lore-engine = { path = "crates/lore-engine" }
+engine-git = { path = "crates/engine/git" }
+engine-lore = { path = "crates/engine/lore" }
 gitvane-cli = { path = "crates/cli" }
 gitvane-core = { path = "crates/gitvane-core" }
 review-analysis = { path = "crates/review-analysis" }

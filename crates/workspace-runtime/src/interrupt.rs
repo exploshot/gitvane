@@ -31,14 +31,14 @@ impl Signals {
 
     pub async fn exit_when_received(mut self) {
         let status = self.received().await;
-        git_engine::finish_open_changes();
+        engine_git::finish_open_changes();
         std::process::exit(status)
     }
 
     pub async fn exit_unless_completed(mut self, report: impl FnOnce() -> bool + Send + 'static) {
         let mut status = self.received().await;
-        git_engine::finish_open_changes();
-        if git_engine::completed_while_ending() {
+        engine_git::finish_open_changes();
+        if engine_git::completed_while_ending() {
             status = self.received().await;
         }
         let reported = tokio::select! {
@@ -70,7 +70,7 @@ async fn hung_up(signal: &mut Option<Signal>) {
 }
 
 pub async fn wait_if_ending() {
-    if git_engine::is_ending() && !git_engine::completed_while_ending() {
+    if engine_git::is_ending() && !engine_git::completed_while_ending() {
         std::future::pending::<()>().await;
     }
 }

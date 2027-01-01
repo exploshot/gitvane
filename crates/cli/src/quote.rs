@@ -23,7 +23,7 @@ pub fn push_quoted(text: &mut String, path: &str, quote_space: bool) {
 }
 
 pub fn push_path(text: &mut String, identity: &str, shown: &str, quote_space: bool) {
-    if git_engine::readable_path(identity).is_some() {
+    if engine_git::readable_path(identity).is_some() {
         text.push_str(&crate::output::terminal_safe_field(shown));
     } else {
         push_quoted(text, shown, quote_space);
@@ -35,6 +35,6 @@ pub fn display_names<'a>(
 ) -> BTreeMap<&'a str, String> {
     identities
         .into_iter()
-        .filter_map(|identity| Some((identity.as_str(), git_engine::readable_path(identity)?)))
+        .filter_map(|identity| Some((identity.as_str(), engine_git::readable_path(identity)?)))
         .collect()
 }

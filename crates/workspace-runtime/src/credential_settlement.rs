@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use git_engine::CredentialSource;
+use engine_git::CredentialSource;
 use shared_errors::{Error, Result};
 
 const CREDENTIAL_REJECT_OPERATION: &str = "git_credential_reject";

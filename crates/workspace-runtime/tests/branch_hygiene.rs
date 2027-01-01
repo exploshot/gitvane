@@ -277,13 +277,13 @@ fn cleanup_plan_includes_a_missing_registered_worktree() {
     let worktree_path = root.path().join("topic-worktree");
     let repository_path_text = repository_path.to_str().unwrap();
     let worktree_path_text = worktree_path.to_str().unwrap();
-    git_engine::add_worktree_with_placement(
+    engine_git::add_worktree_with_placement(
         repository_path_text,
         "topic-worktree",
         worktree_path_text,
         "topic",
-        git_engine::WorktreePlacement::OutsideRepository,
-        git_engine::GitEnvironmentPolicy::HonourCaller,
+        engine_git::WorktreePlacement::OutsideRepository,
+        engine_git::GitEnvironmentPolicy::HonourCaller,
     )
     .unwrap();
     std::fs::remove_dir_all(&worktree_path).unwrap();
@@ -319,13 +319,13 @@ fn cleanup_from_linked_checkout_skips_main_worktree_and_keeps_later_candidate() 
     let runner_path = root.path().join("runner-worktree");
     let repository_path_text = repository_path.to_str().unwrap();
     let runner_path_text = runner_path.to_str().unwrap();
-    git_engine::add_worktree_with_placement(
+    engine_git::add_worktree_with_placement(
         repository_path_text,
         "runner-worktree",
         runner_path_text,
         "runner",
-        git_engine::WorktreePlacement::OutsideRepository,
-        git_engine::GitEnvironmentPolicy::HonourCaller,
+        engine_git::WorktreePlacement::OutsideRepository,
+        engine_git::GitEnvironmentPolicy::HonourCaller,
     )
     .unwrap();
     let report = classify(runner_path_text, "main").unwrap();
@@ -366,13 +366,13 @@ async fn ignored_only_landed_worktree_needs_opt_in_and_previews_secret_path() {
     let worktree_path = root.path().join("topic-worktree");
     let repository_path_text = repository_path.to_str().unwrap();
     let worktree_path_text = worktree_path.to_str().unwrap();
-    git_engine::add_worktree_with_placement(
+    engine_git::add_worktree_with_placement(
         repository_path_text,
         "topic-worktree",
         worktree_path_text,
         "topic",
-        git_engine::WorktreePlacement::OutsideRepository,
-        git_engine::GitEnvironmentPolicy::HonourCaller,
+        engine_git::WorktreePlacement::OutsideRepository,
+        engine_git::GitEnvironmentPolicy::HonourCaller,
     )
     .unwrap();
     let ignored_path = worktree_path.join(".env");
@@ -411,35 +411,35 @@ async fn ignored_only_landed_worktree_needs_opt_in_and_previews_secret_path() {
     } if branch_name == "topic" && path == worktree_path_text)
     ));
 
-    let candidate = git_engine::MergeCleanupCandidate {
+    let candidate = engine_git::MergeCleanupCandidate {
         branch_name: "topic".to_owned(),
         tip_oid: tip.to_string(),
     };
-    let condition = git_engine::BranchCleanupCondition::Hygiene {
+    let condition = engine_git::BranchCleanupCondition::Hygiene {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
         verdict: Box::new(topic.verdict.clone()),
         include_ignored: false,
     };
-    let refused = git_engine::cleanup_branch(
+    let refused = engine_git::cleanup_branch(
         repository_path_text,
         &candidate,
         &condition,
-        git_engine::GitEnvironmentPolicy::HonourCaller,
+        engine_git::GitEnvironmentPolicy::HonourCaller,
     );
     assert!(matches!(refused, Err(shared_errors::Error::WorktreeRemoveIgnored { .. })));
     assert!(ignored_path.is_file());
-    let condition = git_engine::BranchCleanupCondition::Hygiene {
+    let condition = engine_git::BranchCleanupCondition::Hygiene {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
         verdict: Box::new(topic.verdict.clone()),
         include_ignored: true,
     };
-    let actual = git_engine::cleanup_branch(
+    let actual = engine_git::cleanup_branch(
         repository_path_text,
         &candidate,
         &condition,
-        git_engine::GitEnvironmentPolicy::HonourCaller,
+        engine_git::GitEnvironmentPolicy::HonourCaller,
     );
     assert!(actual.is_ok(), "{actual:?}");
     assert!(!ignored_path.exists());
@@ -468,7 +468,7 @@ async fn hygiene_reports_pending_journals_and_snapshots_once_when_every_candidat
     let mut options = git2::WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
     repo.worktree("feature", &checkout, Some(&options)).expect("worktree");
-    git_engine::stage_merge_cleanup_worktree_with(
+    engine_git::stage_merge_cleanup_worktree_with(
         &repo,
         checkout.to_str().expect("path"),
         "feature",
@@ -574,7 +574,7 @@ async fn cleanup_preflight_separates_refusals_and_faults_and_continues() {
             additional.push(path);
         }
         assert_eq!(
-            git_engine::list_worktrees(repo.workdir().unwrap().to_str().unwrap()).unwrap().len(),
+            engine_git::list_worktrees(repo.workdir().unwrap().to_str().unwrap()).unwrap().len(),
             4
         );
         let refused = git2::Repository::open(&additional[0]).expect("refused repository");
@@ -588,7 +588,7 @@ async fn cleanup_preflight_separates_refusals_and_faults_and_continues() {
         assert!(!checkout.join("submodule/.git").exists());
         assert!(!admin.join("HEAD").exists());
         let repo_path = repo.workdir().expect("workdir").to_str().expect("path");
-        let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+        let preflight = engine_git::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
         let refusal = preflight.check("refused", false).expect_err("unpushed submodule work");
         assert!(matches!(refusal, shared_errors::Error::WorktreeRemoveDirty { .. }));
         assert_eq!(refusal.class(), shared_errors::ErrorClass::Refused);
@@ -641,11 +641,11 @@ async fn cleanup_preflight_separates_refusals_and_faults_and_continues() {
                     panic!("cleanup operation")
                 };
                 assert_eq!(candidate.branch_name, "z-clean");
-                std::future::ready(git_engine::cleanup_branch(
+                std::future::ready(engine_git::cleanup_branch(
                     repo_path,
                     &candidate,
                     &condition,
-                    git_engine::GitEnvironmentPolicy::HonourCaller,
+                    engine_git::GitEnvironmentPolicy::HonourCaller,
                 ))
             },
         )

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use git_engine::GitEnvironmentPolicy;
+use engine_git::GitEnvironmentPolicy;
 use shared_errors::{Error, LfsDownloadRefusal, Result};
 use shared_types::remote_protocol::MAX_LFS_PART_BYTES;
 use shared_types::{LeftLfsFile, LfsPart};
@@ -52,7 +52,7 @@ fn worktree_directory(repository: &Path) -> Result<PathBuf> {
     let path = repository
         .to_str()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: repository.to_owned() })?;
-    let (metadata, _) = git_engine::repository_metadata_with_common_pin(path)?;
+    let (metadata, _) = engine_git::repository_metadata_with_common_pin(path)?;
     Ok(metadata.gitdir().to_path_buf())
 }
 
@@ -104,15 +104,15 @@ pub(crate) fn receive_part(
     if bytes.len() > MAX_LFS_PART_BYTES {
         return Err(refused(LfsDownloadRefusal::TooLarge));
     }
-    let is_complete = git_engine::receive_lfs_part(repo_path, blob_oid, part.offset, &bytes)?;
+    let is_complete = engine_git::receive_lfs_part(repo_path, blob_oid, part.offset, &bytes)?;
     if is_complete {
-        git_engine::fill_stored_lfs_object(repo_path, environment, blob_oid)?;
+        engine_git::fill_stored_lfs_object(repo_path, environment, blob_oid)?;
     }
     Ok(is_complete)
 }
 
 pub fn abandon_upload(repo_path: &str, blob_oid: &str) {
-    if let Err(error) = git_engine::abandon_lfs_upload(repo_path, blob_oid) {
+    if let Err(error) = engine_git::abandon_lfs_upload(repo_path, blob_oid) {
         tracing::warn!(%error, repo_path, "an unfinished Git LFS upload was left behind");
     }
 }
@@ -121,7 +121,7 @@ pub fn retire_unfinished_uploads(repository: &Path) -> Result<()> {
     let repo_path = repository
         .to_str()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: repository.to_owned() })?;
-    if let Err(error) = git_engine::retire_lfs_uploads(repo_path) {
+    if let Err(error) = engine_git::retire_lfs_uploads(repo_path) {
         tracing::warn!(%error, repo_path, "unfinished Git LFS uploads were left behind");
     }
     Ok(())

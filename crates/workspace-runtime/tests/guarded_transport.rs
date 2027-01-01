@@ -1,6 +1,6 @@
 #![cfg(unix)]
 use agents::{LeaseService, SystemLeaseClock};
-use git_engine::{CredentialRequest, CredentialSource, GitCredential, TransportCheckpointPhase};
+use engine_git::{CredentialRequest, CredentialSource, GitCredential, TransportCheckpointPhase};
 use git_fixtures::commit_blobs;
 use shared_errors::Error;
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus, PushRequest};
@@ -146,18 +146,18 @@ async fn fetch_beside_held_cleanup(run_id: Option<&str>) {
     let target = match run_id {
         Some(run_id) => {
             let target =
-                fixture.local.path().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id);
+                fixture.local.path().join(engine_git::AGENT_WORKTREE_DIRECTORY).join(run_id);
             std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             fixture.local.worktree(branch, &target, None).unwrap();
             target.canonicalize().unwrap()
         }
         None => {
-            git_engine::add_worktree(
+            engine_git::add_worktree(
                 fixture.path.to_str().unwrap(),
                 branch,
                 branch,
                 branch,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                engine_git::GitEnvironmentPolicy::ScrubInherited,
             )
             .unwrap();
             fixture.path.join(branch).canonicalize().unwrap()
@@ -176,11 +176,11 @@ async fn fetch_beside_held_cleanup(run_id: Option<&str>) {
         .acquire_for_operation(
             Arc::new(fixture.scope.admit(&fixture.path).unwrap()),
             &MutationOperation::CleanupBranch {
-                candidate: git_engine::MergeCleanupCandidate {
+                candidate: engine_git::MergeCleanupCandidate {
                     branch_name: branch.into(),
                     tip_oid: fixture.initial.to_string(),
                 },
-                condition: git_engine::BranchCleanupCondition::Head,
+                condition: engine_git::BranchCleanupCondition::Head,
             },
         )
         .unwrap();
@@ -194,7 +194,7 @@ async fn fetch_beside_held_cleanup(run_id: Option<&str>) {
             path: fixture.path.clone(),
             operation: Fixture::fetch(),
             job: None,
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             data_dir: fixture._root.path().join("data"),
         },
     )
@@ -275,7 +275,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
                     path: fixture.path.clone(),
                     operation,
                     job: None,
-                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
                     data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
                 },
             )
@@ -298,7 +298,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
                     path: fixture.path.clone(),
                     operation,
                     job: None,
-                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
                     data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
                 },
             )
@@ -324,7 +324,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
             path: fixture.path.clone(),
             operation: Fixture::fetch(),
             job: None,
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )
@@ -344,7 +344,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
             path: fixture.path.clone(),
             operation: Fixture::pull(),
             job: None,
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )
@@ -366,7 +366,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
             path: fixture.path.clone(),
             operation: Fixture::push(),
             job: None,
-            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
             data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )
@@ -414,7 +414,7 @@ async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication()
             Fixture::fetch(),
             None,
             task_gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
             move |phase| {
                 if phase == TransportCheckpointPhase::FetchBeforeTipUpdate {
                     if let Some(entered) = task_entered.lock().unwrap().take() {
@@ -484,7 +484,7 @@ async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication()
             Fixture::push(),
             None,
             task_gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
             move |phase| {
                 if phase == TransportCheckpointPhase::PushBeforeUpload {
                     if let Some(entered) = task_entered.lock().unwrap().take() {

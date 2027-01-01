@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git_engine::RevisionBlobReader;
+use engine_git::RevisionBlobReader;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use shared_errors::{CodeIndexSkip, Error};

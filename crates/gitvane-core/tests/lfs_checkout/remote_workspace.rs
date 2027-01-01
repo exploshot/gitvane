@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use git_engine::{GitEnvironmentPolicy, LfsFile, LfsObject, LfsPermission};
+use engine_git::{GitEnvironmentPolicy, LfsFile, LfsObject, LfsPermission};
 use gitvane_core::lfs_checkout::{left_pointer_lines, split_questions};
 use gitvane_core::lfs_download::LfsDownloads;
 use gitvane_core::remote_lfs::RemoteWorkspace;
@@ -38,7 +38,7 @@ impl LfsHost for &RemoteHost<'_> {
         let ReadOperation::LfsDownloadInfo { blob_oid, preview, .. } = operation else {
             panic!("the host was asked for something else")
         };
-        let object = git_engine::lfs_object_to_download(self.root, &blob_oid, preview)?;
+        let object = engine_git::lfs_object_to_download(self.root, &blob_oid, preview)?;
         Ok(ReadResult::LfsDownloadInfo(RemoteLfsDownloadInfo {
             oid: object.oid().to_owned(),
             size: object.size(),
@@ -53,14 +53,14 @@ impl LfsHost for &RemoteHost<'_> {
         };
         let Some(LfsPart { offset, bytes_base64 }) = part else {
             *self.given_up.lock().unwrap() += 1;
-            git_engine::abandon_lfs_upload(self.root, &blob_oid)?;
+            engine_git::abandon_lfs_upload(self.root, &blob_oid)?;
             return Ok(MutationResult::StoreLfsObject(false));
         };
         let bytes = STANDARD.decode(bytes_base64).unwrap();
-        let is_complete = git_engine::receive_lfs_part(self.root, &blob_oid, offset, &bytes)?;
+        let is_complete = engine_git::receive_lfs_part(self.root, &blob_oid, offset, &bytes)?;
         if is_complete {
             let environment = GitEnvironmentPolicy::ScrubInherited;
-            git_engine::fill_stored_lfs_object(self.root, environment, &blob_oid)?;
+            engine_git::fill_stored_lfs_object(self.root, environment, &blob_oid)?;
         }
         Ok(MutationResult::StoreLfsObject(is_complete))
     }

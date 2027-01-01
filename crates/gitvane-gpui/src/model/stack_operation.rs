@@ -211,7 +211,7 @@ pub fn step_entries(operation: &StackOperation) -> Vec<StackEntry> {
         .steps
         .iter()
         .map(|step| {
-            let state = if git_engine::stack_step_excluded_from_restack(&operation.id, step) {
+            let state = if engine_git::stack_step_excluded_from_restack(&operation.id, step) {
                 copy::STACK_STEP_OUTSIDE_SUBTREE
             } else {
                 step_state_label(step.state)

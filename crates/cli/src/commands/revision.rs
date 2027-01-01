@@ -3,7 +3,7 @@ use crate::reply::{
 };
 use crate::target::Target;
 use clap::{ArgGroup, Args};
-use git_engine::RepositoryPathQuery;
+use engine_git::RepositoryPathQuery;
 use shared_errors::Error;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -53,7 +53,7 @@ pub async fn rev_parse(target: &Target, args: RevParseArgs) -> Result<Output, Fa
     let (operation, data) = match args {
         RevParseArgs { revision: Some(revision), .. } if revision.ends_with(TREE_PEEL) => {
             let repository = target.local()?.repository_path()?;
-            (REV_PARSE_COMMAND, git_engine::resolve_object_id(repository, &revision)?)
+            (REV_PARSE_COMMAND, engine_git::resolve_object_id(repository, &revision)?)
         }
         RevParseArgs { revision: Some(revision), .. } => {
             (REV_PARSE_COMMAND, resolve_revision(target, REV_PARSE_COMMAND, &revision).await?)
@@ -77,7 +77,7 @@ pub async fn rev_parse(target: &Target, args: RevParseArgs) -> Result<Output, Fa
 }
 
 fn repository_path(target: &Target, query: &RepositoryPathQuery) -> Result<String, Failure> {
-    let path = git_engine::repository_path_of(target.local()?.repository_path()?, query)?;
+    let path = engine_git::repository_path_of(target.local()?.repository_path()?, query)?;
     match path.to_str() {
         Some(path) => Ok(path.to_owned()),
         None => Err(Error::RepositoryPathUnavailable { path }.into()),

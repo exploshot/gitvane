@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use git_engine::{CodeIndexReader, IndexableFile, code_symbols};
+use engine_git::{CodeIndexReader, IndexableFile, code_symbols};
 use shared_errors::{CodeIndexSkip, Error, Result};
 use store::{
     CodeChunk, CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodePostings, CodeSegment,

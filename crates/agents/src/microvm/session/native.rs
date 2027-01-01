@@ -347,7 +347,7 @@ fn reclaim_scratch(
 
 pub(super) fn recover_recorded_worktree(record: &MicroVmRecord, started: bool) -> Result<()> {
     let id = &record.session.session_id;
-    git_engine::recover_agent_worktree_microvm_gitdir(
+    engine_git::recover_agent_worktree_microvm_gitdir(
         &record.worktree_identity,
         record.session.run_id,
         started,

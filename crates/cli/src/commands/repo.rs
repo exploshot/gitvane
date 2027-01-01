@@ -529,9 +529,9 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
     let store = store::open_peer_sql_store(&directory)?;
     let mut settings = SettingsScopes {
         app: operational_settings::app_settings(&store)?,
-        signing: git_engine::get_signing_settings(
+        signing: engine_git::get_signing_settings(
             None,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            engine_git::GitEnvironmentPolicy::HonourCaller,
         )?,
         repository: RepositorySettings::default(),
         agents_runs: agents_runs_display(None),
@@ -879,7 +879,7 @@ impl SettingsKey {
         let config_key = self
             .signing_config_key()
             .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
-        git_engine::set_global_signing_value(config_key, value)
+        engine_git::set_global_signing_value(config_key, value)
     }
 
     fn unset_value(&self, settings: &SettingsScopes) -> Result<String, Error> {
@@ -1243,18 +1243,18 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 return Err(result_mismatch(SETTINGS_SHOW_COMMAND));
             };
             let metadata =
-                git_engine::repository_metadata(local.path().to_str().ok_or_else(|| {
+                engine_git::repository_metadata(local.path().to_str().ok_or_else(|| {
                     Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
                 })?)?;
             let directory = data_dir::app_data_dir()?;
             let store = store::open_peer_sql_store(&directory)?;
             let mut settings = SettingsScopes {
                 app: operational_settings::app_settings(&store)?,
-                signing: git_engine::get_signing_settings(
+                signing: engine_git::get_signing_settings(
                     Some(local.path().to_str().ok_or_else(|| Error::Validation {
                         reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?),
-                    git_engine::GitEnvironmentPolicy::HonourCaller,
+                    engine_git::GitEnvironmentPolicy::HonourCaller,
                 )?,
                 repository: workspace_runtime::repository_settings::read(
                     &store,
@@ -1365,11 +1365,11 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                         }
                         signing if signing.signing_config_key().is_some() => {
                             signing.store_signing_value(value)?;
-                            settings.signing = git_engine::get_signing_settings(
+                            settings.signing = engine_git::get_signing_settings(
                                 Some(local.path().to_str().ok_or_else(|| Error::Validation {
                                     reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
                                 })?),
-                                git_engine::GitEnvironmentPolicy::HonourCaller,
+                                engine_git::GitEnvironmentPolicy::HonourCaller,
                             )?;
                         }
                         app => {
@@ -1388,11 +1388,11 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     let value = key.unset_value(&settings)?;
                     if key.signing_config_key().is_some() {
                         key.store_signing_value(&value)?;
-                        settings.signing = git_engine::get_signing_settings(
+                        settings.signing = engine_git::get_signing_settings(
                             Some(local.path().to_str().ok_or_else(|| Error::Validation {
                                 reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
                             })?),
-                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                            engine_git::GitEnvironmentPolicy::HonourCaller,
                         )?;
                     } else {
                         apply_key(&store, Some(metadata.common()), &mut settings, &key, &value)?;
@@ -1407,7 +1407,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 return Err(confirm_fork_remote_refusal());
             };
             let metadata =
-                git_engine::repository_metadata(local.path().to_str().ok_or_else(|| {
+                engine_git::repository_metadata(local.path().to_str().ok_or_else(|| {
                     Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
                 })?)?;
             let directory = data_dir::app_data_dir()?;

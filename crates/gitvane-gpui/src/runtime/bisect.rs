@@ -84,7 +84,7 @@ impl RepositoryRuntime {
             };
             let progress = ChannelProgress { events };
             let worktree = state.worktree_path.clone();
-            git_engine::mark_bisect_run(&worktree)?;
+            engine_git::mark_bisect_run(&worktree)?;
             let end = bisect_run::run(
                 &setup,
                 state,
@@ -109,7 +109,7 @@ impl RepositoryRuntime {
             )
             .await;
             if !*ending.borrow() {
-                git_engine::take_bisect_run_mark(&worktree)?;
+                engine_git::take_bisect_run_mark(&worktree)?;
             }
             end
         });
@@ -127,7 +127,7 @@ impl RepositoryRuntime {
         run_on(
             &self.handle,
             run_blocking(INTERRUPTED_RUN_OPERATION, move || {
-                Ok(!running && git_engine::take_bisect_run_mark(&worktree_path)?)
+                Ok(!running && engine_git::take_bisect_run_mark(&worktree_path)?)
             }),
         )
     }

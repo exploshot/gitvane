@@ -8,7 +8,7 @@ use agents::{
     RunContext, RunnerControlFrame, RunnerExitEvidence, RunnerOutputFrame, RunnerStopVerdict,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
-use git_engine::AgentWorktreeIdentity;
+use engine_git::AgentWorktreeIdentity;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ModelKeyRefusal};
 use shared_types::agent_runtime::{AgentRunId, RunAttempt, WorktreeId};
 use shared_types::microvm::{GuestExit, SessionEvent};

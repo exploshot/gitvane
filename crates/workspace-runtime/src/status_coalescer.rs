@@ -10,7 +10,7 @@ use futures_util::future::{BoxFuture, Shared};
 use shared_errors::{Error, Result};
 use shared_types::RepositoryStatus;
 
-use git_engine::STATUS_RUN_DEADLINE;
+use engine_git::STATUS_RUN_DEADLINE;
 
 const COALESCER_OPERATION: &str = "status_coalescer";
 const COALESCER_POISONED: &str = "status coalescer lock poisoned";

@@ -194,18 +194,18 @@ fn admitted_review_request(
 ) -> shared_types::local_agent_review::StartLocalAgentReviewRequest {
     let head = detached_commit(fixture, fixture.head, SECOND_CONTENT);
     let path = fixture.path.to_str().expect("repository path");
-    let created = git_engine::create_local_pull_request(
+    let created = engine_git::create_local_pull_request(
         path,
-        &git_engine::CreateLocalPullRequestRequest {
-            id: git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+        &engine_git::CreateLocalPullRequestRequest {
+            id: engine_git::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
             title: "admitted review".to_owned(),
             base: fixture.head.to_string(),
             head: head.to_string(),
         },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("create local review");
-    let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
+    let engine_git::CreateLocalPullRequestOutcome::Created(record) = created else {
         panic!("local review refused")
     };
     shared_types::local_agent_review::StartLocalAgentReviewRequest {
@@ -413,11 +413,11 @@ async fn local_review_agent_settle_refuses_git_swap_during_settlement_before_mut
     .await
     .expect_err("Git replacement must refuse settlement");
     assert_eq!(refusal.code(), "repository_not_in_session");
-    let id = git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID");
+    let id = engine_git::LocalPullRequestId::parse(REVIEW_ID).expect("review ID");
     let reopened =
-        git_engine::open_local_pull_request(fixture.path.to_str().expect("repository path"), &id)
+        engine_git::open_local_pull_request(fixture.path.to_str().expect("repository path"), &id)
             .expect("replacement review");
-    let git_engine::OpenLocalPullRequestOutcome::Found(reopened) = reopened else {
+    let engine_git::OpenLocalPullRequestOutcome::Found(reopened) = reopened else {
         panic!("replacement review missing")
     };
     assert_eq!(reopened.revision_oid, report.source_revision_oid.as_str());
@@ -906,18 +906,18 @@ async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store
     let head = detached_commit(&fixture, fixture.head, SECOND_CONTENT);
     let path = fixture.path.canonicalize().expect("repository path");
     let repository_path = path.to_str().expect("repository UTF-8");
-    let created = git_engine::create_local_pull_request(
+    let created = engine_git::create_local_pull_request(
         repository_path,
-        &git_engine::CreateLocalPullRequestRequest {
-            id: git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+        &engine_git::CreateLocalPullRequestRequest {
+            id: engine_git::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
             title: "review".to_owned(),
             base: fixture.head.to_string(),
             head: head.to_string(),
         },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("create local review");
-    let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
+    let engine_git::CreateLocalPullRequestOutcome::Created(record) = created else {
         panic!("local review refused")
     };
     let review = review_fixture(
@@ -1012,7 +1012,7 @@ async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store
     let threads = workspace_runtime::local_review_threads::ReviewThreads::open(
         &sql,
         repository_path,
-        &git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+        &engine_git::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
     )
     .expect("open threads")
     .threads()

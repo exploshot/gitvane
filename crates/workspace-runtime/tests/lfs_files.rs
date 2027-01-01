@@ -98,7 +98,7 @@ async fn files_left_in(scope: &Arc<RepositoryScope>, worktree: &Path) -> Vec<Lef
         worktree.to_path_buf(),
         ReadOperation::LfsFilesLeft { only_failed: false },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()

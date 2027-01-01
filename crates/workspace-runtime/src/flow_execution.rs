@@ -503,7 +503,7 @@ fn record_task(
     local_pull_request_id: String,
 ) -> Result<()> {
     shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
-    git_engine::LocalPullRequestId::parse(&local_pull_request_id)?;
+    engine_git::LocalPullRequestId::parse(&local_pull_request_id)?;
     let entry = current_entry_mut(&mut execution.nodes, &execution.current_node_id)?;
     let attempt_limit = usize::try_from(entry.attempts)
         .map_err(|_| rejected(FlowRejection::SimulationLimit))?

@@ -20,7 +20,7 @@ const PLANNED_SNAPSHOT_MISSING: &str = "planned eviction is missing from the foo
 async fn managed_key(
     store: &store::SqlStore,
     manifest: &PullRequestSnapshotManifest,
-) -> Result<git_engine::ManagedReviewKey, Error> {
+) -> Result<engine_git::ManagedReviewKey, Error> {
     let account = store
         .find_provider_account(store::RecordId::parse(&manifest.provider_account_id)?)
         .await?
@@ -36,7 +36,7 @@ async fn managed_key(
             detail: REPOSITORY_NOT_CACHED.to_owned(),
         })?;
     let origin = providers::transport::origin::InstanceOrigin::parse(&account.origin)?;
-    git_engine::ManagedReviewKey::parse_with_port(
+    engine_git::ManagedReviewKey::parse_with_port(
         account.host.as_str(),
         origin.port(),
         &repository.remote_repository_id,
@@ -45,7 +45,7 @@ async fn managed_key(
 
 pub async fn pinned_review_keys(
     store: &store::SqlStore,
-) -> Result<BTreeSet<git_engine::ManagedReviewKey>, Error> {
+) -> Result<BTreeSet<engine_git::ManagedReviewKey>, Error> {
     let mut keys = BTreeSet::new();
     for manifest in store
         .list_all_pull_request_snapshots()
@@ -66,9 +66,9 @@ pub fn offline_quota_bytes(store: &store::SqlStore) -> Result<u64, Error> {
 
 async fn with_review_root<T: Send + 'static>(
     app_data_dir: PathBuf,
-    work: impl FnOnce(&git_engine::ManagedReviewRoot) -> Result<T, Error> + Send + 'static,
+    work: impl FnOnce(&engine_git::ManagedReviewRoot) -> Result<T, Error> + Send + 'static,
 ) -> Result<T, Error> {
-    tokio::task::spawn_blocking(move || work(&git_engine::ManagedReviewRoot::open(&app_data_dir)?))
+    tokio::task::spawn_blocking(move || work(&engine_git::ManagedReviewRoot::open(&app_data_dir)?))
         .await
         .map_err(|_| Error::ReviewRepository {
             reason: shared_errors::ReviewRepositoryRejection::PreparationPanicked,
@@ -77,10 +77,10 @@ async fn with_review_root<T: Send + 'static>(
 
 async fn sandbox_bytes(
     app_data_dir: PathBuf,
-    managed: git_engine::ManagedReviewKey,
+    managed: engine_git::ManagedReviewKey,
 ) -> Result<Option<u64>, Error> {
     with_review_root(app_data_dir, move |root| {
-        git_engine::managed_review_repository_bytes(root, &managed)
+        engine_git::managed_review_repository_bytes(root, &managed)
     })
     .await
 }
@@ -102,7 +102,7 @@ pub async fn pull_request_snapshot_usage(
 #[derive(Debug, Clone)]
 pub struct SnapshotFootprint {
     pub key: PullRequestSnapshotKey,
-    pub repository: git_engine::ManagedReviewKey,
+    pub repository: engine_git::ManagedReviewKey,
     pub pinned: bool,
     pub opened_at: i64,
     pub body_bytes: u64,
@@ -111,7 +111,7 @@ pub struct SnapshotFootprint {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SnapshotEviction {
     pub snapshots: Vec<PullRequestSnapshotKey>,
-    pub repositories: Vec<git_engine::ManagedReviewKey>,
+    pub repositories: Vec<engine_git::ManagedReviewKey>,
     pub remaining_bytes: u64,
 }
 
@@ -129,7 +129,7 @@ fn release(total: u64, bytes: u64, budget_bytes: u64) -> Result<u64, Error> {
 
 pub fn plan_eviction(
     footprints: &[SnapshotFootprint],
-    sandbox_bytes: &BTreeMap<git_engine::ManagedReviewKey, u64>,
+    sandbox_bytes: &BTreeMap<engine_git::ManagedReviewKey, u64>,
     open: &HashSet<PullRequestSnapshotKey>,
     budget_bytes: u64,
 ) -> Result<SnapshotEviction, Error> {
@@ -149,7 +149,7 @@ pub fn plan_eviction(
     for bytes in sandbox_bytes.values() {
         used = charge(used, *bytes, budget_bytes)?;
     }
-    let mut sharing: BTreeMap<&git_engine::ManagedReviewKey, usize> = BTreeMap::new();
+    let mut sharing: BTreeMap<&engine_git::ManagedReviewKey, usize> = BTreeMap::new();
     for footprint in footprints {
         *sharing.entry(&footprint.repository).or_default() += 1;
     }
@@ -190,7 +190,7 @@ pub async fn enforce_snapshot_budget(
 
 struct CollectedFootprints {
     footprints: Vec<SnapshotFootprint>,
-    sandboxes: BTreeMap<git_engine::ManagedReviewKey, u64>,
+    sandboxes: BTreeMap<engine_git::ManagedReviewKey, u64>,
     unresolved: Option<Error>,
 }
 
@@ -329,7 +329,7 @@ pub async fn apply_eviction(
     store: &store::SqlStore,
     app_data_dir: &std::path::Path,
     footprints: &[SnapshotFootprint],
-    sandboxes: &BTreeMap<git_engine::ManagedReviewKey, u64>,
+    sandboxes: &BTreeMap<engine_git::ManagedReviewKey, u64>,
     planned: SnapshotEviction,
     budget_bytes: u64,
 ) -> Result<SnapshotEviction, Error> {
@@ -361,7 +361,7 @@ pub async fn apply_eviction(
         }
         let removed = repository.clone();
         with_review_root(app_data_dir.to_path_buf(), move |root| {
-            git_engine::remove_managed_review_repository(root, &removed)
+            engine_git::remove_managed_review_repository(root, &removed)
         })
         .await?;
         applied.repositories.push(repository);

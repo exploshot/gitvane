@@ -62,7 +62,7 @@ pub struct LinkedPullRequests {
 
 #[derive(Debug, Clone)]
 pub enum LocalListing {
-    Listed(Vec<git_engine::LocalPullRequest>),
+    Listed(Vec<engine_git::LocalPullRequest>),
     RemoteEndpoint,
     Unavailable(NotLinkedReason),
     Refused(LocalReviewRefusal),
@@ -72,7 +72,7 @@ pub enum LocalListing {
 pub enum RepositoryPullRequests {
     NotLinked(NotLinkedReason),
     Ambiguous(Vec<String>),
-    Local(Vec<git_engine::LocalPullRequest>),
+    Local(Vec<engine_git::LocalPullRequest>),
     Linked(Box<LinkedPullRequests>),
 }
 
@@ -143,21 +143,21 @@ pub fn unavailable_reason(error: &Error) -> Option<NotLinkedReason> {
     })
 }
 
-async fn list_local(path: PathBuf) -> Result<git_engine::ListLocalPullRequestsOutcome> {
-    run_blocking(LOCAL_LIST_OPERATION, move || git_engine::list_local_pull_requests(utf8(&path)?))
+async fn list_local(path: PathBuf) -> Result<engine_git::ListLocalPullRequestsOutcome> {
+    run_blocking(LOCAL_LIST_OPERATION, move || engine_git::list_local_pull_requests(utf8(&path)?))
         .await
 }
 
-pub fn local_pull_request_records(path: &str) -> Result<Vec<git_engine::LocalPullRequest>> {
-    match git_engine::list_local_pull_requests(path)? {
-        git_engine::ListLocalPullRequestsOutcome::Listed(records) => Ok(records),
-        git_engine::ListLocalPullRequestsOutcome::Refused(refusal) => {
+pub fn local_pull_request_records(path: &str) -> Result<Vec<engine_git::LocalPullRequest>> {
+    match engine_git::list_local_pull_requests(path)? {
+        engine_git::ListLocalPullRequestsOutcome::Listed(records) => Ok(records),
+        engine_git::ListLocalPullRequestsOutcome::Refused(refusal) => {
             Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&refusal) })
         }
     }
 }
 
-async fn list_local_records(path: PathBuf) -> Result<Vec<git_engine::LocalPullRequest>> {
+async fn list_local_records(path: PathBuf) -> Result<Vec<engine_git::LocalPullRequest>> {
     run_blocking(LOCAL_LIST_OPERATION, move || local_pull_request_records(utf8(&path)?)).await
 }
 
@@ -166,10 +166,10 @@ async fn list_local_beside_linked(path: Option<PathBuf>) -> Result<LocalListing>
         return Ok(LocalListing::RemoteEndpoint);
     };
     match list_local(path).await {
-        Ok(git_engine::ListLocalPullRequestsOutcome::Listed(records)) => {
+        Ok(engine_git::ListLocalPullRequestsOutcome::Listed(records)) => {
             Ok(LocalListing::Listed(records))
         }
-        Ok(git_engine::ListLocalPullRequestsOutcome::Refused(refusal)) => {
+        Ok(engine_git::ListLocalPullRequestsOutcome::Refused(refusal)) => {
             Ok(LocalListing::Refused(LocalReviewRefusal::from(&refusal)))
         }
         Err(error) => match unavailable_reason(&error) {
@@ -372,7 +372,7 @@ struct Discovery {
 #[derive(Debug, Clone)]
 pub enum RepositorySource {
     Local(PathBuf),
-    Remote { remotes: Vec<git_engine::RemoteEntry> },
+    Remote { remotes: Vec<engine_git::RemoteEntry> },
 }
 
 impl From<PathBuf> for RepositorySource {
@@ -402,7 +402,7 @@ pub(crate) async fn link_discovery(
 ) -> Result<repository_provider_links::RepositoryLinkDiscovery> {
     let discovered = path.to_path_buf();
     run_blocking(LINK_DISCOVERY_OPERATION, move || {
-        let identity = git_engine::repository_identity(utf8(&discovered)?)?;
+        let identity = engine_git::repository_identity(utf8(&discovered)?)?;
         repository_provider_links::repository_link_discovery(&discovered, &identity)
     })
     .await

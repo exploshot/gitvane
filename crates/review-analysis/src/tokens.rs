@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git_engine::syntax_facts::{SyntaxFacts, syntax_words};
+use engine_git::syntax_facts::{SyntaxFacts, syntax_words};
 use shared_types::{DiffHunk, DiffLineOrigin};
 
 const MAX_FUNCTION_CONTEXT_BYTES: usize = 120;
@@ -125,7 +125,7 @@ pub(crate) fn tokenize_hunk(
             };
             target.insert((import.specifier.clone(), import.module_scope.clone()));
         }
-    } else if !git_engine::syntax_facts::syntax_facts_supported(path)
+    } else if !engine_git::syntax_facts::syntax_facts_supported(path)
         && let Some(stem) =
             path_stem(path).filter(|stem| syntax_words(path, stem).any(|name| name == *stem))
         && tokens.references.remove(stem)

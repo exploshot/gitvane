@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agents::ContainedWorkerBackend;
-use git_engine::{CredentialSource, GitEnvironmentPolicy};
+use engine_git::{CredentialSource, GitEnvironmentPolicy};
 use shared_errors::{Error, FlowRejection, ReleaseRejection, Result};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::branch_integration::BranchIntegrationRequest;
@@ -141,16 +141,16 @@ impl ReleaseHost for LocalReleaseHost {
 
     fn address(&self, remote: String, push: bool) -> ReleaseFuture<'_, ReleaseAddress> {
         self.blocking(move |host| {
-            git_engine::release_address(&host.path, &remote, push, ENVIRONMENT)
+            engine_git::release_address(&host.path, &remote, push, ENVIRONMENT)
         })
     }
 
     fn refs(&self, remote: String, names: Vec<String>) -> ReleaseFuture<'_, Vec<ReleaseRefState>> {
-        self.blocking(move |host| git_engine::release_refs(&host.path, &remote, &names))
+        self.blocking(move |host| engine_git::release_refs(&host.path, &remote, &names))
     }
 
     fn push_hook(&self, _remote: String) -> ReleaseFuture<'_, Option<ReleasePushHook>> {
-        self.blocking(move |host| git_engine::release_push_hook(&host.path, ENVIRONMENT))
+        self.blocking(move |host| engine_git::release_push_hook(&host.path, ENVIRONMENT))
     }
 
     fn fetch(&self, remote: String) -> ReleaseFuture<'_, u32> {
@@ -159,8 +159,8 @@ impl ReleaseHost for LocalReleaseHost {
             let refspecs = self
                 .blocking(move |host| {
                     let refspecs =
-                        git_engine::configured_fetch_refspecs(&host.path, &name, ENVIRONMENT)?;
-                    if git_engine::fetch_preserves_local_branches(&refspecs)? {
+                        engine_git::configured_fetch_refspecs(&host.path, &name, ENVIRONMENT)?;
+                    if engine_git::fetch_preserves_local_branches(&refspecs)? {
                         return Ok(refspecs);
                     }
                     let reason = ReleaseRejection::UnsafeFetch { remote: name };
@@ -189,13 +189,13 @@ impl ReleaseHost for LocalReleaseHost {
         worktree_path: String,
     ) -> ReleaseFuture<'_, Option<String>> {
         self.blocking(move |host| {
-            if git_engine::release_conflict_open(&host.path, &session)? {
+            if engine_git::release_conflict_open(&host.path, &session)? {
                 let branch = session.target_ref;
                 return Err(Error::Release {
                     reason: ReleaseRejection::ConflictOpen { branch, worktree_path },
                 });
             }
-            let target = git_engine::release_refs(&host.path, "", &[session.target_ref])?.pop();
+            let target = engine_git::release_refs(&host.path, "", &[session.target_ref])?.pop();
             Ok(target
                 .filter(|state| {
                     state.parents == [session.expected_target_oid, session.expected_source_oid]
@@ -213,7 +213,7 @@ impl ReleaseHost for LocalReleaseHost {
     fn remove_tag(&self, name: String, object: String) -> ReleaseFuture<'_, ()> {
         Box::pin(async move {
             let tag = name.clone();
-            let found = self.blocking(move |host| git_engine::tag_object(&host.path, &tag)).await?;
+            let found = self.blocking(move |host| engine_git::tag_object(&host.path, &tag)).await?;
             if found != object {
                 let reason = ReleaseRejection::TagExists { tag: name, object };
                 return Err(Error::Release { reason });

@@ -169,7 +169,7 @@ const THEIRS_CONTENT: &str = "theirs\n";
 const STRUCTURAL_PATH: &str = "sample.rs";
 #[cfg(unix)]
 const SCRIPT_SHIM: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/git/tests/fixtures/body-shim.sh");
 
 #[cfg(unix)]
 fn merge_hook_fixture() -> (common::Fixture, std::path::PathBuf, std::path::PathBuf) {
@@ -232,7 +232,7 @@ fn merge_honours_caller_hooks_and_config_like_git() {
 
 fn structural_source(side: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../git-engine/tests/fixtures/stack_restack_source/rs_adjacent_functions")
+        .join("../engine/git/tests/fixtures/stack_restack_source/rs_adjacent_functions")
         .join(format!("{side}.rs"));
     std::fs::read_to_string(path).unwrap()
 }

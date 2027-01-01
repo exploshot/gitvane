@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use git_engine::network_timeouts::NetworkTimeouts;
+use engine_git::network_timeouts::NetworkTimeouts;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, RelayWatchError, Result};
 use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};

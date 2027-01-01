@@ -145,7 +145,7 @@ impl ReviewRun {
             )
             .expect("repository grant");
         let admission = Arc::new(scope.admit(&checkout).expect("admission"));
-        let worktree = git_engine::create_agent_worktree(
+        let worktree = engine_git::create_agent_worktree(
             &path,
             run_id(),
             WorktreeId::from_bytes([WORKTREE_SEED; 16]),
@@ -160,7 +160,7 @@ impl ReviewRun {
             Arc::clone(&admission),
             OWNER,
             &task_ref,
-            &git_engine::agent_worktree_path(&path, run_id()).expect("run path"),
+            &engine_git::agent_worktree_path(&path, run_id()).expect("run path"),
         )
         .expect("run lease");
         let store = Arc::new(store::open_app_sql_store(&root).expect("store"));

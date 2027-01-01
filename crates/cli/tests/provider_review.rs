@@ -760,7 +760,7 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     let pull_request_id = store::RecordId::generate().unwrap();
     let draft_id = store::RecordId::generate().unwrap();
     let oid = store::CommitOid::parse(&fixture.head.to_string()).unwrap();
-    let common = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    let common = engine_git::repository_identity(fixture.path.to_str().unwrap()).unwrap();
     runtime.block_on(async {
         sql.seed_repository(store::RepositoryRecord {
             display_name: "fixture".to_owned(),
@@ -971,7 +971,7 @@ fn pending_review() -> PendingReview {
         .reference()
         .unwrap();
     let oid = store::CommitOid::parse(&fixture.head.to_string()).unwrap();
-    let common_dir = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    let common_dir = engine_git::repository_identity(fixture.path.to_str().unwrap()).unwrap();
     let local_id = store::RecordId::generate().unwrap();
     let pull_request_id = store::RecordId::generate().unwrap();
     let draft = store::ReviewDraftRecord {

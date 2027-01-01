@@ -28,7 +28,7 @@ pub enum LocalCloneConsent {
 pub struct LocalCloneRegistry {
     jobs: Arc<CloneJobRegistry>,
     scope: Arc<RepositoryScope>,
-    credentials: Arc<dyn git_engine::RepositoryCredentials>,
+    credentials: Arc<dyn engine_git::RepositoryCredentials>,
     missing_folders: MissingFolders,
     made_folders: MadeFolders,
 }
@@ -129,7 +129,7 @@ pub fn clone_folder_is_missing(folder: &str) -> bool {
 impl LocalCloneRegistry {
     pub fn new(
         scope: Arc<RepositoryScope>,
-        credentials: Arc<dyn git_engine::RepositoryCredentials>,
+        credentials: Arc<dyn engine_git::RepositoryCredentials>,
     ) -> Self {
         Self {
             jobs: Arc::new(CloneJobRegistry::new(Arc::clone(&credentials))),
@@ -146,7 +146,7 @@ impl LocalCloneRegistry {
 
     pub fn with_credentials(
         &self,
-        credentials: Arc<dyn git_engine::RepositoryCredentials>,
+        credentials: Arc<dyn engine_git::RepositoryCredentials>,
     ) -> Self {
         Self {
             jobs: Arc::clone(&self.jobs),

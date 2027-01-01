@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agents::{LeaseService, SystemLeaseClock};
-use git_engine::{publish_team_document, read_team_document_updates};
+use engine_git::{publish_team_document, read_team_document_updates};
 use gitvane_core::team_document_endpoint::{PeerDocumentReplica, choose_team_relay};
 use providers::team_document_iroh::{Converged, TeamDocumentEndpoint};
 use sha2::{Digest, Sha256};
@@ -330,7 +330,7 @@ fn commit_branch(path: &Path, message: &str) -> String {
 fn scoped_name(prefix: &str, root: &str, scope: &str) -> String {
     let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(scope).finalize();
     let mut name = format!("{prefix}-{digest:x}");
-    name.truncate(git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH);
+    name.truncate(engine_git::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH);
     name
 }
 

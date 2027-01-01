@@ -139,7 +139,7 @@ virtualization entitlement is unavailable. A guest that never emits stdout or
 stderr fails the run rather than receiving a fabricated first-output time. The
 runner then executes `/bin/true` through the guest task protocol and requires a
 zero exit event. A separate guest Python task writes, syncs and reads 1 MiB
-through `/worktree`; the host checks the bytes, mode and mtime through git-engine.
+through `/worktree`; the host checks the bytes, mode and mtime through engine-git.
 Each cycle uses a private payload directory that the host removes after stop.
 The guest creates the payload exclusively and reads with `O_DIRECT`; Linux
 virtiofsd honors that flag through `--allow-direct-io`. A failed direct read

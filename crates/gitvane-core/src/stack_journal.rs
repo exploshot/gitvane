@@ -1,4 +1,4 @@
-// SqlStore-backed StackOperationJournal for git-engine restack.
+// SqlStore-backed StackOperationJournal for engine-git restack.
 use std::future::Future;
 use std::sync::Arc;
 
@@ -39,13 +39,13 @@ where
     tokio::task::block_in_place(|| handle.block_on(future))
 }
 
-impl git_engine::StackOperationJournal for SqlStackOperationJournal {
+impl engine_git::StackOperationJournal for SqlStackOperationJournal {
     fn record_dropped_entities(
         &mut self,
         stack_id: &StackId,
         operation_id: &StackOperationId,
         recorded_at_unix_ms: i64,
-        entities: &[git_engine::RestackDroppedEntity],
+        entities: &[engine_git::RestackDroppedEntity],
     ) -> Result<()> {
         if entities.is_empty() {
             return Ok(());
@@ -95,7 +95,7 @@ impl git_engine::StackOperationJournal for SqlStackOperationJournal {
         }
     }
 
-    fn load_resolution(&self, key: &git_engine::StackResolutionKey) -> Result<Option<String>> {
+    fn load_resolution(&self, key: &engine_git::StackResolutionKey) -> Result<Option<String>> {
         store::load_stack_resolution(
             &self.store,
             &self.repository_identity,
@@ -107,7 +107,7 @@ impl git_engine::StackOperationJournal for SqlStackOperationJournal {
 
     fn record_resolution(
         &mut self,
-        key: &git_engine::StackResolutionKey,
+        key: &engine_git::StackResolutionKey,
         tree: String,
     ) -> Result<()> {
         store::record_stack_resolution(

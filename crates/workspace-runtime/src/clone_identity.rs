@@ -12,7 +12,7 @@ pub fn clone_identity(root: &Path) -> Result<Option<String>> {
     let path = root
         .to_str()
         .ok_or_else(|| Error::Validation { reason: CLONE_ROOT_NOT_UTF8.to_owned() })?;
-    let metadata = git_engine::repository_metadata(path)?;
+    let metadata = engine_git::repository_metadata(path)?;
     let Some(created) = created_at(metadata.gitdir())? else { return Ok(None) };
     let root = repository_identity_from_directory(root)?;
     let gitdir = repository_identity_from_directory(metadata.gitdir())?;

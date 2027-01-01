@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use git_engine::{
+use engine_git::{
     AllowedCredentialKinds, CloneProcess, CredentialRequest, CredentialSource, GitCredential,
     RemoteIntent, SecretBytes, SshTransport,
 };

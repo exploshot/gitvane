@@ -32,9 +32,9 @@ use crate::stack_import_binding::{ImportProviderObservations, bind_import_hints}
 use crate::stack_journal::{SqlStackOperationJournal, block_on};
 use crate::stack_submission::{STACK_NOT_FOUND, SubmissionProvider};
 
-pub type StackImportPlan = git_engine::StackImportPlan;
+pub type StackImportPlan = engine_git::StackImportPlan;
 pub(crate) const STACK_IMPORT_MAX_PULL_REQUESTS: usize =
-    git_engine::FOREIGN_STACK_MAX_PULL_REQUESTS;
+    engine_git::FOREIGN_STACK_MAX_PULL_REQUESTS;
 
 pub struct StackServices {
     pub stack_import_record_for: fn(&Stack) -> Option<store::StackImportRecord>,
@@ -42,7 +42,7 @@ pub struct StackServices {
     pub stack_with_import_to_dto: fn(store::StackWithImport) -> shared_errors::Result<Stack>,
     pub stored_stack_operation_to_dto:
         fn(store::StackOperationRecord) -> shared_errors::Result<StackOperation>,
-    pub new_journal: fn(Arc<store::SqlStore>, String) -> Box<dyn git_engine::StackOperationJournal>,
+    pub new_journal: fn(Arc<store::SqlStore>, String) -> Box<dyn engine_git::StackOperationJournal>,
 }
 
 pub struct StackExecutionScope<'a> {
@@ -69,7 +69,7 @@ impl StackJobContext for workspace_runtime::jobs::JobContext {
 fn new_journal(
     store: Arc<store::SqlStore>,
     identity: String,
-) -> Box<dyn git_engine::StackOperationJournal> {
+) -> Box<dyn engine_git::StackOperationJournal> {
     Box::new(SqlStackOperationJournal::new(store, identity))
 }
 
@@ -196,10 +196,10 @@ fn generate_stack_operation_id() -> shared_errors::Result<StackOperationId> {
 fn validated_stack(
     repo_path: &str,
     stack: &Stack,
-) -> shared_errors::Result<git_engine::ValidatedStack> {
+) -> shared_errors::Result<engine_git::ValidatedStack> {
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    git_engine::validate_stack(stack, &repository)
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
+    engine_git::validate_stack(stack, &repository)
 }
 
 struct RestackWorkspace {
@@ -210,14 +210,14 @@ struct RestackWorkspace {
 
 fn restack_workspace(canonical: &Path) -> shared_errors::Result<RestackWorkspace> {
     let repo_path = path_to_utf8_owned(canonical)?;
-    let identity_path = git_engine::repository_identity(&repo_path)?;
+    let identity_path = engine_git::repository_identity(&repo_path)?;
     let repository_identity = path_to_utf8_owned(&identity_path)?;
-    let worktree_root = identity_path.join(git_engine::STACK_RESTACK_WORKTREE_DIR_NAME);
+    let worktree_root = identity_path.join(engine_git::STACK_RESTACK_WORKTREE_DIR_NAME);
     Ok(RestackWorkspace { repo_path, repository_identity, worktree_root })
 }
 
 // Ids beyond the retention window are stale; each caller
-// deletes them via git_engine inside its own chokepoint closure.
+// deletes them via engine_git inside its own chokepoint closure.
 fn stale_stack_restore_point_ids(
     store: &store::SqlStore,
     stack_id: &str,
@@ -242,10 +242,10 @@ fn prune_stale_restore_points(
     let stale_restore_points =
         stale_stack_restore_point_ids(store, stack.id.as_str(), &workspace.repository_identity)?;
     if !stale_restore_points.is_empty() {
-        git_engine::delete_restore_points(
+        engine_git::delete_restore_points(
             &workspace.repo_path,
             &stale_restore_points,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )?;
     }
     Ok(())
@@ -255,13 +255,13 @@ fn restack_context<'a>(
     workspace: &'a RestackWorkspace,
     store: &store::SqlStore,
     now_unix_ms: i64,
-) -> shared_errors::Result<git_engine::StackRestackContext<'a>> {
-    Ok(git_engine::StackRestackContext {
-        environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+) -> shared_errors::Result<engine_git::StackRestackContext<'a>> {
+    Ok(engine_git::StackRestackContext {
+        environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
         repo_path: &workspace.repo_path,
         worktree_root: &workspace.worktree_root,
         now_unix_ms,
-        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+        synthetic_anchor_max_commits: engine_git::STACK_RESTACK_MAX_REPLAY_COMMITS,
         structural_policy: workspace_runtime::repository_settings::policy(
             store,
             Path::new(&workspace.repository_identity),
@@ -275,7 +275,7 @@ fn load_restack_target(
     workspace: &RestackWorkspace,
     operation_id: &str,
     command: &'static str,
-) -> shared_errors::Result<(StackOperation, Stack, git_engine::ValidatedStack)> {
+) -> shared_errors::Result<(StackOperation, Stack, engine_git::ValidatedStack)> {
     let operation = load_stack_operation(
         services,
         store,
@@ -357,7 +357,7 @@ fn applied_branches(
 fn recompute_edge_forks(
     stack: &mut Stack,
     touched: &BTreeSet<String>,
-    repository: &git_engine::StackRepository,
+    repository: &engine_git::StackRepository,
 ) -> shared_errors::Result<()> {
     for edge in &mut stack.edges {
         if !touched.contains(&edge.child_branch) {
@@ -383,9 +383,9 @@ fn restacked_stack(
 ) -> shared_errors::Result<Stack> {
     let touched = applied_branches(stack, operation)?;
     let mut restacked = stack.clone();
-    let repository = git_engine::StackRepository::open(
+    let repository = engine_git::StackRepository::open(
         &workspace.repo_path,
-        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+        engine_git::STACK_ANCESTRY_MAX_COMMITS,
     )?;
     for node in &mut restacked.nodes {
         if touched.contains(&node.branch_name) {
@@ -393,7 +393,7 @@ fn restacked_stack(
         }
     }
     recompute_edge_forks(&mut restacked, &touched, &repository)?;
-    git_engine::validate_stack(&restacked, &repository)?;
+    engine_git::validate_stack(&restacked, &repository)?;
     Ok(restacked)
 }
 
@@ -447,7 +447,7 @@ type RestackCompletion<'s> = &'s dyn Fn(&StackOperationId, i64) -> shared_errors
 // Completed commits together with the restacked stack, so a
 // crash leaves the operation incomplete and recover_completion converges.
 struct CompletingRestackJournal<'s> {
-    inner: Box<dyn git_engine::StackOperationJournal>,
+    inner: Box<dyn engine_git::StackOperationJournal>,
     complete: RestackCompletion<'s>,
 }
 
@@ -464,13 +464,13 @@ impl<'s> CompletingRestackJournal<'s> {
     }
 }
 
-impl git_engine::StackOperationJournal for CompletingRestackJournal<'_> {
+impl engine_git::StackOperationJournal for CompletingRestackJournal<'_> {
     fn record_dropped_entities(
         &mut self,
         stack_id: &StackId,
         operation_id: &StackOperationId,
         recorded_at_unix_ms: i64,
-        entities: &[git_engine::RestackDroppedEntity],
+        entities: &[engine_git::RestackDroppedEntity],
     ) -> shared_errors::Result<()> {
         self.inner.record_dropped_entities(stack_id, operation_id, recorded_at_unix_ms, entities)
     }
@@ -492,14 +492,14 @@ impl git_engine::StackOperationJournal for CompletingRestackJournal<'_> {
 
     fn load_resolution(
         &self,
-        key: &git_engine::StackResolutionKey,
+        key: &engine_git::StackResolutionKey,
     ) -> shared_errors::Result<Option<String>> {
         self.inner.load_resolution(key)
     }
 
     fn record_resolution(
         &mut self,
-        key: &git_engine::StackResolutionKey,
+        key: &engine_git::StackResolutionKey,
         tree: String,
     ) -> shared_errors::Result<()> {
         self.inner.record_resolution(key, tree)
@@ -577,7 +577,7 @@ struct StoredOperationsInFlight<'s> {
     repository_identity: &'s str,
 }
 
-impl git_engine::StackOperationsInFlight for StoredOperationsInFlight<'_> {
+impl engine_git::StackOperationsInFlight for StoredOperationsInFlight<'_> {
     fn in_flight_operation(
         &self,
         stack_id: &StackId,
@@ -609,7 +609,7 @@ struct NodeBoundaryCancellation<'a> {
     source: &'static dyn StackRestackCancellationSource,
 }
 
-impl git_engine::StackRestackCancellation for NodeBoundaryCancellation<'_> {
+impl engine_git::StackRestackCancellation for NodeBoundaryCancellation<'_> {
     fn cancellation_requested(&self) -> shared_errors::Result<bool> {
         self.source.requested(self.job_context)
     }
@@ -708,10 +708,10 @@ fn require_tip_at_merged_head(
     merged_head_oid: &str,
 ) -> shared_errors::Result<()> {
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    let detector = git_engine::StackMergeDetector::open(
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
+    let detector = engine_git::StackMergeDetector::open(
         repo_path,
-        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+        engine_git::STACK_MERGE_DETECTION_MAX_COMMITS,
     )?;
     let branch_tip = match repository.branch_tip(&node.branch_name) {
         Ok(tip) => tip,
@@ -721,8 +721,8 @@ fn require_tip_at_merged_head(
     if branch_tip != merged_head_oid {
         let count =
             match detector.bounded_commits_between(&branch_tip, &[merged_head_oid.to_owned()])? {
-                git_engine::BoundedCommitWalk::Complete { commits } => commits.len(),
-                git_engine::BoundedCommitWalk::BoundExceeded { max_commits } => max_commits,
+                engine_git::BoundedCommitWalk::Complete { commits } => commits.len(),
+                engine_git::BoundedCommitWalk::BoundExceeded { max_commits } => max_commits,
             };
         return Err(Error::Stack {
             reason: shared_errors::StackRejection::RestackMergedLayerChanged {
@@ -742,10 +742,10 @@ fn require_merged_layer_may_leave(
 ) -> shared_errors::Result<()> {
     require_tip_at_merged_head(repo_path, node, merged_head_oid)?;
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    let detector = git_engine::StackMergeDetector::open(
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
+    let detector = engine_git::StackMergeDetector::open(
         repo_path,
-        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+        engine_git::STACK_MERGE_DETECTION_MAX_COMMITS,
     )?;
     let trunk_tip = repository.branch_tip(&stack.trunk_branch)?;
     let held = match stack
@@ -754,15 +754,15 @@ fn require_merged_layer_may_leave(
         .find(|edge| edge.primary && edge.child_branch == node.branch_name)
     {
         Some(edge) => {
-            git_engine::CommitAncestry::is_ancestor(&repository, &edge.fork_oid, merged_head_oid)?
+            engine_git::CommitAncestry::is_ancestor(&repository, &edge.fork_oid, merged_head_oid)?
                 && matches!(
                     detector.upstream_content_containment(
                         merged_head_oid,
                         &edge.fork_oid,
                         &trunk_tip,
                     )?,
-                    git_engine::UpstreamContentContainment::Contained { .. }
-                        | git_engine::UpstreamContentContainment::NoContribution
+                    engine_git::UpstreamContentContainment::Contained { .. }
+                        | engine_git::UpstreamContentContainment::NoContribution
                 )
         }
         None => false,
@@ -896,10 +896,10 @@ pub fn preview_stack_subtree_restack_impl(
     verify_stack_repository_identity(&stack, &repository_identity, PREVIEW_STACK_RESTACK_COMMAND)?;
     let (stack, leaving) = leaving_the_restack(stack, root_branch.as_deref(), &target)?;
     let validated = validated_stack(&target, &stack)?;
-    let mut preview = git_engine::preview_subtree_restack(
+    let mut preview = engine_git::preview_subtree_restack(
         &target,
         &validated,
-        git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+        engine_git::STACK_RESTACK_MAX_REPLAY_COMMITS,
         root_branch.as_deref(),
         workspace_runtime::repository_settings::policy_at(data_dir, &target)?,
     )?;
@@ -941,7 +941,7 @@ pub fn apply_stack_restack_impl(
         stack.id.as_str(),
     )?;
     siblings.push(stack.clone());
-    git_engine::validate_stack_membership(&siblings)?;
+    engine_git::validate_stack_membership(&siblings)?;
     let operation_id = generate_stack_operation_id()?;
     let timestamp = now_unix_ms()?;
     let created_at = match block_on(
@@ -962,7 +962,7 @@ pub fn apply_stack_restack_impl(
     };
     let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
     let boundary = NodeBoundaryCancellation { job_context, source: cancellation };
-    let result = git_engine::apply_restack_with_drops(
+    let result = engine_git::apply_restack_with_drops(
         context,
         &operation_id,
         &validated,
@@ -1008,7 +1008,7 @@ macro_rules! resume_stack_restack_commands {
                 complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
             };
             let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
-            let result = git_engine::$resume(
+            let result = engine_git::$resume(
                 context,
                 &validated,
                 &operation,
@@ -1050,7 +1050,7 @@ pub fn abort_stack_restack_impl(
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
     };
     let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
-    git_engine::abort_restack(context, &validated, &operation, &mut journal)
+    engine_git::abort_restack(context, &validated, &operation, &mut journal)
 }
 
 pub fn list_stack_restore_points_impl(
@@ -1058,7 +1058,7 @@ pub fn list_stack_restore_points_impl(
     store: &store::SqlStore,
     repo_path: &str,
 ) -> shared_errors::Result<Vec<StackRestorePoint>> {
-    let refs = git_engine::list_stack_restore_point_refs(repo_path)?;
+    let refs = engine_git::list_stack_restore_point_refs(repo_path)?;
     classify_stack_restore_points(services, store, repo_path, refs)
 }
 
@@ -1068,14 +1068,14 @@ pub fn list_stack_restore_points_for_stack_impl(
     repo_path: &str,
     stack_id: &str,
 ) -> shared_errors::Result<Vec<StackRestorePoint>> {
-    let identity = git_engine::repository_identity(repo_path)?;
+    let identity = engine_git::repository_identity(repo_path)?;
     let repository_identity = path_to_utf8_owned(&identity)?;
     let operation_ids = block_on(
         store.list_stack_operation_ids_for_stack(stack_id.to_string(), repository_identity.clone()),
     )?;
     let operation_ids: Vec<_> =
         operation_ids.iter().map(|operation_id| operation_id.as_str().to_string()).collect();
-    let refs = git_engine::list_stack_restore_point_refs_for_operations(repo_path, &operation_ids)?;
+    let refs = engine_git::list_stack_restore_point_refs_for_operations(repo_path, &operation_ids)?;
     classify_stack_restore_points(services, store, repo_path, refs)
 }
 
@@ -1083,9 +1083,9 @@ fn classify_stack_restore_points(
     services: &StackServices,
     store: &store::SqlStore,
     repo_path: &str,
-    refs: Vec<git_engine::StackRestorePointRefs>,
+    refs: Vec<engine_git::StackRestorePointRefs>,
 ) -> shared_errors::Result<Vec<StackRestorePoint>> {
-    let identity = git_engine::repository_identity(repo_path)?;
+    let identity = engine_git::repository_identity(repo_path)?;
     let repository_identity = path_to_utf8_owned(&identity)?;
     let mut points = Vec::with_capacity(refs.len());
     for point in refs {
@@ -1140,7 +1140,7 @@ fn classify_stored_restore_point(
     repo_path: &str,
     repository_identity: &str,
     record_id: store::RecordId,
-    point: &git_engine::StackRestorePointRefs,
+    point: &engine_git::StackRestorePointRefs,
 ) -> shared_errors::Result<ClassifiedRestorePoint> {
     let Some(record) =
         block_on(store.find_stack_operation(record_id.clone(), repository_identity.to_string()))?
@@ -1158,7 +1158,7 @@ fn classify_stored_restore_point(
             let stack = (services.stack_with_import_to_dto)(stored_stack)?;
             match validated_stack(repo_path, &stack) {
                 Ok(validated) => {
-                    let inspected = git_engine::inspect_stack_restore_point(
+                    let inspected = engine_git::inspect_stack_restore_point(
                         repo_path,
                         point,
                         &operation,
@@ -1251,19 +1251,19 @@ pub fn restore_stack_backup_impl(
         store: store.as_ref(),
         repository_identity: &workspace.repository_identity,
     };
-    git_engine::require_consumable_restore_point(&validated, &operation, &in_flight)?;
+    engine_git::require_consumable_restore_point(&validated, &operation, &in_flight)?;
     let snapshot = block_on(store.load_stack_operation_restore_edges(
         store::RecordId::parse(operation.id.as_str())?,
         workspace.repository_identity.clone(),
     ))?;
     let mut restored = stack.clone();
     restored.edges = restored_edges(&stack, &snapshot)?;
-    let restore = git_engine::restore_stack_backup(
+    let restore = engine_git::restore_stack_backup(
         &workspace.repo_path,
         &validated,
         &operation,
         &in_flight,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )?;
     for entry in &restore.restored_refs {
         let node = restored
@@ -1317,7 +1317,7 @@ pub fn refresh_stack_restore_checkouts_impl(
         store: store.as_ref(),
         repository_identity: &workspace.repository_identity,
     };
-    git_engine::refresh_stack_restore_checkouts(
+    engine_git::refresh_stack_restore_checkouts(
         &workspace.repo_path,
         &validated,
         &operation,
@@ -1348,7 +1348,7 @@ pub fn create_stack_impl(
     let mut siblings =
         stacks_for_membership_check(services, &store, &repository_identity, &stack_id)?;
     siblings.push(stack.clone());
-    git_engine::validate_stack_membership(&siblings)?;
+    engine_git::validate_stack_membership(&siblings)?;
     let timestamp = now_unix_ms()?;
     let record = (services.stack_to_stored)(&stack, timestamp, timestamp)?;
     if !block_on(store.create_stack(record, (services.stack_import_record_for)(&stack)))? {
@@ -1371,16 +1371,16 @@ pub fn preview_stack_import_impl(
 ) -> shared_errors::Result<Option<StackImportPreview>> {
     let target = repo_path.clone();
     let repository_identity = path_to_utf8_owned(&identity_path)?;
-    if git_engine::detect_foreign_stack(&target, tool)?.is_none() {
+    if engine_git::detect_foreign_stack(&target, tool)?.is_none() {
         return Ok(None);
     }
     let existing_stacks = stacks_for_repository(services, &store, &repository_identity)?;
-    let request = git_engine::ForeignStackImportRequest {
+    let request = engine_git::ForeignStackImportRequest {
         repo_path: &target,
         tool,
         repository_identity: &repository_identity,
     };
-    git_engine::preview_foreign_stack_import(&request, &existing_stacks, now_unix_ms()?).map(Some)
+    engine_git::preview_foreign_stack_import(&request, &existing_stacks, now_unix_ms()?).map(Some)
 }
 
 pub fn confirm_stack_import_impl(
@@ -1398,13 +1398,13 @@ pub fn confirm_stack_import_impl(
         None => block_on(store.stack_revision(workspace.repository_identity.clone()))?,
     };
     let existing_stacks = stacks_for_repository(services, &store, &workspace.repository_identity)?;
-    let request = git_engine::ForeignStackImportRequest {
+    let request = engine_git::ForeignStackImportRequest {
         repo_path: &workspace.repo_path,
         tool,
         repository_identity: &workspace.repository_identity,
     };
     let imported_at = now_unix_ms()?;
-    let mut plan = git_engine::confirm_foreign_stack_import(
+    let mut plan = engine_git::confirm_foreign_stack_import(
         &request,
         &existing_stacks,
         &preview,
@@ -1473,7 +1473,7 @@ pub fn update_stack_impl(
     let created_at = existing.stack.created_at_unix_ms;
     let recorded = (services.stack_with_import_to_dto)(existing)?;
     let repository =
-        git_engine::StackRepository::open(&target, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+        engine_git::StackRepository::open(&target, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
     for node in &stack.nodes {
         let Some(previous) = recorded.nodes.iter().find(|old| old.branch_name == node.branch_name)
         else {
@@ -1485,7 +1485,7 @@ pub fn update_stack_impl(
         if repository.branch_tip(&node.branch_name)? != node.tip_oid {
             return Err(Error::Validation { reason: STACK_TIP_MOVED_AGAIN.to_string() });
         }
-        if !git_engine::CommitAncestry::is_ancestor(&repository, &previous.tip_oid, &node.tip_oid)?
+        if !engine_git::CommitAncestry::is_ancestor(&repository, &previous.tip_oid, &node.tip_oid)?
         {
             return Err(Error::Validation { reason: STACK_TIP_REWRITTEN.to_string() });
         }
@@ -1493,7 +1493,7 @@ pub fn update_stack_impl(
     let mut siblings =
         stacks_for_membership_check(services, &store, &repository_identity, &stack_id)?;
     siblings.push(stack.clone());
-    git_engine::validate_stack_membership(&siblings)?;
+    engine_git::validate_stack_membership(&siblings)?;
     let updated_at = now_unix_ms()?;
     let record = (services.stack_to_stored)(&stack, created_at, updated_at)?;
     match (services.stack_import_record_for)(&stack) {
@@ -1553,10 +1553,10 @@ pub fn delete_stack_impl(
     .map(|id| id.as_str().to_string())
     .collect();
     if !operation_ids.is_empty() {
-        git_engine::delete_restore_points(
+        engine_git::delete_restore_points(
             &workspace.repo_path,
             &operation_ids,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )?;
     }
     let deleted = block_on(store.delete_stack(stack_id.clone(), workspace.repository_identity))?;
@@ -1578,8 +1578,8 @@ pub fn reconcile_stack_impl(
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     verify_stack_repository_identity(&stack, &repository_identity, RECONCILE_STACK_COMMAND)?;
     let repository =
-        git_engine::StackRepository::open(&target, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    let validated = git_engine::validate_stack(&stack, &repository)?;
+        engine_git::StackRepository::open(&target, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
+    let validated = engine_git::validate_stack(&stack, &repository)?;
     repository.reconcile(&validated)
 }
 
@@ -1592,15 +1592,15 @@ pub struct AdoptedRewrite {
 fn keep_recorded_forks(
     stack: &mut Stack,
     recorded: &[StackEdge],
-    repository: &git_engine::StackRepository,
+    repository: &engine_git::StackRepository,
 ) -> shared_errors::Result<()> {
     for (edge, previous) in stack.edges.iter_mut().zip(recorded) {
         if edge.fork_oid == previous.fork_oid {
             continue;
         }
         let child_tip = repository.branch_tip(&edge.child_branch)?;
-        if git_engine::CommitAncestry::is_ancestor(repository, &previous.fork_oid, &child_tip)?
-            && git_engine::CommitAncestry::is_ancestor(
+        if engine_git::CommitAncestry::is_ancestor(repository, &previous.fork_oid, &child_tip)?
+            && engine_git::CommitAncestry::is_ancestor(
                 repository,
                 &edge.fork_oid,
                 &previous.fork_oid,
@@ -1644,8 +1644,8 @@ pub fn sync_stack_impl(
         });
     }
     let repository =
-        git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    git_engine::validate_stack(&stack, &repository)?;
+        engine_git::StackRepository::open(&repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
+    engine_git::validate_stack(&stack, &repository)?;
     for node in &mut stack.nodes {
         let current_tip_oid = match repository.branch_tip(&node.branch_name) {
             Ok(tip) => tip,
@@ -1667,7 +1667,7 @@ pub fn sync_stack_impl(
             return Err(Error::Validation { reason: STACK_TIP_MOVED_AGAIN.to_string() });
         }
         if rewrite.is_none()
-            && !git_engine::CommitAncestry::is_ancestor(
+            && !engine_git::CommitAncestry::is_ancestor(
                 &repository,
                 &node.tip_oid,
                 &current_tip_oid,
@@ -1688,12 +1688,12 @@ pub fn sync_stack_impl(
     let recorded_edges = stack.edges.clone();
     recompute_edge_forks(&mut stack, &adopted, &repository)?;
     keep_recorded_forks(&mut stack, &recorded_edges, &repository)?;
-    git_engine::validate_stack(&stack, &repository)?;
+    engine_git::validate_stack(&stack, &repository)?;
     validated_stack(&repo_path, &stack)?;
     let mut siblings =
         stacks_for_membership_check(services, &store, &repository_identity, &stack_id)?;
     siblings.push(stack.clone());
-    git_engine::validate_stack_membership(&siblings)?;
+    engine_git::validate_stack_membership(&siblings)?;
     let record =
         (services.stack_to_stored)(&stack, expected.stack.created_at_unix_ms, now_unix_ms()?)?;
     match block_on(store.replace_stack_if_unchanged(expected, record)) {
@@ -1720,7 +1720,7 @@ pub fn get_stack_provider_projection_impl(
         GET_STACK_PROVIDER_PROJECTION_COMMAND,
     )?;
     let validated = validated_stack(&target, &stack)?;
-    Ok(git_engine::project_for_providers(&validated))
+    Ok(engine_git::project_for_providers(&validated))
 }
 
 pub fn get_stack_navigation_view_impl(
@@ -1737,8 +1737,8 @@ pub fn get_stack_navigation_view_impl(
         GET_STACK_NAVIGATION_VIEW_COMMAND,
     )?;
     let repository =
-        git_engine::StackRepository::open(&target, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    let validated = git_engine::validate_stack(&stack, &repository)?;
+        engine_git::StackRepository::open(&target, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
+    let validated = engine_git::validate_stack(&stack, &repository)?;
     repository.navigation_view(&validated, &branch_name)
 }
 
@@ -1750,9 +1750,9 @@ pub fn detect_stack_merge_impl(
     provider_hint: StackMergeProviderHint,
 ) -> shared_errors::Result<StackMergeDetection> {
     let target = repo_path.clone();
-    let detector = git_engine::StackMergeDetector::open(
+    let detector = engine_git::StackMergeDetector::open(
         &target,
-        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+        engine_git::STACK_MERGE_DETECTION_MAX_COMMITS,
     )?;
     detector.detect(&parent_tip_oid, &fork_oid, &upstream_tip_oid, provider_hint)
 }
@@ -1858,9 +1858,9 @@ fn planned_reparent_stack(
             },
         });
     }
-    let detector = git_engine::StackMergeDetector::open(
+    let detector = engine_git::StackMergeDetector::open(
         repo_path,
-        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+        engine_git::STACK_MERGE_DETECTION_MAX_COMMITS,
     )?;
     detector.validate_reparent_target(&edge.child_branch, upstream_branch)?;
     let observed = detector.verified_reparent_detection(
@@ -1869,7 +1869,7 @@ fn planned_reparent_stack(
         recorded_parent_tip_oid,
         detection,
     )?;
-    let reparented = git_engine::reparent_onto_merged_upstream(edge, upstream_branch, &observed)?;
+    let reparented = engine_git::reparent_onto_merged_upstream(edge, upstream_branch, &observed)?;
     if edge.parent_branch == stack.trunk_branch {
         let merged_trunk = std::mem::replace(&mut stack.trunk_branch, upstream_branch.clone());
         for sibling in
@@ -1885,7 +1885,7 @@ fn planned_reparent_stack(
     validated_stack(repo_path, &stack)?;
     let mut siblings = stacks_for_membership_check(services, store, repository_identity, stack_id)?;
     siblings.push(stack.clone());
-    git_engine::validate_stack_membership(&siblings)?;
+    engine_git::validate_stack_membership(&siblings)?;
     Ok((stack, created_at))
 }
 
@@ -1925,7 +1925,7 @@ fn stack_import_application(
     services: &StackServices,
     store: &store::SqlStore,
     repository_identity: &str,
-    plan: &git_engine::StackImportPlan,
+    plan: &engine_git::StackImportPlan,
     timestamp: i64,
     expected_revision: i64,
 ) -> shared_errors::Result<store::StackImportApplication> {
@@ -2006,14 +2006,14 @@ pub fn discover_stack_listing(
     repository_identity: &str,
 ) -> shared_errors::Result<StackListing> {
     let repository =
-        git_engine::StackRepository::open(discovery_path, git_engine::STACK_ANCESTRY_MAX_COMMITS);
+        engine_git::StackRepository::open(discovery_path, engine_git::STACK_ANCESTRY_MAX_COMMITS);
     let (discovery, discovery_state) = match repository {
         Ok(repository) => (
             repository.discover_local_stacks_auto(repository_identity)?,
             StackDiscoveryState::Available,
         ),
         Err(error) if error.is_repository_unavailable() => (
-            git_engine::StackDiscovery { stacks: Vec::new(), rejected: Vec::new() },
+            engine_git::StackDiscovery { stacks: Vec::new(), rejected: Vec::new() },
             StackDiscoveryState::RepositoryUnavailable,
         ),
         Err(error) => return Err(error),
@@ -2111,9 +2111,9 @@ pub fn adopt_stack_candidate_impl(
 ) -> shared_errors::Result<Stack> {
     let StackAdoptionRequest { candidate_id, into_stack_id, trunk_branch } = request;
     let workspace = restack_workspace(&canonical)?;
-    let repository = git_engine::StackRepository::open(
+    let repository = engine_git::StackRepository::open(
         &workspace.repo_path,
-        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+        engine_git::STACK_ANCESTRY_MAX_COMMITS,
     )?;
     let discovery = match trunk_branch {
         Some(trunk_branch) => {
@@ -2189,7 +2189,7 @@ pub struct ShownStack {
 
 pub fn resolve_live_tips(repo_path: &str, mut stack: Stack) -> shared_errors::Result<ShownStack> {
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+        engine_git::StackRepository::open(repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
     let mut stale_tips = Vec::new();
     for node in &mut stack.nodes {
         let (live_ref, live_tip) = match repository.branch_tip(&node.branch_name) {
@@ -2309,7 +2309,7 @@ pub fn filter_recoverable_stack_operations_impl(
         let operation = candidate.operation;
         if matches!(&operation.state, StackOperationState::Aborted)
             && (operation.kind != StackOperationKind::Restack
-                || !git_engine::has_abort_residue(
+                || !engine_git::has_abort_residue(
                     &workspace.repo_path,
                     &workspace.worktree_root,
                     &operation.id,

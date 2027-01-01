@@ -355,7 +355,7 @@ impl Rule {
 
 fn read_source(repository_path: &str, provider_kind: ProviderKind) -> Result<SourceRead> {
     for &path in codeowners_paths(provider_kind) {
-        match git_engine::read_working_file(repository_path, path) {
+        match engine_git::read_working_file(repository_path, path) {
             Ok(WorkingFileRead::Editable { content, .. }) => {
                 return Ok(SourceRead::Found(Source { path: path.to_owned(), content }));
             }
@@ -463,7 +463,7 @@ pub fn from_hotspots(
         FileHotspots::IndexBuilding => return Ok(OwnershipGaps::IndexBuilding),
         FileHotspots::SnapshotReplaced => return Ok(OwnershipGaps::SnapshotReplaced),
         FileHotspots::Unavailable { reason } => {
-            return match git_engine::repository_metadata(repository_path) {
+            return match engine_git::repository_metadata(repository_path) {
                 Ok(_) => Ok(OwnershipGaps::Unavailable { reason: Limited(reason) }),
                 Err(error) if error.is_repository_unavailable() => {
                     Ok(OwnershipGaps::RepositoryUnavailable {

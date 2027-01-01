@@ -69,7 +69,7 @@ async fn list_blobs<S: ToolReadSource>(
     path: Option<String>,
     recursive: bool,
     checkpoint: ReadCheckpoint,
-) -> Result<Vec<git_engine::TreeEntry>> {
+) -> Result<Vec<engine_git::TreeEntry>> {
     let entries = source
         .read(
             grant,

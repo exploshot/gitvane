@@ -42,10 +42,10 @@ impl ToolReadSource for RepositorySource {
     ) -> Result<ReadResult> {
         match operation {
             ReadOperation::ListTree { revision, path, recursive } => Ok(ReadResult::ListTree(
-                git_engine::list_tree(&self.path, &revision, path.as_deref(), recursive)?,
+                engine_git::list_tree(&self.path, &revision, path.as_deref(), recursive)?,
             )),
             ReadOperation::GrepTree { pattern, revision, pathspecs } => {
-                Ok(ReadResult::GrepTree(git_engine::grep_tree(
+                Ok(ReadResult::GrepTree(engine_git::grep_tree(
                     &self.path,
                     &pattern,
                     revision.as_deref(),
@@ -54,7 +54,7 @@ impl ToolReadSource for RepositorySource {
                 )?))
             }
             ReadOperation::ReadObject { object, content } => {
-                Ok(ReadResult::ReadObject(git_engine::read_object(&self.path, &object, content)?))
+                Ok(ReadResult::ReadObject(engine_git::read_object(&self.path, &object, content)?))
             }
             _ => Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }),
         }

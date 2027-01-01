@@ -230,14 +230,14 @@ async fn account_sign_in_run_is_prepared_up_to_the_guest_start() {
     assert_eq!(record.run.state, RunState::Preparing);
     assert_eq!(record.run.disposition, WorktreeDisposition::Active);
     let checkout = record.source_worktree_path.expect("source checkout");
-    let identity = git_engine::identify_agent_worktree(&checkout, record.run.run_id)
+    let identity = engine_git::identify_agent_worktree(&checkout, record.run.run_id)
         .expect("run worktree identity");
     assert_eq!(record.run.worktree_path.as_deref(), identity.canonical_path.to_str());
     let share = WorktreeShare::prepare(
         &identity,
         Path::new(&checkout),
         RepositoryLeaseFence::new(1).expect("fence"),
-        &git_engine::CloneCancelHandle::new(),
+        &engine_git::CloneCancelHandle::new(),
     )
     .expect("worktree share");
     drop(share);

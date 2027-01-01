@@ -883,7 +883,7 @@ pub struct DaemonReadBinding {
     watches: Option<DaemonWatchHub>,
     repositories: Arc<RepositoryRegistry>,
     workers: Option<Arc<WorkerHost>>,
-    transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
+    transport_credentials: Option<Arc<dyn engine_git::CredentialSource>>,
     agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
     data_dir: workspace_runtime::app_data::DataDirectory,
@@ -1459,7 +1459,7 @@ fn worker_start_error(error: WorkerError, bound: &BoundRepository) -> Error {
     let admission = bound.admission();
     let path = admission.local();
     if path.to_str().is_some_and(|text| {
-        git_engine::repository_metadata(text)
+        engine_git::repository_metadata(text)
             .err()
             .is_some_and(|cause| shared_errors::is_repository_unavailable_code(cause.code()))
     }) {
@@ -1680,10 +1680,10 @@ fn subtree_source_url(
         .canonical()
         .to_str()
         .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
-    let source = git_engine::subtree_source(
+    let source = engine_git::subtree_source(
         repository,
         remote_url,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )?;
     remote_url.clone_from(&source.url);
     *configured_remote = source.configured_remote;

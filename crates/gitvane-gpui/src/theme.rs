@@ -1063,7 +1063,7 @@ pub const TRUNK_COLOR: usize = 0;
 pub fn branch_color_index(name: &str, default_branch: Option<&str>) -> usize {
     let name = branch_name(name);
     if default_branch.map_or_else(
-        || git_engine::DEFAULT_BRANCH_NAMES.contains(&name),
+        || engine_git::DEFAULT_BRANCH_NAMES.contains(&name),
         |default| branch_name(default) == name,
     ) {
         return TRUNK_COLOR;

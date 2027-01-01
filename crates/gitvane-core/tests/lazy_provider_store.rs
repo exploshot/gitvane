@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use git_engine::{
+use engine_git::{
     AllowedCredentialKinds, CredentialRequest, MissingCredentialSource, RemoteIntent,
 };
 use gitvane_core::stack_submission_session::linked_repository_source;

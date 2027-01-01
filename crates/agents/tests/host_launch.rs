@@ -2,7 +2,7 @@ use agents::{
     CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, GuestCommandSpec, GuestStdinMode, HostKeyLease,
     HostKeyRunCredential, host_cli_environment,
 };
-use git_engine::CloneCancelHandle;
+use engine_git::CloneCancelHandle;
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use std::collections::BTreeSet;
@@ -250,7 +250,7 @@ async fn host_run_refusals_leave_git_directory_and_arguments_untouched() {
         );
         assert!(
             !worktree
-                .join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY)
+                .join(engine_git::MICROVM_WORKTREE_GIT_DIRECTORY)
                 .try_exists()
                 .expect("staged directory lookup")
         );
@@ -291,7 +291,7 @@ async fn host_key_run_refuses_a_nonprivate_or_worktree_config_directory() {
         ));
         assert!(
             !worktree
-                .join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY)
+                .join(engine_git::MICROVM_WORKTREE_GIT_DIRECTORY)
                 .try_exists()
                 .expect("staged directory lookup")
         );

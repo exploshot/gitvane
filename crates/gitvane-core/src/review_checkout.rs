@@ -282,7 +282,7 @@ pub(crate) fn provider_kind_of(kind: StoredProviderKind) -> ProviderKind {
 }
 
 fn review_branch_ref(remote: &str, number: u64, side: &str) -> String {
-    git_engine::review_branch_ref(remote, &format!("{number}-{side}"))
+    engine_git::review_branch_ref(remote, &format!("{number}-{side}"))
 }
 
 pub async fn fetch_review_branches(
@@ -341,7 +341,7 @@ pub async fn forget_review_branches(
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
         .to_owned();
     let held =
-        run_blocking(REVIEW_BRANCHES, move || git_engine::review_branches(&repository)).await?;
+        run_blocking(REVIEW_BRANCHES, move || engine_git::review_branches(&repository)).await?;
     for (ref_name, oid) in held {
         let number = review_number(&ref_name);
         if running.contains(&number) || only.is_some_and(|only| number != Some(only)) {

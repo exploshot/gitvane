@@ -70,8 +70,8 @@ impl RouteIndex {
         let mut bytes_read = 0;
         let mut incomplete = false;
         for manifest in [true, false] {
-            let mut scan = git_engine::TreeScan::default();
-            git_engine::scan_tree(
+            let mut scan = engine_git::TreeScan::default();
+            engine_git::scan_tree(
                 repository_path,
                 Some(revision),
                 &[],

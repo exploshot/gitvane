@@ -1,0 +1,285 @@
+use std::fs;
+use std::path::Path;
+
+use engine_git::structural_merge::{
+    ChildRole, ConflictReason, MergePlan, MergedNode, Provenance, STRUCTURAL_MERGE_VERSION,
+    StructuralMergeOutcome, merge_structural_triplet,
+};
+use engine_git::structural_parse::{
+    BlobSide, ParsedTriplet, StructuralDeclineReason, StructuralParseOutcome,
+    parse_structural_triplet,
+};
+use serde::Deserialize;
+
+const CORPUS_PATH: &str = "tests/fixtures/stack_restack_source";
+const MIN_CORPUS_POPULATION: usize = 1;
+const VUE_EXTENSION: &str = "vue";
+const RUST_PATH: &str = "src/widget.rs";
+const JSON_PATH: &str = "config/settings.json";
+const CONFLICT_MARKER: &str = "<conflict>";
+
+#[derive(Deserialize)]
+struct Case {
+    source_file: String,
+    false_positive_conflict: bool,
+}
+
+fn parsed(path: &str, base: &str, ours: &str, theirs: &str) -> Box<ParsedTriplet> {
+    match parse_structural_triplet(path, base.as_bytes(), ours.as_bytes(), theirs.as_bytes())
+        .expect("parser operation")
+    {
+        StructuralParseOutcome::Parsed(triplet) => triplet,
+        StructuralParseOutcome::Declined(decline) => panic!("fixture declined: {decline:?}"),
+    }
+}
+
+fn outcome(
+    path: &str,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+) -> (Box<ParsedTriplet>, StructuralMergeOutcome) {
+    let triplet = parsed(path, base, ours, theirs);
+    let outcome = merge_structural_triplet(path, &triplet).expect("merge operation");
+    (triplet, outcome)
+}
+
+fn merged(
+    path: &str,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+) -> (Box<ParsedTriplet>, Box<MergePlan>) {
+    match outcome(path, base, ours, theirs) {
+        (triplet, StructuralMergeOutcome::Merged(plan)) => (triplet, plan),
+        (_, other) => panic!("expected a clean merge: {other:?}"),
+    }
+}
+
+fn conflicted(path: &str, base: &str, ours: &str, theirs: &str) -> Box<MergePlan> {
+    match outcome(path, base, ours, theirs) {
+        (_, StructuralMergeOutcome::Conflicted(plan)) => plan,
+        (_, other) => panic!("expected a conflict: {other:?}"),
+    }
+}
+
+fn reasons(plan: &MergePlan) -> Vec<ConflictReason> {
+    plan.conflicts().iter().map(|conflict| conflict.reason).collect()
+}
+
+fn side_text(triplet: &ParsedTriplet, side: BlobSide, node: usize) -> &[u8] {
+    let blob = match side {
+        BlobSide::Base => &triplet.base,
+        BlobSide::Ours => &triplet.ours,
+        BlobSide::Theirs => &triplet.theirs,
+    };
+    &blob.source[blob.nodes[node].span.clone()]
+}
+
+fn render_node(triplet: &ParsedTriplet, node: &MergedNode, out: &mut Vec<u8>) {
+    match node {
+        MergedNode::Source { side, node, .. } => {
+            out.extend_from_slice(side_text(triplet, *side, *node))
+        }
+        MergedNode::Rebuilt { children, separator, .. } => {
+            let mut pending = false;
+            for child in children {
+                if let Some(separator) = separator {
+                    let due = match child.role {
+                        ChildRole::Token => pending && separator.trailing,
+                        ChildRole::Element | ChildRole::Glue => pending,
+                    };
+                    if due {
+                        out.extend_from_slice(separator.text.as_bytes());
+                        pending = false;
+                    }
+                }
+                render_node(triplet, &child.node, out);
+                if child.role == ChildRole::Element {
+                    pending = true;
+                }
+            }
+        }
+        MergedNode::Conflict { .. } => out.extend_from_slice(CONFLICT_MARKER.as_bytes()),
+    }
+}
+
+fn compact(text: &[u8]) -> String {
+    let kept: Vec<u8> = text.iter().copied().filter(|byte| !byte.is_ascii_whitespace()).collect();
+    String::from_utf8(kept).expect("utf-8 text")
+}
+
+fn rendered(triplet: &ParsedTriplet, plan: &MergePlan) -> String {
+    let mut out = Vec::new();
+    render_node(triplet, plan.root(), &mut out);
+    compact(&out)
+}
+
+fn sources(node: &MergedNode, into: &mut Vec<(BlobSide, usize, Provenance)>) {
+    match node {
+        MergedNode::Source { side, node, provenance } => into.push((*side, *node, *provenance)),
+        MergedNode::Rebuilt { children, .. } => {
+            children.iter().for_each(|child| sources(&child.node, into))
+        }
+        MergedNode::Conflict { .. } => {}
+    }
+}
+
+fn provenance_of(triplet: &ParsedTriplet, plan: &MergePlan, text: &str) -> Vec<Provenance> {
+    let mut all = Vec::new();
+    sources(plan.root(), &mut all);
+    all.into_iter()
+        .filter(|(side, node, _)| {
+            compact(side_text(triplet, *side, *node)) == compact(text.as_bytes())
+        })
+        .map(|(_, _, provenance)| provenance)
+        .collect()
+}
+
+#[test]
+fn checked_in_corpus_merges_false_positives_and_keeps_true_conflicts() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS_PATH);
+    let mut cases: Vec<_> = fs::read_dir(corpus)
+        .expect("corpus directory")
+        .map(|entry| entry.expect("corpus entry").path())
+        .filter(|path| path.join("case.json").is_file())
+        .collect();
+    cases.sort();
+    assert!(cases.len() >= MIN_CORPUS_POPULATION);
+    let (mut expected_merged, mut expected_conflicted, mut expected_declined) = (0, 0, 0);
+    let (mut merged_cases, mut conflicted_cases, mut declined_cases) = (0, 0, 0);
+    for directory in &cases {
+        let descriptor: Case = serde_json::from_slice(
+            &fs::read(directory.join("case.json")).expect("case descriptor"),
+        )
+        .expect("valid case descriptor");
+        let extension = Path::new(&descriptor.source_file)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .expect("source extension");
+        let read = |name: &str| {
+            fs::read(directory.join(format!("{name}.{extension}"))).expect("fixture side")
+        };
+        let (base, ours, theirs, expected) =
+            (read("base"), read("ours"), read("theirs"), read("expected"));
+        let parse = parse_structural_triplet(&descriptor.source_file, &base, &ours, &theirs)
+            .expect("parser operation");
+        if extension == VUE_EXTENSION {
+            expected_declined += 1;
+            match parse {
+                StructuralParseOutcome::Declined(decline) => {
+                    assert_eq!(decline.reason, StructuralDeclineReason::VueBoundary);
+                    declined_cases += 1;
+                }
+                StructuralParseOutcome::Parsed(_) => panic!("vue case parsed: {directory:?}"),
+            }
+            continue;
+        }
+        let StructuralParseOutcome::Parsed(triplet) = parse else {
+            panic!("case declined: {directory:?}");
+        };
+        let merge =
+            merge_structural_triplet(&descriptor.source_file, &triplet).expect("merge operation");
+        match (descriptor.false_positive_conflict, merge) {
+            (true, StructuralMergeOutcome::Merged(plan)) => {
+                expected_merged += 1;
+                assert!(plan.conflicts().is_empty());
+                assert_eq!(rendered(&triplet, &plan), compact(&expected), "{directory:?}");
+                merged_cases += 1;
+            }
+            (false, StructuralMergeOutcome::Conflicted(plan)) => {
+                expected_conflicted += 1;
+                assert!(!plan.conflicts().is_empty());
+                assert!(rendered(&triplet, &plan).contains(CONFLICT_MARKER));
+                conflicted_cases += 1;
+            }
+            (expectation, other) => {
+                panic!("{directory:?}: false positive {expectation}, got {other:?}")
+            }
+        }
+    }
+    assert_eq!(expected_merged + expected_conflicted + expected_declined, cases.len());
+    assert_eq!(merged_cases, expected_merged);
+    assert_eq!(conflicted_cases, expected_conflicted);
+    assert_eq!(declined_cases, expected_declined);
+    assert!(merged_cases >= MIN_CORPUS_POPULATION);
+    assert!(conflicted_cases >= MIN_CORPUS_POPULATION);
+}
+
+#[test]
+fn adjacent_insertions_merge_in_side_order_with_provenance() {
+    let (triplet, plan) = merged(
+        RUST_PATH,
+        "fn alpha() {}\n\nfn omega() {}\n",
+        "fn alpha() {}\n\nfn left() {}\n\nfn omega() {}\n",
+        "fn alpha() {}\n\nfn right() {}\n\nfn omega() {}\n",
+    );
+    assert_eq!(plan.version(), STRUCTURAL_MERGE_VERSION);
+    assert_eq!(
+        rendered(&triplet, &plan),
+        compact(b"fn alpha() {} fn left() {} fn right() {} fn omega() {}")
+    );
+    assert_eq!(provenance_of(&triplet, &plan, "fn left() {}"), vec![Provenance::Ours]);
+    assert_eq!(provenance_of(&triplet, &plan, "fn right() {}"), vec![Provenance::Theirs]);
+    assert_eq!(provenance_of(&triplet, &plan, "fn alpha() {}"), vec![Provenance::Unchanged]);
+}
+
+#[test]
+fn json_object_members_merge_by_key() {
+    let (triplet, plan) = merged(
+        JSON_PATH,
+        "{\"a\": 1, \"b\": 2}",
+        "{\"a\": 10, \"b\": 2, \"c\": 3}",
+        "{\"a\": 1, \"b\": 20, \"d\": 4}",
+    );
+    assert_eq!(rendered(&triplet, &plan), "{\"a\":10,\"b\":20,\"c\":3,\"d\":4}");
+}
+
+#[test]
+fn same_body_edits_conflict_inside_their_entity() {
+    let plan = conflicted(
+        RUST_PATH,
+        "fn calculate(value: i32) -> i32 {\n    value + 1\n}\n",
+        "fn calculate(value: i32) -> i32 {\n    value + 2\n}\n",
+        "fn calculate(value: i32) -> i32 {\n    value + 3\n}\n",
+    );
+    assert_eq!(reasons(&plan), vec![ConflictReason::BothEdited]);
+    let conflict = &plan.conflicts()[0];
+    assert!(conflict.base_entity.is_some());
+    assert!(conflict.base.is_some() && conflict.ours.is_some() && conflict.theirs.is_some());
+}
+
+#[test]
+fn delete_against_edit_conflicts() {
+    let plan = conflicted(
+        RUST_PATH,
+        "fn keep() {}\n\nfn gone() -> u8 {\n    1\n}\n",
+        "fn keep() {}\n",
+        "fn keep() {}\n\nfn gone() -> u8 {\n    2\n}\n",
+    );
+    assert_eq!(reasons(&plan), vec![ConflictReason::DeleteEdit]);
+    let conflict = &plan.conflicts()[0];
+    assert!(conflict.ours.is_none() && conflict.theirs.is_some() && conflict.base.is_some());
+    let plan = conflicted(JSON_PATH, "{\"a\": 1, \"b\": 2}", "{\"a\": 1}", "{\"a\": 1, \"b\": 3}");
+    assert_eq!(reasons(&plan), vec![ConflictReason::DeleteEdit]);
+}
+
+#[test]
+fn duplicate_keys_conflict_unless_identical() {
+    let plan = conflicted(
+        RUST_PATH,
+        "fn alpha() {}\n",
+        "fn alpha() {}\n\nfn helper() -> u8 {\n    1\n}\n",
+        "fn alpha() {}\n\nfn helper() -> u8 {\n    2\n}\n",
+    );
+    assert_eq!(reasons(&plan), vec![ConflictReason::DuplicateKey]);
+    let (triplet, plan) = merged(
+        RUST_PATH,
+        "fn alpha() {}\n",
+        "fn alpha() {}\n\nfn helper() {}\n",
+        "fn alpha() {}\n\nfn helper() {}\n",
+    );
+    assert_eq!(rendered(&triplet, &plan), compact(b"fn alpha() {} fn helper() {}"));
+    let plan = conflicted(RUST_PATH, "use a::{b};\n", "use a::{b, c, c};\n", "use a::{b, d};\n");
+    assert_eq!(reasons(&plan), vec![ConflictReason::DuplicateKey]);
+}

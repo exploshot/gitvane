@@ -104,7 +104,7 @@ fn classify_authorized_repository_path_error(
 #[cfg(unix)]
 fn pin_resolved_common_directory(
     common: &Path,
-    resolved: &git_engine::RepositoryMetadata,
+    resolved: &engine_git::RepositoryMetadata,
     file: std::fs::File,
 ) -> shared_errors::Result<std::fs::File> {
     if resolved.common() != common || !resolved.matches_common_directory(&file)? {
@@ -133,7 +133,7 @@ struct VersionedScopeEntry {
     entry: ScopeEntry,
     generation: u64,
     granted_common: Option<PathBuf>,
-    granted_metadata: Option<git_engine::RepositoryMetadata>,
+    granted_metadata: Option<engine_git::RepositoryMetadata>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
     #[cfg(unix)]
@@ -144,7 +144,7 @@ struct PreparedScopeEntry {
     identity: RepositoryIdentity,
     entry: ScopeEntry,
     granted_common: Option<PathBuf>,
-    granted_metadata: Option<git_engine::RepositoryMetadata>,
+    granted_metadata: Option<engine_git::RepositoryMetadata>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
     #[cfg(unix)]
@@ -167,7 +167,7 @@ struct AuthorizedGrant {
     identity: RepositoryIdentity,
     generation: u64,
     granted_common: Option<PathBuf>,
-    granted_metadata: Option<git_engine::RepositoryMetadata>,
+    granted_metadata: Option<engine_git::RepositoryMetadata>,
     source: GrantSource,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
@@ -286,7 +286,7 @@ impl RepositoryScope {
             Some(common) => {
                 let source =
                     entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
-                let (resolved, file) = git_engine::repository_metadata_with_common_pin(source)?;
+                let (resolved, file) = engine_git::repository_metadata_with_common_pin(source)?;
                 let file = pin_resolved_common_directory(common, &resolved, file)
                     .map_err(|_| refuse_repository(&entry.canonical))?;
                 (Some(resolved), Some(std::sync::Arc::new(file)))
@@ -299,7 +299,7 @@ impl RepositoryScope {
             .map(|common| {
                 let source =
                     entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
-                let resolved = git_engine::repository_metadata(source)?;
+                let resolved = engine_git::repository_metadata(source)?;
                 if resolved.common() != common {
                     return Err(refuse_repository(&entry.canonical));
                 }
@@ -419,7 +419,7 @@ impl RepositoryScope {
 
     fn list_with_granted_metadata(
         &self,
-    ) -> shared_errors::Result<Vec<(ScopeEntry, Option<git_engine::RepositoryMetadata>)>> {
+    ) -> shared_errors::Result<Vec<(ScopeEntry, Option<engine_git::RepositoryMetadata>)>> {
         let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
         Ok(entries
             .entries
@@ -560,8 +560,8 @@ impl RepositoryScope {
             reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
         })?;
         let endpoint = parse_repository_endpoint(text)?;
-        let granted_common = match git_engine::repository_identity(text)
-            .map_err(git_engine::explain_missing_repository)
+        let granted_common = match engine_git::repository_identity(text)
+            .map_err(engine_git::explain_missing_repository)
         {
             Ok(common) => Some(common),
             Err(shared_errors::Error::UnsupportedRepository {
@@ -626,7 +626,7 @@ impl RepositoryScope {
                     Ok(prepared) => prepared,
                     Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                         return Ok(RestoredGrant::Unavailable(
-                            git_engine::repository_unavailable_reason(canonical),
+                            engine_git::repository_unavailable_reason(canonical),
                         ));
                     }
                     Err(error) => return Err(error),
@@ -640,7 +640,7 @@ impl RepositoryScope {
             }
             Ok(_) => Ok(RestoredGrant::IdentityMismatch),
             Err(RepositoryIdentityError::Metadata { .. }) => {
-                Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(canonical)))
+                Ok(RestoredGrant::Unavailable(engine_git::repository_unavailable_reason(canonical)))
             }
             Err(error) => Err(map_repository_identity_error(error)),
         }
@@ -678,7 +678,7 @@ impl RepositoryScope {
             reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
         })?;
         let worktree_common =
-            git_engine::repository_identity(text).map_err(|_| refuse_repository(worktree_path))?;
+            engine_git::repository_identity(text).map_err(|_| refuse_repository(worktree_path))?;
         if worktree_common != common {
             return Err(refuse_repository(worktree_path));
         }
@@ -694,7 +694,7 @@ impl RepositoryScope {
     ) -> shared_errors::Result<()> {
         let source_text = source.to_str().ok_or_else(|| refuse_repository(source))?;
         let source_common =
-            git_engine::repository_identity(source_text).map_err(|_| refuse_repository(source))?;
+            engine_git::repository_identity(source_text).map_err(|_| refuse_repository(source))?;
         if source_common != common {
             return Err(refuse_repository(source));
         }
@@ -822,7 +822,7 @@ impl RepositoryScope {
                     let intact = if pointer.is_dir() {
                         git_directory_is_common(common, &canonical)?
                     } else if pointer.is_file() {
-                        git_engine::linked_worktree_registration_intact(common, &canonical)
+                        engine_git::linked_worktree_registration_intact(common, &canonical)
                             .map_err(|error| unavailable_at(error, path))?
                     } else {
                         false
@@ -846,12 +846,12 @@ impl RepositoryScope {
         }
         for (entry, granted_metadata) in self.list_with_granted_metadata()? {
             let Some(metadata) = granted_metadata else { continue };
-            if !git_engine::is_retained_rebase_sequencer_path(metadata.common(), path) {
+            if !engine_git::is_retained_rebase_sequencer_path(metadata.common(), path) {
                 continue;
             }
             let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
-            match git_engine::with_repository_binding(&entry.canonical, &metadata, || {
-                git_engine::repository_metadata(source)
+            match engine_git::with_repository_binding(&entry.canonical, &metadata, || {
+                engine_git::repository_metadata(source)
             }) {
                 Ok(_) => {}
                 Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
@@ -860,8 +860,8 @@ impl RepositoryScope {
                 Err(error) => return Err(error),
             }
             let recoveries =
-                git_engine::with_repository_binding(&entry.canonical, &metadata, || {
-                    git_engine::list_rebase_recoveries(source)
+                engine_git::with_repository_binding(&entry.canonical, &metadata, || {
+                    engine_git::list_rebase_recoveries(source)
                 })?;
             let recorded = recoveries.entries.iter().any(|recovery| {
                 matches!(recovery, RebaseRecoveryEntry::Available(state)
@@ -907,7 +907,7 @@ impl RepositoryScope {
             let Some(grant) = self.authorization(&identity)? else { continue };
             let Some(bound) = grant.granted_common.as_deref() else { continue };
             let Some(source) = entry.canonical.to_str() else { continue };
-            match git_engine::repository_identity(source) {
+            match engine_git::repository_identity(source) {
                 Ok(current) if current == bound => {}
                 Ok(_) => continue,
                 Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
@@ -915,7 +915,7 @@ impl RepositoryScope {
                 }
                 Err(error) => return Err(error),
             }
-            let registered = match git_engine::list_worktrees(source) {
+            let registered = match engine_git::list_worktrees(source) {
                 Ok(registered) => registered,
                 Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                     continue;
@@ -954,7 +954,7 @@ impl RepositoryScope {
         let target = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let common = git_engine::repository_identity(target)
+        let common = engine_git::repository_identity(target)
             .map_err(|error| self.listed_worktree_failure(&canonical, error))?;
         let mut lookup_error = None;
         for (identity, entry) in self.list()? {
@@ -973,7 +973,7 @@ impl RepositoryScope {
             let source = entry.canonical.to_str().ok_or_else(|| {
                 shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
             })?;
-            let source_common = match git_engine::repository_identity(source) {
+            let source_common = match engine_git::repository_identity(source) {
                 Ok(source_common) => source_common,
                 Err(error) => {
                     lookup_error.get_or_insert(error);
@@ -994,7 +994,7 @@ impl RepositoryScope {
                     Err(error) => return Err(error),
                 }
             }
-            let registered = match git_engine::list_worktrees(source) {
+            let registered = match engine_git::list_worktrees(source) {
                 Ok(registered) => registered,
                 Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                     lookup_error.get_or_insert(error);
@@ -1015,7 +1015,7 @@ impl RepositoryScope {
             }
         }
         if let Some(error) = lookup_error {
-            let metadata = git_engine::repository_metadata(target)?;
+            let metadata = engine_git::repository_metadata(target)?;
             if metadata.gitdir() != metadata.common() {
                 return Err(error);
             }
@@ -1031,7 +1031,7 @@ fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result
 
 fn listed_worktree(canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let registered = git_engine::list_worktrees(target).map_err(|error| match error {
+    let registered = engine_git::list_worktrees(target).map_err(|error| match error {
         shared_errors::Error::Git { .. } => {
             shared_errors::Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
         }
@@ -1077,7 +1077,7 @@ fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_error
     } else if !metadata.is_file() {
         return Err(refuse_repository(canonical));
     }
-    let current = git_engine::repository_identity(target)?;
+    let current = engine_git::repository_identity(target)?;
     if current != common {
         return Err(refuse_repository(canonical));
     }
@@ -1154,7 +1154,7 @@ fn pin_authorized_directory(
     }
     let common = grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
     let common_pin = grant.common_pin.as_deref().ok_or_else(|| refuse_repository(path))?;
-    if !git_engine::is_retained_rebase_sequencer_path(common, path) {
+    if !engine_git::is_retained_rebase_sequencer_path(common, path) {
         return Err(refuse_repository(path));
     }
     let root_name =
@@ -1173,9 +1173,9 @@ fn pin_authorized_directory(
     })? {
         return Err(refuse_repository(path));
     }
-    git_engine::verify_retained_rebase_sequencer_directory(&directory)
+    engine_git::verify_retained_rebase_sequencer_directory(&directory)
         .map_err(|_| refuse_repository(path))?;
-    if !git_engine::verify_retained_rebase_sequencer_identity(common, path, &directory)
+    if !engine_git::verify_retained_rebase_sequencer_identity(common, path, &directory)
         .map_err(|_| shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
     {
         return Err(shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() });
@@ -1187,7 +1187,7 @@ fn pin_authorized_directory(
 pub struct RepositoryAdmission {
     local: PathBuf,
     canonical: PathBuf,
-    metadata: git_engine::RepositoryMetadata,
+    metadata: engine_git::RepositoryMetadata,
     grant: AuthorizedGrant,
     directory_identity: RepositoryIdentity,
     directory_pin: std::sync::Arc<std::fs::File>,
@@ -1249,14 +1249,14 @@ impl RepositoryAdmission {
     pub fn gitdir(&self) -> &Path {
         self.metadata.gitdir()
     }
-    pub fn metadata(&self) -> &git_engine::RepositoryMetadata {
+    pub fn metadata(&self) -> &engine_git::RepositoryMetadata {
         &self.metadata
     }
     pub fn with_binding<T>(
         &self,
         operation: impl FnOnce() -> shared_errors::Result<T>,
     ) -> shared_errors::Result<T> {
-        git_engine::with_repository_binding(&self.canonical, &self.metadata, operation)
+        engine_git::with_repository_binding(&self.canonical, &self.metadata, operation)
     }
 
     pub fn with_checked_directory<T>(
@@ -1316,14 +1316,14 @@ impl RepositoryScope {
                     .unchanged_on_disk(&canonical)
                     .map_err(|error| unavailable_at(error, path))?
                 {
-                    git_engine::repository_metadata(text)
+                    engine_git::repository_metadata(text)
                         .map_err(|error| unavailable_at(error, path))?;
                     return Err(self.changed_grant_error(&grant, path));
                 }
                 pinned.clone()
             }
-            _ => git_engine::repository_metadata(text)
-                .map_err(git_engine::explain_missing_repository)
+            _ => engine_git::repository_metadata(text)
+                .map_err(engine_git::explain_missing_repository)
                 .map_err(|error| unavailable_at(error, path))?,
         };
         #[cfg(unix)]
@@ -1339,7 +1339,7 @@ impl RepositoryScope {
         if let Some(common_pin) = grant.common_pin.as_deref()
             && !metadata.matches_common_directory(common_pin)?
             && (directory_identity == grant.identity
-                || !git_engine::is_retained_rebase_sequencer_path(
+                || !engine_git::is_retained_rebase_sequencer_path(
                     grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?,
                     &canonical,
                 )

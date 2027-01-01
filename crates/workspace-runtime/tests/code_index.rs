@@ -1,4 +1,4 @@
-use git_engine::GitEnvironmentPolicy;
+use engine_git::GitEnvironmentPolicy;
 use git_fixtures::{commit_files, commit_index, test_signature};
 use shared_errors::Result;
 use std::path::{Path, PathBuf};

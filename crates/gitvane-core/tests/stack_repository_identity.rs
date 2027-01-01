@@ -42,7 +42,7 @@ async fn stack_creation_validates_the_admitted_repository_path() {
     std::os::unix::fs::symlink(&repository_b_path, &alias_path).expect("repository alias");
 
     let admitted_identity =
-        git_engine::repository_identity(admitted_path.to_str().expect("admitted path is UTF-8"))
+        engine_git::repository_identity(admitted_path.to_str().expect("admitted path is UTF-8"))
             .expect("repository identity");
     let stack = Stack {
         id: StackId::new(STACK_ID.to_string()),

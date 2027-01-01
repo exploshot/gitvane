@@ -7,11 +7,11 @@ use crate::symbols;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use git_engine::AGENT_WORKTREE_DIRECTORY;
+use engine_git::AGENT_WORKTREE_DIRECTORY;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use git_engine::OpenSequence;
+use engine_git::OpenSequence;
 use shared_errors::{Error, Result};
 use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::{

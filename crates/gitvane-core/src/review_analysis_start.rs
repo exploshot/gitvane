@@ -81,9 +81,9 @@ struct PreparedLinkedRepository {
 }
 
 struct PreparedManagedRepository {
-    root: git_engine::ManagedReviewRoot,
-    request: git_engine::ManagedReviewRequest,
-    lease: git_engine::ManagedReviewLease,
+    root: engine_git::ManagedReviewRoot,
+    request: engine_git::ManagedReviewRequest,
+    lease: engine_git::ManagedReviewLease,
     sandbox_bytes: u64,
 }
 
@@ -642,7 +642,7 @@ async fn publish(
             PreparedRepository::Managed(managed) => {
                 let PreparedManagedRepository { root, request, lease, sandbox_bytes } = *managed;
                 let _lease = lease;
-                git_engine::managed_review::with_managed_review_repository(
+                engine_git::managed_review::with_managed_review_repository(
                     &root,
                     &request,
                     false,
@@ -715,9 +715,9 @@ async fn prepare_repository(
     connection: &Connection,
 ) -> Result<
     (
-        git_engine::ManagedReviewRoot,
-        git_engine::ManagedReviewRequest,
-        git_engine::ManagedReviewLease,
+        engine_git::ManagedReviewRoot,
+        engine_git::ManagedReviewRequest,
+        engine_git::ManagedReviewLease,
         u64,
     ),
     Error,
@@ -735,7 +735,7 @@ async fn prepare_repository(
     let settings_store = Arc::clone(store);
     let (root, quota_bytes) = tokio::task::spawn_blocking(move || {
         Ok::<_, Error>((
-            git_engine::ManagedReviewRoot::open(&app_data_dir)?,
+            engine_git::ManagedReviewRoot::open(&app_data_dir)?,
             crate::snapshot_quota::offline_quota_bytes(&settings_store)?,
         ))
     })
@@ -744,7 +744,7 @@ async fn prepare_repository(
     let find_root = root.clone();
     let find_request = request.clone();
     let existing = tokio::task::spawn_blocking(move || {
-        git_engine::managed_review::find_managed_review_repository(
+        engine_git::managed_review::find_managed_review_repository(
             &find_root,
             &find_request,
             quota_bytes,
@@ -763,10 +763,10 @@ async fn prepare_repository(
     let prepare_request = request.clone();
     let protected = crate::snapshot_quota::pinned_review_keys(store).await?;
     let lease = tokio::task::spawn_blocking(move || {
-        let control = git_engine::ManagedReviewControl::new()
+        let control = engine_git::ManagedReviewControl::new()
             .with_protected(protected)
             .with_sandbox_quota(quota_bytes);
-        git_engine::ensure_managed_review_repository(
+        engine_git::ensure_managed_review_repository(
             &prepare_root,
             &prepare_request,
             &credentials,
@@ -779,12 +779,12 @@ async fn prepare_repository(
 }
 
 async fn mark_analyzed(
-    root: git_engine::ManagedReviewRoot,
-    request: git_engine::ManagedReviewRequest,
+    root: engine_git::ManagedReviewRoot,
+    request: engine_git::ManagedReviewRequest,
     sandbox_bytes: u64,
 ) -> Result<(), Error> {
     tokio::task::spawn_blocking(move || {
-        git_engine::managed_review::with_managed_review_repository(
+        engine_git::managed_review::with_managed_review_repository(
             &root,
             &request,
             true,
@@ -831,7 +831,7 @@ pub(crate) async fn probe_linked_commits(
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
             let path = admitted_path(&admission, REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
-            let probe = match git_engine::missing_review_commits(path, &commit_oids) {
+            let probe = match engine_git::missing_review_commits(path, &commit_oids) {
                 Ok(missing) if missing.is_empty() => LinkedCommitsProbe::Present,
                 Ok(_) => LinkedCommitsProbe::Missing,
                 Err(error) => LinkedCommitsProbe::Unavailable(error),

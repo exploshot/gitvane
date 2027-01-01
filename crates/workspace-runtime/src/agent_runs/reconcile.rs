@@ -873,7 +873,7 @@ fn discard_guest_leftovers(record: &AgentRunRecord) {
     let discarded = recorded_worktree_identity(record)
         .and_then(|identity| serde_json::to_string(&identity).map_err(|_| persistence()))
         .and_then(|identity| {
-            git_engine::recover_agent_worktree_microvm_gitdir(&identity, record.run.run_id, false)
+            engine_git::recover_agent_worktree_microvm_gitdir(&identity, record.run.run_id, false)
         });
     if let Err(error) = discarded {
         tracing::warn!(%error, "guest files of an ended run stay in its worktree");

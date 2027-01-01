@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use git_engine::SkippedTeamDocumentRef;
+use engine_git::SkippedTeamDocumentRef;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::SpaceRole;
 use store::{
@@ -225,8 +225,8 @@ fn review_documents(
 ) -> Result<ReviewDocuments> {
     let mut hidden = None;
     let mut roots = store::review_roots(store)?;
-    if let Some(head) = git_engine::resolve_head_commit(path)? {
-        match git_engine::first_parent_root(path, &head) {
+    if let Some(head) = engine_git::resolve_head_commit(path)? {
+        match engine_git::first_parent_root(path, &head) {
             Ok(root) => {
                 roots.insert(root);
             }
@@ -443,7 +443,7 @@ impl<'a> Settlement<'a> {
         skipped: &mut Vec<SkippedTeamDocumentRef>,
     ) -> Result<Vec<Vec<u8>>> {
         let mut arrived = Vec::new();
-        let reads = git_engine::read_team_document_updates(self.path, name)?;
+        let reads = engine_git::read_team_document_updates(self.path, name)?;
         skipped.extend(reads.skipped);
         for read in reads.updates {
             let opened = SignedUpdate::open(&read.bytes, name, self.trust_scope, self.trusted)

@@ -1,4 +1,4 @@
-use git_engine::{RevisionBlobReader, RevisionTreeListingTruncation};
+use engine_git::{RevisionBlobReader, RevisionTreeListingTruncation};
 use shared_types::preview::PreviewRejection;
 use shared_types::preview_recipe::PreviewRecipeFile;
 

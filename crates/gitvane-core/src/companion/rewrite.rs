@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use git_engine::{
+use engine_git::{
     BoundedCommitWalk, STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector, TagTarget,
 };
 use shared_errors::{
@@ -122,7 +122,7 @@ fn mutation(operation: MutationOperation) -> Effect {
 }
 
 fn branch_refs(path: &str) -> Result<Vec<BranchRef>> {
-    let mut held = git_engine::list_branch_refs(path)?;
+    let mut held = engine_git::list_branch_refs(path)?;
     held.retain(|branch| matches!(branch.kind, RefKind::LocalBranch | RefKind::RemoteBranch));
     Ok(held)
 }
@@ -143,7 +143,7 @@ fn in_the_way(error: Error) -> Error {
 }
 
 fn require_no_tracked_changes(path: &str) -> Result<()> {
-    if git_engine::has_tracked_changes(path)? {
+    if engine_git::has_tracked_changes(path)? {
         return Err(rejected(CompanionRejection::LocalChangesInTheWay));
     }
     Ok(())
@@ -198,23 +198,23 @@ fn delete_branch(path: &str, rewrite: &CompanionRewrite, reference: &str) -> Res
         .iter()
         .find(|held| matches!(held.kind, RefKind::LocalBranch) && held.full_name == reference)
         .ok_or_else(gone)?;
-    let worktrees = git_engine::list_worktrees(path)?;
+    let worktrees = engine_git::list_worktrees(path)?;
     if branch.is_head
         || worktrees.iter().any(|held| held.branch_name.as_ref() == Some(&branch.name))
     {
         return Err(rejected(CompanionRejection::BranchElsewhere));
     }
-    let tags = git_engine::tag_targets(path)?;
+    let tags = engine_git::tag_targets(path)?;
     let excluded = held_commits(&branches, worktrees, &tags, reference);
     let name = branch.name.clone();
     let merged =
-        git_engine::unmerged_branches(path, std::slice::from_ref(&name), &|| Ok(()))?.is_empty();
+        engine_git::unmerged_branches(path, std::slice::from_ref(&name), &|| Ok(()))?.is_empty();
     let tip = branch.target_sha.clone();
     let (count, more, commits) = commits_between(path, &tip, &excluded)?;
     let shown = Shown {
         name: text(&name),
         merged: Some(merged),
-        default_branch: git_engine::is_default_branch(path, &name)?,
+        default_branch: engine_git::is_default_branch(path, &name)?,
         count,
         more,
         commits,
@@ -230,11 +230,11 @@ fn delete_branch(path: &str, rewrite: &CompanionRewrite, reference: &str) -> Res
 }
 
 fn delete_tag(path: &str, rewrite: &CompanionRewrite, name: &str) -> Result<Planned> {
-    let tags = git_engine::tag_targets(path)?;
+    let tags = engine_git::tag_targets(path)?;
     let tag = tags.iter().find(|held| held.name == name).ok_or_else(gone)?;
     let (count, more, commits) = match &tag.commit {
         Some(commit) => {
-            let worktrees = git_engine::list_worktrees(path)?;
+            let worktrees = engine_git::list_worktrees(path)?;
             let removed = format!("{TAG_PREFIX}{name}");
             let excluded = held_commits(&branch_refs(path)?, worktrees, &tags, &removed);
             commits_between(path, commit, &excluded)?
@@ -255,7 +255,7 @@ fn delete_tag(path: &str, rewrite: &CompanionRewrite, name: &str) -> Result<Plan
 }
 
 fn delete_stash(path: &str, rewrite: &CompanionRewrite, stash: &str) -> Result<Planned> {
-    let held = git_engine::list_stashes(path)?
+    let held = engine_git::list_stashes(path)?
         .entries
         .into_iter()
         .find(|entry| entry.oid == stash)
@@ -264,7 +264,7 @@ fn delete_stash(path: &str, rewrite: &CompanionRewrite, stash: &str) -> Result<P
     for target in
         stash_diff_targets(&held.parent_oid, &held.oid, held.untracked_parent_oid.as_deref())
     {
-        let listed = git_engine::list_diff_files(path, &target)?;
+        let listed = engine_git::list_diff_files(path, &target)?;
         files.extend(listed.into_iter().filter_map(|file| file.new_path.or(file.old_path)));
     }
     let shown = Shown {
@@ -281,7 +281,7 @@ pub(super) fn worktree_key(worktree: &Worktree) -> String {
 }
 
 fn delete_worktree(path: &str, rewrite: &CompanionRewrite, key: &str) -> Result<Planned> {
-    let held = git_engine::list_worktrees(path)?
+    let held = engine_git::list_worktrees(path)?
         .into_iter()
         .find(|held| worktree_key(held) == key)
         .ok_or_else(gone)?;
@@ -299,7 +299,7 @@ fn delete_worktree(path: &str, rewrite: &CompanionRewrite, key: &str) -> Result<
     }
     let only_here = || rejected(CompanionRejection::WorktreeHoldsFiles);
     let branch = held.branch_name.ok_or_else(only_here)?;
-    let folders = git_engine::disposable_worktree_folders(&held.path)?.ok_or_else(only_here)?;
+    let folders = engine_git::disposable_worktree_folders(&held.path)?.ok_or_else(only_here)?;
     let directory = Path::new(&held.path)
         .file_name()
         .map_or_else(String::new, |name| text(&name.to_string_lossy()));
@@ -350,7 +350,7 @@ fn is_discardable(entry: &StatusEntry) -> bool {
 }
 
 fn discard(path: &str, rewrite: &CompanionRewrite, file: Option<&str>) -> Result<Planned> {
-    let status = git_engine::get_repository_status(path)?;
+    let status = engine_git::get_repository_status(path)?;
     let chosen: Vec<&StatusEntry> = match file {
         Some(key) => vec![listed_entry(path, &status, key)?],
         None => {
@@ -387,10 +387,10 @@ fn rebase(path: &str, rewrite: &CompanionRewrite, onto: &str) -> Result<Planned>
         .ok_or_else(gone)?;
     require_no_tracked_changes(path)?;
     let tip = target.target_sha;
-    if git_engine::range_has_merge(path, &head, &tip)? {
+    if engine_git::range_has_merge(path, &head, &tip)? {
         return Err(rejected(CompanionRejection::RebaseOverMerge));
     }
-    git_engine::require_no_ignored_collision(path, &tip).map_err(in_the_way)?;
+    engine_git::require_no_ignored_collision(path, &tip).map_err(in_the_way)?;
     let (missing, more, _) = commits_between(path, &tip, std::slice::from_ref(&head))?;
     if missing == 0 && !more {
         return Err(nothing());
@@ -588,7 +588,7 @@ impl Source {
         services.remote_credentials = Some(session_credentials(&self.session, &self.path, true)?);
         let operation = ReadOperation::RejectedPush {
             request: request.clone(),
-            list_limit: git_engine::PUSH_LOSS_LIST_LIMIT,
+            list_limit: engine_git::PUSH_LOSS_LIST_LIMIT,
         };
         let scheduler = self.session.scheduler();
         let read = execute_read(
@@ -598,7 +598,7 @@ impl Source {
             self.path.clone(),
             operation,
             None,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            engine_git::GitEnvironmentPolicy::HonourCaller,
         );
         let remote = tokio::time::timeout(REMOTE_PREVIEW_LIMIT, read)
             .await
@@ -614,8 +614,8 @@ impl Source {
                 return Err(rejected(CompanionRejection::PushRefused));
             }
         };
-        if lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT
-            || total > git_engine::PUSH_LOSS_MAX_COMMITS
+        if lost_total > engine_git::PUSH_LOSS_EXPANDED_LIMIT
+            || total > engine_git::PUSH_LOSS_MAX_COMMITS
         {
             return Err(rejected(CompanionRejection::PushRefused));
         }

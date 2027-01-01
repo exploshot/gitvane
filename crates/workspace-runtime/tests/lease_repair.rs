@@ -381,7 +381,7 @@ pub(super) fn write_slot(bytes: &mut [u8], offset: usize, size: usize, value: &s
 
 pub(super) fn write_initialization_state(path: &Path, state: &str) {
     let lease = backend(path).try_acquire(request(path)).unwrap();
-    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let common = engine_git::repository_identity(path.to_str().unwrap()).unwrap();
     let control = common.join(CONTROL);
     let lock = common.join(LOCK);
     let active_control = std::fs::read(&control).unwrap();

@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use git_engine::{CodeIndexReader, IndexableFile};
+use engine_git::{CodeIndexReader, IndexableFile};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use store::engine::RecordVersion;

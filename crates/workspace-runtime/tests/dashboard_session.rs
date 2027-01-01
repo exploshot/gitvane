@@ -326,7 +326,7 @@ async fn removing_a_repository_deletes_its_saved_explain_answers() {
         let repository = root.path().join(name);
         git2::Repository::init(&repository).expect("repository");
         let path = repository.to_str().expect("UTF-8");
-        let identity = git_engine::repository_identity(path).expect("identity");
+        let identity = engine_git::repository_identity(path).expect("identity");
         let key = store::ExplainAnswerKey {
             repository_id: identity.to_str().expect("UTF-8").to_owned(),
             service: "service".to_owned(),

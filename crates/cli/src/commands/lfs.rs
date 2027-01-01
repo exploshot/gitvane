@@ -4,7 +4,7 @@ use crate::lfs_checkout::{SilentProgress, download_for_remote, pull_for_remote};
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use clap::Subcommand;
-use git_engine::{GitEnvironmentPolicy, LfsPermission};
+use engine_git::{GitEnvironmentPolicy, LfsPermission};
 use shared_errors::Error;
 use shared_types::{LfsDownloadRequest, LfsDownloadResult, LfsPreviewUse};
 use std::sync::Arc;
@@ -119,7 +119,7 @@ async fn pull(target: &Target, permission: Option<LfsPermission>) -> Result<Outp
                     let path = path
                         .to_str()
                         .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-                    git_engine::fill_lfs_pointers(
+                    engine_git::fill_lfs_pointers(
                         path,
                         GitEnvironmentPolicy::HonourCaller,
                         None,

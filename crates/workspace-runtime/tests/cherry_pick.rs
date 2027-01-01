@@ -91,7 +91,7 @@ impl Fixture {
             self.path.clone(),
             ReadOperation::InProgressOperations {},
             None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap()
@@ -115,7 +115,7 @@ async fn admitted_conflict_resolution_and_continue_preserve_the_cherry_pick_sequ
         .unwrap();
     assert!(outcome.conflict.is_some());
     assert!(fixture.in_progress().await);
-    let conflicts = git_engine::get_merge_conflicts(fixture.path.to_str().unwrap()).unwrap();
+    let conflicts = engine_git::get_merge_conflicts(fixture.path.to_str().unwrap()).unwrap();
     assert!(!conflicts.is_empty());
     assert_eq!(conflicts[0].path, FILE);
     fixture

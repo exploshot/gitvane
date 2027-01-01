@@ -1,6 +1,6 @@
 use super::support::ScriptedTransport;
 
-use git_engine::{
+use engine_git::{
     GitEnvironmentPolicy, LfsEndpointSource, LfsObject, lfs_endpoint_source, lfs_object_to_download,
 };
 use providers::lfs::{LfsEndpoint, LfsTrust, Reach, fetch_object, request_download};
@@ -136,9 +136,9 @@ async fn a_disallowed_storage_header_is_refused() {
 async fn our_authorization_echoed_back_on_another_origin_is_refused() {
     let (source, object) = fixture("https://forge.example.test/owner/name.git");
     let endpoint = LfsEndpoint::new(&source, None).unwrap();
-    let credential = git_engine::GitCredential::UserPassPlaintext {
+    let credential = engine_git::GitCredential::UserPassPlaintext {
         username: "ada".to_owned(),
-        secret: git_engine::SecretBytes::from(b"token".to_vec()),
+        secret: engine_git::SecretBytes::from(b"token".to_vec()),
     };
     let sent = credential.basic_authorization().unwrap();
     let sent_value = String::from_utf8(sent.as_ascii().to_vec()).unwrap();
@@ -280,9 +280,9 @@ fn download_reply(
 async fn an_accepted_foreign_server_receives_no_authorization_even_if_supplied() {
     let (source, object) = foreign_fixture();
     let endpoint = LfsEndpoint::new(&source, None).unwrap();
-    let credential = git_engine::GitCredential::UserPassPlaintext {
+    let credential = engine_git::GitCredential::UserPassPlaintext {
         username: "ada".to_owned(),
-        secret: git_engine::SecretBytes::from(b"token".to_vec()),
+        secret: engine_git::SecretBytes::from(b"token".to_vec()),
     };
     let transport = ScriptedTransport::new(vec![download_reply(
         "https://storage.example.test/object",
@@ -400,9 +400,9 @@ async fn only_a_confirmed_remote_workspace_address_receives_a_credential() {
     let host = source.remote().host();
     assert!(source.is_foreign());
     let endpoint = LfsEndpoint::new(&source, Some(host)).unwrap();
-    let credential = git_engine::GitCredential::UserPassPlaintext {
+    let credential = engine_git::GitCredential::UserPassPlaintext {
         username: "ada".to_owned(),
-        secret: git_engine::SecretBytes::from(b"must-not-leak".to_vec()),
+        secret: engine_git::SecretBytes::from(b"must-not-leak".to_vec()),
     };
     let reply = || {
         ScriptedTransport::new(vec![batch_response(json!({

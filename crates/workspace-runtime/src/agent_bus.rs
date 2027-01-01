@@ -127,7 +127,7 @@ pub async fn review_comment_runs(
     repository: String,
     selection: crate::pull_request_offline::OfflineSelection,
 ) -> Result<Vec<AgentRunId>> {
-    let common = git_engine::repository_identity(&repository)?;
+    let common = engine_git::repository_identity(&repository)?;
     if crate::agent_runs::show_repository_choice(store, &common)?
         == Some(shared_types::RepositoryAgentChoice::NotAllowed)
     {

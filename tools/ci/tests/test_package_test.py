@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / 'tools/ci'))
 import package_test
 from fake_child import FakeChild
 
-GIT_ENGINE_LIB_PINS = package_test.lane_population.SERIAL_BUDGET_TESTS['git-engine/git_engine']
+ENGINE_GIT_LIB_PINS = package_test.lane_population.SERIAL_BUDGET_TESTS['engine-git/engine_git']
 
 
 def section(name, passed):
@@ -321,10 +321,10 @@ class PackageTestLaneTests(unittest.TestCase):
             self.run_package(['m'], consolidated({'m': 2}))
 
     def test_a_lib_pin_without_a_recorded_lib_binary_still_fails(self):
-        key = 'git-engine/git_engine'
-        self.pin({key: GIT_ENGINE_LIB_PINS})
+        key = 'engine-git/engine_git'
+        self.pin({key: ENGINE_GIT_LIB_PINS})
         with self.assertRaises(ValueError):
-            package_test.serial_budget(self.binaries, 'git-engine', {}, [])
+            package_test.serial_budget(self.binaries, 'engine-git', {}, [])
 
     def test_a_pin_on_an_unbuilt_binary_of_the_package_fails(self):
         self.pin({'store/absent': ('x_one',)})

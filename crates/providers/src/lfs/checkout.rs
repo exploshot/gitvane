@@ -10,11 +10,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use futures_util::stream;
-use git_engine::{
+use engine_git::{
     ClientCertificate, ConnectionSettings, GitCredential, HttpSettings, LfsHop, LfsObject,
     LfsServer, TransferAgent,
 };
+use futures_util::stream;
 use openssl::pkey::PKey;
 use reqwest::header::{
     ACCEPT, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HeaderName, HeaderValue, LOCATION,
@@ -150,7 +150,7 @@ impl Authorization {
             Self::Anonymous | Self::Account(_) => None,
         };
         named
-            .or_else(|| server.address().map(git_engine::LfsAddress::url))
+            .or_else(|| server.address().map(engine_git::LfsAddress::url))
             .ok_or(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::EndpointInvalid })
     }
 

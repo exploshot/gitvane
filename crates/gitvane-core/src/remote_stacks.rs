@@ -15,7 +15,7 @@ use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::TransportOperation;
 
-use git_engine::RepositoryCredentials;
+use engine_git::RepositoryCredentials;
 use providers::contract::auth::ApiToken;
 
 use crate::provider_service::ProviderService;
@@ -563,14 +563,14 @@ fn tracking_ref(remote_name: &str, branch_name: &str) -> Result<String> {
         return Err(Error::Validation { reason: REMOTE_STACK_REMOTE_NAME_INVALID.to_owned() });
     }
     let tracking = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch_name}");
-    git_engine::validated_fetch_refspec(&format!(
+    engine_git::validated_fetch_refspec(&format!(
         "+{LOCAL_BRANCH_REF_PREFIX}{branch_name}:{tracking}"
     ))?;
     Ok(tracking)
 }
 
 fn remote_head(repo_path: &str, remote_name: &str, branch: &str) -> Result<String> {
-    git_engine::resolve_revision(repo_path, &tracking_ref(remote_name, branch)?).map_err(|error| {
+    engine_git::resolve_revision(repo_path, &tracking_ref(remote_name, branch)?).map_err(|error| {
         match error {
             Error::RevisionNotFound { .. } => Error::RemoteBranchUnavailable {
                 branch_name: branch.to_owned(),
@@ -584,12 +584,12 @@ fn remote_head(repo_path: &str, remote_name: &str, branch: &str) -> Result<Strin
 fn drop_stale_tracking_refs(repo_path: &str, remote_name: &str, branches: &[String]) -> Result<()> {
     for branch in branches {
         let ref_name = tracking_ref(remote_name, branch)?;
-        match git_engine::resolve_revision(repo_path, &ref_name) {
+        match engine_git::resolve_revision(repo_path, &ref_name) {
             Ok(_) => {
-                git_engine::delete_ref(
+                engine_git::delete_ref(
                     repo_path,
                     &RefDeleteRequest { ref_name, expected_old_oid: None, allow_protected: false },
-                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    engine_git::GitEnvironmentPolicy::ScrubInherited,
                 )?;
             }
             Err(Error::RevisionNotFound { .. }) => {}
@@ -697,7 +697,7 @@ fn adoption_mutations(
     let mut operations = Vec::new();
     for branch in branches {
         let remote_oid = remote_head(repo_path, remote_name, branch)?;
-        match git_engine::resolve_revision(repo_path, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
+        match engine_git::resolve_revision(repo_path, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
         {
             Ok(local_oid) if local_oid == remote_oid => {}
             Ok(local_oid) => operations.extend(reconcile_local_branch(
@@ -726,7 +726,7 @@ fn reconcile_local_branch(
     local_oid: &str,
     remote_oid: &str,
 ) -> Result<Option<MutationOperation>> {
-    let divergence = git_engine::branch_divergences(
+    let divergence = engine_git::branch_divergences(
         repo_path,
         remote_oid,
         std::slice::from_ref(&local_oid.to_owned()),

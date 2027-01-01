@@ -669,7 +669,7 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
 async fn discover(
     local: &Local,
     trunk_branch: String,
-    links: Option<Vec<git_engine::ProviderBaseLink>>,
+    links: Option<Vec<engine_git::ProviderBaseLink>>,
     command: &'static str,
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
@@ -677,7 +677,7 @@ async fn discover(
     let repository_identity = stack_commands::path_to_utf8_owned(&identity)?;
     let discovery = blocking(move || {
         let repository =
-            git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+            engine_git::StackRepository::open(&repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?;
         match links {
             Some(links) => {
                 repository.discover_provider_stacks(&repository_identity, &trunk_branch, &links)
@@ -1236,28 +1236,28 @@ fn token_credentials(
     local: &Local,
     token: &TokenArgs,
     remote_name: &str,
-) -> Result<Option<Arc<dyn git_engine::RepositoryCredentials>>, Failure> {
+) -> Result<Option<Arc<dyn engine_git::RepositoryCredentials>>, Failure> {
     if !token.selected() {
         return Ok(None);
     }
     let path = repo_path_string(local)?;
-    let Some(remote) = git_engine::configured_remote_credential_identity(
+    let Some(remote) = engine_git::configured_remote_credential_identity(
         &path,
         remote_name,
-        git_engine::RemoteIntent::Push,
-        git_engine::GitEnvironmentPolicy::HonourCaller,
+        engine_git::RemoteIntent::Push,
+        engine_git::GitEnvironmentPolicy::HonourCaller,
     )?
     else {
         return Ok(None);
     };
-    let source = Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?);
+    let source = Arc::new(token.source(remote, engine_git::RemoteIntent::Push)?);
     Ok(Some(Arc::new(SingleSourceCredentials(source))))
 }
 
 async fn linked_credentials(
     local: &Local,
     store: &Arc<store::SqlStore>,
-) -> Result<Arc<dyn git_engine::RepositoryCredentials>, Failure> {
+) -> Result<Arc<dyn engine_git::RepositoryCredentials>, Failure> {
     let linked = crate::commands::pr::linked_account(store, local).await?;
     Ok(provider_first_credentials(store, local.path(), &linked.profile)?)
 }
@@ -1267,7 +1267,7 @@ async fn submission_credentials(
     store: &Arc<store::SqlStore>,
     token: &TokenArgs,
     remote_name: &str,
-) -> Result<Arc<dyn git_engine::RepositoryCredentials>, Failure> {
+) -> Result<Arc<dyn engine_git::RepositoryCredentials>, Failure> {
     match token_credentials(local, token, remote_name)? {
         Some(credentials) => Ok(credentials),
         None => linked_credentials(local, store).await,
@@ -1279,7 +1279,7 @@ async fn push_recovery_credentials(
     store: &Arc<store::SqlStore>,
     token: &TokenArgs,
     remote_name: &str,
-) -> Result<Arc<dyn git_engine::RepositoryCredentials>, Failure> {
+) -> Result<Arc<dyn engine_git::RepositoryCredentials>, Failure> {
     if let Some(credentials) = token_credentials(local, token, remote_name)? {
         return Ok(credentials);
     }

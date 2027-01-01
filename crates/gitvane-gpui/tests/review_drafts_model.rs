@@ -245,13 +245,13 @@ fn a_stale_draft_on_pointer_line_two_reconciles_with_local_lfs_objects() {
     let next_pointer = format!("{}ext-0-test extension\n", pointer(objects[1].0));
     test_support::commit_file_at(&fixture.repo, path, &next_pointer);
     let head = fixture.repo.head().unwrap().target().unwrap().to_string();
-    let display = git_engine::checked_review_file_diff(
+    let display = engine_git::checked_review_file_diff(
         fixture.path(),
         &base,
         &head,
         path,
         None,
-        git_engine::ReviewDiffContent::Display,
+        engine_git::ReviewDiffContent::Display,
         &|| Ok(()),
     )
     .unwrap()

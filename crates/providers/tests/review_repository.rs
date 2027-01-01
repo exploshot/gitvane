@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use git_engine::{AllowedCredentialKinds, GitCredential, RemoteIdentity, RemoteIntent};
+use engine_git::{AllowedCredentialKinds, GitCredential, RemoteIdentity, RemoteIntent};
 use providers::{
     contract::{
         auth::{ApiToken, AuthScheme, BoundCredential},
@@ -109,25 +109,25 @@ fn review_keys_preserve_default_origins_and_isolate_nondefault_ports() {
         assert_eq!(identity.remote().url(), format!("{web}.git"));
         assert_eq!(std::path::Path::new(identity.key().host()).components().count(), 1);
         assert_eq!(
-            git_engine::ManagedReviewKey::parse(expected_host, "123").unwrap(),
+            engine_git::ManagedReviewKey::parse(expected_host, "123").unwrap(),
             *identity.key()
         );
         keys.insert(identity.key().clone());
     }
     assert_eq!(keys.len(), 3);
     assert_eq!(
-        git_engine::ManagedReviewKey::parse("gitlab.com", "123").unwrap(),
-        git_engine::ManagedReviewKey::parse_with_port("gitlab.com", 443, "123").unwrap()
+        engine_git::ManagedReviewKey::parse("gitlab.com", "123").unwrap(),
+        engine_git::ManagedReviewKey::parse_with_port("gitlab.com", 443, "123").unwrap()
     );
     assert!(
-        git_engine::ManagedReviewRemote::parse(
+        engine_git::ManagedReviewRemote::parse(
             "https://gitlab.com:8443/group/repo.git",
             "gitlab.com_9443"
         )
         .is_err()
     );
     assert!(
-        git_engine::ManagedReviewRemote::parse(
+        engine_git::ManagedReviewRemote::parse(
             "https://gitlab.com_8443/group/repo.git",
             "gitlab.com_8443"
         )
@@ -140,7 +140,7 @@ fn review_keys_preserve_default_origins_and_isolate_nondefault_ports() {
         "gitlab.com_65536",
         "gitlab.com_8443/escape",
     ] {
-        assert!(git_engine::ManagedReviewKey::parse(host, "123").is_err());
+        assert!(engine_git::ManagedReviewKey::parse(host, "123").is_err());
     }
 }
 

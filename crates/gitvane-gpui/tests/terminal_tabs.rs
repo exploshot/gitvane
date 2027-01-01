@@ -128,7 +128,7 @@ fn small_scroll_deltas_add_up_to_whole_lines_and_keep_the_rest() {
 
 #[test]
 fn an_agent_folder_has_a_terminal_only_for_runs_on_this_computer() {
-    let inside = |name: &str| Path::new(git_engine::AGENT_WORKTREE_DIRECTORY).join(name);
+    let inside = |name: &str| Path::new(engine_git::AGENT_WORKTREE_DIRECTORY).join(name);
     let run = |name: &str, isolation| AgentFolder { path: inside(name), isolation, working: true };
     let mut folders = AgentFolders::default();
     assert!(!folders.allows_terminal(&inside("host")));
@@ -150,7 +150,7 @@ fn an_agent_folder_has_a_terminal_only_for_runs_on_this_computer() {
 #[test]
 fn a_run_folder_swapped_for_a_link_into_a_microvm_folder_is_refused() {
     let scratch = tempfile::tempdir().unwrap();
-    let root = scratch.path().canonicalize().unwrap().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    let root = scratch.path().canonicalize().unwrap().join(engine_git::AGENT_WORKTREE_DIRECTORY);
     let (host, contained) = (root.join("host"), root.join("vm"));
     std::fs::create_dir_all(&host).unwrap();
     std::fs::create_dir_all(&contained).unwrap();

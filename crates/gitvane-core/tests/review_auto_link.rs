@@ -106,7 +106,7 @@ fn granted_worktree(git_dir: &Path) -> Result<Option<String>, shared_errors::Err
     if !git_dir.exists() {
         return Ok(None);
     }
-    let root = git_engine::discover_repository_root(git_dir, false)?;
+    let root = engine_git::discover_repository_root(git_dir, false)?;
     if root == git_dir {
         return Ok(None);
     }
@@ -169,7 +169,7 @@ async fn known_clone(
     let worktree = root.path().join(name);
     let repository = git2::Repository::init(&worktree).expect("clone initialized");
     repository.remote("origin", &format!("git@{HOST}:{path}.git")).expect("remote configured");
-    let canonical = git_engine::repository_identity(worktree.to_str().expect("worktree path"))
+    let canonical = engine_git::repository_identity(worktree.to_str().expect("worktree path"))
         .expect("repository identity");
     let id = RecordId::generate().expect("local repository id");
     store
@@ -211,7 +211,7 @@ async fn select_clone(
     name: &str,
 ) {
     let selected = root.path().join(name);
-    let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
+    let git_dir = engine_git::repository_identity(selected.to_str().expect("selected path"))
         .expect("selected identity");
     let discovery = repository_link_discovery(&selected, &git_dir).expect("selected remotes");
     link_review_tab_repository_impl(store, identity, "connection", REMOTE_ID, discovery)
@@ -244,7 +244,7 @@ async fn mixed_case_cached_path_matches_lowercase_remote_for_auto_and_manual_lin
     let (root, store, identity, provider_id) = fixture_with_path(MIXED_CASE_FULL_PATH).await;
     let local_id = known_clone(&store, &root, "manual", FULL_PATH, true).await;
     let selected = root.path().join("manual");
-    let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
+    let git_dir = engine_git::repository_identity(selected.to_str().expect("selected path"))
         .expect("selected identity");
     let mut discovery = repository_link_discovery(&selected, &git_dir).expect("selected remotes");
     for remote in &mut discovery.identities {
@@ -308,7 +308,7 @@ async fn manual_selection_of_a_different_repository_writes_no_link() {
     let (root, store, identity, provider_id) = fixture().await;
     let local_id = known_clone(&store, &root, "other", OTHER_PATH, true).await;
     let selected = root.path().join("other");
-    let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
+    let git_dir = engine_git::repository_identity(selected.to_str().expect("selected path"))
         .expect("selected identity");
     let discovery = repository_link_discovery(&selected, &git_dir).expect("selected remotes");
 
@@ -359,7 +359,7 @@ async fn leaves_multiple_matching_clones_for_manual_selection() {
     );
 
     let selected = root.path().join("first");
-    let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
+    let git_dir = engine_git::repository_identity(selected.to_str().expect("selected path"))
         .expect("selected identity");
     let discovery = repository_link_discovery(&selected, &git_dir).expect("selected remotes");
     link_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, discovery)
@@ -548,12 +548,12 @@ async fn stale_resolution_preserves_a_concurrent_manual_relink() {
         .expect("old remote changed");
     let selected_path = root.path().join("selected");
     let selected_git_dir =
-        git_engine::repository_identity(selected_path.to_str().expect("selected path"))
+        engine_git::repository_identity(selected_path.to_str().expect("selected path"))
             .expect("selected identity");
     let selected_discovery =
         repository_link_discovery(&selected_path, &selected_git_dir).expect("selected remotes");
     let old_git_dir =
-        git_engine::repository_identity(root.path().join("old").to_str().expect("old path"))
+        engine_git::repository_identity(root.path().join("old").to_str().expect("old path"))
             .expect("old identity");
 
     let error =
@@ -632,7 +632,7 @@ async fn selected_resolution_preserves_missing_link_owned_outside_scope_and_its_
         .await
         .expect("draft stored");
     std::fs::remove_dir_all(root.path().join("owner")).expect("owner clone removed");
-    let selected_git_dir = git_engine::repository_identity(
+    let selected_git_dir = engine_git::repository_identity(
         root.path().join("selected").to_str().expect("selected clone path"),
     )
     .expect("selected repository identity");

@@ -304,7 +304,7 @@ fn remedy_action(error: &Error) -> Option<ToastAction> {
         } => Some(ToastAction::new(copy::OPEN_WORK_FOLDER_SETTING, |window, cx| {
             window.dispatch_action(Box::new(OpenSandboxingSettings), cx)
         })),
-        Error::Commit { detail, .. } if detail == git_engine::COMMIT_IDENTITY_MISSING => {
+        Error::Commit { detail, .. } if detail == engine_git::COMMIT_IDENTITY_MISSING => {
             Some(identity_remedy())
         }
         Error::SubtreeMutationRefused {

@@ -9,7 +9,7 @@ test = false
 
 [dependencies]
 agents = { workspace = true }
-git-engine = { workspace = true }
+engine-git = { workspace = true }
 gitvane-core = { workspace = true }
 jiff = { workspace = true }
 workspace-runtime = { workspace = true }

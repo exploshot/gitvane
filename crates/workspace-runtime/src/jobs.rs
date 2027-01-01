@@ -1116,11 +1116,11 @@ impl GitScheduler {
                 record.announce_start();
                 let queued = record.submitted_at.elapsed();
                 let context = JobContext { record: Arc::clone(&record) };
-                git_engine::take_read_open_time();
+                engine_git::take_read_open_time();
                 let compute_started = Instant::now();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let result = operation(context.clone());
-                    let open = git_engine::take_read_open_time();
+                    let open = engine_git::take_read_open_time();
                     let compute = compute_started.elapsed().saturating_sub(open);
                     let serialize_started = Instant::now();
                     let result = result.and_then(|value| {
@@ -1134,7 +1134,7 @@ impl GitScheduler {
                     Ok(timed) => timed,
                     Err(_) => (
                         Err(ipc(FAILED_WORKER)),
-                        git_engine::take_read_open_time(),
+                        engine_git::take_read_open_time(),
                         compute_started.elapsed(),
                         Duration::ZERO,
                     ),

@@ -89,12 +89,12 @@ pub fn managed_review_request(
     base_oid: &str,
     head_oid: &str,
     number: u64,
-) -> Result<git_engine::ManagedReviewRequest, Error> {
+) -> Result<engine_git::ManagedReviewRequest, Error> {
     use shared_errors::ReviewRepositoryRejection;
 
     let base = store::CommitOid::parse(base_oid)?;
     let head = store::CommitOid::parse(head_oid)?;
-    Ok(git_engine::ManagedReviewRequest {
+    Ok(engine_git::ManagedReviewRequest {
         key: identity.key().clone(),
         remote: identity.remote().clone(),
         base: base.as_str().parse().map_err(|_| Error::ReviewRepository {
@@ -113,7 +113,7 @@ pub fn managed_review_request(
 
 pub enum ReviewFileRepository {
     Linked { admission: Box<RepositoryAdmission>, scope: Arc<RepositoryScope> },
-    Managed { root: git_engine::ManagedReviewRoot, request: Box<git_engine::ManagedReviewRequest> },
+    Managed { root: engine_git::ManagedReviewRoot, request: Box<engine_git::ManagedReviewRequest> },
 }
 
 fn unavailable_linked_repository(error: &Error) -> bool {
@@ -201,7 +201,7 @@ pub async fn resolve_review_file_repository(
     {
         let present = admission.with_binding(|| {
             let path = admitted_path(&admission, REVIEW_REPOSITORY_UNAVAILABLE)?;
-            git_engine::review_commit_pair_present(path, &scope.base_oid, &scope.head_oid)
+            engine_git::review_commit_pair_present(path, &scope.base_oid, &scope.head_oid)
         });
         match present {
             Ok(true) => {
@@ -228,7 +228,7 @@ pub async fn resolve_review_file_repository(
     let number =
         u64::try_from(pull_request.number).map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
     let request = managed_review_request(&identity, &scope.base_oid, &scope.head_oid, number)?;
-    let root = git_engine::ManagedReviewRoot::open(app_data_dir)?;
+    let root = engine_git::ManagedReviewRoot::open(app_data_dir)?;
     Ok(Some(ReviewFileRepository::Managed { root, request: Box::new(request) }))
 }
 
@@ -304,7 +304,7 @@ pub async fn get_review_file_diff_for_review(
         }
         ReviewFileRepository::Managed { root, request } => {
             let sandbox_bytes = crate::snapshot_quota::offline_quota_bytes(&settings_store)?;
-            git_engine::managed_review::with_managed_review_repository(
+            engine_git::managed_review::with_managed_review_repository(
                 &root,
                 &request,
                 false,
@@ -666,13 +666,13 @@ pub fn project_review_file(
     if matches!(file.line_coverage, ReviewFileLineCoverage::Unavailable { .. }) {
         return Ok(None);
     }
-    git_engine::checked_review_file_diff(
+    engine_git::checked_review_file_diff(
         repo_path,
         &scope.base_oid,
         &scope.head_oid,
         &file.path,
         file.previous_path.as_deref(),
-        git_engine::ReviewDiffContent::Committed,
+        engine_git::ReviewDiffContent::Committed,
         checkpoint,
     )
 }

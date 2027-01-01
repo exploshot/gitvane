@@ -46,7 +46,7 @@ path = "tests/ssh_tunnel.rs"
 
 [dependencies]
 agents = { workspace = true }
-git-engine = { workspace = true }
+engine-git = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 shared-errors = { workspace = true }

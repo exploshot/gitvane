@@ -1,4 +1,4 @@
-use git_engine::{GitCredential, SecretBytes};
+use engine_git::{GitCredential, SecretBytes};
 
 macro_rules! assert_not_formattable {
     ($kind:ty) => {{

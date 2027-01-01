@@ -242,7 +242,7 @@ const emptyChangedPaths = (): File => dag.directory().withNewFile('changed-paths
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['rust-toolchain.toml', '.github/rulesets/owner-updates-main.json', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', '.github/workflows/desktop-bundles.yml', '.github/workflows/pr-checks.yml', 'ci/src/**', 'ci/dagger-lease/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/gitvane-gpui/locales/**', 'crates/texts/locales/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/gitvane-gpui/Cargo.toml', 'crates/gitvane-gpui/tests/*.rs', 'crates/gitvane-gpui/tests/gitvane-gpui/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'vendor/gpui-*/**', 'vendor/accesskit_macos/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/PINS.toml', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt', 'crates/shared-types/src/remote_protocol.rs', 'AGENTS.md', 'README.md', 'docs/guest-image-licenses.md', 'docs/install-testers.md', 'docs/tests/**', '.envrc', 'Makefile']
+const CI_TEST_SOURCE = ['rust-toolchain.toml', '.github/rulesets/owner-updates-main.json', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', '.github/workflows/desktop-bundles.yml', '.github/workflows/pr-checks.yml', 'ci/src/**', 'ci/dagger-lease/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/engine/*/Cargo.toml', 'crates/**/src/**', 'crates/gitvane-gpui/locales/**', 'crates/texts/locales/**', 'crates/engine/git/tests/*.rs', 'crates/engine/git/tests/engine-git/main.rs', 'crates/engine/git/tests/ssh_transport.rs', 'crates/engine/git/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/gitvane-gpui/Cargo.toml', 'crates/gitvane-gpui/tests/*.rs', 'crates/gitvane-gpui/tests/gitvane-gpui/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'vendor/gpui-*/**', 'vendor/accesskit_macos/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/PINS.toml', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt', 'crates/shared-types/src/remote_protocol.rs', 'AGENTS.md', 'README.md', 'docs/guest-image-licenses.md', 'docs/install-testers.md', 'docs/tests/**', '.envrc', 'Makefile']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'CLAUDE.md', 'AGENTS.override.md', '.envrc.local', '.claude/settings.json', '.claude/worktrees/agent-probe/.git', '.codex/hooks.json', 'tools/shims/git', 'tools/youtrack/yt']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude', '.codex', 'CLAUDE.md', 'AGENTS.override.md', 'tools/shims', 'tools/youtrack', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '!.envrc', '.gate.*', 'crates/providers/graphql/octokit/**', '!crates/providers/graphql/octokit/schema.graphql']
@@ -346,7 +346,7 @@ const REMOTE_BOOTSTRAP_TEST = 'ssh_bootstrap'
 const MICROVM_MEASUREMENT_PACKAGE = 'agents'
 const MICROVM_MEASUREMENT_TEST = 'agents_integration'
 const REMOTE_LIVE_COMPILER_ARTIFACT = 'compiler-artifact'
-const E2E_FIXTURE_PACKAGE = 'git-engine'
+const E2E_FIXTURE_PACKAGE = 'engine-git'
 const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_TARGETS = ['python3', '/src/tools/ci/lane_targets.py']
@@ -1180,7 +1180,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private withStructuralHelper(container: Container): Container {
     return container
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'engine-git', '--bin', STRUCTURAL_HELPER])
       .withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])
   }
 
@@ -1228,7 +1228,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async reviewIntegrationTestsBody(source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'local_pull_request::', 'review_diff_evidence::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'engine-git', '--test', 'engine_git_integration', '--no-fail-fast', '--', 'local_pull_request::', 'review_diff_evidence::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_integration', '--no-fail-fast', '--', 'providers_stack_retarget::', 'review_capture::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'review-analysis', '--test', 'reconciliation', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store', '--test', 'store_integration', '--no-fail-fast', '--', 'sql_review_analysis::'])
@@ -1353,7 +1353,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async watchRecoveryTestsBody(source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'watch_paths_recovery_roots::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'engine-git', '--test', 'engine_git_integration', '--no-fail-fast', '--', 'watch_paths_recovery_roots::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--no-fail-fast', '--', 'repository_watch::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'daemon-binding', '--test', 'pull_watch_recovery', '--no-fail-fast'])
       .stdout()
@@ -1445,8 +1445,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private async historyIndexTestsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'jobs::', 'graph_cache::', 'read_lane_isolation::'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'history_stream::', 'initial_commit_graph::'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--lib', 'history_topology::tests'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'engine-git', '--test', 'engine_git_integration', '--no-fail-fast', '--', 'history_stream::', 'initial_commit_graph::'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'engine-git', '--lib', 'history_topology::tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'store_integration', '--', 'commit_index::'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--lib', 'history_index::tests'])
       .stdout()
@@ -1841,7 +1841,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withBuildCommit(buildCommit))
       .with(withAccountRelayUrl(accountRelayUrl))
       .with(withProfileOverrides(CLI_PROFILE_OVERRIDES))
-      .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--features', CLI_MACOS_CROSS_FEATURE, '--target', CLI_MACOS_TARGET])
+      .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'engine-git', '--bin', STRUCTURAL_HELPER, '--features', CLI_MACOS_CROSS_FEATURE, '--target', CLI_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
@@ -1893,7 +1893,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const profile = release === undefined ? 'debug' : GPUI_PROFILE
       const cacheVolume = `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${nativeTarget}-${target}${release === undefined ? '' : `-${profile}`}`
       const container = this.muslContainer(source, nativeTarget, cacheVolume, release?.cargoJobs ?? await this.probedCargoJobs(source), cross ? target : undefined)
-      const build = [...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--target', target, ...(release === undefined ? [] : [`--${profile}`]), ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])]
+      const build = [...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'engine-git', '--target', target, ...(release === undefined ? [] : [`--${profile}`]), ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])]
       const builder = container
         .with(withBuildCommit(buildCommit))
         .with(withAccountRelayUrl(accountRelayUrl))
@@ -1919,7 +1919,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withAccountRelayUrl(accountRelayUrl))
       .with(withProfileOverrides(devGuestPins === undefined ? CLI_PROFILE_OVERRIDES : DEV_STRIPPED_OVERRIDES))
       .with(withDevGuestPins(devGuestPins))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', target])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'engine-git', '--bin', STRUCTURAL_HELPER, '--target', target])
       .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['sh', '-ec', `file target/${target}/debug/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
@@ -2016,7 +2016,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withReleaseTag(releaseTag))
       .with(withHeavyRustcLimit(await this.probedHeavyRustcThreads(source, requestedJobs)))
       .with(withInstalledGpuiBinaries(
-        `zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} -p ${CLI_PACKAGE} -p git-engine -p ${DAEMON_PACKAGE} --target ${target} --features ${features},${CLI_MACOS_CROSS_FEATURE}`,
+        `zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} -p ${CLI_PACKAGE} -p engine-git -p ${DAEMON_PACKAGE} --target ${target} --features ${features},${CLI_MACOS_CROSS_FEATURE}`,
         [...MACOS_APP_EXECUTABLES, DAEMON_BINARY],
         linkJobs,
         `target/${target}/${GPUI_PROFILE}`,

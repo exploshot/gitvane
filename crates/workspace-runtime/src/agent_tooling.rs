@@ -10,7 +10,7 @@ use crate::tool_permissions::{
     ToolPermission, effective_configuration, host_grant, tool_permission,
 };
 use agents::RepositoryLeaseFence;
-use git_engine::list_worktrees;
+use engine_git::list_worktrees;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::{AgentRunId, RunKind, RunState};
@@ -276,7 +276,7 @@ impl ToolingSource for WorkspaceToolingSource {
         .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?
         .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
         let run_lease_path =
-            admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
+            admission.common().join(engine_git::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
         if lease.state != RepositoryLeaseState::Active
             || record.lease_id.as_deref() != Some(lease.lease_id.as_str())
             || record.owner_instance_id.as_deref() != Some(lease.owner.as_str())
@@ -860,7 +860,7 @@ impl<S: ToolingSource> AgentToolingService<S> {
                 if known.len() == wanted.len() {
                     break;
                 }
-                let identity = git_engine::repository_metadata(&path)
+                let identity = engine_git::repository_metadata(&path)
                     .and_then(|metadata| repository_identity_from_directory(metadata.common()));
                 match identity {
                     Ok(identity) if wanted.contains(identity.as_str()) => {

@@ -26,8 +26,8 @@ pub fn repository(global: &GlobalArgs) -> Option<LoreRepository> {
         Some(path) => (path.clone(), false),
         None => (std::env::current_dir().ok()?, true),
     };
-    let error = git_engine::discover_repository_root(&start, honor_environment)
-        .map_err(git_engine::explain_missing_repository)
+    let error = engine_git::discover_repository_root(&start, honor_environment)
+        .map_err(engine_git::explain_missing_repository)
         .err()?;
     LoreRepository::named_by(&error)
 }
@@ -61,7 +61,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
         } if refs.is_empty() && paths.is_empty() => {
             let limit = match limit {
                 Some(limit) => *limit,
-                None => git_engine::GraphPageLimits::default().max_page_nodes,
+                None => engine_git::GraphPageLimits::default().max_page_nodes,
             };
             let request = GraphPageRequest {
                 seed_filter: None,

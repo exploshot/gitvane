@@ -24,7 +24,7 @@ const SENTENCE_SOURCES: [&str; 16] = [
     "daemon",
     "daemon-binding",
     "dependency-insights",
-    "git-engine",
+    "engine/git",
     "gitvane-core",
     "gitvane-gpui",
     "providers",

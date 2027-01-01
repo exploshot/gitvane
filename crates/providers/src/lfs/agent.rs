@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use git_engine::{LfsObject, LfsServer, TransferAgent};
+use engine_git::{LfsObject, LfsServer, TransferAgent};
 use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::{Error, Result};
 use shared_types::text_safety::sanitize;

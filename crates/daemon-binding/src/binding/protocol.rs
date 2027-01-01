@@ -455,7 +455,7 @@ impl ReadHandler for DaemonReadBinding {
                     self.services.clone(),
                     operation,
                     Some(job.clone()),
-                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    engine_git::GitEnvironmentPolicy::ScrubInherited,
                     checkpoint,
                 )
                 .await
@@ -468,7 +468,7 @@ impl ReadHandler for DaemonReadBinding {
                         workspace_runtime::reads::LaneReadRequest {
                             operation,
                             job: Some(job.clone()),
-                            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
                             lane,
                         },
                         checkpoint,
@@ -486,7 +486,7 @@ impl ReadHandler for DaemonReadBinding {
                         workspace_runtime::mutations::AdmittedMutationRequest {
                             operation,
                             job: Some(job.clone()),
-                            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                            environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
                             submodule_source,
                             data_dir: self.data_dir.path()?.to_path_buf(),
                         },
@@ -534,7 +534,7 @@ impl ReadHandler for DaemonReadBinding {
                         operation,
                         Some(job.clone()),
                         gate,
-                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                        engine_git::GitEnvironmentPolicy::ScrubInherited,
                         move |_| checkpoint(),
                     )
                     .await

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use git_engine::{
+use engine_git::{
     CredentialRequest, CredentialSource, GitCredential, GitEnvironmentPolicy, LfsFile, LfsObject,
     LfsPermission, MissingCredentialSource, SshTransport, TransportCheckpointPhase,
     checkout_commit, fill_lfs_pointers, lease_push_submission_layer, push_refspec_with_checkpoint,

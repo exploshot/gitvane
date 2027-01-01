@@ -344,7 +344,7 @@ class GvTextTests(unittest.TestCase):
 
     def test_a_listed_place_that_vanished_fails(self):
         files = self.clean()
-        del files['crates/git-engine/src/ref_write.rs']
+        del files['crates/engine/git/src/ref_write.rs']
         self.assertEqual(len(guards.check_gv_texts(*fixture(files))), 1)
 
     def test_live_tree_names_only_the_listed_places(self):

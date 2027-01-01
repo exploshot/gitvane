@@ -941,7 +941,7 @@ async fn revocation_drains_an_admitted_save_before_returning() {
     let file = root.path().join("change.txt");
     std::fs::write(&file, "before\n").unwrap();
     let path = root.path().to_str().unwrap();
-    let working_file = git_engine::read_working_file(path, "change.txt").unwrap();
+    let working_file = engine_git::read_working_file(path, "change.txt").unwrap();
     let WorkingFileRead::Editable { version, .. } = working_file else {
         panic!("expected editable working file: {working_file:?}");
     };
@@ -1450,7 +1450,7 @@ async fn local_subtree_push_respects_destination_publication_lease() {
     commit_subtree_fixture(&repository, source.path(), "source\n");
     repository.config().unwrap().set_str("user.name", "Fixture").unwrap();
     repository.config().unwrap().set_str("user.email", "fixture@example.test").unwrap();
-    git_engine::add_subtree_with_remote(
+    engine_git::add_subtree_with_remote(
         source.path().to_str().unwrap(),
         &shared_types::SubtreeAddRequest {
             prefix: SUBTREE_PREFIX.to_owned(),
@@ -1460,8 +1460,8 @@ async fn local_subtree_push_respects_destination_publication_lease() {
             address_confirmed: false,
             configured_remote: None,
         },
-        &git_engine::MissingCredentialSource,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &engine_git::MissingCredentialSource,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
         &|| Ok(()),
     )
     .unwrap();
@@ -1514,7 +1514,7 @@ async fn submodule_address_change_and_transport_update_require_a_grant_for_a_loc
         let repository = git2::Repository::init(folder).unwrap();
         commit_subtree_fixture(&repository, folder, "library\n");
     }
-    git_engine::add_submodule(
+    engine_git::add_submodule(
         destination.path().to_str().unwrap(),
         &shared_types::SubmoduleAddRequest {
             url: source.path().canonicalize().unwrap().to_str().unwrap().to_owned(),
@@ -1522,7 +1522,7 @@ async fn submodule_address_change_and_transport_update_require_a_grant_for_a_loc
             branch: None,
             resolved_url: None,
         },
-        &git_engine::MissingCredentialSource,
+        &engine_git::MissingCredentialSource,
         &|_, _| Ok(()),
         &|_| Ok(()),
     )

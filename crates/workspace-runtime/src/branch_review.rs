@@ -101,7 +101,7 @@ pub(crate) fn scoped_name<S: Schema>(scope: &ReviewScope) -> String {
 pub(crate) fn scoped_document_name(prefix: &str, root: &str, scope: &str) -> String {
     let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(scope).finalize();
     let mut name = format!("{prefix}{NAME_SEPARATOR}{digest:x}");
-    name.truncate(git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH);
+    name.truncate(engine_git::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH);
     name
 }
 
@@ -158,7 +158,7 @@ fn place_of(anchor: &ReviewAnchor) -> String {
 }
 
 fn readable_text(
-    reader: &git_engine::RevisionBlobReader<'_>,
+    reader: &engine_git::RevisionBlobReader<'_>,
     path: &str,
 ) -> Result<Option<String>> {
     match reader.read_blob_text(path) {
@@ -179,7 +179,7 @@ fn outdated_on_rejection<T>(result: Result<T>) -> Result<Option<T>> {
 }
 
 fn renamed_path(repository: &str, bound: &str, head: &str, path: &str) -> Result<Option<Vec<u8>>> {
-    let inventory = match git_engine::ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(
+    let inventory = match engine_git::ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(
         repository, bound, head,
     ) {
         Err(Error::ReviewDiffInventoryBudget { .. }) => return Ok(None),
@@ -202,7 +202,7 @@ fn orphaned_at(stored: &ReviewAnchor, head: &str) -> ThreadAnchor {
 }
 
 fn commit_time_of(
-    source: &git_engine::RevisionBlobSource,
+    source: &engine_git::RevisionBlobSource,
     commit_oid: &str,
 ) -> Result<Option<i64>> {
     match source.commit_time(commit_oid) {
@@ -228,7 +228,7 @@ impl BranchReview {
         admission: &Arc<RepositoryAdmission>,
         branch: &str,
     ) -> Result<Self> {
-        git_engine::validated_branch_name(branch)?;
+        engine_git::validated_branch_name(branch)?;
         if branch.len() > MAX_BRANCH_BYTES {
             return Err(Error::Validation { reason: BRANCH_TOO_LONG.to_owned() });
         }
@@ -238,13 +238,13 @@ impl BranchReview {
             .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
             .to_owned();
         let root = store::branch_review_root(&store, &path, branch, || {
-            git_engine::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))
+            engine_git::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))
         })?;
         Ok(Self { store, vault, root, path, branch: branch.to_owned() })
     }
 
     pub fn head(&self) -> Result<String> {
-        git_engine::resolve_revision(&self.path, &format!("{BRANCH_REF_PREFIX}{}", self.branch))
+        engine_git::resolve_revision(&self.path, &format!("{BRANCH_REF_PREFIX}{}", self.branch))
     }
 
     pub async fn snapshot(&self) -> Result<BranchReviewSnapshot> {
@@ -255,7 +255,7 @@ impl BranchReview {
         let mut stale_threads = 0;
         let mut changed = false;
         let document = self.load::<Threads>()?;
-        let source = git_engine::RevisionBlobSource::open(&self.path)?;
+        let source = engine_git::RevisionBlobSource::open(&self.path)?;
         let head_reader = source.revision(&head)?;
         for thread in document.threads()? {
             let place = match thread.anchors.iter().find(|stored| stored.anchor.head_oid == head) {
@@ -331,7 +331,7 @@ impl BranchReview {
 
     fn newest_available<'a>(
         &self,
-        source: &git_engine::RevisionBlobSource,
+        source: &engine_git::RevisionBlobSource,
         anchors: &'a [ThreadAnchor],
     ) -> Result<Option<&'a ThreadAnchor>> {
         let mut available = Vec::new();
@@ -373,7 +373,7 @@ impl BranchReview {
 
     fn prune_superseded(
         &self,
-        source: &git_engine::RevisionBlobSource,
+        source: &engine_git::RevisionBlobSource,
         document: &TeamDocument<Threads>,
         thread: &str,
         head: &str,
@@ -395,8 +395,8 @@ impl BranchReview {
 
     fn reconcile(
         &self,
-        source: &git_engine::RevisionBlobSource,
-        head_reader: &git_engine::RevisionBlobReader<'_>,
+        source: &engine_git::RevisionBlobSource,
+        head_reader: &engine_git::RevisionBlobReader<'_>,
         head: &str,
         stored: &ThreadAnchor,
     ) -> Result<Option<ThreadAnchor>> {
@@ -410,12 +410,12 @@ impl BranchReview {
         let Some(text) = readable_text(&source.revision(bound)?, path)? else {
             return Ok(None);
         };
-        let Some(previous) = outdated_on_rejection(git_engine::RevisionText::from_text(&text))?
+        let Some(previous) = outdated_on_rejection(engine_git::RevisionText::from_text(&text))?
         else {
             return Ok(None);
         };
-        let Some(anchor) = outdated_on_rejection(git_engine::build_anchor(
-            &git_engine::AnchorRequest {
+        let Some(anchor) = outdated_on_rejection(engine_git::build_anchor(
+            &engine_git::AnchorRequest {
                 file_path: path,
                 side: DiffSide::New,
                 line_start: stored.anchor.line_start,
@@ -444,7 +444,7 @@ impl BranchReview {
             },
         };
         let next = match next_text
-            .map(|text| outdated_on_rejection(git_engine::RevisionText::from_text(&text)))
+            .map(|text| outdated_on_rejection(engine_git::RevisionText::from_text(&text)))
             .transpose()?
         {
             Some(None) => return Ok(None),
@@ -457,8 +457,8 @@ impl BranchReview {
             next_head_oid: head.to_owned(),
             renames,
         };
-        let Some(resolution) = outdated_on_rejection(git_engine::reconcile_anchor(
-            &git_engine::AnchorReconciliationRequest {
+        let Some(resolution) = outdated_on_rejection(engine_git::reconcile_anchor(
+            &engine_git::AnchorReconciliationRequest {
                 anchor: &anchor,
                 transition: &transition,
                 previous: &previous,

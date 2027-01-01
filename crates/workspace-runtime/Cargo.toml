@@ -24,8 +24,8 @@ jiff = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "signal", "time", "net", "io-util", "macros"] }
 tracing = { workspace = true }
-git-engine = { workspace = true }
-lore-engine = { workspace = true }
+engine-git = { workspace = true }
+engine-lore = { workspace = true }
 review-analysis = { workspace = true }
 dependency-insights = { workspace = true }
 shared-errors = { workspace = true }

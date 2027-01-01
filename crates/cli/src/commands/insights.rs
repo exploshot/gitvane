@@ -374,7 +374,7 @@ pub(crate) async fn provider_repository(
 pub async fn linked_remote_account(
     sql: &Arc<store::SqlStore>,
     service: &gitvane_core::provider_service::ProviderService,
-    remotes: &[git_engine::RemoteEntry],
+    remotes: &[engine_git::RemoteEntry],
 ) -> Result<Option<gitvane_core::cli_provider::LinkedAccount>, Failure> {
     let resolution =
         gitvane_core::repository_provider_links::resolve_remote_forward_link(sql, remotes)

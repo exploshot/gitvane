@@ -1266,7 +1266,7 @@ impl ManagementModel {
             return Ok(Some(plan));
         }
         let url = &request.remote_url;
-        let Some(server) = git_engine::remote_credential_identity(url)
+        let Some(server) = engine_git::remote_credential_identity(url)
             .map_err(|_| ManagementRefusal::SubtreeSpec)?
         else {
             return Ok(Some(plan));
@@ -1274,7 +1274,7 @@ impl ManagementModel {
         let subject = join(
             [
                 Some(copy::subtree_address_host(server.host())),
-                git_engine::remote_login(url).map(copy::subtree_address_user),
+                engine_git::remote_login(url).map(copy::subtree_address_user),
                 Some(copy::subtree_address_line(url)),
             ]
             .into_iter()
@@ -1675,7 +1675,7 @@ impl ManagementModel {
     fn team_document_name(&self) -> Result<&str, ManagementRefusal> {
         let document =
             single_word(&self.drafts[PRIMARY_FIELD]).ok_or(ManagementRefusal::TeamDocumentSpec)?;
-        git_engine::validated_team_document_identifier(document)
+        engine_git::validated_team_document_identifier(document)
             .map_err(|_| ManagementRefusal::TeamDocumentSpec)?;
         Ok(document)
     }
@@ -2397,7 +2397,7 @@ fn dirty_line(dirty: &SubmoduleDirty) -> String {
 }
 
 fn refused_line(reason: SubmoduleRefusal) -> String {
-    copy::submodule_refused(texts::errors::shown(git_engine::submodule_refusal_text(reason)))
+    copy::submodule_refused(texts::errors::shown(engine_git::submodule_refusal_text(reason)))
 }
 
 fn checkout_line(checkout: &SubmoduleCheckout) -> String {

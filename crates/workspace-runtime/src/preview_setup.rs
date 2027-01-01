@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use git_engine::RevisionBlobSource;
+use engine_git::RevisionBlobSource;
 use serde::Serialize;
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use shared_types::preview::{

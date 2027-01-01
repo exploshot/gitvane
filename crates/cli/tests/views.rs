@@ -59,7 +59,7 @@ fn json_is_opt_in_and_piped_human_errors_use_stderr() {
 
 #[test]
 fn lfs_pull_allows_one_named_host_and_prints_it_as_one_shell_word() {
-    use git_engine::LfsPermission;
+    use engine_git::LfsPermission;
     use gitvane_cli::commands::lfs::LfsCommand;
     use gitvane_cli::lfs_checkout::permission_line;
     let pull = |flags: &[&str]| Cli::try_parse_from(["gv", "lfs", "pull"].iter().chain(flags));

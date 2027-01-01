@@ -91,7 +91,7 @@ def stop_server(server):
 
 def main():
     if not FIXTURE_BINARY.is_file():
-        raise RuntimeError(f'missing git-engine fixture binary: {FIXTURE_BINARY}')
+        raise RuntimeError(f'missing engine-git fixture binary: {FIXTURE_BINARY}')
     started = time.monotonic()
     try:
         with tempfile.TemporaryDirectory(prefix='gitvane-e2e-') as directory:

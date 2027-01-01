@@ -57,7 +57,7 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         checkout.clone(),
         ReadOperation::ChangeToken {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .expect("initial token")
@@ -76,7 +76,7 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
             tracked_only: true,
         },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .expect("baseline diff")
@@ -122,7 +122,7 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         checkout.clone(),
         ReadOperation::WorktreeStates { paths: state_paths.clone() },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .expect("linked metadata retry in execute_read")
@@ -141,13 +141,13 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
     assert!(event.unavailable_reason.is_none());
 
     let admission = scope.admit(&checkout).expect("selected repository admission");
-    let linked_metadata = git_engine::repository_metadata(linked.to_str().expect("linked path"))
+    let linked_metadata = engine_git::repository_metadata(linked.to_str().expect("linked path"))
         .expect("linked metadata");
     let parked = root.path().join("parked-linked");
     std::fs::rename(&linked, &parked).expect("park linked checkout");
     std::fs::create_dir(&linked).expect("replace linked checkout during metadata read");
     let metadata_failure =
-        git_engine::with_repository_binding(&linked, &linked_metadata, || Ok(()));
+        engine_git::with_repository_binding(&linked, &linked_metadata, || Ok(()));
     assert!(matches!(metadata_failure, Err(Error::RepositoryMetadataChanged { .. })));
     let metadata_attempts = Cell::new(0);
     let recovered = retry_automatic_refresh(
@@ -157,8 +157,8 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
                 std::fs::remove_dir(&linked).expect("remove transient linked checkout");
                 std::fs::rename(&parked, &linked).expect("restore linked checkout");
             }
-            git_engine::with_repository_binding(&linked, &linked_metadata, || {
-                git_engine::repository_metadata(linked.to_str().expect("linked path"))
+            engine_git::with_repository_binding(&linked, &linked_metadata, || {
+                engine_git::repository_metadata(linked.to_str().expect("linked path"))
             })
         },
         || scope.validate_repository_admission(&admission),
@@ -175,7 +175,7 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         checkout.clone(),
         ReadOperation::ChangeToken {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .expect("refreshed token")
@@ -190,7 +190,7 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         checkout.clone(),
         ReadOperation::Worktrees {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .expect("refreshed worktrees")
@@ -212,7 +212,7 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
             tracked_only: true,
         },
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .expect("linked commit diff")
@@ -230,7 +230,7 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         checkout,
         ReadOperation::ChangeToken {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await;
     assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));

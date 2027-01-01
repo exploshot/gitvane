@@ -25,7 +25,7 @@ use crate::git_fixture::git;
 use crate::repository_mount;
 use crate::support;
 
-const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
+const ENV: engine_git::GitEnvironmentPolicy = engine_git::GitEnvironmentPolicy::ScrubInherited;
 const COMMITS: usize = 120;
 const SCROLLED_PIXELS: f32 = 1400.0;
 const SCROLL_TOLERANCE_PIXELS: f32 = 0.5;
@@ -76,7 +76,7 @@ fn start_the_open_preview(window: &mut VisualTestContext) {
 
 fn assert_bisect_endpoints(repository: &Path, bad: &str, good: &str) {
     let path = repository.to_str().expect("repository path");
-    let states = git_engine::read_bisect_states(path, ENV, &|| Ok(())).expect("bisect states");
+    let states = engine_git::read_bisect_states(path, ENV, &|| Ok(())).expect("bisect states");
     assert_eq!(states.len(), 1);
     assert_eq!(states[0].bad, [bad]);
     assert_eq!(states[0].good, [good]);
@@ -260,7 +260,7 @@ fn stopping_a_bisect_with_a_dirty_worktree_asks_for_confirmation_before_removing
     let good = git(&repository, &["rev-parse", "HEAD~10"]);
     let repository_text = repository.to_str().expect("repository path").to_owned();
     let request = BisectRequest { good, bad, first_parent: false, paths: Vec::new() };
-    let state = git_engine::start_bisect(&repository_text, &request, ENV).expect("start bisect");
+    let state = engine_git::start_bisect(&repository_text, &request, ENV).expect("start bisect");
     let worktree_path = Path::new(&state.worktree_path);
     std::fs::write(worktree_path.join("untracked.txt"), "dirty\n").expect("untracked file");
 
@@ -304,7 +304,7 @@ fn an_automatic_run_from_the_bar_reaches_the_result_modal() {
     let good = git(&repository, &["rev-parse", "HEAD~2"]);
     let repository_text = repository.to_str().expect("repository path").to_owned();
     let request = BisectRequest { good, bad, first_parent: false, paths: Vec::new() };
-    git_engine::start_bisect(&repository_text, &request, ENV).expect("start bisect");
+    engine_git::start_bisect(&repository_text, &request, ENV).expect("start bisect");
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
@@ -345,7 +345,7 @@ fn a_changed_repository_choice_refuses_the_location_shown_in_the_form() {
         paths: Vec::new(),
     };
     let path = repository.to_str().expect("repository path");
-    let state = git_engine::start_bisect(path, &request, ENV).expect("start bisect");
+    let state = engine_git::start_bisect(path, &request, ENV).expect("start bisect");
     let tokio = Runtime::new().expect("tokio runtime");
     let (store, session, canonical) = repository_mount::open_store_session(&tokio, root.path());
     let common = session.stack_identity(&canonical).expect("common directory");
@@ -426,7 +426,7 @@ fn starting_needs_a_non_empty_command_and_a_valid_time_limit() {
 fn continuing_after_a_pause_uses_the_returned_state_and_keeps_counting() {
     let (_root, repository) = fixture(12);
     let path = repository.to_str().expect("repository path");
-    let initial = git_engine::start_bisect(
+    let initial = engine_git::start_bisect(
         path,
         &BisectRequest {
             good: git(&repository, &["rev-parse", "HEAD~12"]),
@@ -448,7 +448,7 @@ fn continuing_after_a_pause_uses_the_returned_state_and_keeps_counting() {
     assert_eq!(model.state_for_run(&[started_outside]), None);
     let (sender, _receiver) = tokio::sync::watch::channel(false);
     model.begin_running(sender);
-    let returned = git_engine::step_bisect(
+    let returned = engine_git::step_bisect(
         path,
         &initial.worktree_path,
         initial.current.as_deref().expect("first commit"),
@@ -469,7 +469,7 @@ fn continuing_after_a_pause_uses_the_returned_state_and_keeps_counting() {
     let (sender, _receiver) = tokio::sync::watch::channel(false);
     model.begin_running(sender);
     assert_eq!(model.progress.tested, 1);
-    let next = git_engine::step_bisect(
+    let next = engine_git::step_bisect(
         path,
         &continued.worktree_path,
         continued.current.as_deref().expect("next commit"),

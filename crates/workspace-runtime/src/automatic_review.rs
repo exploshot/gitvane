@@ -417,7 +417,7 @@ struct ReviewScope {
 }
 
 fn reviewed_is_ancestor(path: &str, reviewed: &str, head: &str) -> Result<Option<bool>> {
-    match git_engine::resolve_merge_base(path, reviewed, head) {
+    match engine_git::resolve_merge_base(path, reviewed, head) {
         Ok(base) => Ok(Some(base == reviewed)),
         Err(Error::RevisionNotFound { .. }) => Ok(None),
         Err(error) => Err(error),
@@ -430,8 +430,8 @@ fn file_path(file: &DiffFile) -> Option<&str> {
 
 impl ReviewScope {
     fn of(path: &str, base: &str, head: &str, reviewed: Option<&str>) -> Result<Self> {
-        let merge_base = git_engine::resolve_merge_base(path, base, head)?;
-        let full = git_engine::diff_tree_to_tree(path, &merge_base, head)?;
+        let merge_base = engine_git::resolve_merge_base(path, base, head)?;
+        let full = engine_git::diff_tree_to_tree(path, &merge_base, head)?;
         let ancestor = match reviewed {
             Some(reviewed) => reviewed_is_ancestor(path, reviewed, head)?,
             None => None,
@@ -445,12 +445,12 @@ impl ReviewScope {
                 base_moved: None,
             });
         };
-        let since = git_engine::diff_tree_to_tree(path, reviewed, head)?;
-        let reviewed_base = git_engine::resolve_merge_base(path, base, reviewed)?;
+        let since = engine_git::diff_tree_to_tree(path, reviewed, head)?;
+        let reviewed_base = engine_git::resolve_merge_base(path, base, reviewed)?;
         let base_moved = if reviewed_base == merge_base {
             None
         } else {
-            Some(git_engine::diff_tree_to_tree(path, &reviewed_base, &merge_base)?)
+            Some(engine_git::diff_tree_to_tree(path, &reviewed_base, &merge_base)?)
         };
         let (base_oid, range) = if ancestor {
             (reviewed.to_owned(), since.clone())

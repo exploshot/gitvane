@@ -295,7 +295,7 @@ def digest(names, package, added=()):
     baseline = (
         name for name in names
         if name not in added
-        and (package != 'git-engine' or not name.startswith('commit_row_actions::'))
+        and (package != 'engine-git' or not name.startswith('commit_row_actions::'))
     )
     basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline)
     if not basenames:
@@ -304,7 +304,7 @@ def digest(names, package, added=()):
 
 
 def consolidated_source(package, target):
-    crate = ROOT / 'crates' / {'gitvane-cli': 'cli', 'providers-remote': 'providers/remote'}.get(package, package)
+    crate = ROOT / 'crates' / {'gitvane-cli': 'cli', 'providers-remote': 'providers/remote', 'engine-git': 'engine/git'}.get(package, package)
     if package == 'shared-errors':
         return crate / 'tests/main.rs'
     directory = {'gitvane-cli': 'cli'}.get(package, package)
@@ -375,9 +375,9 @@ def populate(lane, names_by_key):
         if not names or len(names) == len(all_names[package]):
             raise ValueError(f'{package}: empty or ineffective filter')
         filtered[package] = (skip, len(names))
-    restored = tuple(sorted(name.rsplit('::', 1)[-1] for name in all_names['git-engine'] if name.startswith('commit_row_actions::')))
+    restored = tuple(sorted(name.rsplit('::', 1)[-1] for name in all_names['engine-git'] if name.startswith('commit_row_actions::')))
     if not restored:
-        raise ValueError('git-engine: empty restored commit row population')
+        raise ValueError('engine-git: empty restored commit row population')
     paths = sorted((ROOT / 'tools/ci/tests').glob('test_*.py'))
     python_names = sorted(node.name for path in paths for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_'))
     if not python_names:

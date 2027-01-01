@@ -124,7 +124,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
 
 fn discard_entries(repository: &Path) -> Vec<shared_types::DiscardSummary> {
     let path = repository.to_string_lossy().into_owned();
-    git_engine::list_discards(&path).expect("list discards").entries
+    engine_git::list_discards(&path).expect("list discards").entries
 }
 
 #[test]

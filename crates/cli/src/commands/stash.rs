@@ -6,7 +6,7 @@ use crate::reply::{
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
-use git_engine::{MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot};
+use engine_git::{MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot};
 use serde::Serialize;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{

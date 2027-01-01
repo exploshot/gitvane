@@ -64,15 +64,15 @@ pub fn source(source: LocalPullRequestSource) -> String {
 
 pub fn record(
     identity: LocalRepositoryIdentity,
-    value: &git_engine::LocalPullRequest,
+    value: &engine_git::LocalPullRequest,
 ) -> LocalPullRequestRecord {
     LocalPullRequestRecord {
         repository_identity: identity,
         id: shared_types::LocalPullRequestId::new(value.id.as_str()),
         title: value.title.clone(),
         state: match value.state {
-            git_engine::LocalPullRequestState::Open => LocalPullRequestState::Open,
-            git_engine::LocalPullRequestState::Merged => LocalPullRequestState::Closed,
+            engine_git::LocalPullRequestState::Open => LocalPullRequestState::Open,
+            engine_git::LocalPullRequestState::Merged => LocalPullRequestState::Closed,
         },
         base_oid: LocalCommitOid::new(value.base_oid.clone()),
         head_oid: LocalCommitOid::new(value.head_oid.clone()),
@@ -84,28 +84,28 @@ pub fn record(
 pub fn create(
     path: &Path,
     request: CreateLocalPullRequestRequest,
-    environment: git_engine::GitEnvironmentPolicy,
+    environment: engine_git::GitEnvironmentPolicy,
 ) -> Result<LocalPullRequestCreateOutcome> {
     let identity = identity(path)?;
-    let engine = git_engine::CreateLocalPullRequestRequest {
-        id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
+    let engine = engine_git::CreateLocalPullRequestRequest {
+        id: engine_git::LocalPullRequestId::parse(request.id.as_str())?,
         title: request.title,
         base: source(request.base),
         head: source(request.head),
     };
-    match git_engine::create_local_pull_request(path_str(path)?, &engine, environment)? {
-        git_engine::CreateLocalPullRequestOutcome::Created(value) => {
+    match engine_git::create_local_pull_request(path_str(path)?, &engine, environment)? {
+        engine_git::CreateLocalPullRequestOutcome::Created(value) => {
             Ok(LocalPullRequestCreateOutcome::Created { record: record(identity, &value) })
         }
-        git_engine::CreateLocalPullRequestOutcome::Refused(reason) => {
+        engine_git::CreateLocalPullRequestOutcome::Refused(reason) => {
             let reason = match reason {
-                git_engine::LocalPullRequestCreateRefusal::AlreadyExists {
+                engine_git::LocalPullRequestCreateRefusal::AlreadyExists {
                     observed_revision_oid,
                 } => LocalPullRequestCreateRefusal::AlreadyExists {
                     observed_revision_oid: observed_revision_oid
                         .map(LocalPullRequestRevisionOid::new),
                 },
-                git_engine::LocalPullRequestCreateRefusal::Busy => {
+                engine_git::LocalPullRequestCreateRefusal::Busy => {
                     LocalPullRequestCreateRefusal::Busy
                 }
             };
@@ -117,20 +117,20 @@ pub fn create(
 pub fn advance(
     path: &Path,
     request: AdvanceLocalPullRequestHeadRequest,
-    environment: git_engine::GitEnvironmentPolicy,
+    environment: engine_git::GitEnvironmentPolicy,
 ) -> Result<LocalPullRequestAdvanceOutcome> {
     let identity = identity(path)?;
-    let engine = git_engine::AdvanceLocalPullRequestHeadRequest {
-        id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
+    let engine = engine_git::AdvanceLocalPullRequestHeadRequest {
+        id: engine_git::LocalPullRequestId::parse(request.id.as_str())?,
         expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
         head: source(request.head),
     };
-    match git_engine::advance_local_pull_request_head(path_str(path)?, &engine, environment)? {
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(value) => {
+    match engine_git::advance_local_pull_request_head(path_str(path)?, &engine, environment)? {
+        engine_git::AdvanceLocalPullRequestHeadOutcome::Advanced(value) => {
             Ok(LocalPullRequestAdvanceOutcome::Advanced { record: record(identity, &value) })
         }
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
-            use git_engine::LocalPullRequestAdvanceRefusal as Engine;
+        engine_git::AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
+            use engine_git::LocalPullRequestAdvanceRefusal as Engine;
             let reason = match reason {
                 Engine::Changed { expected_revision_oid, observed_revision_oid } => {
                     LocalPullRequestAdvanceRefusal::Changed {
@@ -160,20 +160,20 @@ pub fn diff(
     request: ReadLocalPullRequestDiffRequest,
 ) -> Result<ReadLocalPullRequestDiffOutcome> {
     let identity = identity(path)?;
-    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
+    let id = engine_git::LocalPullRequestId::parse(request.id.as_str())?;
     let expected = request.expected_revision_oid;
-    match git_engine::open_local_pull_request(path_str(path)?, &id)? {
-        git_engine::OpenLocalPullRequestOutcome::Missing => {
+    match engine_git::open_local_pull_request(path_str(path)?, &id)? {
+        engine_git::OpenLocalPullRequestOutcome::Missing => {
             Ok(ReadLocalPullRequestDiffOutcome::Refused {
                 reason: LocalPullRequestDiffRefusal::Missing,
             })
         }
-        git_engine::OpenLocalPullRequestOutcome::Refused(value) => {
+        engine_git::OpenLocalPullRequestOutcome::Refused(value) => {
             Ok(ReadLocalPullRequestDiffOutcome::Refused {
                 reason: LocalPullRequestDiffRefusal::Corrupt { cause: read_refusal_cause(value) },
             })
         }
-        git_engine::OpenLocalPullRequestOutcome::Found(value) => {
+        engine_git::OpenLocalPullRequestOutcome::Found(value) => {
             let record = record(identity, &value);
             if record.revision_oid != expected {
                 return Ok(ReadLocalPullRequestDiffOutcome::Refused {
@@ -183,7 +183,7 @@ pub fn diff(
                     },
                 });
             }
-            let files = git_engine::diff_tree_to_tree(
+            let files = engine_git::diff_tree_to_tree(
                 path_str(path)?,
                 record.base_oid.as_str(),
                 record.head_oid.as_str(),
@@ -195,8 +195,8 @@ pub fn diff(
     }
 }
 
-pub fn corruption_cause(corruption: git_engine::LocalPullRequestCorruption) -> Cause {
-    use git_engine::LocalPullRequestCorruption as Corruption;
+pub fn corruption_cause(corruption: engine_git::LocalPullRequestCorruption) -> Cause {
+    use engine_git::LocalPullRequestCorruption as Corruption;
     match corruption {
         Corruption::MalformedReference { .. }
         | Corruption::SymbolicReference { .. }
@@ -215,8 +215,8 @@ pub fn corruption_cause(corruption: git_engine::LocalPullRequestCorruption) -> C
     }
 }
 
-pub fn read_refusal_cause(refusal: git_engine::LocalPullRequestReadRefusal) -> Cause {
-    use git_engine::LocalPullRequestReadRefusal as Refusal;
+pub fn read_refusal_cause(refusal: engine_git::LocalPullRequestReadRefusal) -> Cause {
+    use engine_git::LocalPullRequestReadRefusal as Refusal;
     match refusal {
         Refusal::NamespaceLimit { .. } => Cause::NamespaceLimit,
         Refusal::Corrupt(corruption) => corruption_cause(corruption),
@@ -241,13 +241,13 @@ pub fn read_snapshot(
     store: &store::SqlStore,
     id: &LocalPullRequestId,
 ) -> Result<LocalReviewSnapshotRead> {
-    let engine_id = git_engine::LocalPullRequestId::parse(id.as_str())?;
-    match git_engine::open_local_pull_request(path_str(path)?, &engine_id)? {
-        git_engine::OpenLocalPullRequestOutcome::Missing => Ok(LocalReviewSnapshotRead::Missing),
-        git_engine::OpenLocalPullRequestOutcome::Refused(refusal) => {
+    let engine_id = engine_git::LocalPullRequestId::parse(id.as_str())?;
+    match engine_git::open_local_pull_request(path_str(path)?, &engine_id)? {
+        engine_git::OpenLocalPullRequestOutcome::Missing => Ok(LocalReviewSnapshotRead::Missing),
+        engine_git::OpenLocalPullRequestOutcome::Refused(refusal) => {
             Ok(LocalReviewSnapshotRead::Unreadable { cause: read_refusal_cause(refusal) })
         }
-        git_engine::OpenLocalPullRequestOutcome::Found(value) => {
+        engine_git::OpenLocalPullRequestOutcome::Found(value) => {
             let record = record(identity(path)?, &value);
             let threads = list_threads(
                 path,
@@ -289,13 +289,13 @@ where
     Ok(*outcome)
 }
 
-pub fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
+pub fn thread(value: engine_git::LocalReviewThread) -> LocalReviewThread {
     let anchor_outcome = match value.anchor_outcome {
-        git_engine::LocalReviewAnchorOutcome::Kept => LocalReviewAnchorOutcome::Kept,
-        git_engine::LocalReviewAnchorOutcome::Moved { previous } => {
+        engine_git::LocalReviewAnchorOutcome::Kept => LocalReviewAnchorOutcome::Kept,
+        engine_git::LocalReviewAnchorOutcome::Moved { previous } => {
             LocalReviewAnchorOutcome::Moved { previous }
         }
-        git_engine::LocalReviewAnchorOutcome::Orphaned { reason } => {
+        engine_git::LocalReviewAnchorOutcome::Orphaned { reason } => {
             LocalReviewAnchorOutcome::Orphaned { reason }
         }
     };
@@ -309,8 +309,8 @@ pub fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
             .map(|comment| LocalReviewComment {
                 id: comment.id,
                 author: match comment.author {
-                    git_engine::LocalReviewAuthor::Human => LocalReviewAuthor::Unverified,
-                    git_engine::LocalReviewAuthor::Agent { name } => {
+                    engine_git::LocalReviewAuthor::Human => LocalReviewAuthor::Unverified,
+                    engine_git::LocalReviewAuthor::Agent { name } => {
                         LocalReviewAuthor::Agent { name }
                     }
                 },
@@ -327,7 +327,7 @@ pub async fn resolve_thread(
     store: &store::SqlStore,
     request: ResolveLocalReviewThreadRequest,
 ) -> Result<LocalReviewThreadMutationOutcome> {
-    let id = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
+    let id = engine_git::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
     ReviewThreads::open(store, path_str(path)?, &id)?.resolve(&request)
 }
 
@@ -336,7 +336,7 @@ pub async fn reply_thread(
     store: &store::SqlStore,
     request: ReplyLocalReviewThreadRequest,
 ) -> Result<LocalReviewThreadMutationOutcome> {
-    let id = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
+    let id = engine_git::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
     ReviewThreads::open(store, path_str(path)?, &id)?.reply(&request)
 }
 
@@ -345,7 +345,7 @@ pub fn list_threads(
     store: &store::SqlStore,
     request: ListLocalReviewThreadsRequest,
 ) -> Result<LocalReviewThreadListOutcome> {
-    let id = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
+    let id = engine_git::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
     ReviewThreads::open(store, path_str(path)?, &id)?.listing(&request)
 }
 
@@ -435,22 +435,22 @@ async fn run_checks_inner(
     let CheckHooks { progress, scope, admission, gate } = hooks;
     let repository_identity = identity(common)?;
     let repo_path = path_str(path)?;
-    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
-    match admitted(scope, admission, path, || git_engine::open_local_pull_request(repo_path, &id))?
+    let id = engine_git::LocalPullRequestId::parse(request.id.as_str())?;
+    match admitted(scope, admission, path, || engine_git::open_local_pull_request(repo_path, &id))?
     {
-        git_engine::OpenLocalPullRequestOutcome::Found(record)
+        engine_git::OpenLocalPullRequestOutcome::Found(record)
             if record.head_oid == request.expected_head_oid.as_str() => {}
-        git_engine::OpenLocalPullRequestOutcome::Found(record) => {
+        engine_git::OpenLocalPullRequestOutcome::Found(record) => {
             return Ok(RunLocalChecksOutcome::Refused {
                 reason: LocalCheckRunRefusal::HeadMoved {
                     observed_head_oid: LocalCommitOid::new(record.head_oid),
                 },
             });
         }
-        git_engine::OpenLocalPullRequestOutcome::Missing => {
+        engine_git::OpenLocalPullRequestOutcome::Missing => {
             return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::Missing });
         }
-        git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
+        engine_git::OpenLocalPullRequestOutcome::Refused(reason) => {
             return Ok(RunLocalChecksOutcome::Refused { reason: local_check_refusal(reason)? });
         }
     }
@@ -492,9 +492,9 @@ async fn run_checks_inner(
 }
 
 pub fn local_check_refusal(
-    refusal: git_engine::LocalPullRequestReadRefusal,
+    refusal: engine_git::LocalPullRequestReadRefusal,
 ) -> Result<LocalCheckRunRefusal> {
-    use git_engine::LocalPullRequestReadRefusal as Refusal;
+    use engine_git::LocalPullRequestReadRefusal as Refusal;
     match refusal {
         Refusal::NamespaceLimit { .. } => Ok(LocalCheckRunRefusal::NotOpen),
         Refusal::Corrupt(_) => {
@@ -520,7 +520,7 @@ pub async fn merge(
     common: &Path,
     store: &store::SqlStore,
     request: MergeLocalPullRequestRequest,
-    environment: git_engine::GitEnvironmentPolicy,
+    environment: engine_git::GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome> {
     merge_with_target(
         path,
@@ -539,7 +539,7 @@ pub async fn merge_on_target_with_checkpoint(
     store: &store::SqlStore,
     request: MergeLocalPullRequestRequest,
     expected_target_oid: &str,
-    environment: git_engine::GitEnvironmentPolicy,
+    environment: engine_git::GitEnvironmentPolicy,
     checkpoint: impl Fn() -> Result<()>,
 ) -> Result<MergeLocalPullRequestOutcome> {
     merge_with_target(
@@ -566,7 +566,7 @@ pub struct ScopedMergeTarget<'a> {
 
 struct MergeExecution<'a> {
     expected_target_oid: Option<&'a str>,
-    environment: git_engine::GitEnvironmentPolicy,
+    environment: engine_git::GitEnvironmentPolicy,
     scope: Option<Arc<RepositoryScope>>,
     admission: Option<&'a RepositoryAdmission>,
 }
@@ -577,7 +577,7 @@ pub async fn merge_on_target_with_repository_scope(
     store: &store::SqlStore,
     request: MergeLocalPullRequestRequest,
     target: ScopedMergeTarget<'_>,
-    environment: git_engine::GitEnvironmentPolicy,
+    environment: engine_git::GitEnvironmentPolicy,
     checkpoint: impl Fn() -> Result<()>,
 ) -> Result<MergeLocalPullRequestOutcome> {
     merge_with_target(
@@ -629,7 +629,7 @@ async fn merge_with_target(
     let multiplan_guard =
         crate::multiplan::merge_guard(store, worktree, request.id.as_str(), &request.target_branch)
             .await?;
-    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
+    let id = engine_git::LocalPullRequestId::parse(request.id.as_str())?;
     let Ok(checks) = store
         .latest_local_check_verdict(
             LocalRepositoryIdentity::new(common),

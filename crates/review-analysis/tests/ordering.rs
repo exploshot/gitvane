@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
-use git_engine::{ReviewDiffFileEvidence, exact_tree_to_tree_review_evidence};
+use engine_git::{ReviewDiffFileEvidence, exact_tree_to_tree_review_evidence};
 use git2::Repository;
 use review_analysis::{
     ReviewAnalysisCallbacks, ReviewHotspotInput, ReviewOrderRuleInput,
@@ -244,7 +244,7 @@ fn analyze(fixture: &Fixture) -> ReviewAnalysis {
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
+        engine_git::exact_tree_to_tree_review_evidence(
             &repository_path(fixture),
             &fixture.inventory.scope.base_oid,
             &fixture.inventory.scope.head_oid,
@@ -464,7 +464,7 @@ fn analyze_with(fixture: &Fixture, rules: &ReviewOrderRules) -> ReviewAnalysis {
         &fixture.inventory,
         review_analysis::ReviewOrderRuleInput { table, source: &source },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
+        engine_git::exact_tree_to_tree_review_evidence(
             &repository_path(fixture),
             &fixture.inventory.scope.base_oid,
             &fixture.inventory.scope.head_oid,
@@ -722,7 +722,7 @@ fn rust_import_over_segment_budget_returns_validation_error() {
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
+        engine_git::exact_tree_to_tree_review_evidence(
             &repository_path(&fixture),
             &fixture.inventory.scope.base_oid,
             &fixture.inventory.scope.head_oid,
@@ -1144,7 +1144,7 @@ fn analysis_is_deterministic_across_runs_and_inventory_order() {
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
+        engine_git::exact_tree_to_tree_review_evidence(
             &repository_path(&fixture),
             &reversed.scope.base_oid,
             &reversed.scope.head_oid,
@@ -1207,7 +1207,7 @@ fn a_repository_override_replaces_the_global_table() {
 fn syntax_byte_budget_is_path_ordered_and_includes_required_base_parses() {
     const BUDGET_FILE_COUNT: usize = 65;
     const CONSUMER: &str = "src/zz_consumer.rs";
-    let file_limit = git_engine::structural_parse::MAX_STRUCTURAL_BLOB_BYTES;
+    let file_limit = engine_git::structural_parse::MAX_STRUCTURAL_BLOB_BYTES;
     assert_eq!(review_analysis::MAX_REVIEW_SYNTAX_BYTES, file_limit * (BUDGET_FILE_COUNT - 1));
     for remove_blank in [false, true] {
         let mut base = Vec::new();

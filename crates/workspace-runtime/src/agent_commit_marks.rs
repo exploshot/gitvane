@@ -33,7 +33,7 @@ pub async fn agent_commit_marks(
 ) -> Result<Option<LoadedCommitMarks>> {
     let path = repository_path.clone();
     let repository_id = run_blocking(OPERATION, move || {
-        git_engine::repository_identity(&path)?
+        engine_git::repository_identity(&path)?
             .into_os_string()
             .into_string()
             .map_err(|path| Error::RepositoryPathUnavailable { path: path.into() })
@@ -49,7 +49,7 @@ pub async fn agent_commit_marks(
     }
     run_blocking(OPERATION, move || {
         let mut marks = marks;
-        mark_amended(&mut marks, &git_engine::amended_commits(&repository_path)?);
+        mark_amended(&mut marks, &engine_git::amended_commits(&repository_path)?);
         Ok(Some(LoadedCommitMarks { clock, marks }))
     })
     .await

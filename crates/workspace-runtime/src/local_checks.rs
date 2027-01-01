@@ -41,13 +41,13 @@ const CLOCK_UNAVAILABLE: &str = "local check timestamp is unavailable";
 const WORKER_FAILURE: &str = "local check worker failed";
 const GUEST_SHELL: &str = "/bin/sh";
 pub const GUEST_SHELL_NAME: &str = "sh";
-const MAX_PULL_REQUEST_ID_BYTES: usize = git_engine::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
+const MAX_PULL_REQUEST_ID_BYTES: usize = engine_git::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
 const CHECK_LOCATION_CHANGED: &str =
     "The repository run location changed. Reopen the form before running.";
 const CHECK_WORKTREE_UNAVAILABLE: &str = "check worktree is unavailable";
 
 fn definition_repository_identity(repository_path: &str) -> Result<LocalRepositoryIdentity, Error> {
-    let identity = git_engine::repository_identity(repository_path)?;
+    let identity = engine_git::repository_identity(repository_path)?;
     let identity = identity
         .to_str()
         .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_IDENTITY.to_owned() })?;
@@ -182,8 +182,8 @@ pub trait LocalCheckMutationGate: Send + Sync {
         &'a self,
         repo_path: &'a str,
         head_oid: &'a str,
-    ) -> LocalCheckMutationFuture<'a, git_engine::LocalCheckWorktree>;
-    fn remove(&self, worktree: git_engine::LocalCheckWorktree) -> LocalCheckMutationFuture<'_, ()>;
+    ) -> LocalCheckMutationFuture<'a, engine_git::LocalCheckWorktree>;
+    fn remove(&self, worktree: engine_git::LocalCheckWorktree) -> LocalCheckMutationFuture<'_, ()>;
 }
 
 pub struct ResolvedLocalCheck {
@@ -439,10 +439,10 @@ async fn run_one(
     guest.admit_commit(repo_path, head_oid)?;
     let creation = match gate {
         Some(gate) => gate.create(repo_path, head_oid).await,
-        None => git_engine::create_local_check_worktree(
+        None => engine_git::create_local_check_worktree(
             repo_path,
             head_oid,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
         ),
     };
     let worktree = match creation {
@@ -492,7 +492,7 @@ fn finish_local_check(
 
 async fn remove_local_check(
     gate: Option<&dyn LocalCheckMutationGate>,
-    worktree: git_engine::LocalCheckWorktree,
+    worktree: engine_git::LocalCheckWorktree,
 ) -> Result<(), Error> {
     match gate {
         Some(gate) => gate.remove(worktree).await,

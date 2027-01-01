@@ -10,7 +10,7 @@ fn branch(value: &str) -> Result<()> {
     if value.chars().any(is_invisible_format) {
         return Err(rejected(FlowRejection::Settings));
     }
-    git_engine::validated_branch_name(value).map_err(|_| rejected(FlowRejection::Settings))
+    engine_git::validated_branch_name(value).map_err(|_| rejected(FlowRejection::Settings))
 }
 
 fn plain(value: &str) -> bool {

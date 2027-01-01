@@ -39,12 +39,12 @@ async fn replaced_git_file_is_refused(checkout: &Path) {
         ReadServices::default(),
         ReadOperation::Status {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
         move || {
             if !changed.swap(true, Ordering::SeqCst) {
                 std::fs::write(&git_file, format!("gitdir: {}\n", target.display())).unwrap();
                 assert!(
-                    git_engine::get_repository_status(git_file.parent().unwrap().to_str().unwrap())
+                    engine_git::get_repository_status(git_file.parent().unwrap().to_str().unwrap())
                         .is_ok()
                 );
             }
@@ -87,7 +87,7 @@ async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
         ReadServices::default(),
         ReadOperation::Status {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
         move || {
             if !changed.swap(true, Ordering::SeqCst) {
                 std::fs::rename(&checkpoint_gitdir, checkpoint_root.join("old.git")).unwrap();
@@ -114,8 +114,8 @@ async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
     ));
     let checkout = checkout.to_str().unwrap();
     let direct =
-        git_engine::with_repository_binding(admission.canonical(), admission.metadata(), || {
-            git_engine::get_repository_status(checkout)
+        engine_git::with_repository_binding(admission.canonical(), admission.metadata(), || {
+            engine_git::get_repository_status(checkout)
         });
     assert!(matches!(
         direct,
@@ -169,13 +169,13 @@ async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused
         ReadServices::default(),
         ReadOperation::Status {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
         move || {
             if !changed.swap(true, Ordering::SeqCst) {
                 std::fs::write(&git_file, format!("gitdir: {}\n", swapped_gitdir.display()))
                     .unwrap();
                 assert!(
-                    git_engine::get_repository_status(git_file.parent().unwrap().to_str().unwrap())
+                    engine_git::get_repository_status(git_file.parent().unwrap().to_str().unwrap())
                         .is_ok()
                 );
             }
@@ -210,7 +210,7 @@ async fn admission_from_another_runtime_cannot_authorize_a_read() {
         ReadServices::default(),
         ReadOperation::Status {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .await;

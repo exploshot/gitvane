@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use git_engine::MIN_OID_PREFIX_CHARS;
+use engine_git::MIN_OID_PREFIX_CHARS;
 use shared_errors::{Error, Result};
 use shared_types::{BranchRef, RefKind};
 

@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 
-use git_engine::{AgentWorktreeHoldings, agent_worktree_holdings};
+use engine_git::{AgentWorktreeHoldings, agent_worktree_holdings};
 
 use super::*;
 
@@ -85,6 +85,6 @@ impl RunServices {
         if !ended(record.run.state) {
             return Err(Error::WorktreeRemoveLocked { worktree_path });
         }
-        self.remove_run_worktree(&record, git_engine::remove_unheld_agent_worktree).await
+        self.remove_run_worktree(&record, engine_git::remove_unheld_agent_worktree).await
     }
 }

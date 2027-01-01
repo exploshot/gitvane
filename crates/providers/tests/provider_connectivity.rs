@@ -237,7 +237,7 @@ fn configured_origins_bind_credentials_and_pagination_to_port_and_base_path() {
 
 #[tokio::test]
 async fn relay_watch_tls_rejects_untrusted_certificate_before_sending_token() {
-    use git_engine::network_timeouts::NetworkTimeouts;
+    use engine_git::network_timeouts::NetworkTimeouts;
     use providers::oauth::secret::OAuthSecret;
     use shared_errors::{Error, RelayWatchError};
 

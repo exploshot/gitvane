@@ -47,7 +47,7 @@ fn seed_preview_session_named(
     pull_request_id: &str,
 ) -> (store::SqlStore, PreviewIdentity) {
     let store = store::open_peer_sql_store(data_dir).expect("preview store");
-    let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
+    let common = engine_git::repository_identity(repository.to_str().expect("repository path"))
         .expect("repository common path");
     let repository_identity =
         shared_types::RepositoryIdentity::from_directory(&common).expect("repository identity");
@@ -389,7 +389,7 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
     let account_id = store::RecordId::generate().expect("account id");
     let provider_id = store::RecordId::generate().expect("provider id");
     let pull_id = store::RecordId::generate().expect("pull id");
-    let common = git_engine::repository_identity(fixture.path.to_str().expect("path"))
+    let common = engine_git::repository_identity(fixture.path.to_str().expect("path"))
         .expect("common git directory");
     let local = store::RepositoryRecord {
         display_name: "fixture".to_owned(),
@@ -671,7 +671,7 @@ fn cleanup_failure_keeps_error_checkout_after_registration_disappears_or_rebinds
 
     let fixture = common::repository();
     let original = fixture.temp.path().join("original-checkout").to_str().unwrap().to_owned();
-    let mut registrations = git_engine::list_worktrees(fixture.path.to_str().unwrap()).unwrap();
+    let mut registrations = engine_git::list_worktrees(fixture.path.to_str().unwrap()).unwrap();
     assert_eq!(registrations.len(), 1);
     registrations[0].branch_name = Some("failed-branch".to_owned());
     let errors = [

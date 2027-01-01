@@ -1,5 +1,5 @@
 use crate::mutations::MutationOperation;
-use git_engine::{BranchCleanupCondition, MergeCleanupCandidate};
+use engine_git::{BranchCleanupCondition, MergeCleanupCandidate};
 use shared_errors::Error;
 use shared_errors::Result as SharedResult;
 use shared_types::{
@@ -189,10 +189,10 @@ pub fn classify_with_cache(
     indexed_nodes: impl FnOnce() -> SharedResult<Option<Vec<shared_types::CommitNode>>>,
 ) -> SharedResult<BranchHygieneReport> {
     validate_stale_after_days(stale_after_days)?;
-    let scan = git_engine::scan_local_branches(
+    let scan = engine_git::scan_local_branches(
         repo_path,
         base_ref,
-        git_engine::BranchHygieneLimits::standard(),
+        engine_git::BranchHygieneLimits::standard(),
     )?;
     let cache = match cache {
         Some(database) => scan.cache_material()?.map(|materials| (database, materials)),
@@ -225,7 +225,7 @@ pub fn classify_with_cache(
         match nodes.and_then(|nodes| indexed_divergences(&nodes, &report.base_tip_oid, &missing)) {
             Some(counts) => counts.into_iter().map(Some).collect(),
             None if missing.is_empty() => Vec::new(),
-            None => git_engine::branch_divergences(repo_path, &report.base_tip_oid, &missing)?,
+            None => engine_git::branch_divergences(repo_path, &report.base_tip_oid, &missing)?,
         };
     let mut counted = counted.into_iter();
     let divergences: Vec<Option<(usize, usize)>> = report
@@ -260,7 +260,7 @@ pub fn classify_with_cache(
     }
     let mut health = health_report(&report, stale_after_days, now, &divergences);
     if let Some(base_branch) = report.base_ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
-        let activity = git_engine::branch_tip_activity(repo_path, &report.base_tip_oid)?;
+        let activity = engine_git::branch_tip_activity(repo_path, &report.base_tip_oid)?;
         add_base_branch(&mut health, base_branch, &report.base_tip_oid, activity, now);
     }
     report.health = Some(health);
@@ -409,7 +409,7 @@ fn rank_health_rows(rows: &mut [BranchHealthRow]) {
 }
 
 pub fn protected_worktree_bases(repo_path: &str) -> SharedResult<HashSet<String>> {
-    Ok(git_engine::protected_worktree_base_branches(repo_path)?.into_iter().collect())
+    Ok(engine_git::protected_worktree_base_branches(repo_path)?.into_iter().collect())
 }
 
 pub fn prepare_cleanup(
@@ -430,7 +430,7 @@ pub fn prepare_cleanup(
         Some(leased_paths),
         &protected_branches,
     );
-    let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path)?;
+    let preflight = engine_git::BranchCleanupPreflight::prepare(repo_path)?;
     let mut decisions = Vec::new();
     let mut preflight_failures = Vec::new();
     for decision in planned {
@@ -467,7 +467,7 @@ pub fn prepare_cleanup(
 }
 
 fn preflight_decision(
-    preflight: &git_engine::BranchCleanupPreflight,
+    preflight: &engine_git::BranchCleanupPreflight,
     report: &mut BranchHygieneReport,
     include_ignored: bool,
     decision: BranchCleanupDecision,
@@ -494,7 +494,7 @@ fn preflight_decision(
             {
                 entry.worktree_path = Some(path.clone());
             }
-            let paths = git_engine::ignored_worktree_top_level_paths(&path)
+            let paths = engine_git::ignored_worktree_top_level_paths(&path)
                 .map_err(|error| failure(error, Some(path)))?;
             BranchCleanupDecision::Skip {
                 branch_name,
@@ -694,7 +694,7 @@ fn cleanup_decision(
     {
         Some(BranchCleanupSkipReason::Dirty)
     } else if let Some(worktree) = ignored_worktree {
-        Some(match git_engine::ignored_worktree_top_level_paths(&worktree.path) {
+        Some(match engine_git::ignored_worktree_top_level_paths(&worktree.path) {
             Ok(paths) => BranchCleanupSkipReason::Ignored(paths),
             Err(_) => BranchCleanupSkipReason::StatusUnavailable,
         })
@@ -736,7 +736,7 @@ fn fresh_worktree_skip_reason(
         return None;
     }
     entry.worktrees.iter().filter(|worktree| !worktree.prunable).find_map(|worktree| {
-        match git_engine::linked_worktree_admin_is_fresh(&worktree.path, grace) {
+        match engine_git::linked_worktree_admin_is_fresh(&worktree.path, grace) {
             Ok(true) => Some(BranchCleanupSkipReason::Fresh),
             Ok(false) => None,
             Err(_) => Some(BranchCleanupSkipReason::StatusUnavailable),

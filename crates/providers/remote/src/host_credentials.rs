@@ -1,4 +1,4 @@
-use git_engine::{CredentialRequest, CredentialSource, GitCredential, RemoteScheme};
+use engine_git::{CredentialRequest, CredentialSource, GitCredential, RemoteScheme};
 use rustix::fs::{AtFlags, Dev, FileType, Mode, OFlags, open, openat, statat};
 use shared_errors::{Error, Result};
 use std::fs::File;

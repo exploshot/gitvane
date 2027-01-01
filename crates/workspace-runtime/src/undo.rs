@@ -1,4 +1,4 @@
-use git_engine::{GitEnvironmentPolicy, PendingUndo, UndoScope};
+use engine_git::{GitEnvironmentPolicy, PendingUndo, UndoScope};
 use shared_errors::{Error, UndoRejection};
 use shared_types::{MergeCleanupRecoveryOutcome, ResetMode, StagedPathStatus, UndoKind};
 
@@ -15,7 +15,7 @@ pub(crate) fn begin(
     scope: UndoScope,
     environment: GitEnvironmentPolicy,
 ) -> Option<PendingUndo> {
-    match git_engine::begin_undo(path, scope, environment) {
+    match engine_git::begin_undo(path, scope, environment) {
         Ok(pending) => pending,
         Err(error) => {
             tracing::warn!(%error, "undo journal begin failed");
@@ -25,7 +25,7 @@ pub(crate) fn begin(
 }
 
 pub(crate) fn finish(path: &str, pending: PendingUndo, environment: GitEnvironmentPolicy) {
-    if let Err(error) = git_engine::finish_undo(path, pending, environment) {
+    if let Err(error) = engine_git::finish_undo(path, pending, environment) {
         tracing::warn!(%error, "undo journal finish failed");
     }
 }
@@ -70,7 +70,7 @@ pub(crate) fn journalled_mutation(
             return outcome.map(|result| (result, None));
         }
     };
-    let pending = git_engine::begin_undo(path, scope, environment).map_err(|error| {
+    let pending = engine_git::begin_undo(path, scope, environment).map_err(|error| {
         Error::Undo { reason: UndoRejection::DeletionNotRecordable { detail: error.to_string() } }
     })?;
     let Some(pending) = pending else {
@@ -78,7 +78,7 @@ pub(crate) fn journalled_mutation(
     };
     let deleted = pending.first_branch_tip();
     let outcome = run();
-    let finished = git_engine::finish_undo(path, pending, environment)
+    let finished = engine_git::finish_undo(path, pending, environment)
         .inspect_err(|error| tracing::warn!(%error, "undo journal finish failed"));
     let result = outcome?;
     if finished.is_ok() {
@@ -188,7 +188,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
             Some(head_scope(UndoKind::Commit, &subject(&request.message)))
         }
         MutationOperation::AmendCommit { request, .. } if request.message.is_empty() => {
-            git_engine::head_commit_message(path)?
+            engine_git::head_commit_message(path)?
                 .map(|kept| head_scope(UndoKind::Amend, &subject(&kept)))
         }
         MutationOperation::AmendCommit { request, .. } => {
@@ -212,7 +212,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
             Some(head_scope(UndoKind::Rebase, NO_LABEL))
         }
         MutationOperation::RunNativeRebase { upstream_oid, .. } => Some(UndoScope {
-            branches: git_engine::undo_rebase_branches(path, Some(upstream_oid))?,
+            branches: engine_git::undo_rebase_branches(path, Some(upstream_oid))?,
             ..head_scope(UndoKind::Rebase, NO_LABEL)
         }),
         MutationOperation::ContinueNativeRebase { .. }
@@ -401,7 +401,7 @@ fn try_transport_undo_scope(
         | TransportOperation::PullAbortingConflicts { request }
         | TransportOperation::PullWithChanges { request, .. } => {
             let policy = if request.target.is_some() {
-                match git_engine::configured_pull_policy(path, None, environment)? {
+                match engine_git::configured_pull_policy(path, None, environment)? {
                     Some(policy) => policy,
                     None => request.policy,
                 }
@@ -420,7 +420,7 @@ fn try_transport_undo_scope(
                     format!("refs/remotes/{}/{}", target.remote_name, target.branch_name)
                 });
                 scope.kind = UndoKind::Rebase;
-                scope.branches = git_engine::undo_rebase_branches(path, upstream.as_deref())?;
+                scope.branches = engine_git::undo_rebase_branches(path, upstream.as_deref())?;
             }
             Some(scope)
         }

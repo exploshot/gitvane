@@ -1,4 +1,4 @@
-use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use engine_git::{CredentialRequest, CredentialSource, GitCredential};
 use git_fixtures::commit_blob_tree;
 #[path = "common/guarded_transport_execution.rs"]
 mod guarded_transport_execution;
@@ -64,7 +64,7 @@ async fn transport_uses_injected_credentials_and_real_bare_remote_effects() {
         path.clone(),
         ReadOperation::Remotes {},
         None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        engine_git::GitEnvironmentPolicy::ScrubInherited,
     )
     .await
     .unwrap()

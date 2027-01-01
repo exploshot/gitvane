@@ -56,7 +56,7 @@ use agents::{
     RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
     WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
 };
-use git_engine::{AgentWorktreeIdentity, CloneCancelHandle, MICROVM_WORKTREE_GIT_DIRECTORY};
+use engine_git::{AgentWorktreeIdentity, CloneCancelHandle, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
@@ -2111,7 +2111,7 @@ impl Fixture {
         let repo = Repository::init(&checkout).expect("repository");
         let author = git_fixtures::signature(AUTHOR_NAME, AUTHOR_EMAIL);
         git_fixtures::commit_path(&repo, "README.md", b"initial", INITIAL_COMMIT, &author);
-        let worktree = git_engine::create_agent_worktree(
+        let worktree = engine_git::create_agent_worktree(
             checkout.to_str().expect("checkout"),
             AgentRunId::from_bytes(RUN_BYTES),
             WorktreeId::from_bytes(WORKTREE_BYTES),
@@ -2326,9 +2326,9 @@ async fn changed_worktree_refuses_immediately_before_launch() {
     assert!(records[0].residue.iter().any(|item| item.kind == ResidueKind::Overlay));
     assert!(!Path::new(&records[0].scratch_path).exists());
     assert!(
-        worktree.with_extension("moved").join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).is_dir()
+        worktree.with_extension("moved").join(engine_git::MICROVM_WORKTREE_GIT_DIRECTORY).is_dir()
     );
-    assert!(!worktree.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+    assert!(!worktree.join(engine_git::MICROVM_WORKTREE_GIT_DIRECTORY).exists());
 }
 
 #[tokio::test]
@@ -2622,8 +2622,8 @@ async fn changed_worktree_identity_refuses_mcp() {
         panic!("expected teardown residue");
     };
     assert!(residue.iter().any(|item| item.kind == ResidueKind::Overlay));
-    assert!(path.with_extension("moved").join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).is_dir());
-    assert!(!path.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+    assert!(path.with_extension("moved").join(engine_git::MICROVM_WORKTREE_GIT_DIRECTORY).is_dir());
+    assert!(!path.join(engine_git::MICROVM_WORKTREE_GIT_DIRECTORY).exists());
 }
 
 #[tokio::test]
@@ -2846,26 +2846,26 @@ const GUEST_SETUP_STAGE_TEST_SUFFIX: &str = "69-1";
 fn exited_host_removes_abandoned_guest_setup_merge() {
     let fixture = Fixture::new(None);
     let guest = fixture.worktree.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    git_engine::stage_microvm_worktree_gitdir(
+    engine_git::stage_microvm_worktree_gitdir(
         &fixture.worktree.canonical_path,
         &CloneCancelHandle::new(),
     )
     .expect("guest directory");
     let stage = fixture.worktree.canonical_path.join(format!(
         "{}{}",
-        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        engine_git::GUEST_SETUP_MERGE_STAGE_PREFIX,
         GUEST_SETUP_STAGE_TEST_SUFFIX
     ));
-    let next = stage.join(git_engine::GUEST_SETUP_MERGE_NEXT);
+    let next = stage.join(engine_git::GUEST_SETUP_MERGE_NEXT);
     fs::create_dir_all(next.join(MICROVM_WORKTREE_GIT_DIRECTORY)).expect("next guest directory");
-    fs::create_dir(stage.join(git_engine::GUEST_SETUP_MERGE_OLD)).expect("old directory");
+    fs::create_dir(stage.join(engine_git::GUEST_SETUP_MERGE_OLD)).expect("old directory");
     assert_eq!(
-        fs::read_dir(stage.join(git_engine::GUEST_SETUP_MERGE_OLD))
+        fs::read_dir(stage.join(engine_git::GUEST_SETUP_MERGE_OLD))
             .expect("empty old directory")
             .count(),
         0
     );
-    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    fs::write(stage.join(engine_git::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
     fs::hard_link(guest.join("config"), next.join(MICROVM_WORKTREE_GIT_DIRECTORY).join("config"))
         .expect("hardlinked guest config");
     assert_eq!(fs::metadata(guest.join("config")).expect("config metadata").nlink(), 2);
@@ -2883,17 +2883,17 @@ fn ready_guest_setup_merge_retains_every_old_file_and_names_stage() {
     let fixture = Fixture::new(None);
     let stage = fixture.worktree.canonical_path.join(format!(
         "{}{}",
-        git_engine::GUEST_SETUP_MERGE_STAGE_PREFIX,
+        engine_git::GUEST_SETUP_MERGE_STAGE_PREFIX,
         GUEST_SETUP_STAGE_TEST_SUFFIX
     ));
-    let old = stage.join(git_engine::GUEST_SETUP_MERGE_OLD);
+    let old = stage.join(engine_git::GUEST_SETUP_MERGE_OLD);
     fs::create_dir_all(old.join("nested")).expect("old directory");
     let original = old.join("original");
     let nested = old.join("nested").join("saved");
     fs::write(&original, b"original content").expect("original file");
     fs::write(&nested, b"nested content").expect("nested file");
-    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
-    fs::write(stage.join(git_engine::GUEST_SETUP_MERGE_READY), b"").expect("ready marker");
+    fs::write(stage.join(engine_git::GUEST_SETUP_MERGE_BUILDING), b"").expect("building marker");
+    fs::write(stage.join(engine_git::GUEST_SETUP_MERGE_READY), b"").expect("ready marker");
     let error = NativeSessionBackend
         .recover(&stopping_recovery_record(&fixture), RunAttempt::new(1))
         .expect_err("committed stage must be retained");
@@ -2905,7 +2905,7 @@ fn ready_guest_setup_merge_retains_every_old_file_and_names_stage() {
     assert_eq!(residue[0].identifier, stage.display().to_string());
     assert_eq!(fs::read(&original).expect("original retained"), b"original content");
     assert_eq!(fs::read(&nested).expect("nested retained"), b"nested content");
-    assert!(stage.join(git_engine::GUEST_SETUP_MERGE_READY).is_file());
+    assert!(stage.join(engine_git::GUEST_SETUP_MERGE_READY).is_file());
 }
 
 #[tokio::test]
@@ -2951,7 +2951,7 @@ async fn a_cancelled_run_stops_its_repository_copy_and_leaves_the_worktree_empty
     assert!(matches!(error, Error::AgentTooling { reason: AgentToolingRejection::Cancelled }));
     let worktree = &fixture.worktree.canonical_path;
     assert!(!worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
-    assert!(!worktree.join(git_engine::MICROVM_MOUNT_NONCE_FILE).exists());
+    assert!(!worktree.join(engine_git::MICROVM_MOUNT_NONCE_FILE).exists());
     assert!(!fixture.signals.log.lock().expect("log").contains(&"launch"));
 }
 
@@ -3014,7 +3014,7 @@ fn native_recovery_imports_guest_commit_before_reclaiming_scratch() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let path = &fixture.worktree.canonical_path;
-    git_engine::stage_microvm_worktree_gitdir(path, &CloneCancelHandle::new())
+    engine_git::stage_microvm_worktree_gitdir(path, &CloneCancelHandle::new())
         .expect("stage guest gitdir");
     let staged = path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
     fs::write(staged.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n")

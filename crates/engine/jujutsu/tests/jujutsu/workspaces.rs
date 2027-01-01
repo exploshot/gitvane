@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use crate::fixture::Fixture;
@@ -105,9 +106,19 @@ fn a_folder_that_is_behind_is_brought_up_to_date_without_losing_a_byte() {
 }
 
 fn remove(root: &Path, folder: &Path, checkpoint: Checkpoint<'_>) -> Result<(), Error> {
+    remove_with(root, folder, checkpoint, &|| Ok(()))
+}
+
+fn remove_with(
+    root: &Path,
+    folder: &Path,
+    checkpoint: Checkpoint<'_>,
+    unregister: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
     let repository = writable(root);
     let workspace = repository.removable_workspace(folder)?.unwrap();
-    let steps = JujutsuRemovalSteps { require: &|_| Ok(()), unregister: &|| Ok(()), checkpoint };
+    let require = |_| Ok(Vec::new());
+    let steps = JujutsuRemovalSteps { require: &require, unregister, checkpoint };
     repository.remove_workspace(writable(folder), &workspace, &steps)
 }
 
@@ -163,4 +174,53 @@ fn a_workspace_folder_stays_unless_all_of_it_is_recorded_and_forgotten() {
     remove(root, &second, &|| Ok(())).unwrap();
     assert!(!second.exists());
     assert_eq!(open(root).workspaces().unwrap().len(), 1);
+}
+
+#[test]
+fn a_removal_cancelled_after_the_move_leaves_the_folder_up_to_date() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First").id().hex();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let second = elsewhere.path().canonicalize().unwrap().join(SECOND);
+    let root = fixture.root();
+    writable(root).add_workspace(SECOND, &second, &first, None, &|| Ok(())).unwrap();
+    std::fs::write(second.join(DRAFT), "unsaved\n").unwrap();
+    let cancelled = remove(root, &second, &|| match second.exists() {
+        true => Ok(()),
+        false => Err(Error::JujutsuRepository),
+    });
+    assert!(matches!(cancelled, Err(Error::JujutsuRepository)));
+    assert_eq!(read(&second, DRAFT), "unsaved\n");
+    remove(root, &second, &|| Ok(())).unwrap();
+    assert!(!second.exists());
+}
+
+#[test]
+fn a_folder_left_over_after_forgetting_is_deleted_only_when_nothing_in_it_changed() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First").id().hex();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let second = elsewhere.path().canonicalize().unwrap().join(SECOND);
+    let aside = second.with_file_name("second.gitvane-removing");
+    let root = fixture.root();
+    for changed in [false, true] {
+        writable(root).add_workspace(SECOND, &second, &first, None, &|| Ok(())).unwrap();
+        let crashed = catch_unwind(AssertUnwindSafe(|| {
+            remove_with(root, &second, &|| Ok(()), &|| panic!("crash"))
+        }));
+        assert!(crashed.is_err() && aside.exists() && !second.exists());
+        if changed {
+            std::fs::write(aside.join(DRAFT), "late\n").unwrap();
+        }
+        let leftovers = writable(root).recover_removals(&|| Ok(())).unwrap();
+        let [leftover] = leftovers.as_slice() else {
+            panic!("{leftovers:?}");
+        };
+        assert_eq!(leftover.deleted, !changed);
+        assert!(!aside.exists());
+        assert_eq!(second.exists(), changed);
+    }
+    assert_eq!(read(&second, DRAFT), "late\n");
 }

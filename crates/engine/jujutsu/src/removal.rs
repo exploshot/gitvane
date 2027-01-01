@@ -1,28 +1,39 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use jj_lib::local_working_copy::LocalWorkingCopy;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::Repo as _;
-use jj_lib::repo_path::RepoPathBuf;
-use jj_lib::working_copy::{SnapshotStats, WorkingCopy as _};
+use jj_lib::repo_path::{RepoPath, RepoPathBuf};
+use jj_lib::working_copy::{LockedWorkingCopy, SnapshotStats, WorkingCopy as _};
 use shared_errors::{Error, JujutsuRefusal};
 
 use crate::comparison::JujutsuComparison;
 use crate::read::{contained, refused, unreadable};
 use crate::repository::at_latest_operation;
 use crate::working_copy::SnapshotRules;
-use crate::workspaces::{CONTROL, VISIBLE_GIT};
+use crate::workspaces::{CONTROL, VISIBLE_GIT, WORKING_COPY_STATE};
 use crate::{Checkpoint, JujutsuRepository, JujutsuWorkspace};
 
 const ASIDE_SUFFIX: &str = ".gitvane-removing";
-const WORKING_COPY_STATE: &str = "working_copy";
+const REMOVALS: &str = "gitvane-removals";
 const REMOVE_OPERATION: &str = "remove workspace";
 const NAMED: &str = ", ";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JujutsuLeftover {
+    pub path: PathBuf,
+    pub deleted: bool,
+}
+
+struct Moved {
+    recorded: MergedTree,
+    rules: SnapshotRules,
+    marker: PathBuf,
+}
+
 pub struct JujutsuRemovalSteps<'a> {
-    pub require: &'a dyn Fn(bool) -> Result<(), Error>,
+    pub require: &'a dyn Fn(bool) -> Result<Vec<String>, Error>,
     pub unregister: &'a dyn Fn() -> Result<(), Error>,
     pub checkpoint: Checkpoint<'a>,
 }
@@ -37,24 +48,61 @@ impl JujutsuRepository {
         self.require_same(&target, &workspace.name)?;
         let folder = workspace.path.as_path();
         let aside = aside_of(folder)?;
-        let (recorded, rules) = contained(target.record_and_move(&aside, steps))?;
-        let removed =
-            contained(target.require_recorded(&aside, recorded, &rules, steps.checkpoint))
-                .and_then(|()| self.forget_workspace(&workspace.name, steps.checkpoint))
-                .and_then(|()| (steps.unregister)());
-        if let Err(error) = removed {
-            return Err(match std::fs::rename(&aside, folder) {
-                Ok(()) => error,
-                Err(back) => Error::WorktreeRollbackFailed {
-                    original: Box::new(error),
-                    rollback_detail: format!("{}: {back}", aside.display()),
-                },
-            });
+        let Moved { recorded, rules, marker } = contained(target.record_and_move(&aside, steps))?;
+        let forgotten =
+            contained(target.require_recorded(&aside, recorded.clone(), &rules, steps.checkpoint))
+                .and_then(|()| self.forget_workspace(&workspace.name, steps.checkpoint));
+        if let Err(error) = forgotten {
+            return Err(put_back(&aside, folder, &marker, error));
         }
-        std::fs::remove_dir_all(&aside).map_err(|error| Error::Worktree {
-            operation: REMOVE_OPERATION,
-            detail: format!("{}: {error}", aside.display()),
-        })
+        if let Err(error) = (steps.unregister)() {
+            return Err(put_back(&aside, folder, &marker, already_forgotten(folder, error)));
+        }
+        contained(target.require_recorded(&aside, recorded, &rules, steps.checkpoint))
+            .map_err(|error| already_forgotten(&aside, error))?;
+        delete(&aside)?;
+        std::fs::remove_file(&marker).map_err(unreadable)
+    }
+
+    pub fn recover_removals(
+        &self,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<Vec<JujutsuLeftover>, Error> {
+        self.restore_removals()?;
+        let markers = match std::fs::read_dir(self.removals()) {
+            Ok(markers) => markers,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(unreadable(error)),
+        };
+        let mut leftovers = Vec::new();
+        for marker in markers {
+            checkpoint()?;
+            let marker = marker.map_err(unreadable)?.path();
+            let folder = PathBuf::from(std::fs::read_to_string(&marker).map_err(unreadable)?);
+            if !folder.is_absolute() {
+                return Err(unrecorded(marker.display()));
+            }
+            let aside = aside_of(&folder)?;
+            if present(&aside)? {
+                if present(&folder)? {
+                    leftovers.push(JujutsuLeftover { path: aside, deleted: false });
+                    continue;
+                }
+                if contained(self.equals_recorded(&aside, checkpoint))? {
+                    delete(&aside)?;
+                    leftovers.push(JujutsuLeftover { path: aside, deleted: true });
+                } else {
+                    std::fs::rename(&aside, &folder).map_err(unreadable)?;
+                    leftovers.push(JujutsuLeftover { path: folder, deleted: false });
+                }
+            }
+            std::fs::remove_file(&marker).map_err(unreadable)?;
+        }
+        Ok(leftovers)
+    }
+
+    fn removals(&self) -> PathBuf {
+        self.workspace.repo_path().join(REMOVALS)
     }
 
     pub fn restore_removals(&self) -> Result<(), Error> {
@@ -86,7 +134,7 @@ impl JujutsuRepository {
         &mut self,
         aside: &Path,
         steps: &JujutsuRemovalSteps<'_>,
-    ) -> Result<(MergedTree, SnapshotRules), Error> {
+    ) -> Result<Moved, Error> {
         let root = self.workspace.workspace_root().to_owned();
         let mut locked =
             self.workspace.working_copy().start_mutation().await.map_err(unreadable)?;
@@ -120,17 +168,29 @@ impl JujutsuRepository {
         }
         let current = self.working_copy_commit().await?;
         let parents = current.parent_tree(self.repo.index()).await.map_err(unreadable)?;
-        (steps.require)(current.has_conflict() || parents.has_conflict())?;
+        let added = (steps.require)(current.has_conflict() || parents.has_conflict())?;
         let rules = self.snapshot_rules()?;
         (steps.checkpoint)()?;
         let (folder, seen) = self.snapshot_by(locked.as_mut(), &rules).await?;
-        require_named(unseen(seen))?;
+        let mut names = unseen(seen);
+        for path in added {
+            let inside = RepoPath::from_internal_string(&path).map_err(unreadable)?;
+            if folder.path_value(inside).await.map_err(unreadable)?.is_absent() {
+                names.push(path);
+            }
+        }
+        require_named(names)?;
         self.record_folder(folder.clone(), beside_git).await?;
+        locked.finish(self.repo.op_id().clone()).await.map_err(unreadable)?;
+        let named = root.to_str().ok_or_else(|| unrecorded(root.display()))?;
+        let marker = self.removals().join(self.repo.op_id().hex());
+        std::fs::create_dir_all(self.removals()).map_err(unreadable)?;
+        std::fs::write(&marker, named).map_err(unreadable)?;
         if let Err(error) = std::fs::rename(&root, aside) {
-            locked.finish(self.repo.op_id().clone()).await.map_err(unreadable)?;
+            std::fs::remove_file(&marker).map_err(unreadable)?;
             return Err(unreadable(error));
         }
-        Ok((folder, rules))
+        Ok(Moved { recorded: folder, rules, marker })
     }
 
     async fn require_recorded(
@@ -141,22 +201,75 @@ impl JujutsuRepository {
         checkpoint: Checkpoint<'_>,
     ) -> Result<(), Error> {
         checkpoint()?;
-        let copy = LocalWorkingCopy::load(
-            self.repo.store().clone(),
-            aside.to_owned(),
-            aside.join(CONTROL).join(WORKING_COPY_STATE),
-            self.workspace.settings(),
-        )
-        .map_err(unreadable)?;
+        let copy = self.folder_copy(aside)?;
         let mut locked = copy.start_mutation().await.map_err(unreadable)?;
-        let (now, seen) = self.snapshot_by(locked.as_mut(), rules).await?;
+        let names = self.unlike(locked.as_mut(), recorded, rules, checkpoint).await?;
+        let current = self.working_copy_commit().await?;
+        locked.reset(&current).await.map_err(unreadable)?;
         locked.finish(self.repo.op_id().clone()).await.map_err(unreadable)?;
-        let changed = JujutsuComparison::without_renames(recorded, now).changed(checkpoint).await?;
-        let mut names = unseen(seen);
-        names.extend(changed.into_iter().map(|file| file.summary.path));
         require_named(names)?;
         require_no_inner_repository(aside)
     }
+
+    async fn equals_recorded(
+        &self,
+        aside: &Path,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<bool, Error> {
+        if !present(&aside.join(CONTROL).join(WORKING_COPY_STATE))? {
+            return Ok(false);
+        }
+        let rules = self.snapshot_rules()?;
+        let copy = self.folder_copy(aside)?;
+        let mut locked = copy.start_mutation().await.map_err(unreadable)?;
+        let recorded = locked.old_tree().clone();
+        if !self.unlike(locked.as_mut(), recorded, &rules, checkpoint).await?.is_empty() {
+            return Ok(false);
+        }
+        match require_no_inner_repository(aside) {
+            Ok(()) => Ok(true),
+            Err(Error::Jujutsu { refusal: JujutsuRefusal::Unrecorded, .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn unlike(
+        &self,
+        locked: &mut dyn LockedWorkingCopy,
+        recorded: MergedTree,
+        rules: &SnapshotRules,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<Vec<String>, Error> {
+        let (now, seen) = self.snapshot_by(locked, rules).await?;
+        let changed = JujutsuComparison::without_renames(recorded, now).changed(checkpoint).await?;
+        let mut names = unseen(seen);
+        names.extend(changed.into_iter().map(|file| file.summary.path));
+        Ok(names)
+    }
+}
+
+fn put_back(aside: &Path, folder: &Path, marker: &Path, error: Error) -> Error {
+    if let Err(back) = std::fs::rename(aside, folder) {
+        return Error::WorktreeRollbackFailed {
+            original: Box::new(error),
+            rollback_detail: format!("{}: {back}", aside.display()),
+        };
+    }
+    match std::fs::remove_file(marker) {
+        Ok(()) => error,
+        Err(failed) => unreadable(failed),
+    }
+}
+
+fn already_forgotten(folder: &Path, error: Error) -> Error {
+    refused(JujutsuRefusal::Forgotten, format!("{}: {error}", folder.display()))
+}
+
+fn delete(aside: &Path) -> Result<(), Error> {
+    std::fs::remove_dir_all(aside).map_err(|error| Error::Worktree {
+        operation: REMOVE_OPERATION,
+        detail: format!("{}: {error}", aside.display()),
+    })
 }
 
 fn aside_of(folder: &Path) -> Result<PathBuf, Error> {

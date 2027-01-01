@@ -23,7 +23,7 @@ pub use comparison::{JujutsuChangedFile, JujutsuComparison, JujutsuFileContents,
 pub use history::{JujutsuHistory, JujutsuRevision, WORKING_COPY_REVISION};
 pub use operations::{JujutsuStep, JujutsuSteps};
 pub use references::JujutsuReference;
-pub use removal::JujutsuRemovalSteps;
+pub use removal::{JujutsuLeftover, JujutsuRemovalSteps};
 pub use repository::JujutsuRepository;
 pub use rewrite::{JujutsuPart, JujutsuRewrite, JujutsuSplit};
 pub use working_copy::JujutsuStatus;

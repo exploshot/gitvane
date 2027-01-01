@@ -21,7 +21,7 @@ pub(crate) use creation::{
 
 use creation::{canonicalize_missing_target, resolve_user_chosen_path};
 
-pub use recovery::prune_worktrees;
+pub use recovery::{prune_worktrees, prune_worktrees_keeping};
 
 use recovery::{
     absolute_normal_path, read_removal_record, staged_checkout_gitlink_matches,
@@ -29,10 +29,10 @@ use recovery::{
 };
 
 pub use removal::{
-    preview_worktree_removal_with_branch, remove_worktree_registration,
+    StagedPaths, preview_worktree_removal_with_branch, remove_worktree_registration,
     remove_worktree_with_branch, require_removable_registration, set_worktree_lock,
     settle_staged_worktree_removal, stage_worktree_removal, stage_worktree_removal_with_branch,
-    staged_only_paths,
+    staged_paths,
 };
 
 pub(crate) use removal::{

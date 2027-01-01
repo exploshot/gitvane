@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 
 use jj_lib::commit::Commit;
 use jj_lib::git;
-use jj_lib::local_working_copy::LocalWorkingCopyFactory;
+use jj_lib::local_working_copy::{LocalWorkingCopy, LocalWorkingCopyFactory};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceNameBuf;
 use jj_lib::repo::Repo as _;
-use jj_lib::working_copy::{LockedWorkingCopy, SnapshotStats};
+use jj_lib::working_copy::{LockedWorkingCopy, SnapshotStats, WorkingCopy as _};
 use jj_lib::workspace::{WorkingCopyFreshness, Workspace};
 use jj_lib::workspace_store::WorkspaceStore as _;
 use shared_errors::{Error, JujutsuRefusal, WorktreeAddRefusal};
@@ -20,6 +20,7 @@ use crate::{Checkpoint, JujutsuChange, JujutsuChanged, JujutsuRepository};
 
 pub(crate) const CONTROL: &str = ".jj";
 const REPOSITORY: &str = "repo";
+pub(crate) const WORKING_COPY_STATE: &str = "working_copy";
 pub(crate) const VISIBLE_GIT: &str = ".git";
 const CONTROL_IGNORE: &str = ".gitignore";
 const IGNORE_EVERYTHING: &str = "/*\n";
@@ -74,13 +75,30 @@ impl JujutsuRepository {
             }
             Some(Err(_)) | None => folder.to_owned(),
         };
-        let found = self.workspaces()?.into_iter().find(|workspace| workspace.path == folder);
+        let kept = match folder.join(CONTROL).join(WORKING_COPY_STATE).is_dir() {
+            true => Some(self.folder_copy(&folder)?.workspace_name().as_str().to_owned()),
+            false => None,
+        };
+        let mut at = self.workspaces()?;
+        at.retain(|workspace| workspace.path == folder);
+        let named = at.iter().position(|workspace| Some(&workspace.name) == kept.as_ref());
+        let found = named.and_then(|index| at.get(index)).or(at.first()).cloned();
         if let Some(workspace) = &found
             && (workspace.current || workspace.path.join(CONTROL).join(REPOSITORY).is_dir())
         {
             return Err(refused(JujutsuRefusal::WorkspaceInUse, workspace.name.as_str()));
         }
         Ok(found)
+    }
+
+    pub(crate) fn folder_copy(&self, folder: &Path) -> Result<LocalWorkingCopy, Error> {
+        LocalWorkingCopy::load(
+            self.repo.store().clone(),
+            folder.to_owned(),
+            folder.join(CONTROL).join(WORKING_COPY_STATE),
+            self.workspace.settings(),
+        )
+        .map_err(unreadable)
     }
 
     pub fn forget_workspace(self, name: &str, checkpoint: Checkpoint<'_>) -> Result<(), Error> {

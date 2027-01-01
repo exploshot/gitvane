@@ -6,6 +6,7 @@ pub enum JujutsuRefusal {
     CommitUndescribed,
     FilesInTheWay,
     ForcedBranch,
+    Forgotten,
     GitPaused,
     OtherIndex,
     Published,
@@ -32,6 +33,9 @@ impl std::fmt::Display for JujutsuRefusal {
                 "this commit brings files that lie here untracked; move them first"
             }
             Self::ForcedBranch => "a Jujutsu repository does not move a branch that exists",
+            Self::Forgotten => {
+                "the workspace is no longer in the list, but its folder was not deleted"
+            }
             Self::GitPaused => {
                 "Git stopped here in the middle of an action; finish or stop it with Git first"
             }

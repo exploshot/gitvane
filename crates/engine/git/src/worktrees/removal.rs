@@ -69,28 +69,34 @@ pub fn require_removable_registration(repo_path: &str, folder: &str) -> Result<(
     Ok(())
 }
 
-pub fn staged_only_paths(folder: &str, keeps_conflicts: bool) -> Result<Vec<String>, Error> {
+pub struct StagedPaths {
+    pub only_staged: Vec<String>,
+    pub added: Vec<String>,
+}
+
+pub fn staged_paths(folder: &str, keeps_conflicts: bool) -> Result<StagedPaths, Error> {
     let repo = open_repository(folder)?;
     let index = repo.index().map_err(|error| git_err(REMOVE_OPERATION, error))?;
     let mut options = StatusOptions::new();
     options.include_untracked(false).update_index(false);
     let staged = GitStatus::INDEX_NEW | GitStatus::INDEX_MODIFIED | GitStatus::INDEX_TYPECHANGE;
     let edited = GitStatus::WT_MODIFIED | GitStatus::WT_DELETED | GitStatus::WT_TYPECHANGE;
-    let mut paths = Vec::new();
+    let mut paths = StagedPaths { only_staged: Vec::new(), added: Vec::new() };
     for entry in filtered_statuses(&repo, REMOVE_OPERATION, &mut options)?.iter() {
         let status = entry.status();
         let path = entry.path().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+        let intended = index
+            .get_path(Path::new(path), 0)
+            .is_some_and(|entry| crate::commit::is_intent_to_add(&entry));
         let only_staged = if status.is_conflicted() {
             !keeps_conflicts
         } else {
-            status.intersects(staged)
-                && status.intersects(edited)
-                && !index
-                    .get_path(Path::new(path), 0)
-                    .is_some_and(|entry| crate::commit::is_intent_to_add(&entry))
+            status.intersects(staged) && status.intersects(edited) && !intended
         };
         if only_staged {
-            paths.push(path.to_owned());
+            paths.only_staged.push(path.to_owned());
+        } else if status.intersects(GitStatus::INDEX_NEW) && !intended {
+            paths.added.push(path.to_owned());
         }
     }
     Ok(paths)

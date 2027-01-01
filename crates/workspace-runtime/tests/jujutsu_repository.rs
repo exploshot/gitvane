@@ -545,10 +545,25 @@ async fn a_workspace_is_added_and_removed_with_its_git_worktree() {
     ));
     stage();
 
+    let secret = folder.join("secret");
+    std::fs::write(folder.join(".gitignore"), "secret\n").unwrap();
+    std::fs::write(&secret, "secret\n").unwrap();
+    let mut index = second.index().unwrap();
+    index.add_path(Path::new("secret")).unwrap();
+    index.write().unwrap();
+    assert!(matches!(
+        opened.write(remove(&folder)).await,
+        Err(Error::Jujutsu { refusal: JujutsuRefusal::Unrecorded, detail }) if detail == "secret"
+    ));
+    index.remove_path(Path::new("secret")).unwrap();
+    index.write().unwrap();
+    std::fs::remove_file(secret).unwrap();
+
     let aside = folder.with_file_name(format!("{SECOND}.gitvane-removing"));
-    std::fs::rename(&folder, aside).unwrap();
+    std::fs::rename(&folder, &aside).unwrap();
     opened.write(MutationOperation::PruneWorktrees { abandon_cleanup: None }).await.unwrap();
     assert!(folder.join(KEPT).exists());
+    std::fs::rename(&folder, aside).unwrap();
     opened.write(remove(&folder)).await.unwrap();
 
     assert!(!folder.exists());

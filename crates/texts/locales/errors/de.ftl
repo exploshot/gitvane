@@ -786,6 +786,7 @@ jujutsu-commit-conflicted = Ein Commit, der gepusht werden soll, hat Konflikte. 
 jujutsu-commit-undescribed = Ein Commit, der gepusht werden soll, hat keine Nachricht. Schreib zuerst eine.
 jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioniert liegen. Verschiebe sie zuerst.
 jujutsu-forced-branch = In einem Jujutsu-Repository wird kein vorhandener Branch verschoben.
+jujutsu-forgotten = Der Arbeitsbereich steht nicht mehr in der Liste, sein Ordner wurde aber nicht gelöscht.
 jujutsu-git-paused = Git steckt hier mitten in einer Aktion. Schließe sie zuerst mit Git ab oder brich sie ab.
 jujutsu-other-index = Mit diesem Repository arbeitet eine andere jj-Version. GitVane liest es nur.
 jujutsu-published = Dieser Commit ist schon veröffentlicht und bleibt, wie er ist.

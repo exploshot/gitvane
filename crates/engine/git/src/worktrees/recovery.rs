@@ -1,6 +1,13 @@
 use super::*;
 
 pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
+    prune_worktrees_keeping(repo_path, &[])
+}
+
+pub fn prune_worktrees_keeping(
+    repo_path: &str,
+    kept: &[PathBuf],
+) -> Result<WorktreePruneResult, Error> {
     let repo = open_repository(repo_path)?;
     let common = repo
         .commondir()
@@ -104,7 +111,8 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         if recovery.reserves_checkout(worktree.path())? {
             continue;
         }
-        if registration_prunable(&worktree)? {
+        if !kept.iter().any(|folder| folder == worktree.path()) && registration_prunable(&worktree)?
+        {
             let record = worktree_record(&repo, &worktree)?;
             worktree.prune(None).map_err(|err| git_err(PRUNE_OPERATION, err))?;
             pruned.push(record);

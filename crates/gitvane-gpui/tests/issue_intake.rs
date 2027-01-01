@@ -4,10 +4,9 @@ use gitvane_gpui::model::{IssueFilter, IssueOrigin, IssuesBody, IssuesModel, hov
 use shared_types::provider::{
     ProviderIssue, ProviderIssuePage, ProviderKind, ProviderRepository, ProviderRequestState,
 };
-use shared_types::{
-    TrackerConnection, TrackerField, TrackerIssuePreview, TrackerProject, TrackerSource,
-    TrackerStateCategory,
-};
+use shared_types::{TrackerIssuePreview, TrackerSource, TrackerStateCategory};
+
+use crate::support;
 
 const CONNECTION: &str = "yt";
 
@@ -18,40 +17,9 @@ fn issue(
     updated: Option<i64>,
 ) -> TrackerIssuePreview {
     TrackerIssuePreview {
-        connection_id: CONNECTION.to_owned(),
-        issue_id: id.to_owned(),
-        summary: summary.to_owned(),
-        project: TrackerProject { key: "PROJ".to_owned(), name: "PROJ".to_owned(), icon: None },
-        issue_type: None,
-        state: Some(TrackerField { name: "Open".to_owned(), color: None }),
         state_category: category,
-        priority: None,
-        assignees: Vec::new(),
-        labels: Vec::new(),
-        more_assignees: false,
-        more_labels: false,
-        due_date_millis: None,
-        resolved_at_millis: None,
-        description_excerpt: None,
-        reporter: None,
-        created_at_millis: None,
         updated_at_millis: updated,
-        linked_issues: Vec::new(),
-        subtask_progress: None,
-        estimate_minutes: None,
-        spent_minutes: None,
-        comment_count: None,
-        latest_comment: None,
-        details: None,
-    }
-}
-
-fn connection() -> TrackerConnection {
-    TrackerConnection {
-        connection_id: CONNECTION.to_owned(),
-        base_url: "https://tracker.example.com/".to_owned(),
-        label: "Tracker".to_owned(),
-        source: TrackerSource::YouTrack,
+        ..support::tracker_issue(CONNECTION, id, summary)
     }
 }
 
@@ -62,7 +30,7 @@ fn listing(linked: bool) -> IssueListing {
             issue("PROJ-1", "Alpha", TrackerStateCategory::Open, Some(30)),
             issue("PROJ-3", "Gamma", TrackerStateCategory::InProgress, Some(20)),
         ],
-        connections: vec![connection()],
+        connections: vec![support::tracker_connection(CONNECTION)],
         linked,
         failures: Vec::new(),
         stale: false,

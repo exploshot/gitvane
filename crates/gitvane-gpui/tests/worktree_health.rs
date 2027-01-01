@@ -11,6 +11,8 @@ use gpui::{AppContext, SharedString, TestAppContext};
 use shared_errors::Error;
 use shared_types::{RepositoryUnavailableReason, Worktree};
 
+use crate::support;
+
 const POLLS: usize = 50;
 const REPOSITORY: &str = "repository";
 const CHECKOUT: &str = "/work/main";
@@ -25,16 +27,7 @@ fn refusal(path: &str) -> Error {
 }
 
 fn worktree(path: &str, prunable: bool) -> Worktree {
-    Worktree {
-        path: path.to_owned(),
-        branch_name: None,
-        head_oid: None,
-        locked: false,
-        lock_reason: None,
-        prunable,
-        is_current: false,
-        unavailable_reason: None,
-    }
+    Worktree { prunable, ..support::bare_worktree(path) }
 }
 
 fn git_failure(detail: &str) -> WorktreeFailure {

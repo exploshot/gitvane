@@ -22,6 +22,8 @@ use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle
 
 use crate::git_fixture::git;
 
+use crate::support;
+
 const HUGE_HISTORY: usize = 100_000;
 const SNAPSHOT: &str = "snapshot";
 const PAGE_ROWS: usize = 50;
@@ -440,16 +442,7 @@ fn model_with_refs(refs: &[BranchRef]) -> GraphModel {
 }
 
 fn worktree_of(path: &str, branch: &str) -> Worktree {
-    Worktree {
-        path: path.to_owned(),
-        branch_name: Some(branch.to_owned()),
-        head_oid: None,
-        locked: false,
-        lock_reason: None,
-        prunable: false,
-        is_current: false,
-        unavailable_reason: None,
-    }
+    Worktree { branch_name: Some(branch.to_owned()), ..support::bare_worktree(path) }
 }
 
 fn action_refs() -> [BranchRef; 5] {

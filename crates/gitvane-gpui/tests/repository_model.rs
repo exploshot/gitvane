@@ -16,6 +16,8 @@ use shared_types::{
     SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
 };
 
+use crate::support;
+
 fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u32) -> BranchRef {
     BranchRef {
         name: name.to_owned(),
@@ -45,14 +47,9 @@ fn stash(index: usize, message: &str) -> StashEntry {
 
 fn worktree(path: &str, branch: Option<&str>) -> Worktree {
     Worktree {
-        path: path.to_owned(),
         branch_name: branch.map(str::to_owned),
-        head_oid: None,
-        locked: false,
-        lock_reason: None,
-        prunable: false,
-        is_current: false,
         unavailable_reason: branch.is_none().then_some(WorktreeUnavailableReason::Missing),
+        ..support::bare_worktree(path)
     }
 }
 

@@ -1,11 +1,9 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{AgentRunsModel, RunAnswer};
-use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRunDetail};
-use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
-use shared_types::agent_runtime::{
-    AgentRunStep, IsolationClass, RunAttempt, RunGroupId, WorktreeDisposition,
-};
-use shared_types::{AgentRun, AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
+use shared_types::agent_history::AgentRunDetail;
+use shared_types::{AgentRunId, RunState, RunStepKind};
+
+use crate::support;
 
 const RUN_BYTE: u8 = 7;
 
@@ -13,62 +11,10 @@ fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([RUN_BYTE; 16])
 }
 
-fn step(sequence: u64) -> AgentRunStep {
-    AgentRunStep {
-        run_id: run_id(),
-        sequence,
-        event_sequence: sequence,
-        attempt: RunAttempt::new(1),
-        revision: sequence,
-        run_state: RunState::Running,
-        kind: RunStepKind::Execution,
-        state: RunStepState::Succeeded,
-        started_at_ms: 0,
-        finished_at_ms: Some(0),
-        failure: None,
-    }
-}
-
 fn page(sequences: &[u64], next_step_sequence: Option<u64>) -> AgentRunDetail {
-    AgentRunDetail {
-        run: AgentRun {
-            run_id: run_id(),
-            run_group_id: RunGroupId::new("group".to_owned()).expect("run group id"),
-            repository_id: "/workspace/repository".to_owned(),
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::Author,
-            state: RunState::Running,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(1),
-            revision: 1,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: 0,
-            updated_at_ms: 0,
-        },
-        repository_conflict_run_id: None,
-        queue_wait: None,
-        user_layer: None,
-        worktree_availability: AgentHistoryWorktreeAvailability::None,
-        steps: sequences.iter().copied().map(step).collect(),
-        metrics: AgentRunMetrics {
-            progress: RunProgress::Unknown,
-            tokens: RunTokenUsage::NotReported,
-        },
-        artifacts: Vec::new(),
-        next_step_sequence,
-        next_artifact_id: None,
-        egress_denials: Vec::new(),
-        egress_denial_overflow: 0,
-        egress_allowed: Vec::new(),
-        egress_allowed_overflow: 0,
-    }
+    let step = |sequence| support::run_step(run_id(), sequence, RunStepKind::Execution);
+    let steps = sequences.iter().copied().map(step).collect();
+    AgentRunDetail { next_step_sequence, ..support::run_detail(run_id(), RunState::Running, steps) }
 }
 
 fn first_page_loaded() -> AgentRunsModel {

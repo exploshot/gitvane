@@ -1,25 +1,15 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gitvane_gpui::model::{
-    AgentFolder, AgentFolders, TerminalOpenRequest, TerminalTabStatus, TerminalTabs,
-    take_whole_lines,
+    AgentFolder, AgentFolders, TerminalTabStatus, TerminalTabs, take_whole_lines,
 };
-use gitvane_terminal::{GridSize, KeyCode, KeyModifiers, KeyPress, Session};
+use gitvane_terminal::{KeyCode, KeyModifiers, KeyPress, Session};
 use shared_types::IsolationClass;
 
-const POLL_BUDGET: Duration = Duration::from_secs(5);
+use crate::support;
 
-fn request() -> TerminalOpenRequest {
-    TerminalOpenRequest {
-        agent_folder: Default::default(),
-        directory: PathBuf::from("."),
-        size: GridSize { columns: 80, rows: 24, cell_width: 8, cell_height: 16 },
-        descriptor_limit: None,
-        environment: Vec::new(),
-        shell: Some(PathBuf::from("/bin/sh")),
-    }
-}
+const POLL_BUDGET: Duration = Duration::from_secs(5);
 
 fn send_line(session: &Session, text: &str) {
     session.send_text(text, true).expect("text is accepted as input");
@@ -31,8 +21,8 @@ fn send_line(session: &Session, text: &str) {
 #[test]
 fn open_close_activates_the_remaining_tab() {
     let mut tabs = TerminalTabs::new();
-    let first = tabs.open(request()).expect("first tab opens");
-    let second = tabs.open(request()).expect("second tab opens");
+    let first = tabs.open(support::terminal_request()).expect("first tab opens");
+    let second = tabs.open(support::terminal_request()).expect("second tab opens");
     assert_eq!(tabs.len(), 2);
     assert_eq!(tabs.active_id(), Some(second));
 
@@ -44,8 +34,8 @@ fn open_close_activates_the_remaining_tab() {
 #[test]
 fn a_place_finds_its_tab_again_and_prefers_the_active_one() {
     let mut tabs = TerminalTabs::new();
-    let first = tabs.open(request()).expect("first tab opens");
-    let second = tabs.open(request()).expect("second tab opens");
+    let first = tabs.open(support::terminal_request()).expect("first tab opens");
+    let second = tabs.open(support::terminal_request()).expect("second tab opens");
 
     assert_eq!(tabs.in_directory(Path::new(".")), Some(second));
     tabs.activate(first);
@@ -56,7 +46,7 @@ fn a_place_finds_its_tab_again_and_prefers_the_active_one() {
 #[test]
 fn newly_opened_tab_is_running_but_not_busy() {
     let mut tabs = TerminalTabs::new();
-    let id = tabs.open(request()).expect("tab opens");
+    let id = tabs.open(support::terminal_request()).expect("tab opens");
     let tab = tabs.tab(id).expect("tab exists");
     assert_eq!(tab.status(), &TerminalTabStatus::Running);
     assert!(!tab.is_busy(), "an idle shell prompt is not a running program");
@@ -65,7 +55,7 @@ fn newly_opened_tab_is_running_but_not_busy() {
 #[test]
 fn rename_then_blank_restores_the_default_name() {
     let mut tabs = TerminalTabs::new();
-    let id = tabs.open(request()).expect("tab opens");
+    let id = tabs.open(support::terminal_request()).expect("tab opens");
     let default_name = tabs.tab(id).expect("tab exists").name();
 
     tabs.rename(id, "build".to_owned());
@@ -78,8 +68,8 @@ fn rename_then_blank_restores_the_default_name() {
 #[test]
 fn next_and_previous_wrap_around_two_tabs() {
     let mut tabs = TerminalTabs::new();
-    let first = tabs.open(request()).expect("first tab opens");
-    let second = tabs.open(request()).expect("second tab opens");
+    let first = tabs.open(support::terminal_request()).expect("first tab opens");
+    let second = tabs.open(support::terminal_request()).expect("second tab opens");
     tabs.activate(first);
 
     tabs.previous();
@@ -92,7 +82,7 @@ fn next_and_previous_wrap_around_two_tabs() {
 #[test]
 fn exiting_the_shell_marks_the_tab_ended() {
     let mut tabs = TerminalTabs::new();
-    let id = tabs.open(request()).expect("tab opens");
+    let id = tabs.open(support::terminal_request()).expect("tab opens");
     let session = tabs.tab(id).expect("tab exists").session().expect("session exists").clone();
     send_line(&session, "exit");
 
@@ -110,7 +100,7 @@ fn exiting_the_shell_marks_the_tab_ended() {
 #[test]
 fn a_running_foreground_program_makes_the_tab_busy() {
     let mut tabs = TerminalTabs::new();
-    let id = tabs.open(request()).expect("tab opens");
+    let id = tabs.open(support::terminal_request()).expect("tab opens");
     let session = tabs.tab(id).expect("tab exists").session().expect("session exists").clone();
     send_line(&session, "sleep 2");
 
@@ -179,7 +169,7 @@ fn a_run_folder_swapped_for_a_link_into_a_microvm_folder_is_refused() {
 #[test]
 fn a_folder_is_written_by_its_shell_until_that_shell_is_gone() {
     let mut tabs = TerminalTabs::new();
-    let id = tabs.open(request()).expect("tab opens");
+    let id = tabs.open(support::terminal_request()).expect("tab opens");
     let folder = Path::new(".");
 
     assert!(tabs.writers().write_in(folder));

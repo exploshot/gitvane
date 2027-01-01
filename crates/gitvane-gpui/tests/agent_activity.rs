@@ -2,19 +2,16 @@ use gitvane_gpui::model::{
     ActivityKind, AgentWork, ChangesTarget, RunControl, activity_rows, changes_target,
     cli_exit_reason, run_controls,
 };
-use shared_types::agent_history::{
-    AgentEgressDenial, AgentHistoryWorktreeAvailability, AgentRunDetail,
-};
+use shared_types::agent_history::{AgentEgressDenial, AgentRunDetail};
 use shared_types::agent_run_changes::{AgentRunChangeSet, AgentRunChangedCommit};
-use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
-use shared_types::agent_runtime::{
-    AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId, WorktreeDisposition,
-};
+use shared_types::agent_runtime::{AgentRunStep, RunAttempt, RunFailure};
 use shared_types::agent_tooling::{
     ToolCallRecord, ToolCallRecordInput, ToolDecision, ToolDecisionSource,
 };
 use shared_types::microvm::EgressDenyReason;
-use shared_types::{AgentRun, AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
+use shared_types::{AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
+
+use crate::support;
 
 const RUN_BYTE: u8 = 9;
 const REFUSALS_PER_HOST: u64 = 3;
@@ -27,19 +24,7 @@ fn run_id() -> AgentRunId {
 }
 
 fn step(sequence: u64, kind: RunStepKind) -> AgentRunStep {
-    AgentRunStep {
-        run_id: run_id(),
-        sequence,
-        event_sequence: sequence,
-        attempt: RunAttempt::new(1),
-        revision: sequence,
-        run_state: RunState::Running,
-        kind,
-        state: RunStepState::Succeeded,
-        started_at_ms: 0,
-        finished_at_ms: Some(0),
-        failure: None,
-    }
+    support::run_step(run_id(), sequence, kind)
 }
 
 fn call(sequence: u64, decision: ToolDecision) -> ToolCallRecord {
@@ -69,44 +54,10 @@ fn denial(host: &str) -> AgentEgressDenial {
 }
 
 fn detail(state: RunState, kinds: &[RunStepKind], hosts: &[&str]) -> AgentRunDetail {
+    let steps = (1..).zip(kinds).map(|(sequence, kind)| step(sequence, *kind)).collect();
     AgentRunDetail {
-        run: AgentRun {
-            run_id: run_id(),
-            run_group_id: RunGroupId::new("group".to_owned()).expect("run group id"),
-            repository_id: "/workspace/repository".to_owned(),
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::Author,
-            state,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(1),
-            revision: 1,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: 0,
-            updated_at_ms: 0,
-        },
-        repository_conflict_run_id: None,
-        queue_wait: None,
-        user_layer: None,
-        worktree_availability: AgentHistoryWorktreeAvailability::None,
-        steps: (1..).zip(kinds).map(|(sequence, kind)| step(sequence, *kind)).collect(),
-        metrics: AgentRunMetrics {
-            progress: RunProgress::Unknown,
-            tokens: RunTokenUsage::NotReported,
-        },
-        artifacts: Vec::new(),
-        next_step_sequence: None,
-        next_artifact_id: None,
         egress_denials: hosts.iter().copied().map(denial).collect(),
-        egress_denial_overflow: 0,
-        egress_allowed: Vec::new(),
-        egress_allowed_overflow: 0,
+        ..support::run_detail(run_id(), state, steps)
     }
 }
 

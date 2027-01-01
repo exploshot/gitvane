@@ -2,56 +2,18 @@ use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_gpui::model::{GITVANE_ISSUE_LINK_SCHEME, IssuesModel, linkify_issue_references};
 use gpui::{point, px};
-use shared_types::{
-    TrackerConnection, TrackerField, TrackerIssuePreview, TrackerProject, TrackerSource,
-    TrackerStateCategory,
-};
+
+use crate::support;
 
 const CONNECTION: &str = "yt";
 
-fn issue(id: &str, summary: &str) -> TrackerIssuePreview {
-    TrackerIssuePreview {
-        connection_id: CONNECTION.to_owned(),
-        issue_id: id.to_owned(),
-        summary: summary.to_owned(),
-        project: TrackerProject { key: "PROJ".to_owned(), name: "PROJ".to_owned(), icon: None },
-        issue_type: None,
-        state: Some(TrackerField { name: "Open".to_owned(), color: None }),
-        state_category: TrackerStateCategory::Open,
-        priority: None,
-        assignees: Vec::new(),
-        labels: Vec::new(),
-        more_assignees: false,
-        more_labels: false,
-        due_date_millis: None,
-        resolved_at_millis: None,
-        description_excerpt: None,
-        reporter: None,
-        created_at_millis: None,
-        updated_at_millis: None,
-        linked_issues: Vec::new(),
-        subtask_progress: None,
-        estimate_minutes: None,
-        spent_minutes: None,
-        comment_count: None,
-        latest_comment: None,
-        details: None,
-    }
-}
-
-fn connection() -> TrackerConnection {
-    TrackerConnection {
-        connection_id: CONNECTION.to_owned(),
-        base_url: "https://tracker.example.com/".to_owned(),
-        label: "Tracker".to_owned(),
-        source: TrackerSource::YouTrack,
-    }
-}
-
 fn loaded() -> IssuesModel {
     let listing = IssueListing {
-        issues: vec![issue("PROJ-1", "Alpha"), issue("PROJ-2", "Beta")],
-        connections: vec![connection()],
+        issues: vec![
+            support::tracker_issue(CONNECTION, "PROJ-1", "Alpha"),
+            support::tracker_issue(CONNECTION, "PROJ-2", "Beta"),
+        ],
+        connections: vec![support::tracker_connection(CONNECTION)],
         linked: true,
         failures: Vec::new(),
         stale: false,

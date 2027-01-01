@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -10,10 +10,10 @@ use gitvane_gpui::element_ids::{
     TERMINAL_PANEL_SELECTOR, TERMINAL_PASTE_SELECTOR, TERMINAL_QUIT_CONFIRMATION, tab_close_id,
     terminal_footer_tab_count_id, terminal_surface_content_id, terminal_tab_close_id,
 };
-use gitvane_gpui::model::{RepositorySubview, TerminalOpenRequest};
+use gitvane_gpui::model::RepositorySubview;
 use gitvane_gpui::quit::QuitApplication;
 use gitvane_gpui::views::RepositoryView;
-use gitvane_terminal::{GridSize, KeyCode, KeyModifiers, KeyPress, Session};
+use gitvane_terminal::{KeyCode, KeyModifiers, KeyPress, Session};
 use gpui::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
@@ -41,26 +41,15 @@ pub(crate) fn run_until_busy(session: &Session, command: &str) {
     );
 }
 
-fn probe_request() -> TerminalOpenRequest {
-    TerminalOpenRequest {
-        agent_folder: Default::default(),
-        directory: PathBuf::from("."),
-        size: GridSize { columns: 80, rows: 24, cell_width: 8, cell_height: 16 },
-        descriptor_limit: None,
-        environment: Vec::new(),
-        shell: Some(PathBuf::from("/bin/sh")),
-    }
-}
-
 fn first_terminal_tab_close_selector() -> String {
     let mut probe = gitvane_gpui::model::TerminalTabs::new();
-    let id = probe.open(probe_request()).expect("probe tab opens");
+    let id = probe.open(support::terminal_request()).expect("probe tab opens");
     terminal_tab_close_id(id).to_string()
 }
 
 fn first_terminal_surface_content_selector() -> String {
     let mut probe = gitvane_gpui::model::TerminalTabs::new();
-    let id = probe.open(probe_request()).expect("probe tab opens");
+    let id = probe.open(support::terminal_request()).expect("probe tab opens");
     terminal_surface_content_id(id).to_string()
 }
 
@@ -149,19 +138,15 @@ fn closing_a_repository_tab_ends_its_terminal_tabs() {
     );
 }
 
-#[test]
-fn a_busy_terminal_tab_asks_before_it_closes() {
-    let (tokio, root) = fixture();
-    let mut cx = TestAppContext::single();
-    support::install_shortcuts(&mut cx);
+fn mount_beside_a_busy_terminal<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+) -> &'a mut VisualTestContext {
     cx.executor().allow_parking();
     let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
-    let (_shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(
-        &mut cx,
-        &tokio,
-        root.path(),
-        Rc::clone(&tracker),
-    );
+    let (_shell, _dashboard, window) =
+        repository_mount::mount_with_terminal_sessions(cx, tokio, root, Rc::clone(&tracker));
 
     open_terminal_panel(window);
     repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
@@ -170,6 +155,15 @@ fn a_busy_terminal_tab_asks_before_it_closes() {
 
     let session = tracker.borrow()[0].clone();
     make_busy(&session);
+    window
+}
+
+#[test]
+fn a_busy_terminal_tab_asks_before_it_closes() {
+    let (tokio, root) = fixture();
+    let mut cx = TestAppContext::single();
+    support::install_shortcuts(&mut cx);
+    let window = mount_beside_a_busy_terminal(&mut cx, &tokio, root.path());
 
     click_support::click(window, first_terminal_tab_close_selector());
     repository_mount::wait_until(window, "the busy-tab question never appeared", |window| {
@@ -197,22 +191,7 @@ fn a_busy_terminal_tab_asks_before_it_closes() {
 fn a_repository_tab_asks_about_its_busy_terminal_while_the_panel_is_closed() {
     let (tokio, root) = fixture();
     let mut cx = TestAppContext::single();
-    cx.executor().allow_parking();
-    let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
-    let (_shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(
-        &mut cx,
-        &tokio,
-        root.path(),
-        Rc::clone(&tracker),
-    );
-
-    open_terminal_panel(window);
-    repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
-        !tracker.borrow().is_empty()
-    });
-
-    let session = tracker.borrow()[0].clone();
-    make_busy(&session);
+    let window = mount_beside_a_busy_terminal(&mut cx, &tokio, root.path());
 
     click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
     repository_mount::wait_until(window, "the terminal panel never closed", |window| {
@@ -233,22 +212,7 @@ fn a_repository_tab_asks_about_its_busy_terminal_while_the_panel_is_closed() {
 fn quitting_with_a_busy_terminal_asks_first() {
     let (tokio, root) = fixture();
     let mut cx = TestAppContext::single();
-    cx.executor().allow_parking();
-    let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
-    let (_shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(
-        &mut cx,
-        &tokio,
-        root.path(),
-        Rc::clone(&tracker),
-    );
-
-    open_terminal_panel(window);
-    repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
-        !tracker.borrow().is_empty()
-    });
-
-    let session = tracker.borrow()[0].clone();
-    make_busy(&session);
+    let window = mount_beside_a_busy_terminal(&mut cx, &tokio, root.path());
 
     window.dispatch_action(QuitApplication);
     window.run_until_parked();

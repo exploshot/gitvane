@@ -3,20 +3,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use gitvane_gpui::model;
 use shared_types::Worktree;
 
+use crate::support;
+
 const MAIN: &str = "/work/main";
 const FEATURE_A: &str = "/work/fix-login";
 const FEATURE_B: &str = "/work/feature-b";
 
 fn worktree(path: &str, branch: &str) -> Worktree {
     Worktree {
-        path: path.to_owned(),
         branch_name: Some(branch.to_owned()),
         head_oid: Some("deadbeef".to_owned()),
-        locked: false,
-        lock_reason: None,
-        prunable: false,
-        is_current: false,
-        unavailable_reason: None,
+        ..support::bare_worktree(path)
     }
 }
 

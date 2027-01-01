@@ -20,6 +20,8 @@ use shared_types::{
 use tokio::runtime::Runtime;
 use workspace_runtime::mutations::MutationOperation;
 
+use crate::support;
+
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
 const EXPECTED_REMOTE_ITEMS: usize = 24;
@@ -405,14 +407,8 @@ fn an_oversized_patch_file_is_refused_before_it_is_read() {
 
 fn checked_out_in_worktree(branch_name: &str) -> Worktree {
     Worktree {
-        path: format!("/work/{branch_name}"),
         branch_name: Some(branch_name.to_owned()),
-        head_oid: None,
-        locked: false,
-        lock_reason: None,
-        prunable: false,
-        is_current: false,
-        unavailable_reason: None,
+        ..support::bare_worktree(&format!("/work/{branch_name}"))
     }
 }
 

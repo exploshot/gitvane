@@ -22,6 +22,8 @@ use shared_types::{
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::TransportOperation;
 
+use crate::support;
+
 const REPOSITORY: &str = "/work/repo";
 const OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const EXPECTED_WORKTREES: usize = 5;
@@ -43,14 +45,12 @@ fn fill(model: &mut ManagementModel, fields: &[&str]) {
 
 fn worktree(path: &str, locked: bool, prunable: bool, missing: bool) -> Worktree {
     Worktree {
-        path: path.to_owned(),
         branch_name: Some("feature".to_owned()),
         head_oid: Some(OID.to_owned()),
         locked,
-        lock_reason: None,
         prunable,
-        is_current: false,
         unavailable_reason: missing.then_some(WorktreeUnavailableReason::Missing),
+        ..support::bare_worktree(path)
     }
 }
 

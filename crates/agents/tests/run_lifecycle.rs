@@ -30,7 +30,7 @@ const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const STATE_COUNT: usize = 12;
 const EVENT_COUNT: usize = 16;
-const LEGAL_COUNT: usize = 44;
+const LEGAL_COUNT: usize = 45;
 const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
@@ -172,7 +172,7 @@ fn allowed(state: RunState, event: usize) -> bool {
         Preparing => matches!(event, 1 | 2 | 6 | 9 | 10 | 13),
         Running => matches!(event, 3 | 6 | 8 | 9 | 10 | 14 | 15),
         Idle => matches!(event, 5 | 6 | 8 | 9 | 10),
-        Pausing => matches!(event, 4 | 9 | 10),
+        Pausing => matches!(event, 4 | 6 | 9 | 10),
         Paused => matches!(event, 5 | 6 | 9 | 10),
         Cancelling => matches!(event, 7 | 9 | 10),
         Completed | Failed | Cancelled => event == 12,

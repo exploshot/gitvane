@@ -74,7 +74,7 @@ fn file_clone_without_controller_streams_progress_and_succeeds() {
         .output()
         .unwrap();
     assert_eq!(human.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&human.stderr).contains("Starting:"));
+    assert!(String::from_utf8_lossy(&human.stderr).contains("starting:"));
     assert!(human_destination.join(common::TRACKED).exists());
 }
 

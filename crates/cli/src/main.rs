@@ -4,7 +4,6 @@ use gitvane_cli::reply::{EXIT_INTERNAL, EXIT_INVALID_INPUT, Failure, Output, Rep
 use gitvane_cli::{
     Cli, commands, copy, help, interrupted, json_requested, language,
     output::{CLOSED_OUTPUT_EXIT_CODE, write_error, write_output},
-    views,
 };
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::Error;

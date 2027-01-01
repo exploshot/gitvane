@@ -452,7 +452,8 @@ pub use durable::{
 };
 
 pub use signing::{
-    EffectiveSigningValues, SigningFormat, SigningSettings, SigningValues, SourcedSigningValue,
+    EffectiveSigningValues, IdentityValues, SigningFormat, SigningSettings, SigningValues,
+    SourcedSigningValue,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

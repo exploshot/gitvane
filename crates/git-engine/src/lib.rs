@@ -300,7 +300,7 @@ pub use file_inspection::{
 pub use git_environment::{
     GitEnvironmentPolicy, remove_repository_location, with_process_limit, with_process_stop,
 };
-pub use graph_layout::layout_commits;
+pub use graph_layout::{layout_commits, layout_streamed};
 pub use graph_pages::{
     GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,
     LogFilter, LogPageSelection, MAX_STREAMED_LOG_CURSOR_BYTES, StockLogOptions,

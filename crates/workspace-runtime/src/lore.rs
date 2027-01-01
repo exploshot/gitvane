@@ -1,11 +1,12 @@
 use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use lore_engine::{Checkpoint, LoreChangedFile, LoreFileAction, LoreFileContents, LoreRevision};
 use shared_errors::{Error, ForeignRepositoryKind};
 use shared_types::{
     CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLine, DiffLineOrigin,
-    DiffTarget, GraphCursor, GraphPage, GraphPageRequest, GraphTruncation, RepositoryStatus,
+    DiffTarget, GraphCursor, GraphLayoutRow, GraphPage, GraphPageRequest, RepositoryStatus,
     Signature,
 };
 
@@ -21,7 +22,12 @@ const LINE_BREAK: u8 = b'\n';
 const DIFF_OPERATION: &str = "read_lore_diff";
 const MAX_DIFF_LINE_BYTES: usize = 128 * 1024 * 1024;
 const NOT_A_PARENT: &str = "a Lore revision is only compared with its parent";
-const MALFORMED_CURSOR: &str = "the history position is not a number";
+const MALFORMED_CURSOR: &str = "the history position is not one GitVane gave out";
+const UNREADABLE_REVISION: &str = "Revision not readable";
+const REVISION_ID_LENGTH: usize = 64;
+const ROW_SEPARATOR: char = ':';
+const LANE_SEPARATOR: char = ',';
+const MAX_ROW: usize = u32::MAX as usize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoreRepository {
@@ -102,22 +108,36 @@ impl LoreRepository {
         }
     }
 
-    fn history(&self, checkpoint: Checkpoint<'_>) -> Result<(Vec<CommitNode>, bool), Error> {
-        let history =
-            lore_engine::history(&self.root, lore_engine::MAX_HISTORY_REVISIONS, checkpoint)?;
-        Ok((history.revisions.into_iter().map(commit_node).collect(), history.more))
-    }
-
     pub fn commit(&self, revision: &str, checkpoint: Checkpoint<'_>) -> Result<CommitNode, Error> {
-        let (nodes, _) = self.history(checkpoint)?;
-        let wanted = revision.to_ascii_lowercase();
-        let mut found = nodes.into_iter().enumerate().filter(|(position, node)| {
-            (*position == 0 && revision == HEAD_REVISION) || node.sha.starts_with(&wanted)
-        });
-        match (found.next(), found.next()) {
-            (Some((_, node)), None) if !wanted.is_empty() => Ok(node),
-            _ => Err(Error::RevisionNotFound { revision: revision.to_owned() }),
+        let not_found = || Error::RevisionNotFound { revision: revision.to_owned() };
+        if revision == HEAD_REVISION {
+            let head = lore_engine::history(&self.root, None, 1, checkpoint)?;
+            return head.revisions.into_iter().next().map(commit_node).ok_or_else(not_found);
         }
+        let wanted = revision.to_ascii_lowercase();
+        if wanted.len() == REVISION_ID_LENGTH {
+            return lore_engine::revision(&self.root, &wanted, checkpoint).map(commit_node);
+        }
+        let mut found = None;
+        let mut awaited = None;
+        while !wanted.is_empty() {
+            let page = lore_engine::history(
+                &self.root,
+                awaited.as_deref(),
+                lore_engine::MAX_HISTORY_REVISIONS,
+                checkpoint,
+            )?;
+            for revision in page.revisions.into_iter().filter(|one| one.id.starts_with(&wanted)) {
+                if found.replace(revision).is_some() {
+                    return Err(not_found());
+                }
+            }
+            if page.awaited.is_empty() {
+                break;
+            }
+            awaited = Some(page.awaited);
+        }
+        found.map(commit_node).ok_or_else(not_found)
     }
 
     fn graph_page(
@@ -125,47 +145,55 @@ impl LoreRepository {
         request: &GraphPageRequest,
         checkpoint: Checkpoint<'_>,
     ) -> Result<GraphPage, Error> {
-        let (nodes, more) = self.history(checkpoint)?;
-        let snapshot_id = match nodes.first() {
-            Some(node) => node.sha.clone(),
+        let resumed = request.cursor.as_ref().map(position_of).transpose()?;
+        let (row, lanes) = match &resumed {
+            Some((row, lanes)) => (*row, lanes.as_slice()),
+            None => (0, [].as_slice()),
+        };
+        let awaited = resumed.as_ref().map(|(_, lanes)| {
+            let distinct: BTreeSet<&String> = lanes.iter().flatten().collect();
+            distinct.into_iter().cloned().collect::<Vec<_>>()
+        });
+        let history = lore_engine::history(
+            &self.root,
+            awaited.as_deref(),
+            request.limit as usize,
+            checkpoint,
+        )?;
+        let snapshot_id = match history.head {
+            Some(head) => head,
             None => String::new(),
         };
-        let start = match &request.cursor {
-            None => 0,
-            Some(cursor) if cursor.snapshot_id == snapshot_id => {
-                cursor.position.parse::<usize>().map_err(|_| Error::GraphCursorRejected {
-                    snapshot_id: snapshot_id.clone(),
-                    detail: MALFORMED_CURSOR.to_owned(),
-                })?
-            }
-            Some(cursor) => {
-                return Err(Error::GraphCursorExpired { snapshot_id: cursor.snapshot_id.clone() });
-            }
-        };
-        let layout = git_engine::layout_commits(&nodes, None);
-        let end = start.saturating_add(request.limit as usize).min(nodes.len());
-        let has_more = end < nodes.len();
+        if let Some(cursor) = request.cursor.as_ref().filter(|one| one.snapshot_id != snapshot_id) {
+            return Err(Error::GraphCursorExpired { snapshot_id: cursor.snapshot_id.clone() });
+        }
+        let has_more = !history.awaited.is_empty();
+        let nodes: Vec<_> = history.revisions.into_iter().map(commit_node).collect();
+        let (layout, mut lanes) = git_engine::layout_streamed(&nodes, None, row, lanes);
+        while lanes.last().is_some_and(Option::is_none) {
+            lanes.pop();
+        }
         Ok(GraphPage {
             next_cursor: has_more.then(|| GraphCursor {
                 snapshot_id: snapshot_id.clone(),
-                position: end.to_string(),
+                position: position(row + nodes.len(), &lanes),
             }),
             snapshot_id,
             refs: Vec::new(),
-            nodes: nodes.into_iter().take(end).skip(start).collect(),
-            layout: layout.into_iter().take(end).skip(start).collect(),
+            open_lanes: open_lanes(&nodes, &layout, &lanes),
+            nodes,
+            layout,
             opening_rails: Vec::new(),
-            open_lanes: Default::default(),
             has_more,
-            truncation: (more && !has_more).then_some(GraphTruncation::NodeBudgetExhausted),
+            truncation: None,
         })
     }
 
     fn status(&self, checkpoint: Checkpoint<'_>) -> Result<RepositoryStatus, Error> {
-        let history = lore_engine::history(&self.root, 1, checkpoint)?;
+        let history = lore_engine::history(&self.root, None, 1, checkpoint)?;
         Ok(RepositoryStatus {
             head: None,
-            head_sha: history.revisions.into_iter().next().map(|revision| revision.id),
+            head_sha: history.head,
             detached: false,
             merge_state: None,
             jujutsu: false,
@@ -294,6 +322,65 @@ impl<'a> DiffBudget<'a> {
     }
 }
 
+fn position(row: usize, lanes: &[Option<String>]) -> String {
+    let lanes: Vec<&str> = lanes
+        .iter()
+        .map(|lane| match lane {
+            Some(revision) => revision.as_str(),
+            None => "",
+        })
+        .collect();
+    format!("{row}{ROW_SEPARATOR}{}", lanes.join(&LANE_SEPARATOR.to_string()))
+}
+
+fn position_of(cursor: &GraphCursor) -> Result<(usize, Vec<Option<String>>), Error> {
+    let rejected = || Error::GraphCursorRejected {
+        snapshot_id: cursor.snapshot_id.clone(),
+        detail: MALFORMED_CURSOR.to_owned(),
+    };
+    let (row, lanes) = cursor.position.split_once(ROW_SEPARATOR).ok_or_else(rejected)?;
+    let row = row.parse::<usize>().ok().filter(|row| *row <= MAX_ROW).ok_or_else(rejected)?;
+    let lanes = lanes
+        .split(LANE_SEPARATOR)
+        .enumerate()
+        .map(|(index, lane)| {
+            let is_revision = lane.len() == REVISION_ID_LENGTH
+                && lane.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+            match (index < lore_engine::MAX_AWAITED_REVISIONS, lane.is_empty(), is_revision) {
+                (true, true, _) => Ok(None),
+                (true, false, true) => Ok(Some(lane.to_owned())),
+                _ => Err(rejected()),
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((row, lanes))
+}
+
+fn open_lanes(
+    nodes: &[CommitNode],
+    layout: &[GraphLayoutRow],
+    lanes: &[Option<String>],
+) -> BTreeMap<String, BTreeMap<String, usize>> {
+    let parent_total: usize = nodes.iter().map(|node| node.parents.len()).sum();
+    nodes
+        .iter()
+        .zip(layout)
+        .filter_map(|(node, row)| {
+            let open: BTreeMap<String, usize> = node
+                .parents
+                .iter()
+                .skip(1)
+                .filter(|parent| !row.edges.iter().any(|edge| edge.parent_sha == **parent))
+                .filter_map(|parent| {
+                    let lane = lanes.iter().position(|held| held.as_ref() == Some(parent))?;
+                    (lane <= parent_total).then(|| (parent.clone(), lane))
+                })
+                .collect();
+            (!open.is_empty()).then(|| (node.sha.clone(), open))
+        })
+        .collect()
+}
+
 fn commit_node(revision: LoreRevision) -> CommitNode {
     let author = Signature {
         name: match revision.author {
@@ -307,9 +394,10 @@ fn commit_node(revision: LoreRevision) -> CommitNode {
         },
         offset_minutes: 0,
     };
-    let message = match revision.message {
-        Some(message) => message,
-        None => NO_MESSAGE.to_owned(),
+    let message = match (revision.damage, revision.message) {
+        (Some(damage), _) => format!("{UNREADABLE_REVISION}: {damage}"),
+        (None, Some(message)) => message,
+        (None, None) => NO_MESSAGE.to_owned(),
     };
     let (summary, body) = match message.split_once('\n') {
         Some((summary, body)) => (summary.to_owned(), Some(body.trim().to_owned())),

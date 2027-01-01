@@ -23,7 +23,7 @@ fn refusal<T: Debug>(outcome: Result<T, Error>) -> LoreRefusal {
 }
 
 fn refusal_of(root: &Path) -> LoreRefusal {
-    refusal(lore_engine::history(root, 1, &|| Ok(())))
+    refusal(lore_engine::history(root, None, 1, &|| Ok(())))
 }
 
 fn name_of(hash: &[u8; 32]) -> String {
@@ -196,9 +196,9 @@ fn a_long_message_shared_by_many_revisions_is_too_large() {
     fixture.commit(&revision);
 
     assert!(bytes_on_disk(fixture.root()) < SMALL_ON_DISK);
-    assert!(lore_engine::history(fixture.root(), 1, &|| Ok(())).is_ok());
+    assert!(lore_engine::history(fixture.root(), None, 1, &|| Ok(())).is_ok());
     let refused =
-        lore_engine::history(fixture.root(), lore_engine::MAX_HISTORY_REVISIONS, &|| Ok(()));
+        lore_engine::history(fixture.root(), None, lore_engine::MAX_HISTORY_REVISIONS, &|| Ok(()));
     assert_eq!(refusal(refused), LoreRefusal::TooLarge);
 }
 

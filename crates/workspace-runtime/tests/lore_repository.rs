@@ -6,7 +6,9 @@ use std::sync::Arc;
 use fixture::Fixture;
 use shared_errors::{Error, ForeignRepositoryKind};
 use shared_types::{DiffTarget, GraphPageRequest};
+use workspace_runtime::graph_rows::GraphRows;
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::lore::LoreRepository;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -55,4 +57,35 @@ async fn a_lore_repository_is_read_and_refuses_writes() {
         scope.admit(&path),
         Err(Error::UnsupportedRepository { kind: ForeignRepositoryKind::Lore, .. })
     ));
+}
+
+#[test]
+fn a_merge_keeps_its_lanes_across_history_pages() {
+    let mut fixture = Fixture::new();
+    let base = fixture.revision(1, [0; 32], &[]);
+    let main = fixture.revision(2, base, &[]);
+    let side = fixture.revision(3, base, &[]);
+    let metadata = fixture.metadata(b"merge");
+    let merge = fixture.merged(4, [main, side], [0; 32], metadata);
+    fixture.commit(&merge);
+    let lore = LoreRepository::at(&fixture.root().canonicalize().unwrap()).unwrap();
+    let mut rows = GraphRows::starting_at(0);
+    let mut cursor = None;
+
+    for _ in 0..2 {
+        let request = GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 2 };
+        let operation = ReadOperation::GraphPage { request };
+        let ReadResult::GraphPage(page) = lore.read(&operation, &|| Ok(())).unwrap() else {
+            panic!("not a history page");
+        };
+        cursor = page.next_cursor.clone();
+        rows.append(page, 10).unwrap();
+    }
+
+    assert!(cursor.is_none());
+    let shown: Vec<&str> = rows.nodes().iter().map(|node| node.summary.as_str()).collect();
+    assert_eq!(shown, ["merge", "revision 3", "revision 2", "revision 1"]);
+    assert_eq!(rows.nodes()[0].parents.len(), 2);
+    assert_eq!(rows.lane_count(), 2);
+    assert_ne!(rows.lane_of(1), rows.lane_of(2));
 }

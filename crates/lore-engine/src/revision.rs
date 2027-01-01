@@ -55,6 +55,16 @@ fn metadata_ends() -> Error {
 }
 
 impl State {
+    pub(crate) fn parent_hashes(&self) -> Vec<Hash> {
+        let [first, second] = self.parents;
+        let second = Some(second).filter(|second| *second != first);
+        [Some(first), second]
+            .into_iter()
+            .flatten()
+            .filter(|parent| *parent != Hash::default())
+            .collect()
+    }
+
     pub(crate) fn load(store: &Store<'_>, revision: &Hash) -> Result<Self, Error> {
         let bytes = store.content(revision, MAX_HEADER_BYTES)?;
         if bytes.len() < STATE_BYTES || u32_at(&bytes, 0)? != STATE_MAGIC {

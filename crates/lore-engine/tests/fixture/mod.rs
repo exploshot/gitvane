@@ -161,10 +161,14 @@ impl Fixture {
     }
 
     pub fn state(&mut self, number: u64, parent: Hash, tree: Hash, metadata: Hash) -> Hash {
+        self.merged(number, [parent, [0; 32]], tree, metadata)
+    }
+
+    pub fn merged(&mut self, number: u64, parents: [Hash; 2], tree: Hash, metadata: Hash) -> Hash {
         let mut state = words(&[0xD37A_208E, 2, 0, 0, 0, 0]);
         state.extend(number.to_le_bytes());
         state.resize(320, 0);
-        state[32..64].copy_from_slice(&parent);
+        state[32..96].copy_from_slice(&parents.concat());
         state[96..128].copy_from_slice(&tree);
         state[128..160].copy_from_slice(&metadata);
         self.store(&state)

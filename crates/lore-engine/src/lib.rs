@@ -3,10 +3,11 @@ mod repository;
 mod revision;
 mod store;
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use shared_errors::Error;
+use shared_errors::{Error, LoreRefusal};
 
 use crate::read::{Budget, too_large, unreadable};
 use crate::repository::Repository;
@@ -14,6 +15,7 @@ use crate::revision::{FileNode, Files, State};
 use crate::store::{Hash, Id};
 
 pub const MAX_HISTORY_REVISIONS: usize = 1_000;
+pub const MAX_AWAITED_REVISIONS: usize = 1_000;
 pub const MAX_CHANGED_FILES: usize = 5_000;
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_REVISION_BYTES: u64 = 64 * 1024 * 1024;
@@ -33,12 +35,14 @@ pub struct LoreRevision {
     pub author: Option<String>,
     pub message: Option<String>,
     pub created_millis: Option<u64>,
+    pub damage: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoreHistory {
+    pub head: Option<String>,
     pub revisions: Vec<LoreRevision>,
-    pub more: bool,
+    pub awaited: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,26 +101,104 @@ impl Change {
     }
 }
 
+type Held = Result<State, String>;
+
 pub fn history(
     root: &Path,
+    awaited: Option<&[String]>,
     limit: usize,
     checkpoint: Checkpoint<'_>,
 ) -> Result<LoreHistory, Error> {
     let repository = Repository::open(root, checkpoint)?;
     let limit = limit.min(MAX_HISTORY_REVISIONS);
     let mut texts = Budget::new(MAX_HISTORY_TEXT_BYTES, "the history holds too much text");
-    let mut next = repository.current()?;
+    let head = repository.current()?;
+    let mut open = BTreeMap::new();
+    match awaited {
+        None => {
+            if let Some(head) = head {
+                open.insert(head, Ok(State::load(&repository.store, &head)?));
+            }
+        }
+        Some(awaited) => {
+            for revision in awaited {
+                let revision = revision_hash(revision)?;
+                open.insert(revision, held(&repository, &revision)?);
+            }
+        }
+    }
     let mut revisions = Vec::new();
-    while let Some(revision) = next.filter(|_| revisions.len() < limit) {
-        let state = State::load(&repository.store, &revision)?;
-        let described = describe(&repository, &revision, &state)?;
+    while revisions.len() < limit {
+        if open.len() > MAX_AWAITED_REVISIONS {
+            return Err(too_large("the history has too many open lines"));
+        }
+        let newest = open
+            .iter()
+            .max_by_key(|(_, held)| held.as_ref().ok().map(|state| state.number))
+            .map(|(revision, _)| *revision);
+        let Some((revision, held_state)) = newest.and_then(|newest| open.remove_entry(&newest))
+        else {
+            break;
+        };
+        let described = match held_state {
+            Err(damage) => damaged(&revision, 0, Vec::new(), damage),
+            Ok(state) => {
+                for parent in state.parent_hashes() {
+                    let older = match open.entry(parent) {
+                        Entry::Occupied(known) => known.into_mut(),
+                        Entry::Vacant(unknown) => unknown.insert(held(&repository, &parent)?),
+                    };
+                    if older.as_ref().is_ok_and(|older| older.number >= state.number) {
+                        return Err(unreadable("revision numbers do not fall towards the past"));
+                    }
+                }
+                match describe(&repository, &revision, &state) {
+                    Ok(described) => described,
+                    Err(error) if Some(revision) != head && marks(&error) => {
+                        let parents = state.parent_hashes().iter().map(hex).collect();
+                        damaged(&revision, state.number, parents, error.to_string())
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        };
         for text in described.author.iter().chain(&described.message) {
             texts.take(text.len())?;
         }
         revisions.push(described);
-        next = Some(state.parents[0]).filter(|parent| *parent != Hash::default());
     }
-    Ok(LoreHistory { revisions, more: next.is_some() })
+    Ok(LoreHistory {
+        head: head.as_ref().map(hex),
+        revisions,
+        awaited: open.keys().map(hex).collect(),
+    })
+}
+
+fn marks(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Lore { refusal: LoreRefusal::Unreadable | LoreRefusal::NotOnThisComputer, .. }
+    )
+}
+
+fn held(repository: &Repository<'_>, revision: &Hash) -> Result<Held, Error> {
+    match State::load(&repository.store, revision) {
+        Ok(state) => Ok(Ok(state)),
+        Err(error) if marks(&error) => Ok(Err(error.to_string())),
+        Err(error) => Err(error),
+    }
+}
+
+fn damaged(revision: &Hash, number: u64, parents: Vec<String>, damage: String) -> LoreRevision {
+    LoreRevision {
+        id: hex(revision),
+        number,
+        parents,
+        author: None,
+        message: None,
+        created_millis: None,
+        damage: Some(damage),
+    }
 }
 
 pub fn revision(
@@ -224,15 +306,11 @@ fn describe(
     Ok(LoreRevision {
         id: hex(revision),
         number: state.number,
-        parents: state
-            .parents
-            .iter()
-            .filter(|parent| **parent != Hash::default())
-            .map(hex)
-            .collect(),
+        parents: state.parent_hashes().iter().map(hex).collect(),
         author: text(CREATED_BY),
         message: text(MESSAGE),
         created_millis,
+        damage: None,
     })
 }
 

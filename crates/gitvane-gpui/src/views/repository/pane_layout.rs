@@ -213,10 +213,12 @@ impl RepositoryView {
             })
         };
         let history = self.shown_slot() == DiffSlot::History;
-        let hunk_action = history.then(|| self.hunk_action(cx)).flatten();
+        let git_reads = !self.kind().history_only();
+        let hunk_action = (history && git_reads).then(|| self.hunk_action(cx)).flatten();
         let line_action = history.then(|| self.line_action(cx)).flatten();
         let revision_file = self.revision_file();
-        let on_edit = history.then(|| self.edit_action(revision_file.is_some(), cx)).flatten();
+        let on_edit =
+            (history && git_reads).then(|| self.edit_action(revision_file.is_some(), cx)).flatten();
         let on_context: GapAction = {
             let entity = entity.clone();
             Rc::new(move |file: usize, gap: usize, intent: ContextIntent, cx: &mut App| {
@@ -281,20 +283,22 @@ impl RepositoryView {
                 |(path, _)| DiffTools {
                     file: FileText { path, content: &self.file_content },
                     on_mode: &on_mode,
-                    on_history: &on_history,
+                    on_history: git_reads.then_some(&on_history),
                     inspection: &self.detail.inspection,
                     inspection_scroll: &self.inspection_scroll,
                     on_navigate: &on_navigate,
-                    on_whitespace: &on_whitespace,
+                    on_whitespace: git_reads.then_some(&on_whitespace),
                 },
             ),
-            blame: revision.as_deref().filter(|_| revision_tools).map(|revision| BlameTools {
-                revision,
-                on_blame: Some(&on_blame),
-                on_blame_hover: &on_blame_hover,
-                blame_highlight: self.blame_card.hovered(),
-                blame: &self.detail.blame,
-                picture_of: &picture_of,
+            blame: revision.as_deref().filter(|_| revision_tools && git_reads).map(|revision| {
+                BlameTools {
+                    revision,
+                    on_blame: Some(&on_blame),
+                    on_blame_hover: &on_blame_hover,
+                    blame_highlight: self.blame_card.hovered(),
+                    blame: &self.detail.blame,
+                    picture_of: &picture_of,
+                }
             }),
             on_context: &on_context,
             on_less_all: &on_less_all,

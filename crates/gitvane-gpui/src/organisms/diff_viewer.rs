@@ -146,11 +146,11 @@ pub struct BlameTools<'a> {
 pub struct DiffTools<'a> {
     pub file: FileText<'a>,
     pub on_mode: &'a ModeAction,
-    pub on_history: &'a FocusAction,
+    pub on_history: Option<&'a FocusAction>,
     pub inspection: &'a InspectionModel,
     pub inspection_scroll: &'a ScrollHandle,
     pub on_navigate: &'a IntentAction,
-    pub on_whitespace: &'a FocusAction,
+    pub on_whitespace: Option<&'a FocusAction>,
 }
 
 pub struct Relation<'a> {
@@ -955,15 +955,16 @@ fn header_action(props: &DiffViewer, diff_mode: bool, tool: HeaderTool) -> Optio
             look: ToolLook::Segment,
             run: tools.on_blame.map(Rc::clone),
         }),
-        HeaderTool::History => props.tools.map(|tools| {
+        HeaderTool::History => props.tools.and_then(|tools| {
             let open = tools.inspection.is_open();
-            action(DIFF_HISTORY_ID, copy::DETAIL_HISTORY, open, ToolLook::Segment, tools.on_history)
+            let run = tools.on_history?;
+            Some(action(DIFF_HISTORY_ID, copy::DETAIL_HISTORY, open, ToolLook::Segment, run))
         }),
-        HeaderTool::Whitespace => props.tools.filter(|_| diff_mode).map(|tools| {
+        HeaderTool::Whitespace => props.tools.filter(|_| diff_mode).and_then(|tools| {
             let look = ToolLook::Toggle(IconName::Pilcrow);
             let ignored = model.ignore_whitespace();
             let label = copy::DIFF_IGNORE_WHITESPACE;
-            action(DIFF_WHITESPACE_ID, label, ignored, look, tools.on_whitespace)
+            Some(action(DIFF_WHITESPACE_ID, label, ignored, look, tools.on_whitespace?))
         }),
         HeaderTool::Wrap => diff_mode.then(|| {
             let wrap = model.flow().wrap();

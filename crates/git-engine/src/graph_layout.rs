@@ -59,7 +59,7 @@ pub fn layout_commits(commits: &[CommitNode], pinned_sha: Option<&str>) -> Vec<G
     rows
 }
 
-pub(crate) fn layout_streamed(
+pub fn layout_streamed(
     commits: &[CommitNode],
     next_sha: Option<&str>,
     row_offset: usize,

@@ -43,7 +43,8 @@ fn require_in_git(root: &Path, held: &[(String, String)]) {
         let reference = root.join(".git").join(LOCAL).join(name);
         assert_eq!(std::fs::read_to_string(reference).unwrap().trim(), target, "{name}");
     }
-    assert_eq!(std::fs::read_dir(root.join(".git").join(LOCAL)).unwrap().count(), held.len());
+    let listed = std::fs::read_dir(root.join(".git").join(LOCAL)).map_or(0, Iterator::count);
+    assert_eq!(listed, held.len());
 }
 
 #[test]

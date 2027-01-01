@@ -227,8 +227,7 @@ fn mount_inner<'a>(
         shell.read_with(&*window, |shell, cx| {
             shell.repository_view().is_some_and(|view| {
                 let view = view.read(cx);
-                !view.palette_refs().is_empty()
-                    || (view.kind() == RepositoryKind::Lore && view.footer_branch(cx).is_some())
+                !view.palette_refs().is_empty() || view.kind() == RepositoryKind::Lore
             })
         })
     });

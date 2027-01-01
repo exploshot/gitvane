@@ -101,12 +101,12 @@ pub(crate) fn write(
         Err(error) => return Err(error),
     }
     let root = admission.canonical();
-        let repository = colocated(root)?.ok_or(Error::JujutsuRepository)?;
-        let done = workspaces::write(admission, operation.guarded(), environment, checkpoint)?;
-        if done.is_some() {
-            return Ok(done);
-        }
-        let seen = JujutsuReads::new(root, repository, checkpoint)?;
+    let repository = colocated(root)?.ok_or(Error::JujutsuRepository)?;
+    let done = workspaces::write(admission, operation.guarded(), environment, checkpoint)?;
+    if done.is_some() {
+        return Ok(done);
+    }
+    let seen = JujutsuReads::new(root, repository, checkpoint)?;
     let (change, rest) = prepared(path_of(root)?, operation.guarded(), checkpoint)?;
     let change = change.ok_or(Error::JujutsuRepository)?;
     if let MutationOperation::SwitchWithChanges { request } = operation.guarded() {

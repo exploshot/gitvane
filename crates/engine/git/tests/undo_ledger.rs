@@ -687,7 +687,16 @@ fn effects_table_covers_every_kind_with_exact_round_trips_or_typed_refusals() {
     ];
     let population =
         common::enum_variant_count(include_str!("../../../shared-types/src/undo.rs"), "UndoKind");
-    assert_eq!(kinds.len(), population);
+    let only_jujutsu = [
+        EditCommit,
+        MoveBranch,
+        TrackBranch,
+        ExchangeBranches,
+        RemoveWorktree,
+        Operation,
+        SavedFolder,
+    ];
+    assert_eq!(kinds.len() + only_jujutsu.len(), population);
     assert!(population > 0);
     for kind in kinds {
         let (mut scratch, root) =

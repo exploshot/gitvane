@@ -514,6 +514,9 @@ fn our_reader_knows_what_is_staged_and_what_changed_afterwards() {
     std::fs::remove_file(workspace.root().join("new.txt")).unwrap();
     let later = [LoreStagedFile::AsStaged, LoreStagedFile::Back, LoreStagedFile::Gone];
     assert_eq!(compared().into_values().collect::<Vec<_>>(), later);
+    let listed = file_changes(workspace.root(), LoreComparison::Staged, &|| Ok(())).unwrap();
+    let listed: Vec<_> = listed.files.iter().map(|change| change.file.path.as_str()).collect();
+    assert_eq!(listed, ["changed.bin", "gone.txt"]);
     let staged = LoreComparison::Staged;
     let now = file_contents(workspace.root(), staged, "changed.bin", &|| Ok(())).unwrap();
     assert!(now.after.as_ref() == Some(&large));

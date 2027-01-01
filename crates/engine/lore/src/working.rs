@@ -27,7 +27,7 @@ pub(crate) fn staged(
             on_disk_now.insert(path.clone(), found);
         }
     }
-    index.retain(|path, node| !node.leaves_with_its_file() || on_disk_now.contains_key(path));
+    index.retain(|path, node| !node.is_staged() || on_disk_now.contains_key(path));
     let mut changes = compare(head, index);
     for (path, found) in on_disk_now {
         if let Some(change) = changes.get_mut(&path) {
@@ -46,7 +46,7 @@ pub(crate) fn changes(
     for path in paths {
         let after = on_disk(root, path)?;
         let before = index.remove(path).map(|node| match &after {
-            Some(found) if node.is_staged() => Source::Disk(found.clone()),
+            Some(found) if node.is_staged() && !node.is_conflicted() => Source::Disk(found.clone()),
             _ => Source::Stored(node),
         });
         let action = match (&before, &after) {

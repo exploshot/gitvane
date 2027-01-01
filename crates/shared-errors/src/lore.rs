@@ -42,7 +42,7 @@ impl std::fmt::Display for LoreRefusal {
                 "the program GitVane uses to change Lore repositories is not installed"
             }
             Self::LinkInPath => {
-                "this path leads through a link, so nothing was changed; stage everything at once, or remove the link"
+                "this path leads through a link, so nothing was changed; remove the link first, or, when staging, stage everything at once"
             }
             Self::PathRefused => "Lore does not take a path with such a name",
             Self::NothingChanged => "the work was cut short and nothing changed",

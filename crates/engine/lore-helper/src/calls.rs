@@ -103,24 +103,27 @@ impl Session {
             let moves =
                 planned.iter().any(|seen| matches!(seen, Seen::Reset { moved_from: Some(_), .. }));
             require_no_link(root, touched(&planned))?;
+            if moves {
+                let listed = self
+                    .called(root, String::new(), |globals, callback| {
+                        scanned(root, only_looking(globals), callback, true)
+                    })
+                    .await?;
+                require_no_link(root, unstaged_moves(&listed))?;
+            }
             let size = if moves { paths.len().max(1) } else { DISCARD_GROUP };
             let mut done = Vec::new();
             for group in paths.chunks(size) {
-                match self.reset_checked(root, group).await {
-                    Ok(seen) => done.push(seen),
-                    Err(error) if done.is_empty() => return Err(error),
-                    Err(error) => {
-                        return Err(refused(LoreRefusal::DiscardUnfinished, error.to_string()));
-                    }
-                }
+                let first = done.is_empty();
+                require_files(root, group)
+                    .map_err(|error| if first { error } else { unfinished(error) })?;
+                done.push(self.reset(root, group, OFF).await.map_err(|error| match error {
+                    Error::Lore { refusal: LoreRefusal::InUse, .. } if first => error,
+                    _ => unfinished(error),
+                })?);
             }
             Ok(done.into_iter().flatten().collect())
         })
-    }
-
-    async fn reset_checked(&self, root: &Path, paths: &[PathBuf]) -> Result<Vec<Seen>> {
-        require_files(root, paths)?;
-        self.reset(root, paths, OFF).await
     }
 
     async fn reset(&self, root: &Path, paths: &[PathBuf], dry_run: u8) -> Result<Vec<Seen>> {
@@ -265,6 +268,7 @@ impl Session {
             identity: identity.into(),
             offline: ON,
             no_gc: ON,
+            no_background_flush: ON,
             sync_data: ON,
             no_block: ON,
             cancel_token: self.token,
@@ -281,6 +285,10 @@ fn failed(status: i32, said: &str) -> Error {
         _ => LoreRefusal::Failed,
     };
     refused(refusal, format!("Lore status {status}: {said}"))
+}
+
+fn unfinished(error: Error) -> Error {
+    refused(LoreRefusal::DiscardUnfinished, error.to_string())
 }
 
 pub fn finish() {
@@ -345,6 +353,19 @@ fn left_out(seen: &[Seen]) -> Vec<&str> {
             _ => None,
         })
         .collect()
+}
+
+fn unstaged_moves(seen: &[Seen]) -> impl Iterator<Item = &Path> {
+    seen.iter()
+        .filter_map(|seen| match seen {
+            Seen::Changed(entry) if !entry.staged => {
+                let from = entry.moved_from.as_ref()?;
+                Some([&entry.path, from])
+            }
+            _ => None,
+        })
+        .flatten()
+        .map(Path::new)
 }
 
 fn touched(seen: &[Seen]) -> impl Iterator<Item = &Path> {

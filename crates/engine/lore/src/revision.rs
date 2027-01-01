@@ -38,6 +38,8 @@ const STAGED: u16 = 0b1_0000;
 const ADDED: u16 = 0b100_0000;
 const DELETED: u16 = 0b1000_0000;
 const MOVED: u16 = 0b1_0000_0000;
+const CONFLICT: u16 = 0b1100_0001_0000;
+const RESOLVED: u16 = 0b1_1100_0001_0000;
 
 pub(crate) struct State {
     pub(crate) number: u64,
@@ -164,8 +166,8 @@ impl FileNode {
         self.has(STAGED)
     }
 
-    pub(crate) fn leaves_with_its_file(&self) -> bool {
-        self.is_staged() && !self.has(ADDED)
+    pub(crate) fn is_conflicted(&self) -> bool {
+        self.has(CONFLICT) && !self.has(RESOLVED)
     }
 
     fn is_deleted(&self) -> bool {

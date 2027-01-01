@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use engine_git::StagePathspecOutcome;
 use engine_lore::{LorePosition, LoreRevision, LoreWork};
-use engine_lore_wire::{HELPER_PROGRAM, LoreCall, LoreHelper, LoreOutcome, LoreRequest, refused};
+use engine_lore_wire::{
+    HELPER_PROGRAM, LoreCall, LoreHelper, LoreOutcome, LoreProgress, LoreRequest, refused,
+};
 use shared_errors::{DiscardRejection, Error, LoreRefusal};
 use shared_types::{
     CommitIdentity, CommitOutcome, CommitRequest, DiscardCaptureOutcome, JobId, Signature,
@@ -29,6 +31,12 @@ const NO_DATES: &str = "a Lore revision takes no date of its own";
 const NO_BACKUP: &str = "GitVane keeps no backup of discarded changes in a Lore repository";
 pub(crate) const UNEXPECTED_ANSWER: &str = "the helper answered something else than asked";
 const PRIVATE_OPERATION: &str = "prepare_lore_helper";
+
+pub struct LoreWorkplace<'a> {
+    pub data_dir: &'a Path,
+    pub stop: &'a dyn Fn() -> bool,
+    pub told: &'a dyn Fn(LoreProgress),
+}
 
 pub(crate) struct LoreMutation {
     pub(crate) operation: MutationOperation,
@@ -164,24 +172,31 @@ impl LoreRepository {
         data_dir: &Path,
         stop: &dyn Fn() -> bool,
     ) -> Result<LoreOutcome, Error> {
-        let program = engine_shared::sidecar(HELPER_PROGRAM).map_err(|missing| {
-            let detail = format!("{}: {}", missing.path.display(), missing.reason);
-            refused(LoreRefusal::HelperNotInstalled, detail)
-        })?;
-        let private = data_dir.join(PRIVATE_DIRECTORY);
-        std::fs::create_dir_all(&private).map_err(|error| Error::Repo {
-            operation: PRIVATE_OPERATION,
-            path: Some(private.clone()),
-            detail: error.to_string(),
-        })?;
-        let deadline = match call {
-            LoreCall::Status => STATUS_DEADLINE,
-            _ => CHANGE_DEADLINE,
-        };
-        let helper =
-            LoreHelper { program: &program, private: &private, deadline, grace: STOP_GRACE };
-        helper.run(&LoreRequest::new(self.root().to_path_buf(), call), stop)
+        let workplace = LoreWorkplace { data_dir, stop, told: &|_| {} };
+        ask(&LoreRequest::new(self.root().to_path_buf(), call), &workplace)
     }
+}
+
+pub(crate) fn ask(
+    request: &LoreRequest,
+    workplace: &LoreWorkplace<'_>,
+) -> Result<LoreOutcome, Error> {
+    let program = engine_shared::sidecar(HELPER_PROGRAM).map_err(|missing| {
+        let detail = format!("{}: {}", missing.path.display(), missing.reason);
+        refused(LoreRefusal::HelperNotInstalled, detail)
+    })?;
+    let private = workplace.data_dir.join(PRIVATE_DIRECTORY);
+    std::fs::create_dir_all(&private).map_err(|error| Error::Repo {
+        operation: PRIVATE_OPERATION,
+        path: Some(private.clone()),
+        detail: error.to_string(),
+    })?;
+    let deadline = match request.call {
+        LoreCall::Status => STATUS_DEADLINE,
+        _ => CHANGE_DEADLINE,
+    };
+    let helper = LoreHelper { program: &program, private: &private, deadline, grace: STOP_GRACE };
+    helper.follow(request, workplace.stop, workplace.told)
 }
 
 fn invalid(reason: &str) -> Error {

@@ -30,10 +30,16 @@ pub const MAX_RETIRED_CLONE_JOB_IDS: usize = 64;
 
 const SSH_SCHEME: &str = "ssh://";
 const HTTPS_SCHEME: &str = "https://";
+const LORE_SCHEME: &str = "lore://";
+const PROTECTED_LORE_SCHEME: &str = "lores://";
 const FILE_SCHEME: &str = "file://";
 const BARE_PATH_PREFIX: &str = "";
-const NETWORK_SCHEMES: [(CloneTransport, &str); 2] =
-    [(CloneTransport::Ssh, SSH_SCHEME), (CloneTransport::Https, HTTPS_SCHEME)];
+const NETWORK_SCHEMES: [(CloneTransport, &str); 4] = [
+    (CloneTransport::Ssh, SSH_SCHEME),
+    (CloneTransport::Https, HTTPS_SCHEME),
+    (CloneTransport::Lore, PROTECTED_LORE_SCHEME),
+    (CloneTransport::Lore, LORE_SCHEME),
+];
 const SCHEME_SEPARATOR: &str = "://";
 const AUTHORITY_PREFIX: &str = "//";
 const ROOT_PATH: &str = "/";
@@ -78,6 +84,7 @@ pub enum CloneTransport {
     Ssh,
     Https,
     Local,
+    Lore,
 }
 
 impl CloneTransport {
@@ -86,7 +93,7 @@ impl CloneTransport {
     pub fn ensure_network(self) -> Result<()> {
         match self {
             Self::Ssh | Self::Https => Ok(()),
-            Self::Local => Err(refusal(RemoteCloneRefusal::UnsupportedTransport)),
+            Self::Local | Self::Lore => Err(refusal(RemoteCloneRefusal::UnsupportedTransport)),
         }
     }
 }
@@ -219,7 +226,7 @@ impl TryFrom<String> for CloneUrl {
                 if userinfo.contains(PORT_SEPARATOR) {
                     return Err(refusal(RemoteCloneRefusal::EmbeddedCredentials));
                 }
-                if transport == CloneTransport::Https {
+                if transport != CloneTransport::Ssh {
                     return Err(refusal(RemoteCloneRefusal::EmbeddedCredentials));
                 }
                 if !ssh_label(userinfo, USER_BYTES) {

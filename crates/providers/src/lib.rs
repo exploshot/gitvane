@@ -53,6 +53,7 @@ pub mod issue_tracker;
 pub mod jira;
 mod json_bounds;
 pub mod lfs;
+pub mod lore_tokens;
 pub mod model_keys;
 pub mod model_provider_status;
 mod model_request;

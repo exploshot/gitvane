@@ -1,4 +1,4 @@
-use shared_errors::{Error, Result};
+use shared_errors::{Error, LoreRefusal, Result};
 use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_protocol::{RpcFailureCode, RpcResponse};
 use shared_types::{JobId, RepositoryEndpoint};
@@ -84,7 +84,7 @@ pub fn is_outcome_unknown(error: &Error) -> bool {
     matches!(
         error,
         Error::RemoteCall { code, .. } if *code == remote_code(RpcFailureCode::OutcomeUnknown).0
-    )
+    ) || matches!(error, Error::Lore { refusal: LoreRefusal::OutcomeUnknown, .. })
 }
 
 pub fn transport_request(

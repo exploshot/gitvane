@@ -2731,6 +2731,7 @@ dependencies = [
  "serde_json",
  "shared-errors",
  "tempfile",
+ "url",
 ]
 
 [[package]]
@@ -3547,6 +3548,8 @@ dependencies = [
  "blake3",
  "dependency-insights",
  "engine-git",
+ "engine-lore",
+ "engine-lore-wire",
  "futures-util",
  "getrandom 0.3.4",
  "git2",
@@ -9480,6 +9483,7 @@ dependencies = [
  "dbus-secret-service",
  "ed25519-dalek 2.2.0",
  "engine-git",
+ "engine-lore-wire",
  "flate2",
  "futures-util",
  "getrandom 0.3.4",

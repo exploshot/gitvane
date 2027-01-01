@@ -4,14 +4,16 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use shared_errors::{Error, RemoteCloneRefusal, Result};
+use engine_lore_wire::LoreServer;
+use shared_errors::{Error, LoreRefusal, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
-    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneStartOutcome, RemoteCloneRequest,
-    consent_declined,
+    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneStartOutcome, CloneTransport,
+    RemoteCloneRequest, consent_declined,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 
 use crate::clone_operation::{CloneJobRegistry, CloneProgressPublisher};
+use crate::lore_sync;
 use crate::operational_repository::record_repository_grant_for_grantee;
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
@@ -31,6 +33,7 @@ pub struct LocalCloneRegistry {
     credentials: Arc<dyn engine_git::RepositoryCredentials>,
     missing_folders: MissingFolders,
     made_folders: MadeFolders,
+    lore_server: Option<LoreServer>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +140,7 @@ impl LocalCloneRegistry {
             credentials,
             missing_folders: MissingFolders::Refuse,
             made_folders: MadeFolders::default(),
+            lore_server: None,
         }
     }
 
@@ -154,7 +158,13 @@ impl LocalCloneRegistry {
             credentials,
             missing_folders: self.missing_folders,
             made_folders: Arc::clone(&self.made_folders),
+            lore_server: self.lore_server.clone(),
         }
+    }
+
+    pub fn with_lore_server(&self, server: LoreServer) -> Self {
+        let kept = self.with_credentials(Arc::clone(&self.credentials));
+        Self { lore_server: Some(server), ..kept }
     }
 
     pub fn start(
@@ -202,6 +212,9 @@ impl LocalCloneRegistry {
             return Err(invalid_destination());
         }
         let job_id = next_local_clone_job_id()?;
+        if request.url().transport() == CloneTransport::Lore {
+            return self.start_lore(job_id, request, publisher, created);
+        }
         let scope = Arc::clone(&self.scope);
         let credentials = Arc::clone(&self.credentials);
         self.jobs.start_with_credentials(
@@ -227,6 +240,29 @@ impl LocalCloneRegistry {
                 Ok(completion)
             },
         )
+    }
+
+    fn start_lore(
+        &self,
+        job_id: RemoteCloneJobId,
+        request: RemoteCloneRequest,
+        publisher: Arc<dyn CloneProgressPublisher>,
+        mut created: CreatedFolders,
+    ) -> Result<CloneStartOutcome> {
+        let server = self.lore_server.clone().ok_or_else(|| {
+            engine_lore_wire::refused(LoreRefusal::NoServer, request.url().as_str())
+        })?;
+        let data_dir = crate::app_data::app_data_dir()?;
+        let asked = request.clone();
+        self.jobs.start_with_run(job_id, request, publisher, move |process, progress| {
+            let handle = process.cancel_handle();
+            let is_stopped = || handle.is_cancelled();
+            let cloned = lore_sync::clone(&asked, server, &data_dir, &is_stopped, progress)?;
+            if matches!(cloned, CloneCompletion::Succeeded { .. }) {
+                created.keep();
+            }
+            Ok(cloned)
+        })
     }
 
     pub fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {

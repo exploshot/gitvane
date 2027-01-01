@@ -78,7 +78,7 @@ impl LoreRepository {
             ReadOperation::Branches {} | ReadOperation::BranchRefs {} => {
                 Ok(ReadResult::Branches(Vec::new()))
             }
-            ReadOperation::Remotes {} => Ok(ReadResult::Remotes(Vec::new())),
+            ReadOperation::Remotes {} => self.remotes().map(ReadResult::Remotes),
             ReadOperation::Worktrees {} => Ok(ReadResult::Worktrees(Vec::new())),
             ReadOperation::InProgressOperations {} => {
                 Ok(ReadResult::InProgressOperations(Default::default()))

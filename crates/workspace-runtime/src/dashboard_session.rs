@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
 use engine_git::{CredentialSource, GitEnvironmentPolicy};
+use engine_lore_wire::LoreServer;
 use futures_util::StreamExt;
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::endpoint::is_remote_endpoint;
@@ -35,6 +36,8 @@ use crate::jobs::{
 };
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::lfs_files::ask_for_left_files;
+use crate::lore::LoreRepository;
+use crate::lore_sync::{self, LoreTransport};
 use crate::lore_write::{self, LoreMutation};
 use crate::mutations::{
     AdmittedMutationRequest, GuardedMutationSettings, MutationAdmission, MutationChecks,
@@ -650,6 +653,21 @@ impl DashboardSession {
             MutationChecks { external_checkpoint: || Ok(()), process_limit, stop, before_effect },
         )
         .await;
+        self.statuses.forget()?;
+        outcome
+    }
+
+    pub async fn lore_transport(
+        &self,
+        lore: LoreRepository,
+        operation: TransportOperation,
+        server: LoreServer,
+        job: Option<JobId>,
+    ) -> Result<TransportResult> {
+        let data_dir = crate::app_data::app_data_dir()?;
+        let transport = LoreTransport { operation, server, job, data_dir };
+        self.statuses.forget()?;
+        let outcome = lore_sync::exchange(&self.scheduler, lore, transport).await;
         self.statuses.forget()?;
         outcome
     }

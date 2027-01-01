@@ -85,6 +85,17 @@ fn refuse_url(input: &str) -> Error {
     }
 }
 
+#[test]
+fn a_lore_address_is_cloned_only_on_this_computer_and_carries_no_user() {
+    for address in ["lores://lore.example.test/team", "lore://127.0.0.1:41337/team"] {
+        let url = CloneUrl::try_from(address.to_owned()).expect("address");
+        assert_eq!(url.transport(), CloneTransport::Lore);
+        assert!(url.transport().ensure_network().is_err());
+    }
+    refuse_url("lores://someone@lore.example.test/team");
+    refuse_url("lores://someone:secret@lore.example.test/team");
+}
+
 fn refuse_destination(input: &str) -> Error {
     match CloneDestination::try_from(input.to_owned()) {
         Ok(accepted) => panic!("destination was accepted: {}", accepted.as_str()),

@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, RemoteCloneRefusal, Result};
+use shared_errors::{Error, LoreRefusal, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneCompletion, CloneDestination, CloneFailure, CloneJobUpdate,
     CloneStartOutcome, MAX_ACTIVE_CLONE_JOBS_PER_SESSION, RemoteCloneRequest,
@@ -295,6 +295,14 @@ fn clone_start_failure(error: &Error) -> CloneFailure {
     match error {
         Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination }
         | Error::CloneFolderMissing { .. } => CloneFailure::DestinationRefused,
+        Error::Lore { refusal, .. } => match refusal {
+            LoreRefusal::FolderTaken => CloneFailure::DestinationConflict,
+            LoreRefusal::NotSignedIn | LoreRefusal::NotAllowed => {
+                CloneFailure::AuthenticationRejected
+            }
+            LoreRefusal::ServerUnreachable => CloneFailure::HostUnreachable,
+            _ => CloneFailure::DaemonRefused,
+        },
         _ => CloneFailure::DaemonRefused,
     }
 }

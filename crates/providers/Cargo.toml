@@ -24,6 +24,7 @@ tempfile = { workspace = true }
 image = { workspace = true, features = ["gif", "webp"] }
 percent-encoding = { workspace = true }
 engine-git = { workspace = true }
+engine-lore-wire = { workspace = true }
 iroh = { workspace = true }
 shared-errors = { workspace = true }
 team-docs = { workspace = true }

@@ -44,6 +44,8 @@ dependency-insights = { workspace = true }
 agents = { workspace = true }
 futures-util = { workspace = true }
 engine-git = { workspace = true }
+engine-lore = { workspace = true }
+engine-lore-wire = { workspace = true }
 getrandom = { workspace = true }
 libc = { workspace = true }
 open = { workspace = true }

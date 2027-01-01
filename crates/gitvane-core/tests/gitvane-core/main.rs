@@ -90,6 +90,8 @@ mod linked_remote_choice;
 mod live_job_failures;
 #[path = "../common/local_transport.rs"]
 mod local_transport;
+#[path = "../lore_server.rs"]
+mod lore_server;
 #[path = "../common/memory_keychain.rs"]
 mod memory_keychain;
 #[path = "../model_host_allow_list.rs"]

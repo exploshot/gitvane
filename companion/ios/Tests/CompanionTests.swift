@@ -24,6 +24,11 @@ struct CompanionTests {
         return host
     }
 
+    @Test func aRunWithItsResultReadyIsFinishedAndStillListens() {
+        #expect(RunState.idle.group == .finished)
+        #expect(!RunState.idle.hasEnded)
+    }
+
     @Test func pairingAddressReadsWhatTheComputerWrites() throws {
         let code = try PairingAddress(
             Self.link("&name=GitVane+3f9a&relay=https%3A%2F%2Frelay.example%2F&addr=192.168.1.2%3A4000&addr=%5Bfe80%3A%3A1%5D%3A4001"))

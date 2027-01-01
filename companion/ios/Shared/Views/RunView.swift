@@ -46,7 +46,7 @@ struct RunView: View {
                     Text(.runLinesDropped).font(.caption).foregroundStyle(Palette.warning)
                 }
                 if watch.log.lines.isEmpty {
-                    Text(watch.hasEnded ? .runNoOutput : .runOutputWaiting)
+                    Text(watch.hasEnded || watch.run.state == .idle ? .runNoOutput : .runOutputWaiting)
                         .font(.callout)
                         .foregroundStyle(Palette.muted)
                 }

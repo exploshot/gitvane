@@ -923,7 +923,7 @@ impl CompanionHost {
         let history = AgentHistoryService::new(self.session.store(), app_data_dir()?);
         let services = self.live_services();
         let mut live_output = LiveOutput { services, owners: &self.owners, owner: None };
-        let (mut shown, mut after, mut read) = (None, None, None);
+        let (mut shown, mut after, mut read, mut answered) = (None, None, None, None);
         let mut in_key_block = false;
         loop {
             self.require_run(run_id).await?;
@@ -955,22 +955,37 @@ impl CompanionHost {
             if detail.next_step_sequence.is_some() {
                 continue;
             }
-            if is_terminal(detail.run.state) {
-                let output = history.run_output_text(run_id).await?;
-                let raw = self.reads_tool_output(device)?;
-                let output = output.map(|text| match raw {
-                    true => text,
-                    false => ::agents::agent_messages(&text),
-                });
-                return match output.filter(|text| !text.trim().is_empty()) {
-                    Some(text) => {
-                        let text = self.without_private_data(&detail.run, &text)?;
-                        deliver(replies, CompanionReply::Output { text }).await
-                    }
-                    None => Ok(()),
-                };
+            let ended = is_terminal(detail.run.state);
+            if ended || (detail.run.state == RunState::Idle && answered != shown) {
+                answered = shown;
+                self.deliver_output(device, &history, &detail.run, replies).await?;
+            }
+            if ended {
+                return Ok(());
             }
             tokio::time::sleep(WATCH_INTERVAL).await;
+        }
+    }
+
+    async fn deliver_output(
+        &self,
+        device: &DeviceId,
+        history: &AgentHistoryService,
+        run: &AgentRun,
+        replies: &mpsc::Sender<CompanionReply>,
+    ) -> Result<()> {
+        let output = history.run_output_text(run.run_id).await?;
+        let raw = self.reads_tool_output(device)?;
+        let output = output.map(|text| match raw {
+            true => text,
+            false => ::agents::agent_messages(&text),
+        });
+        match output.filter(|text| !text.trim().is_empty()) {
+            Some(text) => {
+                let text = self.without_private_data(run, &text)?;
+                deliver(replies, CompanionReply::Output { text }).await
+            }
+            None => Ok(()),
         }
     }
 

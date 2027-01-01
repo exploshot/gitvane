@@ -7,11 +7,10 @@ extension RunState {
         case .waitingForAccount: .runWaitingForAccount
         case .preparing: .runPreparing
         case .running: .runRunning
-        case .idle: .runIdle
+        case .idle, .completed: .runCompleted
         case .pausing: .runPausing
         case .paused: .runPaused
         case .cancelling: .runCancelling
-        case .completed: .runCompleted
         case .failed: .runFailed
         case .cancelled: .runCancelled
         case .recoveryBlocked: .runRecoveryBlocked
@@ -23,8 +22,8 @@ extension RunState {
         case .queued, .cancelled: Palette.muted
         case .preparing: Palette.info
         case .running: Palette.accent
-        case .completed: Palette.success
-        case .waitingForAccount, .idle, .pausing, .paused, .cancelling: Palette.warning
+        case .idle, .completed: Palette.success
+        case .waitingForAccount, .pausing, .paused, .cancelling: Palette.warning
         case .failed, .recoveryBlocked: Palette.danger
         }
     }

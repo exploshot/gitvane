@@ -120,14 +120,14 @@ enum RunGroup {
 extension RunState {
     var group: RunGroup {
         switch self {
-        case .idle, .waitingForAccount, .paused: .waiting
+        case .waitingForAccount, .paused: .waiting
         case .queued, .preparing, .running, .pausing, .cancelling: .active
         case .failed, .recoveryBlocked: .failed
-        case .completed, .cancelled: .finished
+        case .idle, .completed, .cancelled: .finished
         }
     }
 
-    var hasEnded: Bool { group == .failed || group == .finished }
+    var hasEnded: Bool { self != .idle && (group == .failed || group == .finished) }
 }
 
 struct SnapshotFiles {

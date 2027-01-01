@@ -1,5 +1,4 @@
 use crate::adopt_remote_stack::adopt_from;
-use std::sync::Arc;
 
 use shared_errors::Error;
 

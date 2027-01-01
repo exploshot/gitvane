@@ -733,6 +733,7 @@ pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, Strin
             AuthorPublishRefusal::Missing => copy::AGENT_RUNS_PUBLISH_MISSING,
             AuthorPublishRefusal::Corrupt => copy::AGENT_RUNS_PUBLISH_CORRUPT,
             AuthorPublishRefusal::RevisionExhausted => copy::AGENT_RUNS_PUBLISH_EXHAUSTED,
+            AuthorPublishRefusal::EarlierIdentity => copy::AGENT_RUNS_PUBLISH_EARLIER,
         },
     };
     (MessageSeverity::Warning, text.to_owned())
@@ -1830,9 +1831,13 @@ impl AgentRunsModel {
         self.confirm = None;
     }
 
-    pub fn pending_confirmation(&self) -> Option<String> {
-        let (run_id, _) = self.confirm?;
-        self.run(run_id).map(run_title)
+    pub fn ask_replace(&mut self, run_id: AgentRunId) {
+        self.confirm = Some((run_id, RunControl::Publish));
+    }
+
+    pub fn pending_confirmation(&self) -> Option<(String, RunControl)> {
+        let (run_id, control) = self.confirm?;
+        self.run(run_id).map(|run| (run_title(run), control))
     }
 
     pub fn apply_leases(&mut self, leases: Vec<AgentWorktreeLease>) {

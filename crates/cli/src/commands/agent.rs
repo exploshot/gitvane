@@ -130,6 +130,8 @@ const AUTHOR_ABOUT: &str =
     "Show the author artifact for a run, or start a Feature author run with --title and --task";
 const UNBORN_HEAD: &str = "the repository has no commits to author against";
 const PUBLISH_ABOUT: &str = "Publish a completed Author run as a local pull request";
+const PUBLISH_REPLACE_HELP: &str =
+    "Replace the result this run published before under the agent's name";
 const SESSION_ABOUT: &str = "Show the recorded microVM session";
 const OWNERS_ABOUT: &str = "List agent worktree ownership";
 const OWNER_FIELD_ABOUT: &str = "Read a bounded agent worktree ownership field chunk";
@@ -457,6 +459,8 @@ pub enum RunCommand {
     Publish {
         #[arg(value_parser = crate::parse_text, help = "Completed Author run to publish")]
         run_id: String,
+        #[arg(long, help = PUBLISH_REPLACE_HELP)]
+        yes: bool,
     },
     #[command(about = SESSION_ABOUT)]
     Session {
@@ -882,9 +886,10 @@ async fn run_remote(
                 AgentRunOperation::StartAuthor { head, title, instructions, account },
             )
         }
-        RunCommand::Publish { run_id } => {
-            (PUBLISH_COMMAND, AgentRunOperation::Publish { run_id: run_id_value(run_id)? })
-        }
+        RunCommand::Publish { run_id, yes } => (
+            PUBLISH_COMMAND,
+            AgentRunOperation::Publish { run_id: run_id_value(run_id)?, replace: yes },
+        ),
         RunCommand::Session { run_id } => {
             (SESSION_COMMAND, AgentRunOperation::Session { run_id: run_id_value(run_id)? })
         }
@@ -1447,7 +1452,7 @@ pub async fn run_with_services(
             let artifact = services.get_author_artifact(run_id).await?;
             debug_output(AUTHOR_COMMAND, &artifact)
         }
-        RunCommand::Publish { run_id } => {
+        RunCommand::Publish { run_id, yes } => {
             let (_, record) = admit_run(local, store.as_ref(), run_id).await?;
             let sql = Arc::clone(&store);
             let outcome = local
@@ -1463,6 +1468,7 @@ pub async fn run_with_services(
                             &record,
                             sql.as_ref(),
                             git_engine::GitEnvironmentPolicy::HonourCaller,
+                            yes,
                         ))
                     },
                 )

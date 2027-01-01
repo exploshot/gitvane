@@ -359,10 +359,11 @@ impl AgentRunBackend {
         &self,
         path: PathBuf,
         run_id: AgentRunId,
+        replace: bool,
     ) -> RuntimeFuture<AuthorPublishOutcome> {
         self.with_engine(move |engine| async move {
             let admission = Arc::new(engine.session.repository_scope().admit(&path)?);
-            engine.agent_run_services()?.publish_author(admission, run_id).await
+            engine.agent_run_services()?.publish_author(admission, run_id, replace).await
         })
     }
 

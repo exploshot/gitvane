@@ -94,6 +94,7 @@ pub enum AuthorPublishRefusal {
     Busy,
     Corrupt,
     RevisionExhausted,
+    EarlierIdentity,
 }
 
 struct GitAuthor;
@@ -756,6 +757,7 @@ pub async fn publish_author_run(
     record: &AgentRunRecord,
     store: &SqlStore,
     environment: GitEnvironmentPolicy,
+    replace: bool,
 ) -> Result<AuthorPublishOutcome> {
     if git_engine::repository_identity(repo_path)?.as_path()
         != std::path::Path::new(&record.run.repository_id)
@@ -775,6 +777,14 @@ pub async fn publish_author_run(
     let artifact = adopt_author_commits(repo_path, record, artifact, environment)?;
     let delivery = author_delivery(record, &artifact)?;
     admit_agent_commit(store, &record.run, &artifact)?;
+    let artifact = match earlier_publication(repo_path, delivery.as_ref())? {
+        Some(replacement) if replace => replacement,
+        Some(_) => {
+            let reason = AuthorPublishRefusal::EarlierIdentity;
+            return Ok(AuthorPublishOutcome::Refused { reason });
+        }
+        None => artifact,
+    };
     let outcome = publish_author_artifact(repo_path, artifact, environment)?;
     if let (
         Some(delivery),
@@ -784,6 +794,33 @@ pub async fn publish_author_run(
         record_delivery(store, &record.run, delivery).await;
     }
     Ok(outcome)
+}
+
+fn earlier_publication(
+    repo_path: &str,
+    delivery: Option<&StoredAgentRunDelivery>,
+) -> Result<Option<AuthorArtifact>> {
+    let Some(delivery) = delivery else { return Ok(None) };
+    let Some(range) = &delivery.commits else { return Ok(None) };
+    let id = LocalPullRequestId::parse(&delivery.local_pull_request_id)?;
+    let OpenLocalPullRequestOutcome::Found(earlier) = GitAuthor.open(repo_path, &id)? else {
+        return Ok(None);
+    };
+    if earlier.state != LocalPullRequestState::Open
+        || !git_engine::is_earlier_agent_version(
+            repo_path,
+            &range.base_oid,
+            &earlier.head_oid,
+            &range.head_oid,
+        )?
+    {
+        return Ok(None);
+    }
+    Ok(Some(AuthorArtifact::Revision {
+        id: delivery.local_pull_request_id.clone(),
+        expected_revision_oid: earlier.revision_oid,
+        head_oid: range.head_oid.clone(),
+    }))
 }
 
 pub(crate) fn adopt_author_commits(

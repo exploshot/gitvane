@@ -371,6 +371,7 @@ arg-agent-run-author-account = Mit diesem Modellkonto statt mit dem Agent aus de
 arg-agent-run-author-issue = Einen Run eines Feature-Autors für diesen Tracker-Schlüssel starten
 about-agent-run-publish = Einen abgeschlossenen Autor-Run als lokalen Pull Request veröffentlichen
 arg-agent-run-publish-run-id = Abgeschlossener Autor-Run, der veröffentlicht wird
+arg-agent-run-publish-yes = Das Ergebnis ersetzen, das dieser Run schon unter dem Namen des Agenten veröffentlicht hat
 about-agent-run-session = Die festgehaltene microVM-Sitzung zeigen
 about-agent-run-owners = Zeigen, wem die Worktrees der Agents gehören
 about-agent-run-owner-field = Einen begrenzten Teil eines Feldes zum Besitz eines Agent-Worktrees lesen

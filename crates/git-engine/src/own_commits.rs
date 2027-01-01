@@ -162,6 +162,39 @@ pub fn adopt_agent_commits(
     Ok(tip.to_string())
 }
 
+pub fn is_earlier_agent_version(
+    repo_path: &str,
+    base_oid: &str,
+    earlier_oid: &str,
+    head_oid: &str,
+) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    let base = Oid::from_str(base_oid).map_err(failed)?;
+    let since_base = |tip: &str| -> Result<Vec<Oid>, Error> {
+        commits_beyond(&repo, &[Oid::from_str(tip).map_err(failed)?], &[base])
+    };
+    let (earlier, head) = (since_base(earlier_oid)?, since_base(head_oid)?);
+    if earlier_oid == head_oid || earlier.len() != head.len() {
+        return Ok(false);
+    }
+    for (old, new) in earlier.into_iter().zip(head) {
+        let old = repo.find_commit(old).map_err(failed)?;
+        let new = repo.find_commit(new).map_err(failed)?;
+        let replaces = |was: git2::Signature<'_>, is: git2::Signature<'_>| {
+            was.email_bytes() == GUEST_AGENT_EMAIL.as_bytes()
+                || (was.name_bytes(), was.email_bytes()) == (is.name_bytes(), is.email_bytes())
+        };
+        if old.tree_id() != new.tree_id()
+            || old.message_raw_bytes() != new.message_raw_bytes()
+            || !replaces(old.author(), new.author())
+            || !replaces(old.committer(), new.committer())
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn refuse_oversized_log(repo: &Repository) -> Result<(), Error> {
     let path = repo.path().join("logs").join(HEAD_REF);
     let refused =

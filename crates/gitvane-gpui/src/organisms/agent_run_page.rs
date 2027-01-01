@@ -444,14 +444,26 @@ pub fn agent_run_page(page: RunPage, on_action: &Handler) -> Div {
 }
 
 pub fn agent_run_confirmation(model: &AgentRunsModel, on_action: &Handler) -> Option<AnyElement> {
-    let subject = model.pending_confirmation()?;
+    let (subject, control) = model.pending_confirmation()?;
+    let (title, warning, confirm) = match control {
+        RunControl::Publish => (
+            copy::AGENT_RUNS_REPLACE_TITLE.as_str(),
+            copy::AGENT_RUNS_REPLACE_WARNING.as_str(),
+            copy::AGENT_RUNS_REPLACE_CONFIRM.as_str(),
+        ),
+        _ => (
+            copy::AGENT_RUNS_CONFIRM_TITLE.as_str(),
+            copy::AGENT_RUNS_CANCEL_WARNING.as_str(),
+            RunControl::Cancel.label(),
+        ),
+    };
     Some(
         modal_around(discard_confirmation(
             AGENT_RUN_CONFIRMATION,
-            copy::AGENT_RUNS_CONFIRM_TITLE.as_str(),
+            title,
             &subject,
-            copy::AGENT_RUNS_CANCEL_WARNING.as_str(),
-            RunControl::Cancel.label(),
+            warning,
+            confirm,
             Box::new(action_click(on_action, AgentRunAction::ConfirmControl)),
             Box::new(action_click(on_action, AgentRunAction::DismissConfirm)),
         ))

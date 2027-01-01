@@ -387,7 +387,8 @@ pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges_bounded,
 };
 pub use own_commits::{
-    adopt_agent_commits, amended_commits, is_own_commit, worktree_created_commits,
+    adopt_agent_commits, amended_commits, is_earlier_agent_version, is_own_commit,
+    worktree_created_commits,
 };
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{

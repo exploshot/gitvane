@@ -86,6 +86,8 @@ pub enum AgentRunOperation {
     Publish {
         #[serde(rename = "runId")]
         run_id: AgentRunId,
+        #[serde(default)]
+        replace: bool,
     },
     Session {
         #[serde(rename = "runId")]
@@ -369,9 +371,9 @@ pub async fn execute(
             let artifact = services.get_author_artifact(run_id).await?;
             bounded_read(AgentRunResult::Author(artifact))
         }
-        AgentRunOperation::Publish { run_id } => {
+        AgentRunOperation::Publish { run_id, replace } => {
             admitted_run(services, admission, run_id).await?;
-            let outcome = services.publish_author(Arc::clone(admission), run_id).await?;
+            let outcome = services.publish_author(Arc::clone(admission), run_id, replace).await?;
             bounded_read(AgentRunResult::Publish(outcome))
         }
         AgentRunOperation::Session { run_id } => {

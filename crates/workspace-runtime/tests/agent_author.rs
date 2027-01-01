@@ -94,6 +94,7 @@ async fn publishing_author_result_creates_once_and_advances_with_revision() {
             &record(format!("author:{base}:Review"), RunState::Completed),
             &sql,
             GitEnvironmentPolicy::ScrubInherited,
+            false,
         )
         .await,
         Err(Error::RepositoryNotInSession { .. })
@@ -205,9 +206,15 @@ async fn pruned_author_runs_do_not_adopt_an_unrecorded_pull_request_head() {
         panic!("expected created pull request");
     };
     assert_eq!(
-        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
-            .await
-            .expect("removed new run"),
+        publish_author_run(
+            repository_path,
+            &run,
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+            false
+        )
+        .await
+        .expect("removed new run"),
         AuthorPublishOutcome::Unavailable {
             reason: AuthorArtifactUnavailableReason::WorktreeMissing,
         },
@@ -225,9 +232,15 @@ async fn pruned_author_runs_do_not_adopt_an_unrecorded_pull_request_head() {
     assert!(matches!(advanced, AdvanceLocalPullRequestHeadOutcome::Advanced(_)));
     run.task_ref = format!("local-pr:{id}:{}:{head}", created.revision_oid);
     assert_eq!(
-        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
-            .await
-            .expect("removed revision run"),
+        publish_author_run(
+            repository_path,
+            &run,
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+            false
+        )
+        .await
+        .expect("removed revision run"),
         AuthorPublishOutcome::Unavailable {
             reason: AuthorArtifactUnavailableReason::WorktreeMissing,
         },
@@ -318,23 +331,46 @@ async fn publishing_commits_leftover_files_unless_they_hold_a_sign_in_token() {
     std::fs::write(&written, format!("token ya29.{}", "A1".repeat(20))).expect("token file");
 
     assert_eq!(
-        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
-            .await
-            .expect("refused publish"),
+        publish_author_run(
+            repository_path,
+            &run,
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+            false
+        )
+        .await
+        .expect("refused publish"),
         AuthorPublishOutcome::Unavailable { reason: AuthorArtifactUnavailableReason::SignInToken },
     );
     std::fs::write(&written, "written").expect("clean file");
 
     assert!(matches!(
-        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
-            .await
-            .expect("publish"),
+        publish_author_run(
+            repository_path,
+            &run,
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+            false
+        )
+        .await
+        .expect("publish"),
         AuthorPublishOutcome::Published { .. }
     ));
 }
 
-#[tokio::test]
-async fn published_agent_commits_carry_the_identity_of_the_person() {
+struct AgentCommits {
+    _directory: tempfile::TempDir,
+    repository: Repository,
+    repository_path: String,
+    sql: store::SqlStore,
+    run: AgentRunRecord,
+    linked: Repository,
+    base: Oid,
+    tree: Oid,
+    time: git2::Time,
+}
+
+fn agent_commits() -> AgentCommits {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().canonicalize().expect("canonical").join("repository");
     let repository = Repository::init(&path).expect("repository");
@@ -344,12 +380,12 @@ async fn published_agent_commits_carry_the_identity_of_the_person() {
     config.set_bool("commit.gpgsign", false).expect("unsigned");
     let base = commit(&repository, None, "base");
     repository.set_head("refs/heads/main").expect("head");
-    let repository_path = path.to_str().expect("repository path");
+    let repository_path = path.to_str().expect("repository path").to_owned();
     let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
     let mut run = record(format!("author:{base}:Review"), RunState::Completed);
     run.run.created_at_ms = 0;
     let identity = git_engine::create_agent_worktree(
-        repository_path,
+        &repository_path,
         run.run.run_id,
         WorktreeId::from_bytes([2; 16]),
     )
@@ -378,8 +414,43 @@ async fn published_agent_commits_carry_the_identity_of_the_person() {
     let mut checkout = git2::build::CheckoutBuilder::new();
     linked.checkout_head(Some(checkout.force())).expect("checkout");
 
-    let publish =
-        || publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited);
+    let tree_id = tree.id();
+    drop((base_tree, entries, config, tree));
+    AgentCommits {
+        _directory: directory,
+        repository,
+        repository_path,
+        sql,
+        run,
+        linked,
+        base,
+        tree: tree_id,
+        time,
+    }
+}
+
+#[tokio::test]
+async fn published_agent_commits_carry_the_identity_of_the_person() {
+    let AgentCommits {
+        _directory,
+        repository,
+        repository_path,
+        sql,
+        run,
+        linked,
+        base,
+        tree,
+        time,
+    } = agent_commits();
+    let publish = || {
+        publish_author_run(
+            &repository_path,
+            &run,
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+            false,
+        )
+    };
     assert!(matches!(publish().await.expect("publish"), AuthorPublishOutcome::Published { .. }));
     let tip = linked.head().expect("head").target().expect("tip");
     assert!(matches!(publish().await.expect("again"), AuthorPublishOutcome::Published { .. }));
@@ -398,5 +469,33 @@ async fn published_agent_commits_carry_the_identity_of_the_person() {
     assert_eq!(written[0].committer().email().expect("email"), "person@example.test");
     assert_eq!(written[1].committer().email().expect("email"), "other@example.test");
     assert_eq!(written[2].author().when(), time);
-    assert_eq!(written[2].tree_id(), tree.id());
+    assert_eq!(written[2].tree_id(), tree);
+}
+
+#[tokio::test]
+async fn an_earlier_publication_under_the_agent_is_replaced_only_when_confirmed() {
+    let AgentCommits { _directory, repository, repository_path, sql, run, .. } = agent_commits();
+    let policy = GitEnvironmentPolicy::ScrubInherited;
+    let earlier = author_artifact(&repository_path, &run).expect("artifact");
+    publish_author_artifact(&repository_path, earlier, policy).expect("earlier publication");
+    let id = LocalPullRequestId::parse(&format!("local-{}", run.run.run_id)).expect("id");
+    let published = || match git_engine::open_local_pull_request(&repository_path, &id) {
+        Ok(git_engine::OpenLocalPullRequestOutcome::Found(found)) => {
+            let head = Oid::from_str(&found.head_oid).expect("head");
+            let commit = repository.find_commit(head).expect("commit");
+            commit.author().email().expect("email").to_owned()
+        }
+        other => panic!("no pull request: {other:?}"),
+    };
+
+    let refused = publish_author_run(&repository_path, &run, &sql, policy, false).await;
+    assert_eq!(
+        refused.expect("asked"),
+        AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::EarlierIdentity },
+    );
+    assert_eq!(published(), "gitvane-agent@localhost");
+
+    let replaced = publish_author_run(&repository_path, &run, &sql, policy, true).await;
+    assert!(matches!(replaced.expect("replaced"), AuthorPublishOutcome::Published { .. }));
+    assert_eq!(published(), "person@example.test");
 }

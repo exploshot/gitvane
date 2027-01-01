@@ -23,6 +23,7 @@ use super::external_browser::open_external;
 use super::settings::report_to;
 use crate::atoms::{ActionHandler, SearchInput, search_state, split_gutter, split_pane_handle};
 use gitvane_core::agent_run_choice_copy::AGENTS_DOCS_URL;
+use workspace_runtime::agent_author::{AuthorPublishOutcome, AuthorPublishRefusal};
 use workspace_runtime::agent_runs::{RunOutputRead, repository_unavailable_reason};
 use workspace_runtime::flows;
 
@@ -836,11 +837,11 @@ impl AgentsView {
         );
     }
 
-    fn publish(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+    fn publish(&mut self, run_id: AgentRunId, replace: bool, cx: &mut Context<Self>) {
         let Some(folder) = self.runs.folder_of(run_id) else {
             return;
         };
-        let work = self.runs_backend.publish(folder, run_id);
+        let work = self.runs_backend.publish(folder, run_id, replace);
         self.runs_job(
             RunsJob::new(
                 Some(copy::JOB_PUBLISHING_AGENT_RUN),
@@ -849,8 +850,16 @@ impl AgentsView {
             ),
             work,
             move |view, outcome, cx| {
-                let (severity, summary) = publish_notice(&outcome);
-                push_severity(&view.messages, severity, summary, None, None, cx);
+                if let AuthorPublishOutcome::Refused {
+                    reason: AuthorPublishRefusal::EarlierIdentity,
+                } = outcome
+                {
+                    view.runs.ask_replace(run_id);
+                    cx.notify();
+                } else {
+                    let (severity, summary) = publish_notice(&outcome);
+                    push_severity(&view.messages, severity, summary, None, None, cx);
+                }
                 if view.selected_run_id() == Some(run_id) {
                     view.load_detail(run_id, false, cx);
                 }
@@ -1158,7 +1167,7 @@ impl AgentsView {
             RunControl::Finish => self.runs_backend.finish(run_id, revision),
             RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
             RunControl::RunAgain => return self.rerun(run_id, cx),
-            RunControl::Publish => return self.publish(run_id, cx),
+            RunControl::Publish => return self.publish(run_id, false, cx),
         };
         self.runs_job(
             RunsJob::new(
@@ -1264,11 +1273,11 @@ impl AgentsView {
                     self.run_control(request, cx);
                 }
             }
-            AgentRunAction::ConfirmControl => {
-                if let Some(request) = self.runs.confirm() {
-                    self.run_control(request, cx);
-                }
-            }
+            AgentRunAction::ConfirmControl => match self.runs.confirm() {
+                Some((run_id, _, RunControl::Publish)) => self.publish(run_id, true, cx),
+                Some(request) => self.run_control(request, cx),
+                None => {}
+            },
             AgentRunAction::DismissConfirm => self.runs.cancel_confirm(),
             AgentRunAction::AnswerToolCall { call_id, approve } => {
                 self.answer_tool_call(&call_id, approve, cx);

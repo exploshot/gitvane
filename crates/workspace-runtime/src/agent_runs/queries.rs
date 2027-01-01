@@ -552,6 +552,7 @@ impl RunServices {
         &self,
         admission: Arc<RepositoryAdmission>,
         run_id: AgentRunId,
+        replace: bool,
     ) -> Result<AuthorPublishOutcome> {
         let record = self.store.get_agent_run(run_id).await?;
         if Path::new(&record.run.repository_id) != admission.common() {
@@ -581,6 +582,7 @@ impl RunServices {
                     &record,
                     sql.as_ref(),
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    replace,
                 ))
             },
         )

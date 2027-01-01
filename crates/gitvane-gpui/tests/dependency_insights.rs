@@ -909,52 +909,14 @@ fn a_manifest_filter_lists_what_the_manifest_uses_under_another_manifest() {
     assert_eq!(names, ["first", "shared"]);
 }
 
-#[test]
-fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
+fn fixes_shown(installed: &str, findings: Vec<AdvisoryFinding>) -> Vec<Option<String>> {
     let identity = root_identity();
-    let advisory = |id: &str, ranges: [(&str, &str); 2]| AdvisoryFinding {
-        identifier: AdvisoryIdentifier::canonical(id, Vec::new()),
-        affected_ranges: ranges
-            .into_iter()
-            .map(|(introduced, fixed)| AdvisoryVersionRange {
-                kind: AdvisoryRangeKind::Semver,
-                introduced: introduced.to_owned(),
-                fixed: Some(fixed.to_owned()),
-                last_affected: None,
-                limit: None,
-            })
-            .collect(),
-        affected_versions: Vec::new(),
-        fixed_versions: ranges.into_iter().map(|(_, fixed)| fixed.to_owned()).collect(),
-        severity: AdvisorySeverity::Unavailable,
-        summary: String::new(),
-        links: Vec::new(),
-        source_licence: String::new(),
-        withdrawn: false,
-        notice: None,
-    };
     let mut vulnerable =
-        matched_insight(identity.clone(), "4.4.0", DependencyInsightStatus::Vulnerable);
-    vulnerable.findings = vec![
-        advisory("RUSTSEC-1", [("0", "5.19.3"), ("6.0.0", "6.12.0")]),
-        advisory("RUSTSEC-2", [("0", "5.19.1"), ("6.0.0", "6.9.0")]),
-        advisory("RUSTSEC-3", [("0", "5.19.2"), ("6.0.0", "6.10.0")]),
-        AdvisoryFinding {
-            affected_ranges: vec![AdvisoryVersionRange {
-                kind: AdvisoryRangeKind::Semver,
-                introduced: "0".to_owned(),
-                fixed: None,
-                last_affected: None,
-                limit: None,
-            }],
-            fixed_versions: Vec::new(),
-            notice: Some(AdvisoryNotice::Unmaintained),
-            ..advisory("RUSTSEC-4", [("0", "9.0.0"), ("10.0.0", "10.1.0")])
-        },
-    ];
+        matched_insight(identity.clone(), installed, DependencyInsightStatus::Vulnerable);
+    vulnerable.findings = findings;
     let node = DependencyNode {
         identity: identity.clone(),
-        resolved_version: "4.4.0".to_owned(),
+        resolved_version: installed.to_owned(),
         requires: Vec::new(),
         used_by: 0,
         used_in: vec![0],
@@ -989,14 +951,80 @@ fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
     else {
         panic!("inventory rows");
     };
-    let fixed: Vec<_> = lines
+    lines
         .iter()
         .filter_map(|line| match line {
-            DependencyLineView::Row(row) => Some(row.fixed_from.as_deref()),
+            DependencyLineView::Row(row) => Some(row.fixed_from.clone()),
             _ => None,
         })
-        .collect();
-    assert_eq!(fixed, [Some("5.19.3")]);
+        .collect()
+}
+
+#[test]
+fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
+    let advisory = |id: &str, ranges: [(&str, &str); 2]| AdvisoryFinding {
+        identifier: AdvisoryIdentifier::canonical(id, Vec::new()),
+        affected_ranges: ranges
+            .into_iter()
+            .map(|(introduced, fixed)| AdvisoryVersionRange {
+                kind: AdvisoryRangeKind::Semver,
+                introduced: introduced.to_owned(),
+                fixed: Some(fixed.to_owned()),
+                last_affected: None,
+                limit: None,
+            })
+            .collect(),
+        affected_versions: Vec::new(),
+        fixed_versions: ranges.into_iter().map(|(_, fixed)| fixed.to_owned()).collect(),
+        severity: AdvisorySeverity::Unavailable,
+        summary: String::new(),
+        links: Vec::new(),
+        source_licence: String::new(),
+        withdrawn: false,
+        notice: None,
+    };
+    let findings = vec![
+        advisory("RUSTSEC-1", [("0", "5.19.3"), ("6.0.0", "6.12.0")]),
+        advisory("RUSTSEC-2", [("0", "5.19.1"), ("6.0.0", "6.9.0")]),
+        advisory("RUSTSEC-3", [("0", "5.19.2"), ("6.0.0", "6.10.0")]),
+        AdvisoryFinding {
+            affected_ranges: vec![AdvisoryVersionRange {
+                kind: AdvisoryRangeKind::Semver,
+                introduced: "0".to_owned(),
+                fixed: None,
+                last_affected: None,
+                limit: None,
+            }],
+            fixed_versions: Vec::new(),
+            notice: Some(AdvisoryNotice::Unmaintained),
+            ..advisory("RUSTSEC-4", [("0", "9.0.0"), ("10.0.0", "10.1.0")])
+        },
+    ];
+    assert_eq!(fixes_shown("4.4.0", findings), [Some("5.19.3".to_owned())]);
+}
+
+#[test]
+fn a_fix_in_one_range_is_offered_although_a_later_range_is_open() {
+    let range = |introduced: &str, fixed: Option<&str>| AdvisoryVersionRange {
+        kind: AdvisoryRangeKind::Semver,
+        introduced: introduced.to_owned(),
+        fixed: fixed.map(str::to_owned),
+        last_affected: None,
+        limit: None,
+    };
+    let finding = AdvisoryFinding {
+        identifier: AdvisoryIdentifier::canonical("RUSTSEC-1", Vec::new()),
+        affected_ranges: vec![range("0", Some("1.0.0")), range("2.0.0", None)],
+        affected_versions: Vec::new(),
+        fixed_versions: vec!["1.0.0".to_owned()],
+        severity: AdvisorySeverity::Unavailable,
+        summary: String::new(),
+        links: Vec::new(),
+        source_licence: String::new(),
+        withdrawn: false,
+        notice: None,
+    };
+    assert_eq!(fixes_shown("0.5.0", vec![finding]), [Some("1.0.0".to_owned())]);
 }
 
 #[test]

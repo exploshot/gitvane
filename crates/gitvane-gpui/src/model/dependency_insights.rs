@@ -2126,7 +2126,7 @@ fn has_remedy(record: &AdvisoryFinding) -> bool {
         .iter()
         .all(|range| range.fixed.is_some() || range.last_affected.is_some());
     let listed = !record.affected_ranges.is_empty() || !record.affected_versions.is_empty();
-    listed && bounded
+    !record.fixed_versions.is_empty() || listed && bounded
 }
 
 pub(super) fn only_unmaintained(findings: &[AdvisoryFinding]) -> bool {

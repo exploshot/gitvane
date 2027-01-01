@@ -805,7 +805,7 @@ rustls@0.23.46 | Apache-2.0 OR ISC OR MIT
 rustversion@1.0.23 | MIT OR Apache-2.0
 rusty-fork@0.3.1 | MIT/Apache-2.0
 rustybuzz@0.20.1 | MIT
-ruzstd@0.8.3 | MIT
+ruzstd@0.9.1 | MIT
 ryu@1.0.23 | Apache-2.0 OR BSL-1.0
 safe_arch@0.7.4 | Zlib OR Apache-2.0 OR MIT
 same-file@1.0.6 | Unlicense/MIT
@@ -1208,9 +1208,9 @@ yoke@0.8.4 | Unicode-3.0
 zbus-lockstep-macros@0.5.2 | MIT
 zbus-lockstep@0.5.2 | MIT
 zbus@4.4.0 | MIT
-zbus@5.19.2 | MIT
+zbus@5.19.3 | MIT
 zbus_macros@4.4.0 | MIT
-zbus_macros@5.19.2 | MIT
+zbus_macros@5.19.3 | MIT
 zbus_names@3.0.0 | MIT
 zbus_names@4.3.4 | MIT
 zbus_xml@5.2.1 | MIT

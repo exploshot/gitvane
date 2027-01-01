@@ -17,8 +17,7 @@ use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::MessageRow;
 use crate::model::times::message_label;
 use crate::molecules::{
-    MessageCardProps, icon_empty_state, message_card, message_detail, message_dismiss,
-    message_text, repeat_badge,
+    MessageCardProps, icon_empty_state, message_card, message_detail, message_dismiss, repeat_badge,
 };
 use crate::theme;
 
@@ -40,27 +39,20 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
     let time_selector = message_time_selector(id);
     let count_selector = message_count_selector(id);
     let count = row.count();
-    let source = row.head.source_line();
-    let bare_source = row.head.source;
     let summary = row.head.summary.clone();
+    let title = row.head.title();
     let header_extra = (count > 1)
         .then(|| repeat_badge(count).debug_selector(move || count_selector).into_any_element())
         .into_iter()
         .collect();
-    let summary_text = (summary.as_ref() != source.as_ref()
-        && summary.as_ref() != bare_source.as_str())
-    .then(|| message_text(summary.clone().into()).into_any_element());
     let detail_text = row
         .head
         .detail
         .clone()
-        .filter(|detail| {
-            detail.as_ref() != summary.as_ref()
-                && detail.as_ref() != source.as_ref()
-                && detail.as_ref() != bare_source.as_str()
-        })
+        .filter(|detail| detail.as_ref() != summary.as_ref() && *detail != title)
         .map(|detail| message_detail(detail).into_any_element());
     let footer = layout::inline(px(theme::SPACE_6_PX))
+        .flex_wrap()
         .justify_between()
         .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .text_color(rgb(palette.text_muted))
@@ -69,6 +61,9 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
         )
         .child(
             layout::inline(px(theme::SPACE_6_PX))
+                .flex_wrap()
+                .justify_end()
+                .ml_auto()
                 .children(
                     row.head
                         .action
@@ -103,7 +98,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
     message_card(MessageCardProps {
         severity_color: severity_color(row.head.severity),
         icon: row.head.severity.toast_kind().icon(),
-        headline: source,
+        headline: title,
         headline_weight: FontWeight::SEMIBOLD,
         header_extra,
         dismiss: message_dismiss(
@@ -112,7 +107,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
             copy::DISMISS_MESSAGE.as_str(),
             move |_, _, cx| dismiss.update(cx, |centre, cx| centre.dismiss_entries(&members, cx)),
         ),
-        body: summary_text.into_iter().chain(detail_text).collect(),
+        body: detail_text.into_iter().collect(),
         footer: Some(footer),
     })
     .debug_selector(move || selector)

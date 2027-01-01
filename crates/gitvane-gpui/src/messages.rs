@@ -499,29 +499,6 @@ pub enum MessageKind {
     AutomaticFetch,
 }
 
-impl MessageKind {
-    pub fn source(self) -> Caption {
-        Caption::from(
-            if matches!(
-                self,
-                Self::ProfileWriterRefreshFailed
-                    | Self::ProfileWriterTransition
-                    | Self::EngineMetricsRefreshFailed
-                    | Self::CopyUnavailable
-                    | Self::ToastUnavailable
-                    | Self::WindowBoundsSaveFailed
-                    | Self::SettingsInvalid
-                    | Self::ExternalOpenFailed
-                    | Self::SettingsFailed
-            ) {
-                copy::MESSAGE_SOURCE_APPLICATION
-            } else {
-                copy::MESSAGE_SOURCE_OPERATION
-            },
-        )
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageKey {
     pub group: String,
@@ -591,22 +568,20 @@ pub struct Message {
     pub detail: Option<SharedString>,
     pub key: Option<MessageKey>,
     pub action: Option<ToastAction>,
-    pub source: Caption,
     pub repository: Option<SharedString>,
 }
 
 impl Message {
-    pub fn source_line(&self) -> SharedString {
+    pub fn title(&self) -> SharedString {
         match &self.repository {
-            Some(label) => copy::repository_source(&self.source, label).into(),
-            None => self.source.into(),
+            Some(label) => copy::repository_source(&self.summary, label).into(),
+            None => self.summary.clone().into(),
         }
     }
 }
 
 struct MessageOrigin {
     key: Option<MessageKey>,
-    source: Caption,
     repository: Option<SharedString>,
     detail_in_body: bool,
     note: Option<SharedString>,
@@ -614,23 +589,11 @@ struct MessageOrigin {
 
 impl MessageOrigin {
     fn operation() -> Self {
-        Self {
-            key: None,
-            source: copy::MESSAGE_SOURCE_OPERATION.into(),
-            repository: None,
-            detail_in_body: false,
-            note: None,
-        }
+        Self { key: None, repository: None, detail_in_body: false, note: None }
     }
 
     fn keyed(key: MessageKey, repository: Option<SharedString>) -> Self {
-        Self {
-            source: key.kind.source(),
-            key: Some(key),
-            repository,
-            detail_in_body: false,
-            note: None,
-        }
+        Self { key: Some(key), repository, detail_in_body: false, note: None }
     }
 }
 
@@ -1540,7 +1503,6 @@ impl MessageCentre {
             detail: detail.map(SharedString::from),
             key: origin.key,
             action,
-            source: origin.source,
             repository: origin.repository,
         });
         self.evict_notices();

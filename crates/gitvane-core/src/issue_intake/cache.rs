@@ -23,7 +23,7 @@ use crate::issue_trackers::{bound_connections, issue_prefix, preview_admission_h
 use crate::provider_commands::{list_provider_issues_impl, post_provider_issue_comment_impl};
 use crate::provider_environment::ProviderEnvironment;
 use crate::repository_pull_requests::cached_repository;
-use crate::stored_reads::{self, StoredItem};
+use crate::stored_reads::{self, StoredItem, now_millis};
 
 const ACCOUNT_CHANGED: &str = "Issue account changed during refresh";
 const INVALID_PAGE: &str = "Invalid cached issue page";
@@ -44,10 +44,6 @@ impl IssuePage for StoredIssueOutcome {
             CacheKey::Forge { .. } => Err(invalid(INVALID_PAGE)),
         }
     }
-}
-
-fn now_millis() -> Result<i64> {
-    workspace_runtime::unix_millis::now().map_err(|_| invalid(CLOCK_UNAVAILABLE))
 }
 
 pub type IssueMarks = BTreeMap<(String, String), i64>;

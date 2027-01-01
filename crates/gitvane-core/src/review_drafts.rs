@@ -572,46 +572,13 @@ async fn ensure_submission_target_matches_draft(
     Ok((provider_repository.full_path, gitlab))
 }
 
-pub async fn submit_review_draft_impl(
-    store: &store::SqlStore,
-    provider: &impl ReviewDraftProvider,
-    clock: &dyn Clock,
-    request: SubmitReviewDraftRequest,
-) -> Result<SubmitReviewDraftReceipt, Error> {
-    submit_review_draft_within(store, provider, clock, request, SUBMIT_REVIEW_PROVIDER_TIMEOUT)
-        .await
-}
-
-pub async fn submit_review_draft_within(
-    store: &store::SqlStore,
-    provider: &impl ReviewDraftProvider,
-    clock: &dyn Clock,
-    request: SubmitReviewDraftRequest,
-    provider_timeout: Duration,
-) -> Result<SubmitReviewDraftReceipt, Error> {
-    submit_held_review_draft(store, provider, clock, request, None, &[], provider_timeout).await
-}
-
 pub async fn submit_review_draft_on_file(
-    store: &store::SqlStore,
-    provider: &impl ReviewDraftProvider,
-    clock: &dyn Clock,
-    request: SubmitReviewDraftRequest,
-    revision: Option<String>,
-    on_file: &[String],
-) -> Result<SubmitReviewDraftReceipt, Error> {
-    let timeout = SUBMIT_REVIEW_PROVIDER_TIMEOUT;
-    submit_held_review_draft(store, provider, clock, request, revision, on_file, timeout).await
-}
-
-async fn submit_held_review_draft(
     store: &store::SqlStore,
     provider: &impl ReviewDraftProvider,
     clock: &dyn Clock,
     request: SubmitReviewDraftRequest,
     expected_revision: Option<String>,
     on_file: &[String],
-    provider_timeout: Duration,
 ) -> Result<SubmitReviewDraftReceipt, Error> {
     let draft_id = store::RecordId::parse(&request.review_draft_id)?;
     let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
@@ -667,7 +634,7 @@ async fn submit_held_review_draft(
     let verdict = provider_verdict(draft.verdict);
 
     let submission = tokio::time::timeout(
-        provider_timeout,
+        SUBMIT_REVIEW_PROVIDER_TIMEOUT,
         provider.submit_review(
             ProviderRepository { full_path: current_path, ..request.repository },
             ReviewSubmission {

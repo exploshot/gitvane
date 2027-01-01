@@ -12,8 +12,8 @@ use shared_types::commit_suggestion::{
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::text_safety::{bounded_line, bounded_passage};
 use shared_types::{
-    CommitMessageRule, CommitNode, DiffTarget, EMPTY_TREE_SHA, GraphPageRequest, GraphSeedFilter,
-    MessageInsights, RepositoryTrackerBinding,
+    CommitMessageRule, CommitNode, DiffTarget, EMPTY_TREE_SHA, GraphPageRequest, MessageInsights,
+    RepositoryTrackerBinding,
 };
 use store::SqlStore;
 use tokio::sync::watch;
@@ -23,8 +23,9 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpPreparedRequest, MaterialCandidate, RepositoryClone,
-    everything_left_out, former_paths, leave_out_ignored_or_unreadable_blocking,
-    material_from_diff, prepare_collected, send, text_candidate,
+    commit_node_for_sha, everything_left_out, former_paths,
+    leave_out_ignored_or_unreadable_blocking, material_from_diff, prepare_collected, send,
+    text_candidate,
 };
 
 const EMPTY_AMEND: &str = "the amended commit would have no changes";
@@ -341,30 +342,6 @@ struct StagedWork {
     amended: Option<CommitNode>,
 }
 
-async fn head_commit<E, F, Fut>(
-    path: PathBuf,
-    head_sha: &str,
-    read: &F,
-) -> std::result::Result<CommitNode, E>
-where
-    E: From<Error>,
-    F: Fn(PathBuf, ReadOperation) -> Fut,
-    Fut: Future<Output = std::result::Result<ReadResult, E>>,
-{
-    let request = GraphPageRequest {
-        seed_filter: Some(GraphSeedFilter {
-            hidden_refs: Vec::new(),
-            solo_ref: Some(head_sha.to_owned()),
-        }),
-        pinned_sha: None,
-        cursor: None,
-        limit: 1,
-    };
-    let page = read(path, ReadOperation::GraphPage { request }).await?.into_graph_page()?;
-    let commit = page.nodes.into_iter().next();
-    Ok(commit.ok_or_else(|| Error::RevisionNotFound { revision: head_sha.to_owned() })?)
-}
-
 async fn staged_work<E, F, Fut>(
     path: PathBuf,
     amend: bool,
@@ -381,7 +358,7 @@ where
     }
     let amended = match (amend, status.head_sha.as_deref()) {
         (false, _) => None,
-        (true, Some(head_sha)) => Some(head_commit(path.clone(), head_sha, read).await?),
+        (true, Some(head_sha)) => Some(commit_node_for_sha(path.clone(), head_sha, read).await?),
         (true, None) => return Err(refused(CommitSuggestionRefusal::NoCommitToAmend).into()),
     };
     let target = match &amended {

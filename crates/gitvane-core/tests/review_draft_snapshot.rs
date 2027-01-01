@@ -13,7 +13,7 @@ use gitvane_core::review_drafts::{
     REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_COMMIT_GONE, REVIEW_DRAFT_STALE_UNDECIDED,
     ReviewDraftProvider, ReviewProviderFuture, change_review_draft_impl, load_review_draft_impl,
     reconcile_review_draft_submission_impl, save_review_draft_impl, settle_review_draft,
-    submit_review_draft_impl, submit_review_draft_on_file,
+    submit_review_draft_on_file,
 };
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{DispatchPhase, Error, RateLimitKind, Result, TransportCause};
@@ -356,7 +356,7 @@ async fn submission_snapshot(refusal: Option<(Error, OutboxState)>) {
         error: refusal.as_ref().map(|(error, _)| error.clone()),
         holds_inline: None,
     };
-    let result = submit_review_draft_impl(&sql, &provider, &clock, request).await;
+    let result = submit_review_draft_on_file(&sql, &provider, &clock, request, None, &[]).await;
     if let Some((error, state)) = refusal {
         assert_eq!(result.unwrap_err().code(), error.code());
         let persisted = sql.find_review_draft(draft_id).await.unwrap().unwrap();
@@ -605,7 +605,9 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
         },
         number: PULL_REQUEST_NUMBER,
     };
-    let refused = submit_review_draft_impl(&sql, &provider, &SystemClock, request.clone()).await;
+    let refused =
+        submit_review_draft_on_file(&sql, &provider, &SystemClock, request.clone(), None, &[])
+            .await;
     assert!(matches!(
         refused,
         Err(Error::Validation { reason }) if reason.starts_with(REVIEW_DRAFT_STALE_UNDECIDED)

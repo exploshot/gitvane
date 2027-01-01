@@ -847,15 +847,6 @@ fn require_selected_account(
     Ok(())
 }
 
-pub async fn sweep_pull_request_inbox_service(
-    provider: &ProviderService,
-    store: &store::SqlStore,
-    gate: &PullRequestInboxGate,
-    clock: &dyn Clock,
-) -> Result<PrInboxSyncSummary, Error> {
-    sweep_pull_request_inbox_service_scoped(provider, store, gate, None, clock).await
-}
-
 pub async fn sweep_pull_request_inbox_service_scoped(
     provider: &ProviderService,
     store: &store::SqlStore,
@@ -868,16 +859,6 @@ pub async fn sweep_pull_request_inbox_service_scoped(
     let reconnect = select_reconnect_accounts(provider.reconnect_required().await?, scope.as_ref());
     require_selected_account(scope.as_ref(), accounts.len(), reconnect.len())?;
     sweep_pull_request_inbox_with(store, gate, &accounts, &reconnect, clock).await
-}
-
-pub async fn poll_pull_request_inbox_service<K: PrInboxChangeSink>(
-    provider: &ProviderService,
-    store: &store::SqlStore,
-    gate: &PullRequestInboxGate,
-    sink: &K,
-    clock: &dyn Clock,
-) -> Result<PrInboxPollOutcome, Error> {
-    poll_pull_request_inbox_service_scoped(provider, store, gate, None, sink, clock).await
 }
 
 pub async fn poll_pull_request_inbox_service_scoped<K: PrInboxChangeSink>(
@@ -946,7 +927,8 @@ pub async fn sweep_pull_request_inbox_refreshing_facts(
     clock: &dyn Clock,
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxSyncSummary, Error> {
-    let summary = sweep_pull_request_inbox_service(provider, store, gate, clock).await?;
+    let summary =
+        sweep_pull_request_inbox_service_scoped(provider, store, gate, None, clock).await?;
     enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
     Ok(summary)
 }
@@ -973,7 +955,8 @@ pub async fn poll_pull_request_inbox_refreshing_facts<K: PrInboxChangeSink>(
     clock: &dyn Clock,
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxPollOutcome, Error> {
-    let outcome = poll_pull_request_inbox_service(provider, store, gate, sink, clock).await?;
+    let outcome =
+        poll_pull_request_inbox_service_scoped(provider, store, gate, None, sink, clock).await?;
     if outcome.changed {
         enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
     }

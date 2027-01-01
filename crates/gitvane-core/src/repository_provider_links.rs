@@ -1401,31 +1401,8 @@ pub async fn resolve_review_tab_repository_impl(
     }
     let mut ungranted_link = None;
     let link = if let Some(link) = existing_link {
-        let (valid, missing_grant) = review_tab_link_validity(
-            store,
-            &admission,
-            &link,
-            account.host.as_str(),
-            origin_port,
-            &provider_repository.full_path,
-            LinkInspection::Admission,
-        )
-        .await?;
-        if valid {
-            Some(link)
-        } else if missing_grant {
-            ungranted_link = Some(link);
-            None
-        } else {
-            let _guard = store.lock_provider_repository(provider_repository.id.clone()).await?;
-            let current = store
-                .find_repository_provider_link_by_provider_repository(
-                    provider_repository.id.clone(),
-                )
-                .await?;
-            if current.as_ref() != Some(&link) {
-                return Err(review_tab_stale_link_changed());
-            }
+        let mut repository_guard = None;
+        loop {
             let (valid, missing_grant) = review_tab_link_validity(
                 store,
                 &admission,
@@ -1437,11 +1414,13 @@ pub async fn resolve_review_tab_repository_impl(
             )
             .await?;
             if valid {
-                Some(link)
-            } else if missing_grant {
+                break Some(link);
+            }
+            if missing_grant {
                 ungranted_link = Some(link);
-                None
-            } else {
+                break None;
+            }
+            if repository_guard.is_some() {
                 let removed = store
                     .remove_repository_provider_link(
                         provider_repository.id.clone(),
@@ -1452,7 +1431,17 @@ pub async fn resolve_review_tab_repository_impl(
                 if removed == 0 {
                     return Err(review_tab_stale_link_changed());
                 }
-                None
+                break None;
+            }
+            repository_guard =
+                Some(store.lock_provider_repository(provider_repository.id.clone()).await?);
+            let current = store
+                .find_repository_provider_link_by_provider_repository(
+                    provider_repository.id.clone(),
+                )
+                .await?;
+            if current.as_ref() != Some(&link) {
+                return Err(review_tab_stale_link_changed());
             }
         }
     } else {

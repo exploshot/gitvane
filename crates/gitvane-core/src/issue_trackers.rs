@@ -2176,7 +2176,7 @@ async fn fetch_issue_list(
         scope,
         lookup_failures,
     } = fetch;
-    if connection.source == TrackerSource::Jira {
+    let (jira_cursor, fetched) = if connection.source == TrackerSource::Jira {
         let jira = match JiraClient::from_keychain(&connection) {
             Err(Error::Validation { reason }) if providers::jira::is_setting_fault(&reason) => {
                 Err(TrackerIssueListFailure::InvalidSetting { reason })
@@ -2213,75 +2213,26 @@ async fn fetch_issue_list(
                 }
             }
         };
-        return settle_issue_list_fetch(
-            service,
-            IssueListSettlement {
-                key,
-                jira_cursor,
-                generation,
-                request_version,
-                connection,
-                offset,
+        (jira_cursor, fetched)
+    } else {
+        let Some(client) = client else {
+            service
+                .issue_lists
+                .remove_if_current(&key, &connection.connection_id, generation, request_version)
+                .await;
+            return Ok(TrackerIssueListOutcome::Unavailable {
+                reason: TrackerIssueListFailure::SignInRequired,
                 lookup_failures,
-            },
-            fetched,
-        )
-        .await;
-    }
-    let Some(client) = client else {
-        service
-            .issue_lists
-            .remove_if_current(&key, &connection.connection_id, generation, request_version)
-            .await;
-        return Ok(TrackerIssueListOutcome::Unavailable {
-            reason: TrackerIssueListFailure::SignInRequired,
-            lookup_failures,
-        });
+            });
+        };
+        let fetched = match scope {
+            TrackerIssueQuery::Assigned => {
+                client.assigned_open_issues(&project_key, offset).await?
+            }
+            TrackerIssueQuery::Open => client.open_issues(&project_key, offset).await?,
+        };
+        (None, fetched)
     };
-    let fetched = match scope {
-        TrackerIssueQuery::Assigned => client.assigned_open_issues(&project_key, offset).await?,
-        TrackerIssueQuery::Open => client.open_issues(&project_key, offset).await?,
-    };
-    settle_issue_list_fetch(
-        service,
-        IssueListSettlement {
-            key,
-            jira_cursor: None,
-            generation,
-            request_version,
-            connection,
-            offset,
-            lookup_failures,
-        },
-        fetched,
-    )
-    .await
-}
-
-struct IssueListSettlement {
-    key: IssueListKey,
-    jira_cursor: Option<JiraSearchCursor>,
-    generation: u64,
-    request_version: u64,
-    connection: TrackerConnection,
-    offset: u32,
-    lookup_failures: Vec<TrackerProjectLookupFailure>,
-}
-
-async fn settle_issue_list_fetch(
-    service: &TrackerService,
-    settlement: IssueListSettlement,
-    fetched: TrackerIssueFetch,
-) -> Result<TrackerIssueListOutcome, Error> {
-    let IssueListSettlement {
-        key,
-        jira_cursor,
-        generation,
-        request_version,
-        connection,
-        offset,
-        lookup_failures,
-    } = settlement;
     match fetched {
         TrackerIssueFetch::Page { issues, has_more } => {
             let records = issues

@@ -25,6 +25,7 @@ use workspace_runtime::gitvane_account::{
     RelayFuture, WatchHint, account_status,
 };
 
+const RELAY_URL_NOT_UNICODE: &str = "GitVane account relay url variable is not valid UTF-8";
 const INSECURE_ACCOUNT_RELAY: &str = "GitVane account relay needs https";
 const OPERATION: &str = "gitvane_account";
 const UNAUTHORIZED_STATUS: u16 = 401;

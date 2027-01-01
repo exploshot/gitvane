@@ -508,6 +508,42 @@ async fn an_automatic_review_waits_for_the_setting_and_keeps_forks_off_this_comp
 }
 
 #[tokio::test]
+async fn a_run_on_this_computer_checks_the_head_commit_without_reading_the_working_tree() {
+    let fixture = live_fixture().await;
+    let path = fixture.path.to_str().expect("path UTF-8");
+    fixture
+        .services
+        .set_repository_choice(path, shared_types::RepositoryAgentChoice::OnThisComputer)
+        .expect("repository choice");
+    let repository = git2::Repository::open(&fixture.path).expect("repository");
+    for remote in ["origin", "fork"] {
+        repository.remote(remote, "https://example.invalid/repository.git").expect("remote");
+    }
+    let published = repository.head().and_then(|head| head.peel_to_commit()).expect("head").id();
+    let signature = git_fixtures::signature("Fixture", "fixture@example.invalid");
+    let foreign = commit_blob_tree(&repository, None, &[published], &[], "foreign", &signature);
+    for (reference, target) in [
+        ("refs/remotes/origin/main", published),
+        ("refs/remotes/fork/main", foreign),
+        ("refs/heads/work", foreign),
+    ] {
+        repository.reference(reference, target, true, "fixture").expect("reference");
+    }
+    repository.set_head("refs/heads/work").expect("work branch");
+    std::fs::write(repository.path().join("index"), "unreadable").expect("unreadable index");
+    let refused = fixture.services.submit(request(&fixture.path)).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(Error::AgentRun {
+                reason: AgentRunError::ForkConfirmationRequired { head_commit, .. },
+            }) if *head_commit == foreign.to_string()
+        ),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_lease_ledger_held_by_an_older_version_refuses_the_run_before_its_checkout() {
     let fixture = live_fixture().await;
     let admission = fixture.scope.admit(&fixture.path).expect("admission");

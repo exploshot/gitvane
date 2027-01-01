@@ -65,7 +65,7 @@ impl RunServices {
         }
         let commit = match record.run.worktree_path.as_deref() {
             Some(_) if record.resume_session_id.is_some() => return Ok(()),
-            Some(worktree) => git_engine::get_repository_status(worktree)?.head_sha,
+            Some(worktree) => git_engine::resolve_head_commit(worktree)?,
             None => planned_run_commit(source, record.run.kind, &record.task_ref)?,
         };
         self.require_fork_confirmation(
@@ -199,7 +199,7 @@ impl RunServices {
         if self.resolve_isolation_choice_for_path(path)? != IsolationClass::Host {
             return Ok(());
         }
-        let head = git_engine::get_repository_status(path)?.head_sha;
+        let head = git_engine::resolve_head_commit(path)?;
         self.require_fork_confirmation_for_path(path, head.as_deref())?;
         let target = git_engine::resolve_revision(path, target_branch)?;
         self.require_fork_confirmation_for_path(path, Some(&target))

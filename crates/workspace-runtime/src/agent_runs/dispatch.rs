@@ -1380,7 +1380,7 @@ impl RunServices {
             .canonical_path
             .to_str()
             .ok_or_else(|| run_error(AgentRunError::EnvironmentRepositoryUnavailable))?;
-        let head = git_engine::get_repository_status(worktree_path)?.head_sha;
+        let head = git_engine::resolve_head_commit(worktree_path)?;
         if prepared.resume_session_id.is_none() {
             self.require_fork_confirmation(
                 prepared.run.required_isolation,

@@ -448,7 +448,7 @@ pub(crate) fn planned_run_commit(
 ) -> Result<Option<String>> {
     match task_run_commit(kind, task_ref)? {
         Some(commit) => Ok(Some(commit)),
-        None => Ok(git_engine::get_repository_status(repo_path)?.head_sha),
+        None => git_engine::resolve_head_commit(repo_path),
     }
 }
 

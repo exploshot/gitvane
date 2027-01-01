@@ -118,6 +118,111 @@ async fn an_ending_app_stops_the_test_command_and_waits_for_it() {
     stop_bisect(repo_path, &state.worktree_path);
 }
 
+struct OwnedBisect {
+    _store_scratch: tempfile::TempDir,
+    _directory: tempfile::TempDir,
+    store: Arc<store::SqlStore>,
+    common: std::path::PathBuf,
+    path: String,
+    state: shared_types::bisect::BisectState,
+}
+
+fn owned_bisect(
+    history: impl FnOnce(&git2::Repository, &git2::Signature<'_>) -> [git2::Oid; 3],
+) -> (OwnedBisect, [git2::Oid; 3]) {
+    let store_scratch = tempfile::tempdir().expect("store scratch");
+    let store = Arc::new(store::open_app_sql_store(store_scratch.path()).expect("store"));
+    let (directory, repository) = git_fixtures::repository();
+    let path = repository.workdir().expect("checkout").to_str().expect("utf8 path").to_owned();
+    let common = repository.commondir().canonicalize().expect("common directory");
+    let commits = history(&repository, &git_fixtures::test_signature());
+    let request = BisectRequest {
+        good: commits[0].to_string(),
+        bad: commits[2].to_string(),
+        first_parent: false,
+        paths: Vec::new(),
+    };
+    let state = git_engine::start_bisect(&path, &request, ENV).expect("owned bisect");
+    let bisect = OwnedBisect {
+        _store_scratch: store_scratch,
+        _directory: directory,
+        store,
+        common,
+        path,
+        state,
+    };
+    (bisect, commits)
+}
+
+fn linear_history(
+    repository: &git2::Repository,
+    signature: &git2::Signature<'_>,
+) -> [git2::Oid; 3] {
+    let good = git_fixtures::commit_blob_tree(
+        repository,
+        Some("HEAD"),
+        &[],
+        &[(TRACKED_FILE, "0")],
+        "root",
+        signature,
+    );
+    let middle = git_fixtures::commit_child_tree(
+        repository,
+        Some("HEAD"),
+        good,
+        &[(TRACKED_FILE, "1")],
+        "middle",
+        signature,
+    );
+    let bad = git_fixtures::commit_child_tree(
+        repository,
+        Some("HEAD"),
+        middle,
+        &[(TRACKED_FILE, "2")],
+        "bad",
+        signature,
+    );
+    [good, middle, bad]
+}
+
+fn foreign_history(
+    repository: &git2::Repository,
+    signature: &git2::Signature<'_>,
+) -> [git2::Oid; 3] {
+    let published = git_fixtures::commit_blob_tree(
+        repository,
+        None,
+        &[],
+        &[(TRACKED_FILE, "0")],
+        "root",
+        signature,
+    );
+    let foreign = git_fixtures::commit_blob_tree(
+        repository,
+        None,
+        &[published],
+        &[(TRACKED_FILE, "1")],
+        "foreign",
+        signature,
+    );
+    repository.remote("origin", "https://example.invalid/repository.git").expect("remote");
+    repository
+        .reference("refs/remotes/origin/main", published, true, "fixture")
+        .expect("own branch");
+    repository.reference("refs/remotes/fork/main", foreign, true, "fixture").expect("fork branch");
+    let bad = git_fixtures::commit_child_tree(
+        repository,
+        None,
+        foreign,
+        &[(TRACKED_FILE, "2")],
+        "bad",
+        signature,
+    );
+    repository.reference("refs/remotes/fork/main", bad, true, "fork branch").expect("fork tip");
+    repository.set_head_detached(bad).expect("main checkout head");
+    [published, foreign, bad]
+}
+
 fn no_micro_vm() -> Result<Option<Arc<dyn agents::ContainedWorkerBackend>>, Error> {
     panic!("a host-only bisect run looked for a microVM");
 }
@@ -146,50 +251,11 @@ fn stop_bisect(repo_path: &str, worktree_path: &str) {
 
 #[tokio::test]
 async fn the_exit_code_table_marks_or_stops_as_designed() {
-    let scratch = tempfile::tempdir().expect("store scratch");
-    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
-    let (_directory, repository) = git_fixtures::repository();
-    let path = repository.workdir().expect("checkout").to_str().expect("utf8 path").to_owned();
-    let common = repository.commondir().canonicalize().expect("common directory");
-    let signature = git_fixtures::test_signature();
-    let head = git_fixtures::commit_blob_tree(
-        &repository,
-        Some("HEAD"),
-        &[],
-        &[(TRACKED_FILE, "0")],
-        "root",
-        &signature,
-    );
-    let middle = git_fixtures::commit_child_tree(
-        &repository,
-        Some("HEAD"),
-        head,
-        &[(TRACKED_FILE, "1")],
-        "middle",
-        &signature,
-    );
-    let bad = git_fixtures::commit_child_tree(
-        &repository,
-        Some("HEAD"),
-        middle,
-        &[(TRACKED_FILE, "2")],
-        "bad",
-        &signature,
-    );
-    let state = git_engine::start_bisect(
-        &path,
-        &BisectRequest {
-            good: head.to_string(),
-            bad: bad.to_string(),
-            first_parent: false,
-            paths: Vec::new(),
-        },
-        ENV,
-    )
-    .expect("owned bisect");
-    let worktree = state.worktree_path;
-    let head = state.current.expect("commit under test");
-    let guest = host_guest(&store, &common);
+    let (bisect, _) = owned_bisect(linear_history);
+    let OwnedBisect { store, common, path, state, .. } = &bisect;
+    let worktree = state.worktree_path.clone();
+    let head = state.current.clone().expect("commit under test");
+    let guest = host_guest(store, common);
 
     let cases: &[(&str, BisectVerdict)] = &[
         ("exit 0", BisectVerdict::Good),
@@ -200,7 +266,7 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
     for &(command, verdict) in cases {
         let outcome = bisect_run::step(
             guest.as_ref(),
-            &path,
+            path,
             &worktree,
             &head,
             command,
@@ -220,7 +286,7 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
     for (command, exit_code) in [("exit 126", 126), ("exit 127", 127), ("exit 200", 200)] {
         let outcome = bisect_run::step(
             guest.as_ref(),
-            &path,
+            path,
             &worktree,
             &head,
             command,
@@ -272,7 +338,7 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
         panic!("a slow command must stop cleanly, got {timed_out:?}");
     };
     assert_eq!(ran.classification, BisectRunClassification::Stop(BisectRunStop::TimedOut));
-    stop_bisect(&path, &worktree);
+    stop_bisect(path, &worktree);
 }
 
 #[tokio::test]
@@ -294,60 +360,14 @@ async fn not_allowed_refuses_before_any_process_starts() {
 
 #[tokio::test]
 async fn an_unconfirmed_foreign_commit_pauses_the_automatic_run() {
-    let scratch = tempfile::tempdir().expect("store scratch");
-    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
-    let (_directory, repository) = git_fixtures::repository();
-    let path = repository.workdir().expect("checkout").to_str().expect("utf8 path").to_owned();
-    let common = repository.commondir().canonicalize().expect("common directory");
-    let signature = git_fixtures::test_signature();
-    let published = git_fixtures::commit_blob_tree(
-        &repository,
-        None,
-        &[],
-        &[(TRACKED_FILE, "0")],
-        "root",
-        &signature,
-    );
-    let foreign = git_fixtures::commit_blob_tree(
-        &repository,
-        None,
-        &[published],
-        &[(TRACKED_FILE, "1")],
-        "foreign",
-        &signature,
-    );
-    repository.remote("origin", "https://example.invalid/repository.git").expect("remote");
-    repository
-        .reference("refs/remotes/origin/main", published, true, "fixture")
-        .expect("own branch");
-    repository.reference("refs/remotes/fork/main", foreign, true, "fixture").expect("fork branch");
-    let bad = git_fixtures::commit_child_tree(
-        &repository,
-        None,
-        foreign,
-        &[(TRACKED_FILE, "2")],
-        "bad",
-        &signature,
-    );
-    repository.reference("refs/remotes/fork/main", bad, true, "fork branch").expect("fork tip");
-    repository.set_head_detached(bad).expect("main checkout head");
-    let state = git_engine::start_bisect(
-        &path,
-        &BisectRequest {
-            good: published.to_string(),
-            bad: bad.to_string(),
-            first_parent: false,
-            paths: Vec::new(),
-        },
-        ENV,
-    )
-    .expect("owned bisect");
+    let (bisect, [_, foreign, _]) = owned_bisect(foreign_history);
+    let OwnedBisect { store, common, path, state, .. } = &bisect;
     assert_eq!(state.current.as_deref(), Some(foreign.to_string().as_str()));
-    let guest = host_guest(&store, &common);
+    let guest = host_guest(store, common);
 
     let outcome = bisect_run::step(
         guest.as_ref(),
-        &path,
+        path,
         &state.worktree_path,
         &foreign.to_string(),
         "exit 0",
@@ -357,7 +377,7 @@ async fn an_unconfirmed_foreign_commit_pauses_the_automatic_run() {
     .await
     .expect("step pauses rather than fails");
     assert!(matches!(outcome, BisectRunStepResult::Paused), "{outcome:?}");
-    stop_bisect(&path, &state.worktree_path);
+    stop_bisect(path, &state.worktree_path);
 }
 
 struct AlreadyCancelled {
@@ -435,47 +455,8 @@ async fn cancel_and_a_time_limit_return_their_outcomes() {
 
 #[tokio::test]
 async fn automatic_run_finishes_and_reports_progress_once_per_step() {
-    let scratch = tempfile::tempdir().expect("store scratch");
-    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
-    let (_directory, repository) = git_fixtures::repository();
-    let path = repository.workdir().expect("checkout").to_str().expect("utf8 path").to_owned();
-    let common = repository.commondir().canonicalize().expect("common directory");
-    let signature = git_fixtures::test_signature();
-    let good = git_fixtures::commit_blob_tree(
-        &repository,
-        Some("HEAD"),
-        &[],
-        &[(TRACKED_FILE, "0")],
-        "root",
-        &signature,
-    );
-    let middle = git_fixtures::commit_child_tree(
-        &repository,
-        Some("HEAD"),
-        good,
-        &[(TRACKED_FILE, "1")],
-        "middle",
-        &signature,
-    );
-    let bad = git_fixtures::commit_child_tree(
-        &repository,
-        Some("HEAD"),
-        middle,
-        &[(TRACKED_FILE, "2")],
-        "bad",
-        &signature,
-    );
-    let state = git_engine::start_bisect(
-        &path,
-        &BisectRequest {
-            good: good.to_string(),
-            bad: bad.to_string(),
-            first_parent: false,
-            paths: Vec::new(),
-        },
-        ENV,
-    )
-    .expect("owned bisect");
+    let (bisect, [_, middle, _]) = owned_bisect(linear_history);
+    let OwnedBisect { store, common, path, state, .. } = bisect;
     let guest = host_guest(&store, &common);
     let (_cancel, cancellation) = BisectRunCancellation::channel(None);
     let setup = BisectRunSetup {
@@ -506,47 +487,8 @@ async fn automatic_run_finishes_and_reports_progress_once_per_step() {
 
 #[tokio::test]
 async fn a_pre_cancelled_automatic_run_marks_nothing() {
-    let scratch = tempfile::tempdir().expect("store scratch");
-    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
-    let (_directory, repository) = git_fixtures::repository();
-    let path = repository.workdir().expect("checkout").to_str().expect("utf8 path").to_owned();
-    let common = repository.commondir().canonicalize().expect("common directory");
-    let signature = git_fixtures::test_signature();
-    let good = git_fixtures::commit_blob_tree(
-        &repository,
-        Some("HEAD"),
-        &[],
-        &[(TRACKED_FILE, "0")],
-        "root",
-        &signature,
-    );
-    let middle = git_fixtures::commit_child_tree(
-        &repository,
-        Some("HEAD"),
-        good,
-        &[(TRACKED_FILE, "1")],
-        "middle",
-        &signature,
-    );
-    let bad = git_fixtures::commit_child_tree(
-        &repository,
-        Some("HEAD"),
-        middle,
-        &[(TRACKED_FILE, "2")],
-        "bad",
-        &signature,
-    );
-    let state = git_engine::start_bisect(
-        &path,
-        &BisectRequest {
-            good: good.to_string(),
-            bad: bad.to_string(),
-            first_parent: false,
-            paths: Vec::new(),
-        },
-        ENV,
-    )
-    .expect("owned bisect");
+    let (bisect, _) = owned_bisect(linear_history);
+    let OwnedBisect { store, common, path, state, .. } = bisect;
     let worktree_path = state.worktree_path.clone();
     let guest = host_guest(&store, &common);
     let (cancel, cancellation) = BisectRunCancellation::channel(None);
@@ -571,54 +513,8 @@ async fn a_pre_cancelled_automatic_run_marks_nothing() {
 
 #[tokio::test]
 async fn automatic_run_pauses_for_an_unconfirmed_foreign_commit() {
-    let scratch = tempfile::tempdir().expect("store scratch");
-    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
-    let (_directory, repository) = git_fixtures::repository();
-    let path = repository.workdir().expect("checkout").to_str().expect("utf8 path").to_owned();
-    let common = repository.commondir().canonicalize().expect("common directory");
-    let signature = git_fixtures::test_signature();
-    let published = git_fixtures::commit_blob_tree(
-        &repository,
-        None,
-        &[],
-        &[(TRACKED_FILE, "0")],
-        "root",
-        &signature,
-    );
-    let foreign = git_fixtures::commit_blob_tree(
-        &repository,
-        None,
-        &[published],
-        &[(TRACKED_FILE, "1")],
-        "foreign",
-        &signature,
-    );
-    repository.remote("origin", "https://example.invalid/repository.git").expect("remote");
-    repository
-        .reference("refs/remotes/origin/main", published, true, "fixture")
-        .expect("own branch");
-    repository.reference("refs/remotes/fork/main", foreign, true, "fixture").expect("fork branch");
-    let bad = git_fixtures::commit_child_tree(
-        &repository,
-        None,
-        foreign,
-        &[(TRACKED_FILE, "2")],
-        "bad",
-        &signature,
-    );
-    repository.reference("refs/remotes/fork/main", bad, true, "fork branch").expect("fork tip");
-    repository.set_head_detached(bad).expect("main checkout head");
-    let state = git_engine::start_bisect(
-        &path,
-        &BisectRequest {
-            good: published.to_string(),
-            bad: bad.to_string(),
-            first_parent: false,
-            paths: Vec::new(),
-        },
-        ENV,
-    )
-    .expect("owned bisect");
+    let (bisect, [_, foreign, bad]) = owned_bisect(foreign_history);
+    let OwnedBisect { store, common, path, state, .. } = bisect;
     assert_eq!(state.current.as_deref(), Some(foreign.to_string().as_str()));
     let worktree_path = state.worktree_path.clone();
     let guest = host_guest(&store, &common);

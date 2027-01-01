@@ -52,7 +52,7 @@ export function limitConcurrency(limit: number): <T>(run: () => Promise<T>) => P
 
 export function verifyLanes(
   lanes: Array<{ name: string; run: () => Promise<string> }>,
-  options: { failureDrainMs?: number; timeoutMs?: number; maxConcurrent: number; reportAll?: boolean; unboundedNames?: ReadonlySet<string> },
+  options: { failureDrainMs?: number; timeoutMs?: number; maxConcurrent: number; reportAll?: boolean; unboundedNames?: ReadonlySet<string>; fatalNames?: ReadonlySet<string> },
 ): Promise<string> {
   const {
     failureDrainMs = FAILURE_DRAIN_MS,
@@ -60,6 +60,7 @@ export function verifyLanes(
     maxConcurrent,
     reportAll = false,
     unboundedNames = new Set<string>(),
+    fatalNames = new Set<string>(),
   } = options
   if (lanes.length === 0 || new Set(lanes.map(lane => lane.name)).size !== lanes.length) {
     return Promise.reject(new Error('Verification requires nonempty, uniquely named lanes'))
@@ -115,7 +116,8 @@ export function verifyLanes(
         pending.delete(name)
         if (!failed && !reportAll) failureTimer = setTimeout(() => finish('INCOMPLETE'), failureDrainMs)
         failed = true
-        if (reportAll) {
+        if (fatalNames.has(name)) finish('INCOMPLETE')
+        else if (reportAll) {
           if (pending.size === 0) finish('INCOMPLETE')
           else schedule()
         } else if (active === 0) finish('INCOMPLETE')

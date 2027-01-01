@@ -94,7 +94,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         names = dict(zip(constants, re.findall(r"'(\w+)'", inventory), strict=True))
         members = re.search(r'CARGO_LANE_NAMES = .*?\(\[(.*?)\]\)', source, re.DOTALL).group(1)
         cargo = {names[constant] for constant in constants if constant in re.findall(r'\w+', members)}
-        self.assertGreaterEqual(len(cargo), 5)
+        self.assertGreaterEqual(len(cargo), 4)
         self.assertEqual([group for group in groups if cargo.isdisjoint(group)], [])
 
     def test_every_workspace_package_is_checked_by_exactly_one_outside_job(self):

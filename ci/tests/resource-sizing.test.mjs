@@ -5,7 +5,7 @@ import { sizeHeavyRustcThreads, sizeGate, sizeReleaseBuild, sizeRustTestThreads 
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
 
 const GIB = 1024 ** 3
-const EIGHT_LANES = ['rust', 'muslDaemonTests', 'muslClippy', 'gitCredentialAttributes', 'plainOne', 'plainTwo', 'ciTests', 'licenseAudit']
+const EIGHT_LANES = ['rust', 'muslDaemonTests', 'muslClippy', 'gitCredentialAttributes', 'plainOne', 'plainTwo', 'ciTests', 'macosClippy']
 test('one and four broker slots divide gate and release budgets and reject invalid capacity', () => {
   const capacity = { lease_slots: 1, cpu_count: 12, memory_bytes: 32 * GIB }
   assert.equal(sizeGate(capacity).cargoJobs, 10)

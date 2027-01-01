@@ -6,7 +6,7 @@ import { NIX_CACHE_ARCHITECTURE } from './nix_package_rules.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { debVersion, requireReleaseTag } from './deb-version.js'
 import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeHeavyRustcThreads, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
-import { MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
+import { ADMISSION_LANE_NAMES, MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, outsideTimeoutMs, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -41,6 +41,7 @@ const CLI_MUSL_CROSS_FEATURE = `${CLI_PACKAGE}/musl-cross`
 const CLI_MUSL_STATIC_LINK = '(statically linked|static-pie linked)'
 const CLI_ZIGBUILD_VERSION = '0.23.3'
 const CARGO_DENY_VERSION = '0.19.9'
+const CARGO_DENY_INSTALL_JOBS = '2'
 const CLI_ZIG_VERSION = '0.16.0'
 const MACOS_DEPLOYMENT_TARGET = '13.0'
 const MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
@@ -1597,7 +1598,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const skippedNixLane = nixLaneTouched && !nixLaneRequested ? `\n\n[${NIX_LANE_PACKAGE}] SKIPPED\n${NIX_LANE_SKIP_REASON}` : ''
     const skipped = `${skippedMacosClippy}${skippedNixLane}`
     const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || cargoLaneGates.length > 0)]])
-    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES, concurrentRustProcesses)
+    const sizedLaneNames = laneNames.filter(name => !ADMISSION_LANE_NAMES.has(name))
+    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, sizedLaneNames, CARGO_LANE_NAMES, concurrentRustProcesses)
     const sharesCompiler = tests ? laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : cargoLaneGates.length > 0
     const sideBySideTokens = sharesCompiler && !outside && (tests || macosSdk !== undefined) ? sizeRustcTokens(capacity, sizing, SIDE_BY_SIDE_CARGO_PROCESSES) : undefined
     const rustcTokens = sideBySideTokens ?? (sharesCompiler ? sizeRustcTokens(capacity, sizing) : undefined)
@@ -1721,7 +1723,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     } }))
 
     try {
-      const output = await verifyLanes(timedTasks(laneTasks), { maxConcurrent: maxLanes, reportAll: reportAll || sharesTokens, timeoutMs, unboundedNames: LIGHT_LANE_NAMES })
+      const output = await verifyLanes(timedTasks(laneTasks), { maxConcurrent: maxLanes, reportAll: reportAll || sharesTokens, timeoutMs, unboundedNames: LIGHT_LANE_NAMES, fatalNames: ADMISSION_LANE_NAMES })
       return `${sizingReport}\n${output}${skipped}`
     } catch (error) {
       if (error instanceof Error) {
@@ -1770,7 +1772,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     await dag.container().from(RUST_IMAGE)
       .withMountedCache(CARGO_DENY_HOME_PATH, dag.cacheVolume(CARGO_DENY_HOME_VOLUME), { sharing: CacheSharingMode.Locked })
       .withEnvVariable('CARGO_HOME', CARGO_DENY_HOME_PATH)
-      .withExec(['cargo', 'install', '--locked', '--version', CARGO_DENY_VERSION, 'cargo-deny'])
+      .withExec(['cargo', 'install', '--locked', '--jobs', CARGO_DENY_INSTALL_JOBS, '--version', CARGO_DENY_VERSION, 'cargo-deny'])
       .sync()
     const rust = this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
       .withMountedCache(CARGO_DENY_HOME_PATH, dag.cacheVolume(CARGO_DENY_HOME_VOLUME), { sharing: CacheSharingMode.Locked })

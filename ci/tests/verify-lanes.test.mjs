@@ -1,17 +1,33 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_VERIFY_MINUTES, MAX_OUTSIDE_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, limitConcurrency, outsideTimeoutMs, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
+import { ADMISSION_LANE_NAMES, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
 const stuck = () => new Promise(() => {})
 
-test('verify-fast pairs the workspace lane, which carries the production check, with the CI tests', () => {
-  assert.equal(FAST_VERIFY_LANE_NAMES.length, 2)
-  assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [RUST_LANE, 'ciTests'])
-  assert.ok(FAST_VERIFY_LANE_NAMES.filter(name => name !== 'ciTests').every(name => CARGO_LANE_NAMES.has(name)))
+test('verify-fast runs the workspace lane, the CI tests and the license audit', () => {
+  assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [RUST_LANE, 'ciTests', 'licenseAudit'])
+  assert.deepEqual(FAST_VERIFY_LANE_NAMES.filter(name => CARGO_LANE_NAMES.has(name)), [RUST_LANE])
+  assert.ok(ADMISSION_LANE_NAMES.size > 0)
+  assert.ok([...ADMISSION_LANE_NAMES].every(name => LIGHT_LANE_NAMES.has(name) && !CARGO_LANE_NAMES.has(name)))
   assert.ok(!FAST_VERIFY_LANE_NAMES.includes('productionCheck'))
+})
+
+test('a failed fatal lane ends the gate although every other failure is collected', { timeout: DEADLINE_MS }, async () => {
+  const started = []
+  await assert.rejects(verifyLanes([
+    { name: 'slow', run: stuck },
+    { name: 'audit', run: async () => { throw new Error('new advisory') } },
+    { name: 'queued', run: async () => { started.push('queued'); return 'unexpected' } },
+  ], { ...OPTIONS, maxConcurrent: 1, reportAll: true, unboundedNames: new Set(['audit']), fatalNames: new Set(['audit']) }), error => {
+    assert.match(error.message, /\[audit\] FAILED\nError: new advisory/)
+    assert.match(error.message, /\[slow\] INCOMPLETE/)
+    assert.match(error.message, /\[queued\] INCOMPLETE/)
+    return true
+  })
+  assert.deepEqual(started, [])
 })
 
 test('a synchronous failure among two concurrent lanes rejects within the bounded drain, leaving a queued third lane incomplete without starting it', { timeout: DEADLINE_MS }, async () => {

@@ -13,6 +13,7 @@ submodule-synchronized = Adresse des Submodules { $path } übernommen
 submodule-added = Submodule { $path } hinzugefügt
 submodule-url-changed = Adresse des Submodules { $path } geändert
 submodule-updated = Submodule { $path } aktualisiert
+submodule-skipped = Submodule { $path } übersprungen: seine Einstellung update steht auf none
 submodule-removed = Submodule { $path } entfernt
 submodule-checked-out = Commit im Submodule { $path } ausgecheckt
 submodule-resolved-address = Aufgelöste Adresse: { $address }

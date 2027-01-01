@@ -21,10 +21,10 @@ thread_local! {
     static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
-pub(crate) struct OpenChange(PhantomData<*const ()>);
+pub struct OpenChange(PhantomData<*const ()>);
 
 impl OpenChange {
-    pub(crate) fn begin(operation: &'static str) -> Result<Self, Error> {
+    pub fn begin(operation: &'static str) -> Result<Self, Error> {
         let is_outermost = DEPTH.get() == 0;
         OPEN.fetch_add(1, Ordering::SeqCst);
         DEPTH.set(DEPTH.get() + 1);
@@ -35,7 +35,7 @@ impl OpenChange {
         Ok(change)
     }
 
-    pub(crate) fn complete(self) {
+    pub fn complete(self) {
         if is_ending() {
             COMPLETED.store(true, Ordering::SeqCst);
         }

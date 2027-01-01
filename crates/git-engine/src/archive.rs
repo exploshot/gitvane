@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -11,11 +12,14 @@ use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
 use tar::{Builder, EntryType, Header};
 
 use crate::file_inspection::{refused, revision_tree, walk_entries};
+use crate::log_text::LogText;
 use crate::repository::{git_err, open_repository};
+use crate::revision::revparse_peeled;
 use crate::tree_search::{MAX_TREE_ENTRIES, TREE_TOO_LARGE};
 
 const OPERATION: &str = "archive";
 const EXPORT_IGNORE_ATTRIBUTE: &str = "export-ignore";
+const EXPORT_SUBST_ATTRIBUTE: &str = "export-subst";
 const SYMLINK_MODE: u32 = 0o120000;
 const PERMISSION_MASK: u32 = 0o777;
 const JSON_BYTE_EXPANSION: usize = 4;
@@ -56,15 +60,19 @@ fn read_attributes_from(repo: &Repository, tree: &Tree<'_>) -> Result<(), Error>
     repo.set_index(&mut index).map_err(failed)
 }
 
+fn attribute_set(repo: &Repository, path: &[u8], name: &str) -> Result<bool, Error> {
+    let candidate = Path::new(OsStr::from_bytes(path));
+    let value = repo
+        .get_attr_bytes(candidate, name, AttrCheckFlags::INDEX_ONLY)
+        .map_err(|error| git_err(OPERATION, error))?;
+    Ok(matches!(AttrValue::from_bytes(value), AttrValue::True))
+}
+
 fn export_ignored(repo: &Repository, path: &[u8]) -> Result<bool, Error> {
     let folders =
         path.iter().enumerate().filter(|(_, byte)| **byte == b'/').map(|(end, _)| end + 1);
     for end in folders.chain([path.len()]) {
-        let candidate = Path::new(OsStr::from_bytes(&path[..end]));
-        let value = repo
-            .get_attr_bytes(candidate, EXPORT_IGNORE_ATTRIBUTE, AttrCheckFlags::INDEX_ONLY)
-            .map_err(|error| git_err(OPERATION, error))?;
-        if matches!(AttrValue::from_bytes(value), AttrValue::True) {
+        if attribute_set(repo, &path[..end], EXPORT_IGNORE_ATTRIBUTE)? {
             return Ok(true);
         }
     }
@@ -117,6 +125,12 @@ fn write_archive<W: Write>(
         },
     )?;
     read_attributes_from(&repo, &tree)?;
+    let commit = match revparse_peeled(&repo, revision, ObjectType::Commit) {
+        Ok(commit) => Some(commit.id()),
+        Err(Error::RevisionNotCommit { .. }) => None,
+        Err(error) => return Err(error),
+    };
+    let mut pretty = None;
     let mut builder = Builder::new(sink);
     for (raw, mode, oid) in entries.into_iter().flatten() {
         let path = Path::new(OsStr::from_bytes(&raw));
@@ -128,13 +142,24 @@ fn write_archive<W: Write>(
             continue;
         }
         let blob = repo.find_blob(oid).map_err(|error| git_err(OPERATION, error))?;
-        let content = blob.content();
+        let content = match commit {
+            Some(commit)
+                if mode != SYMLINK_MODE && attribute_set(&repo, &raw, EXPORT_SUBST_ATTRIBUTE)? =>
+            {
+                let reader = match pretty.take() {
+                    Some(reader) => reader,
+                    None => LogText::new(&repo, true)?,
+                };
+                Cow::Owned(pretty.insert(reader).substitute(commit, &display, blob.content())?)
+            }
+            _ => Cow::Borrowed(blob.content()),
+        };
         let mut header = Header::new_gnu();
         header.set_uid(0);
         header.set_gid(0);
         header.set_mtime(0);
         if mode == SYMLINK_MODE {
-            let target = std::str::from_utf8(content)
+            let target = std::str::from_utf8(&content)
                 .map_err(|_| refused(&display, NON_UTF8_SYMLINK_TARGET))?;
             header.set_entry_type(EntryType::Symlink);
             header.set_mode(PERMISSION_MASK);
@@ -145,7 +170,7 @@ fn write_archive<W: Write>(
         header.set_entry_type(EntryType::Regular);
         header.set_mode(mode & PERMISSION_MASK);
         header.set_size(content.len() as u64);
-        builder.append_data(&mut header, path, content).map_err(io_failure(revision))?;
+        builder.append_data(&mut header, path, content.as_ref()).map_err(io_failure(revision))?;
     }
     builder.into_inner().map_err(io_failure(revision))
 }

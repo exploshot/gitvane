@@ -883,12 +883,19 @@ pub(crate) fn log_author(
     commit: &Commit<'_>,
     mailmap: Option<&Mailmap>,
 ) -> Result<git2::Signature<'static>, Error> {
-    let raw = commit.author();
+    let encoding = commit.message_encoding().map_err(|error| git_err(LOG_OPERATION, error))?;
+    mapped_signature(&commit.author(), encoding, mailmap)
+}
+
+pub(crate) fn mapped_signature(
+    raw: &git2::Signature<'_>,
+    encoding: Option<&str>,
+    mailmap: Option<&Mailmap>,
+) -> Result<git2::Signature<'static>, Error> {
     let Some(mailmap) = mailmap else { return Ok(raw.to_owned()) };
     if raw.name_bytes().is_empty() || raw.email_bytes().is_empty() {
         return Ok(raw.to_owned());
     }
-    let encoding = commit.message_encoding().map_err(|error| git_err(LOG_OPERATION, error))?;
     let name = crate::log_text::decode_bytes(raw.name_bytes(), encoding);
     let email = crate::log_text::decode_bytes(raw.email_bytes(), encoding);
     let decoded = git2::Signature::new(&name, &email, &raw.when())

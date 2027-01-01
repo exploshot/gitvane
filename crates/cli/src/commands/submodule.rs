@@ -54,6 +54,7 @@ enum SubmoduleMutationOutcome {
     Added,
     UrlChanged,
     UpdatedToRecordedCommit,
+    Skipped,
     CommitCheckedOut,
     Removed,
 }
@@ -310,6 +311,19 @@ async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result
     }
     if let Some(path) = path {
         let submodule_path = target.subproject_path_argument(&path)?;
+        if update_disabled(target, &submodule_path).await? {
+            if init {
+                initialize(target, &submodule_path).await?;
+            }
+            return transported(
+                UPDATE_COMMAND,
+                copy::submodule_skipped,
+                SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
+                SubmoduleMutationOutcome::Skipped,
+                submodule_path,
+                None,
+            );
+        }
         let warning = update_one(target, &submodule_path, init, &token, mcp).await?;
         return transported(
             UPDATE_COMMAND,
@@ -340,6 +354,24 @@ async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result
     Ok(Output::new(UPDATE_COMMAND, &reply, human)?.with_warning(warning))
 }
 
+async fn initialize(target: &Target, submodule_path: &str) -> Result<(), Failure> {
+    let submodule_path = submodule_path.to_owned();
+    let result = target.mutate(MutationOperation::InitSubmodule { submodule_path }).await?;
+    expect_mutation!(result, InitSubmodule(_), INIT_COMMAND);
+    Ok(())
+}
+
+async fn update_disabled(target: &Target, submodule_path: &str) -> Result<bool, Failure> {
+    let Target::Local(local) = target else { return Ok(false) };
+    let listing = addressed_listing(target, UPDATE_COMMAND).await?;
+    let entry = listing.entries.iter().find(|entry| entry.path == submodule_path);
+    let Some(SubmoduleMetadata::Configured { name, .. }) = entry.map(|entry| &entry.metadata)
+    else {
+        return Ok(false);
+    };
+    Ok(git_engine::submodule_update_disabled(local.repository_path()?, name)?)
+}
+
 async fn update_one(
     target: &Target,
     submodule_path: &str,
@@ -349,9 +381,7 @@ async fn update_one(
 ) -> Result<Option<String>, Failure> {
     let submodule_path = submodule_path.to_owned();
     if init {
-        let operation = MutationOperation::InitSubmodule { submodule_path: submodule_path.clone() };
-        let result = target.mutate(operation).await?;
-        expect_mutation!(result, InitSubmodule(_), INIT_COMMAND);
+        initialize(target, &submodule_path).await?;
     }
     announce_recorded(target, &submodule_path, UPDATE_COMMAND).await?;
     if mcp {

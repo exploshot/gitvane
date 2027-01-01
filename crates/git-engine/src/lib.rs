@@ -98,7 +98,7 @@ pub mod network_timeouts;
 mod notes_rewrite;
 mod object_inspection;
 mod open_change;
-pub use open_change::{completed_while_ending, finish_open_changes, is_ending};
+pub use open_change::{OpenChange, completed_while_ending, finish_open_changes, is_ending};
 mod overlap;
 mod own_commits;
 mod patch;
@@ -497,8 +497,9 @@ pub use status::{
 pub use submodules::{
     add_submodule, checkout_submodule_commit, init_submodule, inspect_submodule, list_submodules,
     remove_submodule, set_submodule_url, submodule_address, submodule_credential_identity,
-    submodule_fetch_source, submodule_refusal_text, submodule_update_source, submodules_to_update,
-    sync_submodule_url, update_submodule_to_recorded_commit, update_submodule_with_credentials,
+    submodule_fetch_source, submodule_refusal_text, submodule_update_disabled,
+    submodule_update_source, submodules_to_update, sync_submodule_url,
+    update_submodule_to_recorded_commit, update_submodule_with_credentials,
 };
 pub use subtrees::{
     SubtreeSource, add_subtree_with_remote, list_subtrees, pull_subtree_with_remote,

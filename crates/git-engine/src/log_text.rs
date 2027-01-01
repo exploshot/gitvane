@@ -9,9 +9,10 @@ use jiff::tz::{Offset, TimeZone};
 use shared_errors::Error;
 use unicode_width::UnicodeWidthStr;
 
+use crate::file_inspection::refused;
 use crate::git_environment::{optional_config, readable_repo_config};
 use crate::history_topology::ReplaceMap;
-use crate::log_walk::{LOG_OPERATION, log_author, log_mailmap};
+use crate::log_walk::{LOG_OPERATION, log_author, log_mailmap, mapped_signature};
 use crate::repository::git_err;
 
 const ABBREVIATION_KEY: &str = "core.abbrev";
@@ -27,6 +28,20 @@ const PACK_COUNT_BYTES: usize = 4;
 const BODY_INDENT: &str = "    ";
 const TAB_COLUMNS: usize = 8;
 const BLANKS: [char; 4] = [' ', '\t', '\n', '\r'];
+const FORMAT_OPENING: &[u8] = b"$Format:";
+const FORMAT_CLOSING: u8 = b'$';
+const PLACEHOLDER_SIGN: u8 = b'%';
+const HEXADECIMAL: u32 = 16;
+const UNSUPPORTED_PLACEHOLDER: &str = "export-subst placeholder is not supported";
+const PERSON_DATES: [(u8, &str); 7] = [
+    (b'd', "default"),
+    (b'D', "rfc"),
+    (b'r', "relative"),
+    (b't', "unix"),
+    (b'i', "iso"),
+    (b'I', "iso-strict"),
+    (b's', "short"),
+];
 const DEFAULT_NOTES_REF: &str = "refs/notes/commits";
 const LOCAL_SUFFIX: &str = "-local";
 const DEFAULT_LAYOUT: &str = "%a %b %-d %H:%M:%S %Y %z";
@@ -60,7 +75,8 @@ impl<'a> LogText<'a> {
         let notes_ref = repo.note_default_ref().map_err(log_error)?;
         let noted =
             !oneline && optional_config(repo.find_reference(&notes_ref), LOG_OPERATION)?.is_some();
-        let date = optional_config(config.get_string(DATE_KEY), LOG_OPERATION)?;
+        let date =
+            optional_config(config.get_string(DATE_KEY), LOG_OPERATION)?.filter(|_| !oneline);
         Ok(Self {
             repo,
             odb: repo.odb().map_err(log_error)?,
@@ -77,14 +93,14 @@ impl<'a> LogText<'a> {
         let commit = self.repo.find_commit(self.replace.resolve(oid)).map_err(log_error)?;
         let encoding = commit.message_encoding().map_err(log_error)?;
         let message = decode_bytes(commit.message_raw_bytes(), encoding);
+        if self.oneline {
+            let (subject, _) = subject_and_body(&message);
+            return Ok(format!("{} {subject}\n", self.abbreviated(oid)?));
+        }
         let lines = message
             .split('\n')
             .map(|line| line.trim_end_matches(BLANKS))
             .skip_while(|line| line.is_empty());
-        if self.oneline {
-            let subject = lines.take_while(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
-            return Ok(format!("{} {subject}\n", self.abbreviated(oid)?));
-        }
         let mut text = format!("commit {oid}\n");
         self.push_merge(&mut text, &commit, parents)?;
         let author = log_author(&commit, self.mailmap.as_ref())?;
@@ -109,6 +125,114 @@ impl<'a> LogText<'a> {
         text.push('\n');
         self.push_notes(&mut text, oid)?;
         Ok(text)
+    }
+
+    pub(crate) fn substitute(
+        &self,
+        oid: Oid,
+        path: &str,
+        content: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let commit = self.repo.find_commit(self.replace.resolve(oid)).map_err(log_error)?;
+        let mut expanded = Vec::with_capacity(content.len());
+        let mut rest = content;
+        while let Some(start) =
+            rest.windows(FORMAT_OPENING.len()).position(|window| window == FORMAT_OPENING)
+        {
+            let (before, opened) = rest.split_at(start);
+            let template = &opened[FORMAT_OPENING.len()..];
+            let Some(end) = template.iter().position(|byte| *byte == FORMAT_CLOSING) else {
+                break;
+            };
+            expanded.extend_from_slice(before);
+            self.expand(&mut expanded, oid, &commit, path, &template[..end])?;
+            rest = &template[end + 1..];
+        }
+        expanded.extend_from_slice(rest);
+        Ok(expanded)
+    }
+
+    fn expand(
+        &self,
+        text: &mut Vec<u8>,
+        oid: Oid,
+        commit: &Commit<'_>,
+        path: &str,
+        template: &[u8],
+    ) -> Result<(), Error> {
+        let mut rest = template;
+        while let Some(at) = rest.iter().position(|byte| *byte == PLACEHOLDER_SIGN) {
+            text.extend_from_slice(&rest[..at]);
+            rest = &rest[at + 1..];
+            let (value, taken) = match rest {
+                [] | [PLACEHOLDER_SIGN, ..] => (vec![PLACEHOLDER_SIGN], rest.len().min(1)),
+                [b'n', ..] => (vec![b'\n'], 1),
+                [b'x', high, low, ..] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() => {
+                    let digits = String::from_utf8_lossy(&rest[1..3]);
+                    let byte = u8::from_str_radix(&digits, HEXADECIMAL).map_err(log_failure)?;
+                    (vec![byte], 3)
+                }
+                [who @ (b'a' | b'c'), field, ..] => {
+                    (self.person(commit, path, *who, *field)?.into_bytes(), 2)
+                }
+                [field, ..] => (self.commit_field(oid, commit, path, *field)?.into_bytes(), 1),
+            };
+            text.extend(value);
+            rest = &rest[taken..];
+        }
+        text.extend_from_slice(rest);
+        Ok(())
+    }
+
+    fn commit_field(
+        &self,
+        oid: Oid,
+        commit: &Commit<'_>,
+        path: &str,
+        field: u8,
+    ) -> Result<String, Error> {
+        let encoding = commit.message_encoding().map_err(log_error)?;
+        let message = decode_bytes(commit.message_raw_bytes(), encoding);
+        Ok(match field {
+            b'H' => oid.to_string(),
+            b'h' => self.abbreviated(oid)?,
+            b'T' => commit.tree_id().to_string(),
+            b't' => self.abbreviated(commit.tree_id())?,
+            b'P' => {
+                commit.parent_ids().map(|parent| parent.to_string()).collect::<Vec<_>>().join(" ")
+            }
+            b'p' => commit
+                .parent_ids()
+                .map(|parent| self.abbreviated(parent))
+                .collect::<Result<Vec<_>, _>>()?
+                .join(" "),
+            b's' => subject_and_body(&message).0,
+            b'b' => subject_and_body(&message).1.to_owned(),
+            b'B' => message.into_owned(),
+            _ => return Err(unsupported(path, &[field])),
+        })
+    }
+
+    fn person(&self, commit: &Commit<'_>, path: &str, who: u8, field: u8) -> Result<String, Error> {
+        let raw = if who == b'a' { commit.author() } else { commit.committer() };
+        let encoding = commit.message_encoding().map_err(log_error)?;
+        let mapped = matches!(field, b'N' | b'E')
+            && !raw.name_bytes().is_empty()
+            && !raw.email_bytes().is_empty();
+        let (signature, encoding) = if mapped {
+            let mailmap = self.repo.mailmap().map_err(log_error)?;
+            (mapped_signature(&raw, encoding, Some(&mailmap))?, None)
+        } else {
+            (raw.to_owned(), encoding)
+        };
+        match field {
+            b'n' | b'N' => Ok(decode_bytes(signature.name_bytes(), encoding).into_owned()),
+            b'e' | b'E' => Ok(decode_bytes(signature.email_bytes(), encoding).into_owned()),
+            _ => match PERSON_DATES.iter().find(|(letter, _)| *letter == field) {
+                Some((_, style)) => DateStyle::named(style)?.render(signature.when()),
+                None => Err(unsupported(path, &[who, field])),
+            },
+        }
     }
 
     fn push_merge(
@@ -166,6 +290,29 @@ impl<'a> LogText<'a> {
         }
         Ok(name)
     }
+}
+
+fn unsupported(path: &str, placeholder: &[u8]) -> Error {
+    let shown = String::from_utf8_lossy(placeholder);
+    refused(&format!("{path}: %{shown}"), UNSUPPORTED_PLACEHOLDER)
+}
+
+fn subject_and_body(message: &str) -> (String, &str) {
+    let blank = |line: &&str| line.trim_end_matches(BLANKS).is_empty();
+    let mut lines = message.split_inclusive('\n').peekable();
+    let mut read = 0;
+    while let Some(line) = lines.next_if(blank) {
+        read += line.len();
+    }
+    let mut subject = Vec::new();
+    while let Some(line) = lines.next_if(|line| !blank(line)) {
+        read += line.len();
+        subject.push(line.trim_end_matches(BLANKS));
+    }
+    while let Some(line) = lines.next_if(blank) {
+        read += line.len();
+    }
+    (subject.join(" "), &message[read..])
 }
 
 fn log_error(error: git2::Error) -> Error {

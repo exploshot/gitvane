@@ -4,7 +4,7 @@ use clap::Args;
 use serde::Serialize;
 use shared_errors::Error;
 use std::fs::{self, File};
-use std::io::{BufWriter, Seek, Write};
+use std::io::{self, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 use workspace_runtime::reads::ReadOperation;
 
@@ -12,6 +12,7 @@ const COMMAND: &str = "archive";
 const WRITE_OPERATION: &str = "archive_write";
 const TEMPORARY_SUFFIX: &str = "partial";
 const CLEANUP_FAILED: &str = "temporary file cleanup failed";
+const INTERRUPTED: &str = "interrupted";
 const NEWLINE: char = '\n';
 const ARCHIVE_FORMAT_HELP: &str = "Archive format: tar or tar.gz";
 const ARCHIVE_OUTPUT_HELP: &str = "File to write the archive to";
@@ -39,27 +40,48 @@ fn write_error(path: &Path, detail: String) -> Error {
     Error::Repo { operation: WRITE_OPERATION, path: Some(path.to_path_buf()), detail }
 }
 
+struct UntilEnding<'file>(&'file mut File);
+
+impl Write for UntilEnding<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if git_engine::is_ending() {
+            return Err(io::Error::other(INTERRUPTED));
+        }
+        self.0.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
 fn write_atomically(
     output: &Path,
-    write: impl FnOnce(&mut File) -> Result<(), Failure>,
+    write: impl FnOnce(UntilEnding<'_>) -> Result<(), Failure>,
 ) -> Result<u64, Failure> {
     let temporary =
         PathBuf::from(format!("{}.{}.{TEMPORARY_SUFFIX}", output.display(), std::process::id()));
     let failed = |error: std::io::Error| Failure::from(write_error(output, error.to_string()));
+    let change = git_engine::OpenChange::begin(WRITE_OPERATION)?;
     let mut file = File::create_new(&temporary).map_err(failed)?;
-    write(&mut file)
-        .and_then(|()| {
-            let bytes = file.stream_position().map_err(failed)?;
-            file.sync_all().and_then(|()| fs::rename(&temporary, output)).map_err(failed)?;
+    let written = write(UntilEnding(&mut file)).and_then(|()| {
+        let bytes = file.stream_position().map_err(failed)?;
+        file.sync_all().and_then(|()| fs::rename(&temporary, output)).map_err(failed)?;
+        Ok(bytes)
+    });
+    match written {
+        Ok(bytes) => {
+            change.complete();
             Ok(bytes)
-        })
-        .map_err(|failure| match fs::remove_file(&temporary) {
-            Ok(()) => failure,
+        }
+        Err(failure) => match fs::remove_file(&temporary) {
+            Ok(()) => Err(failure),
             Err(cleanup) => {
                 let detail = format!("{}; {CLEANUP_FAILED}: {cleanup}", failure.message());
-                write_error(output, detail).into()
+                Err(write_error(output, detail).into())
             }
-        })
+        },
+    }
 }
 
 pub async fn run(target: &Target, args: ArchiveArgs) -> Result<Output, Failure> {
@@ -82,7 +104,7 @@ pub async fn run(target: &Target, args: ArchiveArgs) -> Result<Output, Failure> 
         Target::Remote(_) => {
             let read = ReadOperation::ArchiveTree { revision: revision.clone(), format };
             let bytes = target.read(read).await?.into_file_at_revision()?;
-            write_atomically(Path::new(&output), |file| {
+            write_atomically(Path::new(&output), |mut file| {
                 Ok(file
                     .write_all(&bytes)
                     .map_err(|error| write_error(Path::new(&output), error.to_string()))?)

@@ -1,7 +1,13 @@
 use crate::common::{TRACKED, assert_success, json_in, repository};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const EXPECTED_HISTORY: usize = 2;
 const BEYOND_ONE_REPLY_BYTES: usize = git_engine::MAX_ARCHIVE_BYTES + 1;
+const SLOW_TO_COMPRESS_BYTES: usize = 128 * 1024 * 1024;
+const PARTIAL_WAIT: Duration = Duration::from_secs(60);
+const PARTIAL_POLL: Duration = Duration::from_millis(2);
+const EXIT_INTERRUPTED: i32 = 130;
 
 #[test]
 fn gv_log_follow_and_path_alias_emit_file_history_json() {
@@ -81,4 +87,61 @@ fn gv_archive_leaves_out_what_the_tree_marks_export_ignore() {
     assert!(written.contains("kept.txt"));
     assert!(!written.contains("a.secret"));
     assert!(!written.contains("docs/page.txt"));
+}
+
+#[test]
+fn an_interrupted_gv_archive_leaves_no_partial_file() {
+    let fixture = repository();
+    let content = vec![b'a'; SLOW_TO_COMPRESS_BYTES];
+    crate::common::commit_file(&fixture, "large.bin", &content);
+    let folder = fixture.temp.path().join("archives");
+    std::fs::create_dir(&folder).unwrap();
+    let files = || std::fs::read_dir(&folder).unwrap().count();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .args(["archive", "HEAD", "--format", "tar.gz", "-o"])
+        .arg(folder.join("out.tar.gz"))
+        .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while files() == 0 && start.elapsed() < PARTIAL_WAIT {
+        assert!(child.try_wait().unwrap().is_none());
+        std::thread::sleep(PARTIAL_POLL);
+    }
+    assert_eq!(files(), 1);
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+    assert_eq!(child.wait().unwrap().code(), Some(EXIT_INTERRUPTED));
+    assert_eq!(files(), 0);
+}
+
+#[test]
+fn gv_archive_expands_export_subst_and_refuses_what_it_cannot_expand() {
+    let fixture = repository();
+    crate::common::commit_file(&fixture, ".gitattributes", "*.version export-subst\n");
+    crate::common::commit_file(&fixture, "a.version", "id=$Format:%H|%an|%s|%%$ $Format:open\n");
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let output = fixture.temp.path().join("out.tar");
+    let archive = ["archive", "HEAD", "--format", "tar", "-o", output.to_str().unwrap()];
+
+    let (code, reply) = json_in(&fixture.path, archive);
+
+    assert_eq!(code, 0, "{reply}");
+    let written = String::from_utf8_lossy(&std::fs::read(&output).unwrap()).into_owned();
+    let expected = format!(
+        "id={}|{}|{}|% $Format:open\n",
+        head.id(),
+        head.author().name().unwrap(),
+        head.summary().unwrap().unwrap(),
+    );
+    assert!(written.contains(&expected), "{written}");
+
+    crate::common::commit_file(&fixture, "b.version", "$Format:%d$\n");
+    let (code, reply) = json_in(&fixture.path, archive);
+
+    assert_ne!(code, 0, "{reply}");
+    assert!(reply["message"].as_str().unwrap().contains("%d"), "{reply}");
 }

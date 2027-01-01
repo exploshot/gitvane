@@ -104,6 +104,19 @@ fn submodule_update_init_leaves_a_branch_at_the_recorded_commit_and_skips_update
     assert_eq!(exit, 0, "{updated}");
     assert_eq!(updated["result"]["data"], json!([]));
     assert!(!parent.path.join(SUBMODULE_PATH).join(REMOTE_FILE).exists());
+
+    for arguments in [&["--init"][..], &[]] {
+        let command = [&["submodule", "update", SUBMODULE_PATH][..], arguments].concat();
+        let (exit, skipped) = json_in(&parent.path, command);
+        assert_eq!(exit, 0, "{skipped}");
+        assert_submodule_mutation(
+            &skipped,
+            "submodule.update",
+            "updateSubmoduleToRecordedCommit",
+            "skipped",
+        );
+        assert!(!parent.path.join(SUBMODULE_PATH).join(REMOTE_FILE).exists());
+    }
 }
 
 #[test]

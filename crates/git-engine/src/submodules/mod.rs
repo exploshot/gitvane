@@ -946,6 +946,24 @@ fn stands_on(child: &Repository, recorded: git2::Oid) -> Result<bool, Error> {
     Ok(head == Some(recorded) && !child.index().map_err(failed)?.is_empty() && holds_files(folder)?)
 }
 
+fn update_disabled(config: &Config, submodule: &Submodule<'_>, name: &str) -> Result<bool, Error> {
+    match config.get_str(&format!("submodule.{name}.update")) {
+        Ok(strategy) => Ok(strategy == UPDATE_STRATEGY_NONE),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Ok(matches!(submodule.update_strategy(), SubmoduleUpdate::None))
+        }
+        Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    }
+}
+
+pub fn submodule_update_disabled(repo_path: &str, name: &str) -> Result<bool, Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    let repository = open_repository(repo_path)?;
+    let config = repository.config().and_then(|mut config| config.snapshot()).map_err(failed)?;
+    let submodule = repository.find_submodule(name).map_err(failed)?;
+    update_disabled(&config, &submodule, name)
+}
+
 pub fn submodules_to_update(
     repo_path: &str,
     listing: &SubmoduleListing,
@@ -966,14 +984,7 @@ pub fn submodules_to_update(
         }
         if let SubmoduleMetadata::Configured { name, .. } = &entry.metadata {
             let submodule = repository.find_submodule(name).map_err(failed)?;
-            let skipped = match config.get_str(&format!("submodule.{name}.update")) {
-                Ok(strategy) => strategy == UPDATE_STRATEGY_NONE,
-                Err(error) if error.code() == ErrorCode::NotFound => {
-                    matches!(submodule.update_strategy(), SubmoduleUpdate::None)
-                }
-                Err(error) => return Err(failed(error)),
-            };
-            if skipped {
+            if update_disabled(&config, &submodule, name)? {
                 continue;
             }
             let selected = match config.get_bool(&format!("submodule.{name}.active")) {

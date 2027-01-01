@@ -13,6 +13,7 @@ submodule-synchronized = Synchronized submodule URL { $path }
 submodule-added = Added submodule { $path }
 submodule-url-changed = Changed the URL of submodule { $path }
 submodule-updated = Updated submodule { $path }
+submodule-skipped = Skipped submodule { $path }: its update setting is none
 submodule-removed = Removed submodule { $path }
 submodule-checked-out = Checked out submodule commit in { $path }
 submodule-resolved-address = Resolved address: { $address }

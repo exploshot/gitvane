@@ -15,6 +15,7 @@ Check the code and its tests before you rely on any description, this one includ
 | `crates/workspace-runtime/` | Repository operations shared by the app, `gv` and the daemon |
 | `crates/gitvane-core/` | Provider, pull request, review and account logic shared by the clients |
 | `crates/engine/git/` | Git reads and writes |
+| `crates/engine/jujutsu/` | Reads and writes of Jujutsu repositories |
 | `crates/engine/lore/` | Reads of Lore repositories |
 | `crates/engine/shared/` | Graph lanes, text comparison, recognition of Lore and Jujutsu, without libgit2 |
 | `crates/providers/` | Git hosts, issue trackers and sign-in |

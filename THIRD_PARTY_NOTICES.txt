@@ -4,7 +4,7 @@ Generated from Cargo.lock.
 Each entry lists the package's declared license. Upstream package distributions
 contain the corresponding license texts and copyright notices.
 
-Cargo packages: 1238
+Cargo packages: 1340
 
 Cargo:
 accesskit@0.24.1 | MIT OR Apache-2.0
@@ -40,6 +40,7 @@ anstyle-wincon@3.0.11 | MIT OR Apache-2.0
 anstyle@1.0.14 | MIT OR Apache-2.0
 anyhow@1.0.104 | MIT OR Apache-2.0
 append-only-bytes@0.1.12 | MIT
+ar_archive_writer@0.5.5 | Apache-2.0 WITH LLVM-exception
 arbitrary@1.4.2 | MIT OR Apache-2.0
 arc-swap@1.9.3 | MIT OR Apache-2.0
 archery@1.2.3 | MIT
@@ -88,6 +89,7 @@ base64@0.22.1 | MIT OR Apache-2.0
 base64@0.23.1 | MIT OR Apache-2.0
 base64ct@1.8.3 | Apache-2.0 OR MIT
 basic-toml@0.1.10 | MIT OR Apache-2.0
+beef@0.5.2 | MIT OR Apache-2.0
 bit-set@0.10.0 | Apache-2.0 OR MIT
 bit-set@0.11.1 | Apache-2.0 OR MIT
 bit-vec@0.10.1 | Apache-2.0 OR MIT
@@ -96,6 +98,7 @@ bit_field@0.10.3 | Apache-2.0/MIT
 bitflags@1.3.2 | MIT/Apache-2.0
 bitflags@2.13.2 | MIT OR Apache-2.0
 bitstream-io@4.10.0 | MIT/Apache-2.0
+blake2@0.11.0 | MIT OR Apache-2.0
 blake3@1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception
 block-buffer@0.10.4 | MIT OR Apache-2.0
 block-buffer@0.12.1 | MIT OR Apache-2.0
@@ -140,6 +143,7 @@ clap@4.6.7 | MIT OR Apache-2.0
 clap_builder@4.6.7 | MIT OR Apache-2.0
 clap_derive@4.6.7 | MIT OR Apache-2.0
 clap_lex@1.1.1 | MIT OR Apache-2.0
+clru@0.6.3 | MIT
 cmov@0.5.4 | Apache-2.0 OR MIT
 cobs@0.3.0 | MIT OR Apache-2.0
 cocoa-foundation@0.1.2 | MIT OR Apache-2.0
@@ -181,6 +185,7 @@ crc32fast@1.5.2 | MIT OR Apache-2.0
 criterion-plot@0.8.2 | Apache-2.0 OR MIT
 criterion@0.8.2 | Apache-2.0 OR MIT
 critical-section@1.2.0 | MIT OR Apache-2.0
+crossbeam-channel@0.5.17 | MIT OR Apache-2.0
 crossbeam-deque@0.8.8 | MIT OR Apache-2.0
 crossbeam-epoch@0.9.21 | MIT OR Apache-2.0
 crossbeam-queue@0.3.14 | MIT OR Apache-2.0
@@ -202,6 +207,7 @@ darling_core@0.20.11 | MIT
 darling_core@0.24.1 | MIT
 darling_macro@0.20.11 | MIT
 darling_macro@0.24.1 | MIT
+dashmap@6.2.1 | MIT
 dasp_sample@0.11.0 | MIT OR Apache-2.0
 data-encoding-macro-internal@0.1.19 | MIT
 data-encoding-macro@0.1.21 | MIT
@@ -211,6 +217,7 @@ dbus-secret-service@4.1.0 | MIT OR Apache-2.0
 dbus@0.9.12 | Apache-2.0/MIT
 defmt-macros@1.1.1 | MIT OR Apache-2.0
 defmt-parser@1.0.0 | MIT OR Apache-2.0
+defmt@0.3.101 | MIT OR Apache-2.0
 defmt@1.1.1 | MIT OR Apache-2.0
 dependency-insights@0.1.0 | Apache-2.0
 der@0.7.10 | Apache-2.0 OR MIT
@@ -255,6 +262,7 @@ encoding_rs@0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause
 encoding_rs_io@0.1.8 | MIT OR Apache-2.0
 endi@1.1.1 | MIT
 engine-git@0.1.0 | Apache-2.0
+engine-jujutsu@0.1.0 | Apache-2.0
 engine-lore@0.1.0 | Apache-2.0
 engine-shared@0.1.0 | Apache-2.0
 ensure-cov@0.1.0 | MIT OR Apache-2.0
@@ -279,6 +287,8 @@ exr@1.74.2 | BSD-3-Clause
 extended@0.1.0 | MIT
 fallible-iterator@0.3.0 | MIT/Apache-2.0
 fallible-streaming-iterator@0.1.9 | MIT/Apache-2.0
+faster-hex@0.10.1 | MIT
+faster-hex@2.2.0 | MIT
 fastrand@2.5.0 | Apache-2.0 OR MIT
 fax@0.2.7 | MIT
 fdeflate@0.3.7 | MIT OR Apache-2.0
@@ -339,6 +349,56 @@ gitvane-core@0.1.0 | Apache-2.0
 gitvane-daemon@0.1.0 | Apache-2.0
 gitvane-gpui@0.1.0 | Apache-2.0
 gitvane-terminal@0.1.0 | Apache-2.0
+gix-actor@0.44.1 | MIT OR Apache-2.0
+gix-attributes@0.37.1 | MIT OR Apache-2.0
+gix-bitmap@0.6.2 | MIT OR Apache-2.0
+gix-chunk@0.10.2 | MIT OR Apache-2.0
+gix-command@0.12.2 | MIT OR Apache-2.0
+gix-commitgraph@0.42.0 | MIT OR Apache-2.0
+gix-config-value@0.21.2 | MIT OR Apache-2.0
+gix-config@0.62.2 | MIT OR Apache-2.0
+gix-date@0.18.1 | MIT OR Apache-2.0
+gix-diff@0.70.0 | MIT OR Apache-2.0
+gix-discover@0.57.1 | MIT OR Apache-2.0
+gix-error@0.5.3 | MIT OR Apache-2.0
+gix-filter@0.36.1 | MIT OR Apache-2.0
+gix-fs@0.24.1 | MIT OR Apache-2.0
+gix-glob@0.29.1 | MIT OR Apache-2.0
+gix-hash@0.28.1 | MIT OR Apache-2.0
+gix-hashtable@0.18.1 | MIT OR Apache-2.0
+gix-ignore@0.24.1 | MIT OR Apache-2.0
+gix-imara-diff@0.3.4 | Apache-2.0
+gix-index@0.58.0 | MIT OR Apache-2.0
+gix-lock@26.0.1 | MIT OR Apache-2.0
+gix-macros@0.2.2 | MIT OR Apache-2.0
+gix-note@0.3.1 | MIT OR Apache-2.0
+gix-object@0.66.1 | MIT OR Apache-2.0
+gix-odb@0.87.0 | MIT OR Apache-2.0
+gix-pack@0.77.0 | MIT OR Apache-2.0
+gix-packetline@0.24.2 | MIT OR Apache-2.0
+gix-parallel@0.50.2 | MIT OR Apache-2.0
+gix-path@0.14.2 | MIT OR Apache-2.0
+gix-pathspec@0.22.1 | MIT OR Apache-2.0
+gix-protocol@0.68.0 | MIT OR Apache-2.0
+gix-quote@0.10.2 | MIT OR Apache-2.0
+gix-ref@0.69.1 | MIT OR Apache-2.0
+gix-refspec@0.47.1 | MIT OR Apache-2.0
+gix-revision@0.52.0 | MIT OR Apache-2.0
+gix-revwalk@0.38.0 | MIT OR Apache-2.0
+gix-sec@0.16.1 | MIT OR Apache-2.0
+gix-shallow@0.15.1 | MIT OR Apache-2.0
+gix-submodule@0.36.1 | MIT OR Apache-2.0
+gix-tempfile@26.0.1 | MIT OR Apache-2.0
+gix-trace@0.3.2 | MIT OR Apache-2.0
+gix-transport@0.62.0 | MIT OR Apache-2.0
+gix-traverse@0.64.0 | MIT OR Apache-2.0
+gix-url@0.40.1 | MIT OR Apache-2.0
+gix-utils@0.5.3 | MIT OR Apache-2.0
+gix-validate@0.13.2 | MIT OR Apache-2.0
+gix-worktree-stream@0.39.0 | MIT OR Apache-2.0
+gix-worktree@0.59.0 | MIT OR Apache-2.0
+gix-zlib@0.4.1 | MIT OR Apache-2.0
+gix@0.90.0 | MIT OR Apache-2.0
 gl_generator@0.14.0 | Apache-2.0
 glob@0.3.4 | MIT OR Apache-2.0
 globset@0.4.21 | Unlicense OR MIT
@@ -445,6 +505,7 @@ inotify@0.11.5 | ISC
 inout@0.1.4 | MIT OR Apache-2.0
 inout@0.2.6 | MIT OR Apache-2.0
 instant@0.1.13 | BSD-3-Clause
+interim@0.2.3 | MIT
 interpolate_name@0.2.4 | MIT
 inventory@0.3.25 | MIT OR Apache-2.0
 ipconfig@0.3.5 | MIT OR Apache-2.0
@@ -462,15 +523,29 @@ itertools@0.11.0 | MIT OR Apache-2.0
 itertools@0.12.1 | MIT OR Apache-2.0
 itertools@0.13.0 | MIT OR Apache-2.0
 itertools@0.14.0 | MIT OR Apache-2.0
+itertools@0.15.0 | MIT OR Apache-2.0
 itoa@1.0.18 | MIT OR Apache-2.0
 jiff-core@0.1.1 | Unlicense OR MIT
 jiff-core@1.1.1 | Unlicense OR MIT
 jiff-static@0.2.37 | Unlicense OR MIT
 jiff-static@1.1.1 | Unlicense OR MIT
 jiff-tzdb-platform@0.1.3 | Unlicense OR MIT
+jiff-tzdb-platform@1.0.0 | Unlicense OR MIT
 jiff-tzdb@0.1.8 | Unlicense OR MIT
+jiff-tzdb@1.0.1 | Unlicense OR MIT
 jiff@0.2.37 | Unlicense OR MIT
 jiff@1.1.1 | Unlicense OR MIT
+jj-config@0.48.0 | Apache-2.0
+jj-core-proc-macros@0.48.0 | Apache-2.0
+jj-core@0.48.0 | Apache-2.0
+jj-default-index@0.48.0 | Apache-2.0
+jj-dsl@0.48.0 | Apache-2.0
+jj-git-backend@0.48.0 | Apache-2.0
+jj-lib@0.48.0 | Apache-2.0
+jj-local-util@0.48.0 | Apache-2.0
+jj-local-working-copy@0.48.0 | Apache-2.0
+jj-simple-stores@0.48.0 | Apache-2.0
+jj-working-copy@0.48.0 | Apache-2.0
 jni-macros@0.22.4 | MIT OR Apache-2.0
 jni-sys-macros@0.4.1 | MIT OR Apache-2.0
 jni-sys@0.3.1 | MIT OR Apache-2.0
@@ -489,7 +564,7 @@ kurbo@0.13.1 | Apache-2.0 OR MIT
 lazy_static@1.5.1 | MIT OR Apache-2.0
 leb128@0.2.7 | MIT OR Apache-2.0
 lebe@0.5.3 | BSD-3-Clause
-libc@0.2.189 | MIT OR Apache-2.0
+libc@0.2.192 | MIT OR Apache-2.0
 libdbus-sys@0.2.7 | Apache-2.0/MIT
 libfuzzer-sys@0.4.13 | (MIT OR Apache-2.0) AND NCSA
 libgit2-sys@0.19.0+2.0.0 | MIT OR Apache-2.0
@@ -505,7 +580,11 @@ linux-raw-sys@0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 litemap@0.8.3 | Unicode-3.0
 litrs@1.0.1 | MIT OR Apache-2.0
 lock_api@0.4.14 | MIT OR Apache-2.0
+lock_api@0.5.0 | MIT OR Apache-2.0
 log@0.4.34 | MIT OR Apache-2.0
+logos-codegen@0.15.1 | MIT OR Apache-2.0
+logos-derive@0.15.1 | MIT OR Apache-2.0
+logos@0.15.1 | MIT OR Apache-2.0
 loom@0.7.3 | MIT
 loop9@0.1.5 | MIT
 loro-common@1.20.0 | MIT
@@ -532,6 +611,7 @@ mac@0.1.1 | MIT/Apache-2.0
 mach2@0.4.3 | BSD-2-Clause OR MIT OR Apache-2.0
 mach2@0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0
 malloc_buf@0.0.6 | MIT
+maplit@1.0.2 | MIT/Apache-2.0
 markdown@1.0.0 | MIT
 markup5ever@0.12.1 | MIT OR Apache-2.0
 markup5ever_rcdom@0.3.0 | MIT OR Apache-2.0
@@ -578,6 +658,7 @@ node-semver@2.2.0 | Apache-2.0
 nohash-hasher@0.2.0 | Apache-2.0 OR MIT
 nom@7.1.3 | MIT
 nom@8.0.0 | MIT
+nonempty@0.12.0 | MIT
 nonmax@0.5.5 | MIT OR Apache-2.0
 noop_proc_macro@0.3.0 | MIT
 noq-proto@1.7.0 | MIT OR Apache-2.0
@@ -641,6 +722,7 @@ objc2@0.6.4 | MIT
 objc@0.2.7 | MIT
 objc_exception@0.1.2 | MIT
 objc_id@0.1.1 | MIT
+object@0.39.1 | Apache-2.0 OR MIT
 object@0.40.0 | Apache-2.0 OR MIT
 once_cell@1.21.4 | MIT OR Apache-2.0
 once_cell_polyfill@1.70.2 | MIT OR Apache-2.0
@@ -660,6 +742,8 @@ page_size@0.6.0 | MIT/Apache-2.0
 papaya@0.2.5 | MIT
 parking@2.2.1 | Apache-2.0 OR MIT
 parking_lot@0.12.5 | MIT OR Apache-2.0
+parking_lot@0.13.0 | MIT OR Apache-2.0
+parking_lot_core@0.10.0 | MIT OR Apache-2.0
 parking_lot_core@0.9.12 | MIT OR Apache-2.0
 paste@1.0.15 | MIT OR Apache-2.0
 pastey@0.1.1 | MIT OR Apache-2.0
@@ -672,6 +756,11 @@ percent-encoding@2.3.2 | MIT OR Apache-2.0
 perf-event-data@0.1.8 | MIT OR Apache-2.0
 perf-event-open-sys2@5.0.6 | MIT OR Apache-2.0
 perf-event2@0.7.4 | MIT OR Apache-2.0
+pest@2.9.7 | MIT OR Apache-2.0
+pest_derive@2.9.7 | MIT OR Apache-2.0
+pest_generator@2.9.7 | MIT OR Apache-2.0
+pest_meta@2.9.7 | MIT OR Apache-2.0
+pest_stack_guard@1.0.1 | MIT OR Apache-2.0
 pharos@0.5.3 | Unlicense
 phf@0.11.3 | MIT
 phf@0.13.1 | MIT
@@ -699,6 +788,7 @@ png@0.18.1 | MIT OR Apache-2.0
 polling@3.11.0 | Apache-2.0 OR MIT
 pollster@0.2.5 | Apache-2.0/MIT
 pollster@0.4.0 | Apache-2.0/MIT
+pollster@1.0.3 | MIT OR Apache-2.0
 poly1305@0.9.1 | Apache-2.0 OR MIT
 polycool@0.4.0 | MIT OR Apache-2.0
 polyval@0.7.3 | Apache-2.0 OR MIT
@@ -716,12 +806,16 @@ pretty_assertions@1.4.1 | MIT OR Apache-2.0
 primal-check@0.3.4 | MIT OR Apache-2.0
 proc-macro-crate@3.5.0 | MIT OR Apache-2.0
 proc-macro2@1.0.107 | MIT OR Apache-2.0
+prodash@31.0.1 | MIT
 profiling-procmacros@1.0.18 | MIT OR Apache-2.0
 profiling@1.0.18 | MIT OR Apache-2.0
 proptest-macro@0.6.0 | MIT OR Apache-2.0
 proptest@1.12.0 | MIT OR Apache-2.0
+prost-derive@0.14.6 | Apache-2.0
+prost@0.14.6 | Apache-2.0
 providers-remote@0.1.0 | Apache-2.0
 providers@0.1.0 | Apache-2.0
+psm@0.1.32 | MIT OR Apache-2.0
 pulp-wasm-simd-flag@0.1.1 | MIT
 pulp@0.22.3 | MIT
 pxfm@0.1.30 | BSD-3-Clause OR Apache-2.0
@@ -741,6 +835,7 @@ r-efi@6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later
 rand@0.10.3 | MIT OR Apache-2.0
 rand@0.8.8 | MIT OR Apache-2.0
 rand@0.9.5 | MIT OR Apache-2.0
+rand_chacha@0.10.1 | MIT OR Apache-2.0
 rand_chacha@0.3.1 | MIT OR Apache-2.0
 rand_chacha@0.9.0 | MIT OR Apache-2.0
 rand_core@0.10.1 | MIT OR Apache-2.0
@@ -763,6 +858,7 @@ read-fonts@0.41.0 | MIT OR Apache-2.0
 reborrow@0.5.5 | MIT
 redb@4.5.0 | MIT OR Apache-2.0
 redox_syscall@0.5.18 | MIT
+redox_syscall@0.9.5 | MIT
 redox_users@0.4.6 | MIT
 redox_users@0.5.3 | MIT
 ref-cast-impl@1.0.27 | MIT OR Apache-2.0
@@ -846,6 +942,7 @@ serde_yaml@0.9.34+deprecated | MIT OR Apache-2.0
 serdect@0.4.3 | Apache-2.0 OR MIT
 sha1@0.10.7 | MIT OR Apache-2.0
 sha1_smol@1.0.1 | BSD-3-Clause
+sha1dc@0.1.5 | MIT OR Apache-2.0
 sha2@0.10.9 | MIT OR Apache-2.0
 sha2@0.11.1 | MIT OR Apache-2.0
 sharded-slab@0.1.7 | MIT
@@ -884,6 +981,7 @@ spki@0.8.1 | Apache-2.0 OR MIT
 sqlite-wasm-rs@0.5.5 | MIT
 sqlstate@0.2.0 | MIT OR Apache-2.0
 stable_deref_trait@1.2.1 | MIT OR Apache-2.0
+stacker@0.1.25 | MIT OR Apache-2.0
 static_assertions@1.1.0 | MIT OR Apache-2.0
 store@0.1.0 | Apache-2.0
 str_indices@0.4.4 | MIT OR Apache-2.0
@@ -912,7 +1010,7 @@ symphonia-utils-xiph@0.5.5 | MPL-2.0
 symphonia@0.5.4 | MPL-2.0
 syn@1.0.109 | MIT OR Apache-2.0
 syn@2.0.119 | MIT OR Apache-2.0
-syn@3.0.6 | MIT OR Apache-2.0
+syn@3.0.15 | MIT OR Apache-2.0
 sync_wrapper@1.0.2 | Apache-2.0
 synstructure@0.14.0 | MIT
 sys-locale@0.3.2 | MIT OR Apache-2.0
@@ -1000,11 +1098,14 @@ tungstenite@0.28.0 | MIT OR Apache-2.0
 twox-hash@2.1.5 | MIT
 typed-path@0.13.0 | MIT OR Apache-2.0
 typenum@1.20.1 | MIT OR Apache-2.0
+ucd-trie@0.1.8 | MIT OR Apache-2.0
 uds_windows@1.2.1 | MIT
+uluru@3.1.0 | MPL-2.0
 unarray@0.1.4 | MIT OR Apache-2.0
 unicase@2.9.0 | MIT OR Apache-2.0
 unicode-bidi-mirroring@0.4.0 | MIT/Apache-2.0
 unicode-bidi@0.3.18 | MIT OR Apache-2.0
+unicode-bom@2.0.3 | Apache-2.0
 unicode-ccc@0.4.0 | MIT/Apache-2.0
 unicode-general-category@1.1.0 | Apache-2.0
 unicode-id@0.3.7 | MIT OR Apache-2.0
@@ -1180,6 +1281,7 @@ windows_x86_64_msvc@0.53.1 | MIT OR Apache-2.0
 winnow@0.7.15 | MIT
 winnow@1.0.4 | MIT
 winreg@0.55.0 | MIT
+winreg@0.56.0 | MIT
 wio@0.2.2 | MIT/Apache-2.0
 wit-bindgen@0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 wmi@0.18.4 | MIT OR Apache-2.0

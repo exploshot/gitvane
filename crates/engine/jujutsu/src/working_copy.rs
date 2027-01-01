@@ -1,0 +1,118 @@
+use std::collections::BTreeMap;
+
+use futures_util::StreamExt as _;
+use jj_lib::matchers::{EverythingMatcher, NothingMatcher};
+use jj_lib::merged_tree::MergedTree;
+use jj_lib::object_id::ObjectId as _;
+use jj_lib::repo::Repo as _;
+use jj_lib::working_copy::SnapshotOptions;
+use jj_lib::workspace::WorkingCopyFreshness;
+use shared_errors::Error;
+use shared_types::{DiffFileStatus, RepositoryStatus, StatusEntry, WorkingTreeStatus};
+
+use crate::comparison::{JujutsuChangedFile, JujutsuComparison};
+use crate::read::{contained, unreadable};
+use crate::{Checkpoint, JujutsuRepository};
+
+const MAX_NEW_FILE_BYTES: u64 = 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct JujutsuStatus {
+    pub status: RepositoryStatus,
+    pub stale: bool,
+}
+
+pub(crate) struct WorkingFiles {
+    pub(crate) before: MergedTree,
+    pub(crate) now: MergedTree,
+    untracked: Vec<String>,
+    stale: bool,
+}
+
+impl JujutsuRepository {
+    pub fn status(&self, checkpoint: Checkpoint<'_>) -> Result<JujutsuStatus, Error> {
+        contained(async {
+            let files = self.working_files().await?;
+            let mut entries = BTreeMap::new();
+            let mut add = |entry: StatusEntry| entries.insert(entry.path.clone(), entry);
+            for path in files.untracked {
+                add(entry(path, WorkingTreeStatus::Untracked));
+            }
+            let mut conflicts = files.now.conflicts();
+            while let Some((path, _)) = conflicts.next().await {
+                checkpoint()?;
+                add(entry(path.into_internal_string(), WorkingTreeStatus::Conflicted));
+            }
+            let comparison = JujutsuComparison::without_renames(files.before, files.now);
+            for changed in comparison.changed(checkpoint).await? {
+                add(entry(changed.path.clone(), status_of(&changed)));
+            }
+            Ok(JujutsuStatus {
+                status: RepositoryStatus {
+                    head: None,
+                    head_sha: Some(self.working_copy_commit().await?.id().hex()),
+                    detached: false,
+                    merge_state: None,
+                    jujutsu: true,
+                    lore: false,
+                    entries: entries.into_values().collect(),
+                },
+                stale: files.stale,
+            })
+        })
+    }
+
+    pub(crate) async fn working_files(&self) -> Result<WorkingFiles, Error> {
+        let commit = self.working_copy_commit().await?;
+        let mut locked =
+            self.workspace.working_copy().start_mutation().await.map_err(unreadable)?;
+        let freshness = WorkingCopyFreshness::check_stale(locked.as_ref(), &commit, &self.repo)
+            .await
+            .map_err(unreadable)?;
+        let stale = matches!(
+            freshness,
+            WorkingCopyFreshness::WorkingCopyStale | WorkingCopyFreshness::SiblingOperation
+        );
+        let (now, left_out) = locked
+            .snapshot(&SnapshotOptions {
+                base_ignores: self.ignores()?,
+                progress: None,
+                start_tracking_matcher: &EverythingMatcher,
+                force_tracking_matcher: &NothingMatcher,
+                max_new_file_size: MAX_NEW_FILE_BYTES,
+            })
+            .await
+            .map_err(unreadable)?;
+        let before = if stale {
+            locked.old_tree().clone()
+        } else {
+            commit.parent_tree(self.repo.index()).await.map_err(unreadable)?
+        };
+        let untracked =
+            left_out.untracked_paths.into_keys().map(|path| path.into_internal_string()).collect();
+        Ok(WorkingFiles { before, now, untracked, stale })
+    }
+}
+
+fn status_of(changed: &JujutsuChangedFile) -> WorkingTreeStatus {
+    if changed.conflicted {
+        return WorkingTreeStatus::Conflicted;
+    }
+    match changed.summary.status {
+        DiffFileStatus::Added => WorkingTreeStatus::Added,
+        DiffFileStatus::Modified => WorkingTreeStatus::Modified,
+        DiffFileStatus::Deleted => WorkingTreeStatus::Deleted,
+        DiffFileStatus::Renamed => WorkingTreeStatus::Renamed,
+        DiffFileStatus::Copied => WorkingTreeStatus::Copied,
+        DiffFileStatus::TypeChanged => WorkingTreeStatus::TypeChanged,
+    }
+}
+
+fn entry(path: String, worktree_status: WorkingTreeStatus) -> StatusEntry {
+    StatusEntry {
+        path,
+        orig_path: None,
+        index_status: WorkingTreeStatus::Unmodified,
+        worktree_status,
+    }
+}

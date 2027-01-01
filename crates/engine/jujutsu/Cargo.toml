@@ -1,0 +1,20 @@
+[package]
+name = "engine-jujutsu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "engine_jujutsu"
+path = "src/lib.rs"
+test = false
+
+[dependencies]
+futures-util = { workspace = true }
+jj-lib = { workspace = true }
+pollster = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,10 +1,11 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection,
     AutomaticReviewRejection, CommitCause, CompanionRejection, DiscardRejection, Error,
-    FlowRejection, HistoryIndexRetry, LfsDownloadRefusal, LoreRefusal, MultiplanRejection,
-    NotificationRejection, RateLimitKind, RebaseCause, RelayRefusal, RelaySpaceError,
-    RelayWatchError, RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection,
-    TerminalError, TransportCause, WebviewHelperFailure, WebviewWireRejection,
+    FlowRejection, HistoryIndexRetry, JujutsuRefusal, LfsDownloadRefusal, LoreRefusal,
+    MultiplanRejection, NotificationRejection, RateLimitKind, RebaseCause, RelayRefusal,
+    RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection,
+    TeamDocumentRejection, TerminalError, TransportCause, WebviewHelperFailure,
+    WebviewWireRejection,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -763,6 +764,9 @@ define_error_codes! {
     Error::Lore { refusal: LoreRefusal::SharedStore, .. } => "lore_shared_store", Refused,
     Error::Lore { refusal: LoreRefusal::TooLarge, .. } => "lore_too_large", Refused,
     Error::Lore { refusal: LoreRefusal::Unreadable, .. } => "lore_unreadable", Internal,
+    Error::Jujutsu { refusal: JujutsuRefusal::TooLarge, .. } => "jujutsu_too_large", Refused,
+    Error::Jujutsu { refusal: JujutsuRefusal::Unreadable, .. } => "jujutsu_unreadable", Internal,
+    Error::Jujutsu { refusal: JujutsuRefusal::UnsupportedStore, .. } => "jujutsu_unsupported_store", Refused,
     Error::RepositoryForeignOwner { .. } => "repository_foreign_owner", Refused,
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,

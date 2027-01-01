@@ -87,6 +87,10 @@ crate = "selectors@0.36.1"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
+crate = "ar_archive_writer@0.5.5"
+allow = ["Apache-2.0 WITH LLVM-exception"]
+
+[[licenses.exceptions]]
 crate = "target-lexicon@0.12.16"
 allow = ["Apache-2.0 WITH LLVM-exception"]
 

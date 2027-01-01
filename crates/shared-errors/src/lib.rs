@@ -4,7 +4,9 @@ mod credential_helper;
 pub use credential_helper::{AccessRefusal, CredentialHelperFailure, HelperAnswer};
 mod foreign_repository;
 pub use foreign_repository::ForeignRepositoryKind;
+mod jujutsu;
 mod lore;
+pub use jujutsu::JujutsuRefusal;
 pub use lore::LoreRefusal;
 mod revert_file;
 pub use revert_file::RevertFileRefusal;
@@ -974,6 +976,9 @@ pub enum Error {
 
     #[error("{refusal}: {detail}")]
     Lore { refusal: LoreRefusal, detail: String },
+
+    #[error("{refusal}: {detail}")]
+    Jujutsu { refusal: JujutsuRefusal, detail: String },
 
     #[error("{}", kind.refusal(path))]
     UnsupportedRepository { path: PathBuf, kind: ForeignRepositoryKind },

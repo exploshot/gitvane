@@ -381,7 +381,8 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
             step == RunStepKind::Reconcile
         }
         (
-            Queued | Preparing | Running | Idle | Paused | RecoveryBlocked | WaitingForAccount,
+            Queued | Preparing | Running | Pausing | Idle | Paused | RecoveryBlocked
+            | WaitingForAccount,
             Cancelling,
         ) => step == RunStepKind::Stop,
         (Cancelling, Cancelled) => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),

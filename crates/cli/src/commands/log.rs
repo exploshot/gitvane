@@ -472,10 +472,7 @@ struct FormatLogData {
 }
 
 fn tree_paths(target: &Target, paths: &[String]) -> Result<Vec<String>, Failure> {
-    paths
-        .iter()
-        .map(|path| target.repository_tree_path_argument(path).map_err(Failure::from))
-        .collect()
+    paths.iter().map(|path| target.repository_tree_path_argument(path)).collect()
 }
 
 struct Selected {

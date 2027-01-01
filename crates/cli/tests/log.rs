@@ -14,6 +14,8 @@ const RANGE_COMMITS: usize = 2;
 const CONFIGURED_ABBREV: i32 = 12;
 const SIDE_DATE: &str = "1704067200 +0000";
 const MAIN_DATE: &str = "1711929600 +0000";
+const UTC_OF_OLDER_GIT: &str = "+00:00|";
+const UTC: &str = "Z|";
 const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
 const PICKAXE_SHORT_SHA_CHARS: usize = 7;
 const RENAMED_TRACKED: &str = "renamed.txt";
@@ -536,7 +538,8 @@ fn assert_git_log_text(directory: &Path, flags: &[&str]) {
         .output()
         .unwrap();
     assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
-    assert_eq!(actual.stdout, expected.stdout);
+    let expected = String::from_utf8(expected.stdout).unwrap().replace(UTC_OF_OLDER_GIT, UTC);
+    assert_eq!(String::from_utf8(actual.stdout).unwrap(), expected);
 }
 
 #[test]

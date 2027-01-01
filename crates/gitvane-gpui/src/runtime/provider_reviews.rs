@@ -13,18 +13,18 @@ impl RepositoryRuntime {
     }
 
     pub fn ask_keychain_again(&self) -> RuntimeFuture<()> {
-        self.on_environment(|environment| async move {
+        self.on_providers(|providers| async move {
             ask_keychain_again()?;
-            environment.provider().restore().await?;
+            providers?.environment.provider().restore().await?;
             announce_keychain_answer();
             Ok(())
         })
     }
 
     pub fn set_sign_ins_aside(&self) -> RuntimeFuture<()> {
-        self.on_environment(|environment| async move {
+        self.on_providers(|providers| async move {
             set_unopened_sign_ins_aside().await?;
-            environment.provider().restore().await?;
+            providers?.environment.provider().restore().await?;
             announce_keychain_answer();
             Ok(())
         })

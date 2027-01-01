@@ -1324,7 +1324,7 @@ impl PullRequestPanel {
             ),
             Err(error) => {
                 self.bar.finish(false, command.posted_comment().as_ref());
-                push_failure(&self.messages, command.failure_summary(), &error, cx);
+                push_failure(&self.messages, command.job_and_failure().1, &error, cx);
             }
         }
     }

@@ -101,7 +101,7 @@ impl ReviewView {
             Ok(work) => work,
             Err(error) => {
                 self.model.cancel_rerun_confirm();
-                self.report(command.failure_summary().as_str(), &error, cx);
+                self.report(command.job_and_failure().1.as_str(), &error, cx);
                 return;
             }
         };
@@ -231,7 +231,7 @@ impl ReviewView {
             ),
             Err(error) => {
                 self.bar.finish(false, command.posted_comment().as_ref());
-                self.report(command.failure_summary().as_str(), &error, cx);
+                self.report(command.job_and_failure().1.as_str(), &error, cx);
             }
         }
     }

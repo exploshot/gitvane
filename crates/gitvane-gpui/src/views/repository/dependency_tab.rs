@@ -55,25 +55,23 @@ impl RepositoryView {
             reading,
             cx,
             move |view, outcome, cx| {
-                let mut notices = None;
                 let mut unmatched = None;
                 view.settle_dependency_load(
                     outcome,
                     copy::DEPENDENCY_INVENTORY_FAILED,
                     |model, (shown, listed)| {
                         if model.inventory_admits(generation) {
-                            notices = ready_notices(&shown.outcome);
+                            let notices = ready_notices(&shown.outcome);
                             model.list_inventory(shown);
-                            unmatched = Some(listed);
+                            unmatched = Some((listed, notices));
                         }
                         None
                     },
                     move |model| model.fail_inventory(generation),
                     cx,
                 );
-                view.sync_dependency_read_notices(notices, cx);
-                if let Some(listed) = unmatched {
-                    view.match_dependency_inventory(generation, listed, cx);
+                if let Some((listed, notices)) = unmatched {
+                    view.match_dependency_inventory(generation, listed, notices, cx);
                 }
             },
         );
@@ -161,6 +159,7 @@ impl RepositoryView {
         &mut self,
         generation: u64,
         listed: MatchedInventory,
+        listed_notices: Option<Vec<Notice>>,
         cx: &mut Context<Self>,
     ) {
         let matching = self.runtime.dependency_matching(self.path.clone(), listed);
@@ -192,7 +191,9 @@ impl RepositoryView {
                     },
                     cx,
                 );
-                view.sync_dependency_read_notices(notices, cx);
+                if view.history_deps().inventory_admits(generation) {
+                    view.sync_dependency_read_notices(notices.or(listed_notices), cx);
+                }
                 view.report_dependency_failure(unresolved, cx);
                 if let Some(rows) = rows {
                     view.settle_dependency_selection(cx);

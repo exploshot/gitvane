@@ -4,7 +4,7 @@ use gpui::Context;
 use super::coupling::COUPLING_MESSAGE_GROUP;
 use super::{REPOSITORY_UNAVAILABLE_GROUP, RepositoryView};
 use crate::copy;
-use crate::messages::{MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{AmendState, ConsequenceRead, Notice};
 
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
@@ -56,19 +56,7 @@ impl RepositoryView {
         let group = self.notice_group(group);
         let repository = Some(self.repository_label.clone());
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group(&group, cx);
-            for notice in notices {
-                let key =
-                    MessageKey { group: group.clone(), kind, code: Some(notice.summary.clone()) };
-                messages.push_keyed_lines_in(
-                    key,
-                    notice.severity,
-                    repository.clone(),
-                    (notice.summary.clone(), &notice.detail),
-                    None,
-                    cx,
-                );
-            }
+            messages.sync_notices(&group, kind, repository, notices, cx);
         });
     }
 

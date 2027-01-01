@@ -49,6 +49,29 @@ fn resolved_saved_rejections_dismiss_their_keyed_toast(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_dismissed_dependency_read_notice_returns_only_when_it_changes(cx: &mut TestAppContext) {
+    use gitvane_gpui::messages::MessageKind;
+    use gitvane_gpui::model::Notice;
+    let messages = cx.new(|_| MessageCentre::new());
+    let read = |line: &str| vec![Notice::warning("Unreadable licences", vec![line.to_owned()])];
+    let sync = |notices: Vec<Notice>, cx: &mut TestAppContext| {
+        messages.update(cx, |messages, cx| {
+            let kind = MessageKind::DependencyReadNotice;
+            messages.sync_notices("dependencies", kind, None, &notices, cx);
+        });
+        messages.read_with(cx, |messages, _| messages.entries().len())
+    };
+    assert_eq!(sync(read("a"), cx), 1);
+    messages.update(cx, |messages, cx| {
+        let ids: Vec<u64> = messages.entries().iter().map(|entry| entry.id).collect();
+        messages.dismiss_entries(&ids, cx);
+    });
+    assert_eq!(sync(read("a"), cx), 0);
+    assert_eq!(sync(read("b"), cx), 1);
+    assert_eq!(sync(Vec::new(), cx), 0);
+}
+
+#[gpui::test]
 fn team_sync_failures_dismiss_resolved_peers_and_bound_changing_details(cx: &mut TestAppContext) {
     use gitvane_core::team_document_endpoint::TeamDocumentFailure;
     use gitvane_gpui::messages::MessageKind;

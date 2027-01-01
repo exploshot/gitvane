@@ -34,7 +34,8 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, is_endpoint_unsupported, is_superseded};
 use crate::model::{
-    SyntaxFailure, WorktreeFailure, companion_action_line, middle_ellipsis, take_syntax_failures,
+    Notice, SyntaxFailure, WorktreeFailure, companion_action_line, middle_ellipsis,
+    take_syntax_failures,
 };
 use crate::molecules::{ToastCardProps, ToastKind, copy_notice, toast_card, toast_overflow};
 use crate::theme;
@@ -550,7 +551,16 @@ fn acknowledgeable(kind: MessageKind) -> bool {
             | MessageKind::WorkingStatsFailed
             | MessageKind::RemoteRecentMalformed
             | MessageKind::SavedFilterRejected
+            | MessageKind::DependencyReadNotice
     )
+}
+
+fn notice_code(notice: &Notice) -> String {
+    std::iter::once(&notice.summary)
+        .chain(&notice.detail)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn is_worktree_status(key: &MessageKey, path: &str) -> bool {
@@ -1234,6 +1244,34 @@ impl MessageCentre {
     ) {
         let origin = MessageOrigin::keyed(key, repository);
         self.publish(origin, severity, summary.into(), lines_detail(lines), action, cx);
+    }
+
+    pub fn sync_notices(
+        &mut self,
+        group: &str,
+        kind: MessageKind,
+        repository: Option<SharedString>,
+        notices: &[Notice],
+        cx: &mut Context<Self>,
+    ) {
+        let codes: Vec<String> = notices.iter().map(notice_code).collect();
+        if acknowledgeable(kind) {
+            let kept: Vec<&str> = codes.iter().map(String::as_str).collect();
+            self.dismiss_group_except(group, &kept, cx);
+        } else {
+            self.dismiss_group(group, cx);
+        }
+        for (notice, code) in notices.iter().zip(codes) {
+            let key = MessageKey { group: group.to_owned(), kind, code: Some(code) };
+            self.push_keyed_lines_in(
+                key,
+                notice.severity,
+                repository.clone(),
+                (notice.summary.clone(), &notice.detail),
+                None,
+                cx,
+            );
+        }
     }
 
     pub fn dismiss_group_except(&mut self, group: &str, codes: &[&str], cx: &mut Context<Self>) {

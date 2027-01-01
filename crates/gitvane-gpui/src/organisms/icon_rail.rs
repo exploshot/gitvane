@@ -17,7 +17,7 @@ use crate::element_ids::{
 use crate::model::{ChromeAction, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row, open_on_arrows};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 fn account_menu(
     open: bool,
@@ -26,9 +26,7 @@ fn account_menu(
 ) -> Div {
     let trigger = control_chrome(
         pressable(
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .justify_center()
                 .rounded_full()
                 .child(avatar(symbols::ANONYMOUS_INITIALS, theme::ACCOUNT_AVATAR_PX)),

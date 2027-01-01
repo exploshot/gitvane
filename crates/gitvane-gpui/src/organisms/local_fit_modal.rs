@@ -45,13 +45,7 @@ pub fn local_fit_modal(
         .title(title)
         .close(on_action, [LOCAL_FIT_CLOSE_ID, copy::FIT_CLOSE.as_str()], FitAction::Close)
         .body(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(content)
-                .child(fit_help(&help, on_action)),
+            gpui_base::v_flex().flex_1().min_h_0().child(content).child(fit_help(&help, on_action)),
         )
         .escape(on_action, FitAction::Close)
         .show()

@@ -1,7 +1,7 @@
 use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Role, SharedString, Stateful, div, px, rgb};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ClickHandler, IconButtonKind, IconName, IconSize, TooltipExt,
@@ -197,10 +197,8 @@ fn account_menu(
 
 fn icon_tile(glyph: IconName) -> Div {
     let palette = theme::palette();
-    div()
-        .flex()
+    h_flex()
         .flex_none()
-        .items_center()
         .justify_center()
         .size(px(theme::sized(theme::MODEL_ICON_TILE_PX)))
         .rounded(px(theme::RADIUS_MD_PX))

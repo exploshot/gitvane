@@ -23,7 +23,7 @@ use crate::model::{
 };
 use crate::molecules::{RowReveal, changed_file_row, ownership_panel, panel_header};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
 pub type WorkingRowHover = Rc<dyn Fn(usize, bool, &mut App)>;
@@ -87,10 +87,8 @@ fn header_row(
     let collapse = Rc::clone(&actions.collapse);
     let palette = theme::palette();
     let chevron = if collapsed { IconName::ChevronRight } else { IconName::ChevronDown };
-    div()
-        .flex()
+    h_flex()
         .size_full()
-        .items_center()
         .justify_between()
         .px(px(theme::SPACE_16_PX))
         .border_b_1()
@@ -155,14 +153,12 @@ fn file_row(
         revealed: model.is_hovered(index) || model.is_selected(index),
         action: row_action(index, row.group, enabled, Rc::clone(&actions.toggle)),
     };
-    div()
+    h_flex()
         .id((ROW_HOVER, index))
         .debug_selector(move || working_row_selector(index))
         .on_hover(move |entered, _, cx| hover(index, *entered, cx))
         .on_mouse_down(MouseButton::Right, move |event, _, cx| context(index, event.position, cx))
-        .flex()
         .size_full()
-        .items_center()
         .pr(px(theme::WORKING_ROW_INSET_PX))
         .child(
             layout::flexible().h_full().child(

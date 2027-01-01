@@ -34,9 +34,7 @@ use crate::organisms::{labelled_confirmation, unsent_confirmation};
 use crate::theme;
 
 fn tab_label(tab: &TerminalTab, bell: bool) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
+    gpui_base::h_flex()
         .gap(px(theme::SPACE_4_PX))
         .min_w_0()
         .child(div().min_w_0().truncate().child(tab.name()))
@@ -66,9 +64,7 @@ fn terminal_tab(
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> impl IntoElement {
     let id = tab.id();
-    let body = div()
-        .flex()
-        .items_center()
+    let body = gpui_base::h_flex()
         .gap(px(theme::SPACE_8_PX))
         .h(px(theme::sized(theme::TERMINAL_TAB_HEIGHT_PX)))
         .min_w(px(theme::TERMINAL_TAB_MIN_WIDTH_PX))
@@ -262,9 +258,7 @@ pub fn terminal_end_message(
         TerminalTabStatus::Ended(reason) => reason.message(),
     };
     Some(
-        div()
-            .flex()
-            .items_center()
+        gpui_base::h_flex()
             .gap(px(theme::SPACE_8_PX))
             .h(px(theme::TERMINAL_END_MESSAGE_HEIGHT_PX))
             .px(px(theme::SPACE_12_PX))
@@ -358,9 +352,7 @@ pub fn leaving_confirmation(
 
 fn terminal_paste_header(preview: &PastePreview) -> Div {
     let palette = theme::palette();
-    let header = div()
-        .flex()
-        .flex_col()
+    let header = gpui_base::v_flex()
         .gap(px(theme::SPACE_4_PX))
         .px(px(theme::SPACE_12_PX))
         .py(px(theme::SPACE_8_PX))
@@ -409,9 +401,7 @@ fn terminal_paste_footer(on_action: &ActionHandler<TerminalPanelAction>) -> Div 
         Some(Rc::new(move |window, cx| confirm(&ClickEvent::default(), window, cx))),
         Rc::new(move |window, cx| cancel(&ClickEvent::default(), window, cx)),
         move |focus| {
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .gap(px(theme::SPACE_8_PX))
                 .px(px(theme::SPACE_12_PX))
                 .py(px(theme::SPACE_8_PX))

@@ -96,9 +96,7 @@ fn line(props: &ReviewFitList<'_>, row: &FitRow) -> Line {
 fn row(index: usize, line: Line, height: f32, on_canvas: &CanvasHandler) -> Div {
     let palette = theme::palette();
     let text = SharedString::from(line.text);
-    let element = div()
-        .flex()
-        .items_center()
+    let element = gpui_base::h_flex()
         .h(px(height))
         .pl(px(theme::SPACE_8_PX + line.indent))
         .pr(px(theme::SPACE_8_PX))

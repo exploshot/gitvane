@@ -52,7 +52,7 @@ use crate::organisms::{
 use crate::organisms::{ThreadAction, ThreadFace, ThreadIntent, plain_comment_body, thread_header};
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use shared_types::DiffSide;
 use shared_types::provider::{ProviderPendingReview, ProviderReviewAction};
 
@@ -280,10 +280,8 @@ fn provider_pending_card(
         )
     });
     let danger = if confirming_delete {
-        div()
-            .flex()
+        h_flex()
             .flex_wrap()
-            .items_center()
             .gap_2()
             .child(meta_text(copy::PENDING_REVIEW_DELETE_ASK))
             .child(button(

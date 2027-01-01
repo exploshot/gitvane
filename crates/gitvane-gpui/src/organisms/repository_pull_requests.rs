@@ -186,9 +186,7 @@ fn local_form(
     branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap_2()
         .child(muted_text(copy::LOCAL_PR_STAYS_HERE))
         .child(branch_field(

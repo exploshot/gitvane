@@ -132,27 +132,18 @@ fn label_width(label: &str) -> f32 {
 
 fn edge_label(label: &str, width: f32, at: Point2) -> Div {
     let palette = theme::palette();
-    div()
-        .absolute()
-        .left(px(at.0))
-        .top(px(at.1))
-        .w_0()
-        .h_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .flex_none()
-                .min_w(px(width))
-                .whitespace_nowrap()
-                .px(px(theme::SPACE_4_PX))
-                .radius_sm()
-                .bg(rgb(palette.surface))
-                .text_size(px(theme::sized(theme::TEXT_10_PX)))
-                .text_color(rgb(palette.text_muted))
-                .child(SharedString::from(label.to_owned())),
-        )
+    gpui_base::h_flex().absolute().left(px(at.0)).top(px(at.1)).w_0().h_0().justify_center().child(
+        div()
+            .flex_none()
+            .min_w(px(width))
+            .whitespace_nowrap()
+            .px(px(theme::SPACE_4_PX))
+            .radius_sm()
+            .bg(rgb(palette.surface))
+            .text_size(px(theme::sized(theme::TEXT_10_PX)))
+            .text_color(rgb(palette.text_muted))
+            .child(SharedString::from(label.to_owned())),
+    )
 }
 
 fn lane(rect: &Rect) -> Div {
@@ -170,15 +161,13 @@ fn lane(rect: &Rect) -> Div {
 }
 
 fn frame_title(title: &str, rect: &Rect, inset: f32) -> Div {
-    div()
+    gpui_base::h_flex()
         .absolute()
         .left(px(rect.x))
         .top(px(rect.y))
         .w(px(rect.width))
         .px(px(inset))
         .h(px(FRAME_HEADER_PX))
-        .flex()
-        .items_center()
         .truncate()
         .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .text_color(rgb(theme::palette().text_secondary))
@@ -269,10 +258,8 @@ fn fit_control(
         control_button(id, glyph, None, tooltip.into(), press(action_click(on_action, action)))
             .debug_selector(move || id.to_owned())
     };
-    let label = div()
+    let label = gpui_base::h_flex()
         .min_w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
-        .flex()
-        .items_center()
         .justify_center()
         .child(meta_text(copy::percent_label(zoom_percent)));
     let percent = if focus.reset_zoom {
@@ -582,15 +569,13 @@ fn card_skeleton() -> Div {
     let palette = theme::palette();
     let origin = theme::SPACE_32_PX;
     let cards = theme::CANVAS_SKELETON_CARDS.iter().map(|(x, y)| {
-        div()
+        gpui_base::v_flex()
             .absolute()
             .left(px(origin + x))
             .top(px(origin + y))
             .w(px(theme::CANVAS_SKELETON_CARD_WIDTH_PX))
             .h(px(theme::CANVAS_SKELETON_CARD_HEIGHT_PX))
             .p(px(theme::SPACE_8_PX))
-            .flex()
-            .flex_col()
             .gap_2()
             .rounded(px(theme::RADIUS_MD_PX))
             .border_1()

@@ -246,10 +246,8 @@ fn health_table_row(
     let selector = management_row_id(scope, position);
     let cells =
         action_cells(&row.actions, |label| management_action_id(position, label), on_action);
-    div()
+    v_flex()
         .debug_selector(move || selector)
-        .flex()
-        .flex_col()
         .gap_1()
         .type_primary()
         .child(health_line(

@@ -175,9 +175,7 @@ fn primary_action(way: &UpdateWay, on_action: &ActionHandler<UpdateAction>) -> S
 fn nix_commands(on_action: &ActionHandler<UpdateAction>) -> Div {
     let [_, (_, profile)] = NIX_RUNNABLE_UPDATES;
     let lines = NIX_RUNNABLE_UPDATES.into_iter().chain([NIX_FLAKE_INPUT_UPDATE]);
-    div()
-        .flex()
-        .flex_col()
+    gpui_base::v_flex()
         .children(lines.flat_map(|(how, command)| {
             [muted_text(shown(how)), mono_text(command, theme::palette().text)]
         }))

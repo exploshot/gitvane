@@ -53,7 +53,7 @@ use crate::organisms::{
     ThreadAction, image_compare, image_sheet, inline_thread, sound_compare, uasset_compare,
 };
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub type ChoiceAction<T> = Rc<dyn Fn(T, &mut App)>;
 pub type LayoutAction = ChoiceAction<DiffLayout>;
@@ -225,13 +225,11 @@ fn note_marker(
     let on_open = Rc::clone(on_open);
     let path = path.to_owned();
     pressable(
-        div()
+        h_flex()
             .absolute()
             .top_0()
             .bottom_0()
             .left(px(theme::DIFF_BAR_WIDTH_PX))
-            .flex()
-            .items_center()
             .child(icon_sized(IconName::MessageSquare, IconSize::Chip, theme::palette().accent)),
         diff_note_marker_id(file, line),
         press(move |_, _, cx| on_open(path.clone(), cx)),

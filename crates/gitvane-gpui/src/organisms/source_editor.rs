@@ -63,10 +63,8 @@ pub fn source_editor(props: SourceEditor) -> Div {
         Some(_) => SOURCE_EDITOR_SELECTOR,
         None => FILE_VIEW_SELECTOR,
     };
-    div()
+    gpui_base::v_flex()
         .debug_selector(|| selector.to_owned())
-        .flex()
-        .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()

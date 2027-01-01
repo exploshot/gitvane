@@ -599,14 +599,12 @@ fn bisect_run_progress_body(model: &BisectRunModel) -> Div {
 }
 
 fn bisect_run_output(model: &BisectRunModel) -> Div {
-    div()
+    gpui_base::v_flex()
         .h(px(theme::BISECT_RUN_OUTPUT_HEIGHT_PX))
         .w_full()
         .min_w_0()
         .flex_shrink_0()
         .overflow_hidden()
-        .flex()
-        .flex_col()
         .child(scrollbar_frame(
             BISECT_RUN_OUTPUT_SCROLL_ID,
             &model.output_scroll,

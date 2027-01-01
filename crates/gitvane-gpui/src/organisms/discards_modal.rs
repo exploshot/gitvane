@@ -1,7 +1,7 @@
 use crate::organisms::modal;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, Stateful, div, px, rgb};
-use gpui_base::v_flex;
+use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, Stateful, px, rgb};
+use gpui_base::{h_flex, v_flex};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, press, scrolled_rows,
@@ -147,9 +147,7 @@ fn row_view(row: &DiscardRow, on_action: &DiscardsModalHandler) -> AnyElement {
 }
 
 fn row_actions(row: &DiscardRow, on_action: &DiscardsModalHandler) -> Div {
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .justify_end()
         .gap(px(theme::SPACE_4_PX))
         .child(button(

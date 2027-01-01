@@ -49,7 +49,7 @@ use crate::molecules::{
     panel_header, rebase_preview_row, rebase_step_row, recovery_row,
 };
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub fn sequence_abort(
     kind: OperationKind,
@@ -928,9 +928,7 @@ fn rebase_preview(draft: &RebaseDraft) -> Div {
     div().flex().flex_col().child(section_title(copy::REBASE_PREVIEW_TITLE)).children(body)
 }
 fn replacement_bar(on_action: &ActionHandler<OperationAction>) -> Div {
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .gap_3()
         .child(muted_text(copy::REBASE_REPLACEMENT_NOTE))
         .child(text_action(

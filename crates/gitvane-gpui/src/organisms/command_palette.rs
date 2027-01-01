@@ -146,12 +146,10 @@ pub fn command_palette(
             scrollbar_frame(
                 PALETTE_BODY_ID,
                 scroll,
-                div()
+                gpui_base::v_flex()
                     .id(PALETTE_LIST_ID)
                     .role(Role::ListBox)
                     .aria_label(copy::PALETTE_LABEL.as_str())
-                    .flex()
-                    .flex_col()
                     .gap_2()
                     .children(palette_rows(entries, active, on_pick)),
             )

@@ -95,11 +95,9 @@ fn progress_bar(progress: Option<NodeProgress>) -> Div {
 
 fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
     let toggle = Rc::clone(&props.actions.toggle_hunk);
-    div()
+    gpui_base::h_flex()
         .flex_none()
         .h(px(theme::sized(theme::ROW_H_DENSE_PX)))
-        .flex()
-        .items_center()
         .type_secondary()
         .text_color(rgb(theme::palette().accent))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {

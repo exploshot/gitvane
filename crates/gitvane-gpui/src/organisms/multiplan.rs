@@ -509,9 +509,7 @@ fn dependencies(
         LayerFocus { fit_width: false, reset_zoom: true, lanes: true, light },
     )
     .child(legend(view.path_line.as_deref(), minimap_shown(viewport, scene)));
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_1()
         .gap_3()
         .children(

@@ -262,9 +262,7 @@ fn model_field(
 fn model_rows(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
     let form = view.form;
     let row = if form.per_function {
-        div()
-            .flex()
-            .flex_col()
+        gpui_base::v_flex()
             .gap_2()
             .child(model_field(
                 AI_HELP_MESSAGE_MODEL_ID,
@@ -462,9 +460,7 @@ fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> 
 pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
     let form = view.form;
     if view.load == AiHelpLoad::Loading {
-        let loading = div()
-            .flex()
-            .flex_col()
+        let loading = gpui_base::v_flex()
             .gap_3()
             .min_h(px(theme::AI_HELP_LOADING_HEIGHT_PX))
             .child(service_row(view, on_action))
@@ -476,9 +472,7 @@ pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction
         )
         .into_any_element()]);
     }
-    let service = div()
-        .flex()
-        .flex_col()
+    let service = gpui_base::v_flex()
         .gap_3()
         .child(service_row(view, on_action))
         .when(form.choice == AiHelpServiceChoice::Local, |column| {

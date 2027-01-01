@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollHandle, div, px, rgb};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use gpui_component::input::InputState;
 use shared_types::ci_runs::CiRunState;
 
@@ -175,10 +175,8 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
     let stepping = log.error_count() > 0;
     let counter = copy::review_check_log_errors(log.error_rank(), log.error_count());
-    div()
-        .flex()
+    h_flex()
         .flex_none()
-        .items_center()
         .gap_1()
         .px_2()
         .rounded(px(theme::RADIUS_MD_PX))

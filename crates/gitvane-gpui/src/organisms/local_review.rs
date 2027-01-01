@@ -38,7 +38,7 @@ use crate::molecules::{
 use crate::organisms::discard_confirmation;
 use crate::organisms::{ReportSuggestion, plain_comment_body, review_report};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use gpui_component::scroll::Scrollable;
 
 pub type LocalReviewHandler = ActionHandler<LocalReviewAction>;
@@ -251,10 +251,8 @@ fn tab_id(tab: LocalReviewTab) -> &'static str {
 fn check_rows(checks: &[CheckRowView]) -> Div {
     layout::column(layout::COMPACT).children(checks.iter().enumerate().map(|(index, check)| {
         let id = local_review_check_row_id(index);
-        div()
+        h_flex()
             .debug_selector(move || id.to_string())
-            .flex()
-            .items_center()
             .justify_between()
             .gap_2()
             .child(div().min_w_0().child(SharedString::from(check.name.clone())))

@@ -43,7 +43,7 @@ use crate::molecules::{
 use crate::organisms::ThreadIntent;
 use crate::organisms::review_side_pane::{ReviewSide, pending_preview, review_side_pane};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use shared_errors::CredentialStoreUnavailableReason;
 use shared_types::provider::ProviderReviewAction;
 
@@ -475,12 +475,8 @@ fn mode_switch(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
-    let row = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .children(ready(props).then(|| mode_switch(props, on_action)));
+    let row =
+        h_flex().flex_none().gap_2().children(ready(props).then(|| mode_switch(props, on_action)));
     match props.header {
         Some(header) => row
             .child(meta_text(header.state))
@@ -573,9 +569,7 @@ pub(super) fn review_header(
     actions: Div,
     meta: Div,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .flex_none()
         .h(px(theme::REVIEW_HEADER_HEIGHT_PX))
         .py(px(theme::REVIEW_HEADER_PADDING_Y_PX))
@@ -667,10 +661,8 @@ fn tree_header(
     toggle: Stateful<Div>,
     on_action: &ReviewHandler,
 ) -> Div {
-    div()
-        .flex()
+    h_flex()
         .flex_none()
-        .items_center()
         .justify_between()
         .h(px(theme::TREE_HEADER_HEIGHT_PX))
         .px(px(theme::SPACE_16_PX))
@@ -826,14 +818,7 @@ fn signed_out_body(
 }
 
 pub(super) fn review_frame(header: Div, active: bool, body: Div) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .min_h_0()
-        .child(header)
-        .child(progress_line(active))
-        .child(body)
+    v_flex().size_full().min_h_0().child(header).child(progress_line(active)).child(body)
 }
 
 pub fn review_workspace(

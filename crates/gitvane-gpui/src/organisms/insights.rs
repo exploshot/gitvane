@@ -413,10 +413,8 @@ fn grid_rows(
 
 fn notice(name: IconName, title: &'static str, detail: &'static str) -> Vec<AnyElement> {
     vec![
-        div()
+        gpui_base::h_flex()
             .flex_1()
-            .flex()
-            .items_center()
             .justify_center()
             .child(centred_empty_state(name, title, detail, INSIGHTS_STATE_SELECTOR))
             .into_any_element(),
@@ -460,13 +458,11 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
         .min_h_0()
         .child(dashboard_bar(preset, fields, updated, on_action))
         .child(
-            div()
+            gpui_base::v_flex()
                 .flex_1()
                 .min_h_0()
                 .scroll_y(INSIGHTS_SCROLL_ID)
                 .p(px(theme::SPACE_8_PX))
-                .flex()
-                .flex_col()
                 .gap(px(theme::SPACE_12_PX))
                 .children(rows),
         )

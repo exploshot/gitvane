@@ -15,10 +15,8 @@ use crate::theme;
 
 fn shortcut_row(id: &str, label: &'static str, tokens: Vec<SharedString>) -> Div {
     let selector = shortcut_row_selector(id);
-    div()
+    gpui_base::h_flex()
         .debug_selector(move || selector)
-        .flex()
-        .items_center()
         .justify_between()
         .gap_3()
         .py_1()
@@ -64,9 +62,7 @@ pub fn shortcuts_modal(
         .p_3()
         .bg(rgb(theme::palette().surface_raised))
         .child(
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .justify_between()
                 .child(div().child(copy::SHORTCUTS_TITLE.as_str()))
                 .child(

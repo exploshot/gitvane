@@ -340,10 +340,8 @@ pub fn filter_popover(
     on_action: &SavedHandler,
 ) -> Option<AnyElement> {
     saved.draft().map(|draft| {
-        div()
+        v_flex()
             .debug_selector(|| PR_FILTER_POPOVER_SELECTOR.to_owned())
-            .flex()
-            .flex_col()
             .gap_3()
             .p_3()
             .min_h(px(theme::PR_FILTER_POPOVER_MIN_HEIGHT_PX))

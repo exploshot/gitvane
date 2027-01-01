@@ -138,6 +138,25 @@ impl RunServices {
         Ok(Some(package.in_virtual_machine(sign_ins, stays)))
     }
 
+    pub(super) async fn retry_freed_sign_ins(&self) {
+        if let Err(error) = self.observe_sign_in_supply().await {
+            tracing::warn!(%error, "the free sign-ins could not be read");
+        }
+    }
+
+    async fn observe_sign_in_supply(&self) -> Result<()> {
+        let Some(pool) = self.current_account_pool()? else { return Ok(()) };
+        let held = pool.held_runs()?;
+        let sign_ins = match &self.lane_profile_root {
+            Some(root) => {
+                vm_sign_ins::counted(&self.store.load_configured_account_registry()?, root)?
+            }
+            None => HashMap::new(),
+        };
+        self.dispatch_backoff.lock().await.observe_sign_ins(held, sign_ins);
+        Ok(())
+    }
+
     pub(super) async fn release_ended_accounts(&self) {
         if let Err(error) = self.release_ended_leases().await {
             eprintln!("agent run account cleanup failed: {error}");

@@ -525,6 +525,9 @@ impl RunServices {
         let queued_ids: HashSet<AgentRunId> =
             queued.iter().map(|record| record.run.run_id).collect();
         self.dispatch_backoff.lock().await.retain_queued(&queued_ids);
+        if !queued.is_empty() {
+            self.retry_freed_sign_ins().await;
+        }
         let mut in_flight_admissions = HashSet::new();
         for record in queued {
             if !self.permits_run(record.run.run_id)? || !self.in_reconciliation_scope(&record) {

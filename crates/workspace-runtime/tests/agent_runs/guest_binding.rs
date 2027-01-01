@@ -655,6 +655,37 @@ async fn a_run_waiting_for_a_sign_in_keeps_its_queued_claim_after_a_pass() {
     assert_eq!(claim.owner, format!("agent-queued-{run_id}"));
 }
 
+#[tokio::test]
+async fn a_run_waiting_for_a_sign_in_starts_as_soon_as_the_account_is_free() {
+    let (fixture, services, host) = guest_fixture().await;
+    let services = services.with_owned_command_runs();
+    let path = fixture.path.to_str().expect("path UTF-8");
+    let busy = seed_queued_run(&fixture, path, RunKind::LocalTask, "busy task").await;
+    let pool =
+        AccountPool::load_existing(Arc::clone(&fixture.store), Arc::new(SystemAccountPoolClock))
+            .expect("account pool")
+            .expect("configured pool");
+    let family = model_family(AccountToolKind::ClaudeCode).to_owned();
+    let package = PoolPackage::new(busy.run.run_id, family, Some(account_id(PINNED_ACCOUNT)), true)
+        .expect("package");
+    let Ok(PoolAdmission::Leased(lease)) = pool.acquire(&package) else {
+        panic!("the account is free");
+    };
+    services.submit(pinned_request(&fixture)).await.expect("waiting run");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(host.0.lock().expect("host calls").is_empty());
+
+    pool.release(&lease).expect("released account");
+
+    tokio::time::timeout(Duration::from_millis(1500), async {
+        while host.0.lock().expect("host calls").is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the waiting run starts at once");
+}
+
 fn hold_as_waiting(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLeasePermit {
     let owner = format!("agent-queued-{run_id}");
     hold_run_lease_as(&fixture.scope, &fixture.path, run_id, &owner)

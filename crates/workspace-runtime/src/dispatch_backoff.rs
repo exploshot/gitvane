@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::AgentRunId;
 use tokio::time::Instant;
 
@@ -19,6 +20,7 @@ struct BackoffEntry {
 pub struct DispatchBackoff {
     entries: HashMap<AgentRunId, BackoffEntry>,
     sign_in_waits: HashSet<AgentRunId>,
+    supply: Option<(HashSet<AgentRunId>, HashMap<AccountId, usize>)>,
 }
 
 impl DispatchBackoff {
@@ -64,6 +66,20 @@ impl DispatchBackoff {
 
     pub fn waits_for_sign_in(&self, run_id: AgentRunId) -> bool {
         self.sign_in_waits.contains(&run_id)
+    }
+
+    pub fn observe_sign_ins(
+        &mut self,
+        held: HashSet<AgentRunId>,
+        sign_ins: HashMap<AccountId, usize>,
+    ) {
+        let freed = self.supply.as_ref().is_some_and(|(seen_held, seen_sign_ins)| {
+            !seen_held.is_subset(&held) || *seen_sign_ins != sign_ins
+        });
+        if freed {
+            self.entries.retain(|run_id, _| !self.sign_in_waits.contains(run_id));
+        }
+        self.supply = Some((held, sign_ins));
     }
 
     pub fn retain_queued(&mut self, queued: &HashSet<AgentRunId>) {

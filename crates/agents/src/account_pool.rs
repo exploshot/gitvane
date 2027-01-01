@@ -309,6 +309,10 @@ impl AccountPool {
         self.change(|state| Ok(state.leases.keys().copied().collect()))
     }
 
+    pub fn held_runs(&self) -> Result<HashSet<AgentRunId>> {
+        Ok(self.state.lock().map_err(|_| unavailable())?.leases.keys().copied().collect())
+    }
+
     pub fn sign_in_holders(&self) -> Result<Vec<(AccountId, AgentRunId)>> {
         self.change(|state| {
             Ok(state

@@ -411,7 +411,11 @@ pub(crate) async fn all_files(
                 .filter_map(|file| file.new_path.as_ref().or(file.old_path.as_ref()).cloned())
                 .collect();
             let listed = summary_paths(summaries);
-            listed_files_for_paths(target, diff_target, paths, &listed).await
+            let committed = match &diff_target {
+                DiffTarget::TreeToWorkdir { sha } => CommittedChanges::read(target, sha).await?,
+                _ => None,
+            };
+            listed_files_for_paths(target, diff_target, paths, &listed, committed).await
         }
         Err(failure) => Err(failure),
     }
@@ -451,7 +455,7 @@ async fn selected_files_for_paths(
     paths: Vec<String>,
 ) -> Result<Vec<DiffFile>, Failure> {
     let tracked = tracked_paths(target, diff_target.clone()).await?;
-    listed_files_for_paths(target, diff_target, paths, &tracked).await
+    listed_files_for_paths(target, diff_target, paths, &tracked, None).await
 }
 
 async fn listed_files_for_paths(
@@ -459,11 +463,8 @@ async fn listed_files_for_paths(
     diff_target: DiffTarget,
     paths: Vec<String>,
     listed: &HashSet<String>,
+    committed: Option<CommittedChanges>,
 ) -> Result<Vec<DiffFile>, Failure> {
-    let committed = match &diff_target {
-        DiffTarget::TreeToWorkdir { sha } => CommittedChanges::read(target, sha).await?,
-        _ => None,
-    };
     let mut files = Vec::new();
     let mut seen = HashSet::new();
     for path in paths {

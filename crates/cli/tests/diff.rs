@@ -97,6 +97,29 @@ fn commit_diff_beyond_one_reply_reads_committed_files_from_the_trees() {
 }
 
 #[test]
+fn commit_diff_of_a_named_path_keeps_the_rename_into_a_staged_file() {
+    let fixture = common::repository();
+    let base = fixture.repo.head().unwrap().target().unwrap().to_string();
+    let content = std::fs::read(fixture.path.join(TRACKED)).unwrap();
+    std::fs::remove_file(fixture.path.join(TRACKED)).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.remove_path(std::path::Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    test_support::commit_index(&fixture.repo, "delete", &common::signature());
+    std::fs::write(fixture.path.join("moved.txt"), content).unwrap();
+    index.add_path(std::path::Path::new("moved.txt")).unwrap();
+    index.write().unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--commit", &base, "--", TRACKED]);
+
+    assert_eq!(exit, 0, "{reply}");
+    let data = &reply["result"]["data"];
+    let file = data.get(0).unwrap_or(data);
+    assert_eq!(file["newPath"], "moved.txt", "{reply}");
+    assert_eq!(file["context"]["target"]["kind"], "treeToWorkdir");
+}
+
+#[test]
 fn stat_reports_added_and_deleted_line_counts() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), "two\nthree\n").unwrap();

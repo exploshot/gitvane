@@ -218,7 +218,7 @@ pub async fn read_stack_panel(
     let reading_store = std::sync::Arc::clone(&store);
     let (mut summaries, reconciliations, restore_points) =
         run_blocking(STACK_PANEL_READ, move || {
-            let summaries = stack_commands::read_stack_branch_summaries_impl(&repo_path, &reading)?;
+            let summaries = git_engine::read_stack_branch_summaries(&repo_path, &reading)?;
             let reconciliations =
                 stack_commands::reconcile_stack_impl(repo_path.clone(), reading.clone(), identity)?;
             let restore_points = stack_commands::list_stack_restore_points_for_stack_impl(

@@ -81,13 +81,6 @@ pub static STACK_SERVICES: StackServices = StackServices {
     new_journal,
 };
 
-pub fn read_stack_branch_summaries_impl(
-    repo_path: &str,
-    stack: &Stack,
-) -> shared_errors::Result<Vec<StackBranchSummary>> {
-    git_engine::read_stack_branch_summaries(repo_path, stack)
-}
-
 pub async fn read_stack_pull_request_facts(
     store: &store::SqlStore,
     stack: &Stack,

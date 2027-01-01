@@ -2380,10 +2380,6 @@ pub fn connected_login(account: &ProviderAccount) -> Option<String> {
     Some(login.to_string())
 }
 
-pub fn account_git_host(scope: &identity::AccountScope) -> Result<store::ProviderHost, Error> {
-    store::ProviderHost::parse(scope.instance().web_origin().host())
-}
-
 pub fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccountIdentity, Error> {
     let deployment = match scope.instance().deployment() {
         identity::Deployment::Cloud => store::StoredDeployment::Cloud,
@@ -2392,7 +2388,7 @@ pub fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccount
     Ok(ConnectedAccountIdentity {
         provider_kind: stored_provider_kind(scope.instance().kind()),
         deployment,
-        host: account_git_host(scope)?,
+        host: store::ProviderHost::parse(scope.instance().web_origin().host())?,
         origin: scope.instance().web_origin().clone(),
         remote_account_id: scope.account().as_str().to_string(),
     })

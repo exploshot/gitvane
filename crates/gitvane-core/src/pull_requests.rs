@@ -1,5 +1,5 @@
 use crate::remote_stacks::mark_stacks;
-use providers::contract::time::{Clock, SystemClock};
+use providers::contract::time::Clock;
 use shared_errors::Error;
 use shared_types::PrTeamMembershipStatus;
 use shared_types::pr_query::PrQueryState;
@@ -268,16 +268,6 @@ pub async fn list_cached_pull_requests_for_scope(
         process_cache_snapshot(snapshot, state_filter, page, limit, now, provider_account_id)?;
     mark_stacks(&mut response.items, &cached_open_pull_requests(store, scope).await?);
     Ok(response)
-}
-
-pub async fn list_cached_pull_requests_impl(
-    store: &store::SqlStore,
-    scope: store::PullRequestSyncScope,
-    state_filter: Option<PrQueryState>,
-    page: u32,
-    limit: u32,
-) -> Result<PrPageResponse, Error> {
-    list_cached_pull_requests_for_scope(store, scope, state_filter, page, limit, &SystemClock).await
 }
 
 pub fn sync_pull_requests_impl(

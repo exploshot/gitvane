@@ -30,7 +30,7 @@ use crate::provider_adapter::{
     self, Adapter, AdapterCredential, ReviewPresence, ReviewSubmission, SessionDependencies,
 };
 use crate::provider_commands::{map_linked_repository, persist_repository_rename, profile_scope};
-use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_impl};
+use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_for_scope};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::review_drafts::{
     ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture, follow_recorded_head,
@@ -325,7 +325,7 @@ impl LinkedAccount {
         limit: u32,
     ) -> Result<PrPageResponse> {
         let repository = self.cached_repository(sql).await?;
-        list_cached_pull_requests_impl(
+        list_cached_pull_requests_for_scope(
             sql,
             PullRequestSyncScope {
                 provider_account_id: self.account.id.clone(),
@@ -334,6 +334,7 @@ impl LinkedAccount {
             state_filter,
             page,
             limit,
+            &providers::contract::time::SystemClock,
         )
         .await
     }

@@ -392,8 +392,7 @@ pub async fn branches(local: &Local, stack_id: String) -> Result<Output, Failure
     let read_stack = stack.clone();
     let marked = path.clone();
     let mut rows =
-        blocking(move || stack_commands::read_stack_branch_summaries_impl(&path, &read_stack))
-            .await?;
+        blocking(move || git_engine::read_stack_branch_summaries(&path, &read_stack)).await?;
     stack_commands::read_stack_pull_request_facts(&store, &stack, &mut rows).await?;
     mark_stack_commits(&store, marked, &mut rows).await?;
     let mut text = table(

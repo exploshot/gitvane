@@ -377,7 +377,6 @@ struct RunGrant {
     repository_path: String,
     owner: String,
     cancel: CloneCancelHandle,
-    coordination: Option<File>,
 }
 
 enum RunClaim {

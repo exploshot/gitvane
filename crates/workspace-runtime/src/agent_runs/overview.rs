@@ -58,10 +58,8 @@ impl RunServices {
             let listed: HashSet<AgentRunId> = runs.iter().map(|run| run.run_id).collect();
             runs.extend(own.into_iter().filter(|run| !listed.contains(&run.run_id)));
         }
+        self.take_over_left_behind().await?;
         for run in &mut runs {
-            if let Err(error) = self.take_over_waiting(run).await {
-                tracing::warn!(%error, "a waiting agent run could not be taken over");
-            }
             if !control::has_owner(run.state) {
                 continue;
             }
@@ -97,21 +95,39 @@ impl RunServices {
         Ok(AgentRunOverview { home: home.map(|(id, _)| id), repositories, runs })
     }
 
-    async fn take_over_waiting(&self, run: &AgentRun) -> Result<()> {
-        let Some(own) = &self.command_run_ids else { return Ok(()) };
-        if !is_waiting(run.state) || own.lock().map_err(|_| persistence())?.contains(&run.run_id) {
-            return Ok(());
+    async fn take_over_left_behind(&self) -> Result<()> {
+        let mut cursor = None;
+        loop {
+            let page =
+                self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
+            for record in page.rows {
+                if !is_waiting(record.run.state) || is_automatic_review(&record.task_ref)? {
+                    continue;
+                }
+                if let Err(error) = self.take_over_waiting(&record) {
+                    tracing::warn!(%error, "a waiting agent run could not be taken over");
+                }
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => return Ok(()),
+            }
         }
-        let record = self.store.get_agent_run(run.run_id).await?;
-        if is_automatic_review(&record.task_ref)?
-            || self.store.get_flow_execution_for_run(run.run_id.to_hex()).await?.is_some()
-            || self.admit_record(&record).is_err()
-            || self.admit_source(&record).is_err()
-            || !self.is_left_behind(&record)?
+    }
+
+    pub(crate) fn take_over_waiting(&self, record: &AgentRunRecord) -> Result<()> {
+        let Some(own) = &self.command_run_ids else { return Ok(()) };
+        let run_id = record.run.run_id;
+        if !is_waiting(record.run.state)
+            || own.lock().map_err(|_| persistence())?.contains(&run_id)
+            || !self.in_reconciliation_scope(record)
+            || self.admit_record(record).is_err()
+            || self.admit_source(record).is_err()
+            || !self.is_left_behind(record)
         {
             return Ok(());
         }
-        own.lock().map_err(|_| persistence())?.insert(run.run_id);
+        own.lock().map_err(|_| persistence())?.insert(run_id);
         self.start_queue_worker();
         self.queue_notify.notify_one();
         Ok(())

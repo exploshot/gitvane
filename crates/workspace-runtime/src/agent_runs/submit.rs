@@ -619,37 +619,19 @@ impl RunServices {
         let worktree_path = agent_worktree_path(&repository_path, run_id)?;
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
         gate.admit_worktree(Arc::clone(&admission))?;
-        let (permit, coordination) = match self.take_waiting(run_id)? {
-            Some(mut held) => {
-                let renewed = Arc::get_mut(&mut held)
-                    .ok_or(LeaseError::Occupied)
-                    .and_then(RepositoryLocalLeasePermit::renew_for_checkout);
-                self.keep_waiting(run_id, Arc::clone(&held))?;
-                let coordination = renewed
-                    .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
-                (held, Some(coordination))
-            }
-            None => {
-                let permit = gate
-                    .acquire_run_lease(
-                        Arc::clone(&admission),
-                        &owner,
-                        &record.task_ref,
-                        &worktree_path,
-                    )
-                    .map_err(map_lease_conflict)?;
-                (Arc::new(permit), None)
-            }
-        };
-        let owner = permit.grant().record().holder().owner().to_owned();
+        let mut held = self.take_waiting(run_id)?;
+        let acquired = gate.acquire_run_lease_over(
+            Arc::clone(&admission),
+            &owner,
+            &record.task_ref,
+            &worktree_path,
+            &mut held,
+        );
+        if let Some(held) = held {
+            self.keep_waiting(run_id, held)?;
+        }
+        let permit = Arc::new(acquired.map_err(map_lease_conflict)?);
         let cancel = CloneCancelHandle::new();
-        Ok(RunClaim::Granted(RunGrant {
-            permit,
-            admission,
-            repository_path,
-            owner,
-            cancel,
-            coordination,
-        }))
+        Ok(RunClaim::Granted(RunGrant { permit, admission, repository_path, owner, cancel }))
     }
 }

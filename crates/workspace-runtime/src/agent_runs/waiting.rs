@@ -37,7 +37,10 @@ impl RunServices {
         if self.admit_record(record).is_err() || self.admit_source(record).is_err() {
             return Ok(!self.waiting_elsewhere(record)?);
         }
-        let abandoned = !seen && self.is_left_behind(record)?;
+        let abandoned = !seen && self.is_left_behind(record);
+        if !seen && !abandoned {
+            return Ok(false);
+        }
         match self.acquire_run_folder(record, &queued_owner(run_id)) {
             Ok(mut permit) => {
                 permit.release_checkout_coordination().map_err(|_| persistence())?;
@@ -46,15 +49,17 @@ impl RunServices {
             }
             Err(error) => {
                 tracing::debug!(%error, "a waiting agent run could not be claimed");
-                return Ok(!self.waiting_elsewhere(record)?);
+                return Ok(!abandoned && !self.waiting_elsewhere(record)?);
             }
         }
+        if !abandoned {
+            return Ok(true);
+        }
         let antigravity = model_family(AccountToolKind::Antigravity);
-        if !abandoned
-            || !self.account_package(record).is_ok_and(|package| {
-                package.is_some_and(|package| package.model_family == antigravity)
-            })
-        {
+        let never_alone = self.account_package(record).is_ok_and(|package| {
+            package.is_some_and(|package| package.model_family == antigravity)
+        });
+        if !never_alone && !self.flow_gave_up(run_id).await? {
             return Ok(true);
         }
         let failed = RunTransition::Failed(RunFailure::AppClosed);
@@ -62,6 +67,13 @@ impl RunServices {
         self.take_waiting(run_id)?;
         self.retain_active_worktree(ended).await?;
         Ok(false)
+    }
+
+    async fn flow_gave_up(&self, run_id: AgentRunId) -> Result<bool> {
+        let Some(flow) = self.store.get_flow_execution_for_run(run_id.to_hex()).await? else {
+            return Ok(false);
+        };
+        Ok(self.store.try_lock_flow_execution_driver(&flow.id)?.is_some())
     }
 
     pub(super) async fn hold_waiting(&self, run_id: AgentRunId) -> Result<()> {
@@ -81,11 +93,27 @@ impl RunServices {
             Ok(holder) => Ok(holder
                 .is_some_and(|lease| lease.holder().owner() == queued_owner(record.run.run_id))),
             Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => Ok(false),
-            Err(error) => Err(error),
+            Err(error) => {
+                tracing::warn!(%error, "the holder of a waiting agent run is unknown");
+                Ok(true)
+            }
         }
     }
 
-    pub(super) fn is_left_behind(&self, record: &AgentRunRecord) -> Result<bool> {
+    pub(super) fn is_left_behind(&self, record: &AgentRunRecord) -> bool {
+        match self.left_behind(record) {
+            Ok(left) => left,
+            Err(error) => {
+                tracing::warn!(%error, "the owner of a waiting agent run is unknown");
+                false
+            }
+        }
+    }
+
+    fn left_behind(&self, record: &AgentRunRecord) -> Result<bool> {
+        if self.run_folder_holder(record)?.is_some() {
+            return Ok(false);
+        }
         let owner = queued_owner(record.run.run_id);
         if self.last_run_folder_lease(record)?.is_some_and(|lease| lease.holder().owner() == owner)
         {

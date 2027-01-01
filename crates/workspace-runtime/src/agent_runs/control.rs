@@ -356,7 +356,7 @@ impl RunServices {
         if matches!(action, Control::Cancel)
             && record.run.state == RunState::WaitingForAccount
             && record.owner_instance_id.is_none()
-            && self.record_refusal(&record).is_some()
+            && (self.record_refusal(&record).is_some() || self.waiting_elsewhere(&record)?)
         {
             transition_record_async(self.store.as_ref(), &record, RunTransition::CancelRequested)
                 .await?;
@@ -482,18 +482,6 @@ impl RunServices {
                 return Ok(cleaned.run);
             }
             return Ok(result.run);
-        }
-        if matches!(action, Control::Cancel)
-            && record.run.state == RunState::WaitingForAccount
-            && self.waiting_elsewhere(&record)?
-        {
-            let cancelled =
-                transition_record_async(self.store.as_ref(), &record, RunTransition::Cancelled)
-                    .await?;
-            if let Some(pool) = self.current_account_pool()? {
-                pool.cancel(run_id)?;
-            }
-            return Ok(cancelled);
         }
         self.take_waiting(run_id)?;
         self.admit_record(&record)?;

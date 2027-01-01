@@ -448,6 +448,21 @@ async fn queued_cancel_refuses_revoked_repository_without_transition() {
 }
 
 #[tokio::test]
+async fn a_run_waiting_in_another_app_can_be_cancelled() {
+    let fixture = fixture().await;
+    let waiting = waiting_run(&fixture).await.run;
+    let owner = format!("agent-queued-{}", waiting.run_id);
+    let held = hold_run_lease_as(&fixture.scope, &fixture.path, waiting.run_id, &owner);
+
+    let cancelled = fixture.services.cancel(waiting.run_id, waiting.revision).await;
+
+    let cancelled = cancelled.expect("cancelled run");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(cancelled.disposition, WorktreeDisposition::RetainedUnknown);
+    held.release().expect("released worktree lease");
+}
+
+#[tokio::test]
 async fn waiting_run_cancellation_respects_its_worktree_lease() {
     let fixture = fixture().await;
     let waiting = waiting_run(&fixture).await.run;

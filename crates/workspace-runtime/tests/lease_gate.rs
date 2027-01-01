@@ -268,9 +268,33 @@ fn repository_reservation_modes_scope_refusal_by_operation() {
         admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
     let other_path =
         admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
-    let mut run = gate
-        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
-        .expect("run lease");
+    let queued_owner = format!("agent-queued-{INCUMBENT_LEASE_ID}");
+    let mut waiting = gate
+        .acquire_run_lease(Arc::clone(&admission), &queued_owner, INCUMBENT_TASK, &run_path)
+        .expect("queued run lease");
+    waiting.release_checkout_coordination().expect("waiting run");
+    let mut held = Some(Arc::new(waiting));
+    let checkout = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("checkout beside a waiting run");
+    let dispatched = |held: &mut Option<_>| {
+        gate.acquire_run_lease_over(
+            Arc::clone(&admission),
+            INCUMBENT_OWNER,
+            INCUMBENT_TASK,
+            &run_path,
+            held,
+        )
+    };
+    assert!(matches!(dispatched(&mut held), Err(Error::WorktreeOccupiedByAgent { .. })));
+    assert!(held.is_some(), "a refused run keeps its folder");
+    checkout.release().expect("release checkout");
+    let mut run = dispatched(&mut held).expect("run lease");
+    assert!(held.is_none());
     run.release_checkout_coordination().expect("run worktree created");
     let removals = [
         MutationOperation::RemoveWorktree {

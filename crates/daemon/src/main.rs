@@ -37,6 +37,7 @@ use workspace_runtime::agent_tooling::{
 };
 use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::daemon_runtime::{FINISH_SIGNAL, HostLifetime, SERVE_LOCAL_ARGUMENT};
+use workspace_runtime::descriptor_limit::raise_descriptor_limit;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
 use workspace_runtime::jobs::GitScheduler;
@@ -49,6 +50,7 @@ const OWNED_ARGUMENT: &str = "--serve-owned";
 const PREPARE_ARGUMENT: &str = "--prepare-bootstrap";
 const PROBE_ARGUMENT: &str = "--probe";
 const VERSION_ARGUMENT: &str = "--version";
+const DESCRIPTOR_LIMIT_KEPT: &str = "the file descriptor limit stays";
 const MAX_AGENT_WORKERS: usize = 4;
 const MAX_CONNECTIONS: usize = 32;
 const IDLE_CHECK_FAILED: &str = "local run host could not check for running work";
@@ -138,6 +140,9 @@ fn packaged_resource_directory(owned: bool) -> Result<Option<PathBuf>> {
 
 fn main() {
     agents::run_host_relay_helper();
+    if let Err(error) = raise_descriptor_limit() {
+        eprintln!("{DESCRIPTOR_LIMIT_KEPT}: {error}");
+    }
     if std::env::args_os().nth(1).is_some_and(|argument| argument == OWNED_ARGUMENT)
         && let Err(error) = verify_required_profile()
     {

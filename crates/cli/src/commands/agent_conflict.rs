@@ -486,7 +486,11 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
     )
     .map_err(|_| host_unavailable())?;
     let services = Arc::new(
-        services.as_ref().clone().with_reconciliation_repository(repository_id.to_owned()),
+        services
+            .as_ref()
+            .clone()
+            .with_reconciliation_repository(repository_id.to_owned())
+            .with_owned_command_runs(),
     );
     services.reconcile().await.map_err(|_| host_unavailable())?;
     Ok(services)

@@ -78,6 +78,33 @@ impl LeaseMutationAdmission {
         let request = repository_lease_request_at(&admission, owner, task, worktree_path)?;
         backend.try_acquire(request).map_err(lease_error(&admission))
     }
+
+    pub fn acquire_run_lease_over(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        owner: &str,
+        task: &str,
+        worktree_path: &Path,
+        held: &mut Option<Arc<RepositoryLocalLeasePermit>>,
+    ) -> Result<RepositoryLocalLeasePermit, Error> {
+        self.scope.validate_repository_admission(&admission)?;
+        let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+            Arc::clone(&self.scope),
+            Arc::clone(&admission),
+            worktree_path,
+        )?;
+        let checkout =
+            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        let request = repository_lease_request_at(&admission, owner, task, worktree_path)?;
+        let barrier = backend.acquisition_barrier().map_err(lease_error(&admission))?;
+        let occupant =
+            checkout.live_record_with_barrier(&barrier).map_err(lease_error(&admission))?;
+        if let Some(record) = occupant {
+            return Err(occupied_by(&record));
+        }
+        drop(held.take());
+        backend.try_acquire_with_barrier(request, &barrier, None).map_err(lease_error(&admission))
+    }
 }
 struct PinnedAuthority {
     scope: Arc<RepositoryScope>,

@@ -50,6 +50,7 @@ impl RunServices {
                 }
                 if is_waiting(record.run.state) && self.waiting_elsewhere(&record)? {
                     live_agents.insert(record.run.run_id);
+                    waiting = true;
                     continue;
                 }
                 if scope == ReconcileScope::Blocked && record.run.state != RunState::RecoveryBlocked
@@ -471,7 +472,6 @@ impl RunServices {
                 if record.run.state == RunState::WaitingForAccount
                     && !self.claim_waiting(&record).await?
                 {
-                    pending = true;
                     continue;
                 }
                 if record.run.state == RunState::RecoveryBlocked {
@@ -531,7 +531,6 @@ impl RunServices {
                 continue;
             }
             if !self.claim_waiting(&record).await? {
-                pending = true;
                 continue;
             }
             if submitted_run != Some(record.run.run_id)

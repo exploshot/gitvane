@@ -622,6 +622,8 @@ async fn a_waiting_run_ends_only_after_the_app_that_holds_it_is_gone() {
     let first = hold_as_waiting(&fixture, run_id);
 
     second.overview(None).await.expect("held by a living app");
+    second.reconcile().await.expect("held by a living app");
+    assert!(!second.permits_run(run_id).expect("own runs"));
     assert_eq!(stored(&fixture, run_id).await.run, queued.run);
 
     first.release().expect("closed first app");

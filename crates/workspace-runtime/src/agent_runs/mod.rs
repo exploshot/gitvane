@@ -139,7 +139,7 @@ use inbox::*;
 pub use isolation::IsolationPreflight;
 pub use kept::KeptRow;
 use live_log::{LiveLog, LiveLogs, LogStream};
-pub use live_log::{RunWatch, RunWatchStep, output_tail_start};
+pub use live_log::{RunWatch, RunWatchStep, live_log_line, output_tail_start};
 pub use output::*;
 pub use overview::{AgentRunOverview, AgentRunRepository, repository_folder};
 pub use vm_terminal::{PERSON_LEASE_OWNER, TERMINAL_USE_ARTIFACT_KIND, vm_terminal_availability};

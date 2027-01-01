@@ -1,8 +1,11 @@
 use super::*;
+use serde_json::Value;
 use shared_errors::TerminalError;
 use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
+use std::borrow::Cow;
 
 const LINE_BYTES: usize = 16 * 1024;
+const LONG_VALUE_BYTES: usize = 2 * 1024;
 const CHUNK_BYTES: usize = 32 * 1024;
 const RETAINED_BYTES: usize = 256 * 1024;
 const MAX_RETAINED_LOGS: usize = 32;
@@ -22,6 +25,34 @@ pub fn output_tail_start(text: &str) -> usize {
         Some((newline, _)) => by_bytes + newline + 1,
         None => by_bytes,
     }
+}
+
+fn shorten_values(value: &mut Value) {
+    match value {
+        Value::String(text) => text.truncate(text.floor_char_boundary(LONG_VALUE_BYTES)),
+        Value::Array(items) => items.iter_mut().for_each(shorten_values),
+        Value::Object(fields) => fields.values_mut().for_each(shorten_values),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+pub fn live_log_line(run_id: AgentRunId, source: &[u8]) -> Result<String> {
+    let record = match serde_json::from_slice::<Value>(source) {
+        Ok(mut value) if source.len() > LINE_BYTES && value.is_object() => {
+            shorten_values(&mut value);
+            let short = value.to_string();
+            if short.len() >= LINE_BYTES {
+                return Ok(format!("{TOOL_TEXT_REDACTION}\n"));
+            }
+            Cow::Owned(short.into_bytes())
+        }
+        Ok(_) | Err(_) => Cow::Borrowed(source),
+    };
+    let mut text = failed_output_line(run_id, &record, LINE_BYTES, false, true)?.text;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    Ok(text)
 }
 
 #[derive(Clone, Copy)]
@@ -48,15 +79,10 @@ impl PendingLine {
 
     fn take(&mut self, run_id: AgentRunId) -> Result<String> {
         let line = std::mem::take(self);
-        let mut text = if line.oversized {
-            TOOL_TEXT_REDACTION.to_owned()
-        } else {
-            failed_output_line(run_id, &line.bytes, LINE_BYTES, false, true)?.text
-        };
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
+        if line.oversized {
+            return Ok(format!("{TOOL_TEXT_REDACTION}\n"));
         }
-        Ok(text)
+        live_log_line(run_id, &line.bytes)
     }
 }
 

@@ -8,11 +8,12 @@ use shared_types::agent_runtime::RunFailure;
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::{AgentRun, RunState};
 use texts::Caption;
+use workspace_runtime::{ReadableKind, ReadableLine};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, ScrollRegion, StatusKind, SurfaceVariant,
-    action_click, badge, button, caps_title, meta_text, mono_text, muted_text, press,
-    section_title, status_icon, surface, text_action,
+    action_click, badge, button, caps_title, meta_text, mono_text, muted_text, offline_markdown,
+    press, section_title, status_icon, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -285,18 +286,30 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> O
 }
 
 fn latest_output_card(model: &AgentRunsModel) -> Option<Div> {
-    model.live_output_run()?;
+    let run_id = model.live_output_run()?;
     let row = px(theme::sized(theme::AGENT_PAGE_EXCERPT_ROW_PX));
     let lines = model.output_tail();
     let empty = lines.is_empty().then(|| muted_text(copy::AGENT_OUTPUT_NONE_YET));
-    let text = lines
-        .iter()
-        .map(|line| div().h(row).truncate().child(mono_text(line.clone(), theme::palette().text)));
+    let said = |line: &ReadableLine| line.kind == ReadableKind::Text;
+    let blocks = lines.chunk_by(|first, next| said(first) && said(next)).enumerate();
+    let text = blocks.map(|(index, block)| match block {
+        [tool] if !said(tool) => div()
+            .flex_none()
+            .h(row)
+            .truncate()
+            .child(mono_text(tool.text.clone(), theme::palette().text)),
+        words => {
+            let id = (agent_run_answer_id(&run_id), index);
+            let source = words.iter().map(|line| line.text.as_str()).collect::<Vec<_>>();
+            div().flex_none().type_primary().child(offline_markdown(id, source.join("\n")))
+        }
+    });
     Some(
         card(BadgeTone::Neutral).child(section_title(copy::AGENT_OUTPUT_LATEST)).child(
             v_flex()
                 .h(row * theme::AGENT_PAGE_EXCERPT_LINES as f32)
                 .overflow_hidden()
+                .when(!lines.is_empty(), |tail| tail.justify_end())
                 .children(empty)
                 .children(text),
         ),

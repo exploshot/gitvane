@@ -769,7 +769,7 @@ pub struct AgentRunsModel {
     model_pool: Option<(AgentRunId, ModelPoolObservability)>,
     full_sign_in: Option<ModelSignIn>,
     changes: Option<(AgentRunId, AgentRunChanges)>,
-    output_tail: Option<(AgentRunId, Vec<String>)>,
+    output_tail: Option<(AgentRunId, Vec<ReadableLine>)>,
     answer: Option<(AgentRunId, Option<RunAnswer>)>,
     first_result: Option<(AgentRunId, Option<RunAnswer>)>,
     unread_inbox: Option<AgentRunId>,
@@ -1887,7 +1887,7 @@ impl AgentRunsModel {
         .then_some(run.run_id)
     }
 
-    pub fn output_tail(&self) -> &[String] {
+    pub fn output_tail(&self) -> &[ReadableLine] {
         let held = self.output_tail.as_ref().filter(|held| Some(held.0) == self.selected);
         held.map_or(&[][..], |held| held.1.as_slice())
     }
@@ -1945,7 +1945,7 @@ impl AgentRunsModel {
     fn keep_output_tail(&mut self, run_id: AgentRunId, text: &str) {
         let mut lines = readable_output(text);
         lines.drain(..lines.len().saturating_sub(theme::AGENT_PAGE_EXCERPT_LINES));
-        self.output_tail = Some((run_id, lines.into_iter().map(|line| line.text).collect()));
+        self.output_tail = Some((run_id, lines));
     }
 
     pub fn apply_current_output(&mut self, run_id: AgentRunId, read: &RunOutputRead) {

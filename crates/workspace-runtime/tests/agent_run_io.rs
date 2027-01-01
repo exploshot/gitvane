@@ -28,9 +28,11 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 
+use workspace_runtime::agent_runs::live_log_line;
 use workspace_runtime::agent_runs::output_tail_start;
 use workspace_runtime::agent_runs::validate_egress_denial_host;
 use workspace_runtime::agent_runs::validate_runner_output_with_limit;
+use workspace_runtime::readable_output;
 
 const ANTIGRAVITY_BUILT_IN_STEP: &[u8] = br#"{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"run_command"}}
 "#;
@@ -846,6 +848,25 @@ async fn failed_stderr_retains_diagnostic_without_credentials() {
             (prefix.len() + SECRET.len()) as u64
         );
     }
+}
+
+#[test]
+fn a_long_tool_record_stays_a_record_in_the_running_output() -> Result<()> {
+    let run = AgentRunId::from_bytes([FIRST_RUN_BYTE; 16]);
+    let long = "line\n\tindented\n".repeat(4 * 1024);
+    let result = serde_json::json!({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "call", "content": long}
+    ]}});
+    let call = serde_json::json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Write", "input": {"content": long, "file_path": "a.rs"}}
+    ]}});
+    let mut shown = String::new();
+    for record in [result, call] {
+        shown.push_str(&live_log_line(run, format!("{record}\n").as_bytes())?);
+    }
+    let lines: Vec<String> = readable_output(&shown).into_iter().map(|line| line.text).collect();
+    assert_eq!(lines, ["Write a.rs"]);
+    Ok(())
 }
 
 #[test]

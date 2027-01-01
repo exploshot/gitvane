@@ -1,4 +1,7 @@
-use gitvane_gpui::messages::MessageCentre;
+use std::time::{Duration, SystemTime};
+
+use gitvane_gpui::messages::{Message, MessageCentre, MessageSeverity};
+use gitvane_gpui::model::{MessageRow, group_messages};
 use gpui::{AppContext, TestAppContext};
 
 #[gpui::test]
@@ -185,4 +188,20 @@ fn a_paused_automatic_fetch_offers_the_fetch_itself() {
             })
         })
     });
+}
+
+#[test]
+fn a_message_repeated_hours_later_is_counted_in_one_row() {
+    let message = |id: u64| Message {
+        id,
+        severity: MessageSeverity::Error,
+        at: SystemTime::UNIX_EPOCH + Duration::from_secs(id * 3_600),
+        summary: "Fetch failed".to_owned().into(),
+        detail: None,
+        key: None,
+        action: None,
+        repository: None,
+    };
+    let rows = group_messages(&[message(1), message(2), message(3)]);
+    assert_eq!(rows.iter().map(MessageRow::count).collect::<Vec<_>>(), [3]);
 }

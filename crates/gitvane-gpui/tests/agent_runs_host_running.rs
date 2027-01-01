@@ -1,6 +1,7 @@
 use gitvane_gpui::model::{
     AgentRunsModel, AgentsScope, QueueKind, RunControl, SourceState, agent_items,
 };
+use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::{IsolationClass, RunAttempt, RunGroupId, WorktreeDisposition};
 use shared_types::{AgentRun, AgentRunId, RunKind, RunState};
 
@@ -123,4 +124,19 @@ fn an_idle_run_is_finished_and_needs_nobody() {
     model.apply_unread_inbox(AgentRunId::from_bytes([10; 16]), true);
     let idle = model.runs().iter().find(|run| run.state == RunState::Idle).expect("idle run");
     assert!(model.controls_of(idle).contains(&RunControl::CheckInbox));
+}
+
+#[test]
+fn only_a_working_run_shows_progress() {
+    let mut model = AgentRunsModel::default();
+    let states = [RunState::Running, RunState::Paused, RunState::WaitingForAccount];
+    let runs: Vec<AgentRun> =
+        (12..).zip(states).map(|(byte, state)| run(byte, state, None)).collect();
+    let metrics = AgentRunMetrics {
+        progress: RunProgress::Steps { completed: 3, total: 5 },
+        tokens: RunTokenUsage::NotReported,
+    };
+    model.merge_metrics(1, runs.iter().map(|run| (run.run_id, metrics)).collect());
+    let shown: Vec<_> = runs.iter().map(|run| model.row_progress(run).percent()).collect();
+    assert_eq!(shown, [Some(60), None, None]);
 }

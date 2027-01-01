@@ -824,7 +824,6 @@ pub const COPY_NOTICE_DURATION: std::time::Duration = std::time::Duration::from_
 pub const COPY_NOTICE_PRIORITY: usize = 3;
 pub const TOAST_QUEUE_LIMIT: usize = 20;
 pub const TOAST_VISIBLE_LIMIT: usize = 3;
-pub const MESSAGE_GROUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 pub const MESSAGE_LIMIT: usize = 100;
 pub const MESSAGE_VIEWPORT_MARGIN_PX: f32 = 12.0;
 pub const SPACE_14_PX: f32 = 14.0;

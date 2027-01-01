@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use crate::messages::{Message, MessageKey, MessageKind, MessageSeverity};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,13 +11,12 @@ impl MessageRow {
         self.members.len()
     }
 
-    fn absorbs(&self, message: &Message, window: Duration) -> bool {
+    fn absorbs(&self, message: &Message) -> bool {
         self.head.severity == message.severity
             && self.head.summary == message.summary
             && self.head.detail == message.detail
             && self.head.repository == message.repository
             && same_cause(self.head.key.as_ref(), message.key.as_ref())
-            && self.head.at.duration_since(message.at).is_ok_and(|age| age < window)
     }
 }
 
@@ -31,10 +28,10 @@ fn same_cause(left: Option<&MessageKey>, right: Option<&MessageKey>) -> bool {
                 && left.code == right.code)
 }
 
-pub fn group_messages(entries: &[Message], window: Duration) -> Vec<MessageRow> {
+pub fn group_messages(entries: &[Message]) -> Vec<MessageRow> {
     let mut rows: Vec<MessageRow> = Vec::new();
     for message in entries.iter().rev() {
-        match rows.iter_mut().find(|row| row.absorbs(message, window)) {
+        match rows.iter_mut().find(|row| row.absorbs(message)) {
             Some(row) => row.members.push(message.id),
             None => rows.push(MessageRow { head: message.clone(), members: vec![message.id] }),
         }

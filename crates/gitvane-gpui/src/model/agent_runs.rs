@@ -1517,11 +1517,10 @@ impl AgentRunsModel {
     }
 
     pub fn row_progress(&self, run: &AgentRun) -> RunProgress {
-        match run.state {
-            RunState::Idle | RunState::Completed | RunState::Failed | RunState::Cancelled => {
-                RunProgress::Unknown
-            }
-            _ => self.progress_of(run.run_id),
+        if self.group_of(run) == RunGroup::Active {
+            self.progress_of(run.run_id)
+        } else {
+            RunProgress::Unknown
         }
     }
 

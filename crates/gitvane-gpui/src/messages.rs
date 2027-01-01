@@ -761,6 +761,17 @@ impl MessageCentre {
         self.next_id
     }
 
+    pub fn attribute_since(&mut self, watermark: u64, repository: Option<&str>) {
+        let Some(repository) = repository else {
+            return;
+        };
+        for message in &mut self.entries {
+            if message.id >= watermark && message.key.is_none() {
+                message.repository = Some(repository.to_owned().into());
+            }
+        }
+    }
+
     fn show(&mut self, mut toast: Toast, cx: &mut Context<Self>) {
         if let Some(position) = self.toasts.iter().position(|shown| shown.repeats(&toast)) {
             let repeated = self.toasts.remove(position);

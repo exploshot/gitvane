@@ -39,8 +39,9 @@ use crate::model::{
     OperationKind, OperationOutcome, OperationPlan, OperationRefusal, RebaseDraft, RebaseTyped,
     ReorderOutcome, ReorderReason, StepMove, classify_results, discard_capture, discard_summary,
     ends_conflicts, finish_plan, integration_leftover, merge_local_changes,
-    mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, save_required_plan,
-    session_abort_plan, session_from_outcome, session_rows, submit_plan, syntax_language,
+    mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, repository_name,
+    save_required_plan, session_abort_plan, session_from_outcome, session_rows, submit_plan,
+    syntax_language,
 };
 use crate::model::{OfferedOperations, STOPPED_ACTIONS, ToolbarSpace};
 use crate::molecules::OverflowItem;
@@ -668,8 +669,11 @@ impl RepositoryView {
         if let Some(reason) = mutation_unavailable_reason(error) {
             self.mark_unavailable(reason, cx);
         }
-        self.messages
-            .update(cx, |messages, cx| messages.push_error_with_action(summary, error, action, cx));
+        self.messages.update(cx, |messages, cx| {
+            let mark = messages.watermark();
+            messages.push_error_with_action(summary, error, action, cx);
+            messages.attribute_since(mark, repository_name(&self.path));
+        });
         cx.notify();
     }
 

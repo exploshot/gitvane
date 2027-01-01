@@ -80,6 +80,7 @@ impl Session {
 
     pub fn unstage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
         let args = lore::file::LoreFileUnstageArgs { paths: named(root, paths)? };
+        require_no_link(root, paths.iter().filter_map(|path| path.parent()))?;
         self.run(root, String::new(), |globals, callback| {
             lore::file::unstage(globals, args, callback)
         })?;
@@ -95,7 +96,7 @@ impl Session {
             revision: LoreString::default(),
             purge: ON,
         };
-        require_no_link(root, paths)?;
+        require_no_link(root, paths.iter().map(PathBuf::as_path))?;
         self.run(root, String::new(), |globals, callback| {
             lore::file::reset(globals, args, callback)
         })?;
@@ -108,6 +109,7 @@ impl Session {
             case_change: CASE_CHANGE_IS_AN_ERROR,
             scan: ON,
         };
+        require_no_link(root, paths.iter().map(PathBuf::as_path))?;
         self.run(root, String::new(), |globals, callback| {
             lore::file::stage(globals, args, callback)
         })?;

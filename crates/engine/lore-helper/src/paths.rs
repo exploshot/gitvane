@@ -19,8 +19,11 @@ fn inside(root: &Path, path: &Path) -> Result<LoreString> {
     Err(refused(LoreRefusal::Failed, format!("{path:?} is not a path inside the repository")))
 }
 
-pub(crate) fn require_no_link(root: &Path, paths: &[PathBuf]) -> Result<()> {
-    paths.iter().try_for_each(|path| {
+pub(crate) fn require_no_link<'a>(
+    root: &Path,
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Result<()> {
+    paths.into_iter().try_for_each(|path| {
         if leads_through_link(root, path)? {
             return Err(refused(LoreRefusal::LinkInPath, path.display().to_string()));
         }

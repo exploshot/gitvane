@@ -195,6 +195,23 @@ fn a_discard_never_follows_a_link_out_of_the_repository() {
     }
 }
 
+#[test]
+fn foreign_content_behind_a_link_is_never_staged() {
+    let workspace = Workspace::create();
+    let outside = Outside::linked_into(&workspace);
+    for path in THROUGH_LINKS {
+        assert_eq!(refusal(workspace.stage(&[path])), LoreRefusal::LinkInPath, "{path}");
+    }
+    assert_eq!(refusal(workspace.unstage(&["folder/file"])), LoreRefusal::LinkInPath);
+    workspace.write("own", b"own\n");
+    workspace.stage(&[""]).unwrap();
+    let staged = file_changes(workspace.root(), LoreComparison::Staged, &|| Ok(())).unwrap();
+    let held: Vec<_> =
+        staged.files.into_iter().filter_map(|change| change.contents.unwrap().after).collect();
+    assert_eq!(held, [b"own\n"]);
+    outside.assert_untouched();
+}
+
 fn refusal(outcome: Result<LoreOutcome>) -> LoreRefusal {
     match outcome {
         Err(Error::Lore { refusal, .. }) => refusal,

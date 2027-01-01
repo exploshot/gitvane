@@ -320,7 +320,7 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
 }
 
 #[tokio::test]
-async fn listings_start_while_general_and_heavy_reads_of_a_repository_run() {
+async fn listings_and_state_reads_start_while_general_and_heavy_reads_of_a_repository_run() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repo");
     fixture_repository(&path);
@@ -339,6 +339,11 @@ async fn listings_start_while_general_and_heavy_reads_of_a_repository_run() {
         ReadOperation::Worktrees {},
         ReadOperation::IssuePrefixSources {},
         ReadOperation::ListUndoSteps {},
+        ReadOperation::BranchRefs {},
+        ReadOperation::Remotes {},
+        ReadOperation::Stashes {},
+        ReadOperation::InProgressOperations {},
+        ReadOperation::WaitingRebaseStep {},
     ] {
         tokio::time::timeout(
             DEADLINE,
@@ -353,7 +358,7 @@ async fn listings_start_while_general_and_heavy_reads_of_a_repository_run() {
             ),
         )
         .await
-        .expect("listing runs while general and heavy reads are held")
+        .expect("listing or state read runs while general and heavy reads are held")
         .unwrap();
     }
 

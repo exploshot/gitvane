@@ -5,8 +5,9 @@ pub use apply::{apply_redo, apply_undo};
 mod pop;
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 
 use git2::{ErrorCode, ObjectType, Oid, Reference, Repository, RepositoryState, Signature};
 use shared_errors::{Error, UNDO_MAX_STEPS, UNDO_RETENTION_DAYS};
@@ -33,6 +34,7 @@ const MILLIS_PER_SECOND: i64 = 1_000;
 const SIGNATURE_NAME: &str = "gitvane";
 const SIGNATURE_EMAIL: &str = "gitvane@localhost";
 const UNRESOLVED_REF: &str = "reference has neither a direct nor a symbolic target";
+const MEMORY_UNAVAILABLE: &str = "undo entry memory is unavailable";
 const MALFORMED_MANIFEST: &str = "undo entry manifest could not be parsed";
 const SHORT_OID_LENGTH: usize = 7;
 
@@ -102,6 +104,57 @@ struct UndoEntry {
     id: String,
     oid: Oid,
     message: UndoMessage,
+}
+
+struct Remembered {
+    entry: UndoEntry,
+    moves_files: OnceLock<bool>,
+}
+
+type RememberedEntries = HashMap<String, Arc<Remembered>>;
+
+static REMEMBERED: LazyLock<Mutex<HashMap<PathBuf, RememberedEntries>>> =
+    LazyLock::new(Mutex::default);
+
+fn remembered() -> Result<MutexGuard<'static, HashMap<PathBuf, RememberedEntries>>, Error> {
+    REMEMBERED.lock().map_err(|_| invalid(MEMORY_UNAVAILABLE))
+}
+
+fn recall(
+    repo: &Repository,
+    reference: &Reference<'_>,
+    previous: &RememberedEntries,
+) -> Result<Option<Arc<Remembered>>, Error> {
+    let id = entry_id(reference)?;
+    let unchanged = previous.get(&id).filter(|known| reference.target() == Some(known.entry.oid));
+    if let Some(known) = unchanged {
+        let marked = crate::ref_ledger::marker_exists(OPERATION, repo, UNDO_FAMILY, &id)?;
+        return Ok(marked.then(|| Arc::clone(known)));
+    }
+    let read = read_entry(repo, reference)?;
+    Ok(read.map(|entry| Arc::new(Remembered { entry, moves_files: OnceLock::new() })))
+}
+
+fn records_every_ref(message: &UndoMessage) -> bool {
+    let recorded = |name: &str| message.refs.iter().any(|tracked| tracked.name == name);
+    recorded(HEAD_REF)
+        && message.refs.iter().flat_map(|tracked| [&tracked.before, &tracked.after]).all(|value| {
+            match value {
+                Some(RefValueRecord::Symbolic { target }) => recorded(target),
+                _ => true,
+            }
+        })
+}
+
+fn known_moves_files(repo: &Repository, known: &Remembered) -> Result<bool, Error> {
+    if let Some(moves) = known.moves_files.get() {
+        return Ok(*moves);
+    }
+    let moves = apply::moves_files(repo, &known.entry.message)?;
+    if records_every_ref(&known.entry.message) {
+        known.moves_files.get_or_init(|| moves);
+    }
+    Ok(moves)
 }
 
 #[derive(Clone)]
@@ -873,11 +926,13 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
     let identity = crate::ref_ledger::worktree_identity(&repo);
     let mut unreadable_entries = Vec::new();
     let mut readable = Vec::new();
+    let previous: RememberedEntries =
+        remembered()?.remove(repo.commondir()).into_iter().flatten().collect();
     {
         let references = crate::ref_ledger::refs_glob(OPERATION, &repo, UNDO_REF_PREFIX)?;
         for reference in &references {
-            match read_entry(&repo, reference) {
-                Ok(entry) => readable.extend(entry),
+            match recall(&repo, reference, &previous) {
+                Ok(known) => readable.extend(known),
                 Err(error) => {
                     tracing::warn!(%error, "undo entry unreadable");
                     unreadable_entries.push(entry_id(reference)?);
@@ -885,8 +940,12 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
             }
         }
     }
+    let kept: RememberedEntries =
+        readable.iter().map(|known| (known.entry.id.clone(), Arc::clone(known))).collect();
+    remembered()?.insert(repo.commondir().to_path_buf(), kept);
     let mut entries = Vec::new();
-    for entry in readable {
+    for known in readable {
+        let entry = &known.entry;
         if entry.message.worktree != identity {
             continue;
         }
@@ -904,11 +963,11 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
                 }
             }
         };
-        let moves_files = match apply::moves_files(&repo, &entry.message) {
+        let moves_files = match known_moves_files(&repo, &known) {
             Ok(moves_files) => moves_files,
             Err(error) => {
                 tracing::warn!(%error, "undo entry unreadable");
-                unreadable_entries.push(entry.id);
+                unreadable_entries.push(entry.id.clone());
                 continue;
             }
         };
@@ -916,10 +975,10 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
             ref_effect: ref_effect(&entry.message),
             moves_files,
             expected_entry_oid: entry.oid.to_string(),
-            entry_id: entry.id,
+            entry_id: entry.id.clone(),
             kind: entry.message.kind,
-            label: entry.message.label,
-            worktree_path: entry.message.worktree,
+            label: entry.message.label.clone(),
+            worktree_path: entry.message.worktree.clone(),
             created_at_ms: entry.message.created_at_ms,
             changed_at_ms: entry.message.changed_at_ms,
             status,

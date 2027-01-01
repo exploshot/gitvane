@@ -832,7 +832,11 @@ impl ReadOperation {
             Self::FirstWindowPreview { .. } => GitOperationKind::Read,
             Self::Remotes { .. }
             | Self::AutomaticFetchStatus {}
-            | Self::ResolveRepositoryProviderLink { .. } => GitOperationKind::Read,
+            | Self::BranchRefs {}
+            | Self::Stashes {}
+            | Self::InProgressOperations {}
+            | Self::WaitingRebaseStep {} => GitOperationKind::StateRead,
+            Self::ResolveRepositoryProviderLink { .. } => GitOperationKind::Read,
             Self::ReleasePlan { .. } => GitOperationKind::HeavyRead,
             Self::RejectedPush { .. } => GitOperationKind::HeavyRead,
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
@@ -850,8 +854,6 @@ impl ReadOperation {
             Self::MergeConflicts { .. } => GitOperationKind::Read,
             Self::StructuralMergePaths { .. } => GitOperationKind::Read,
             Self::RebaseRecoveries { .. } => GitOperationKind::Read,
-            Self::InProgressOperations {} => GitOperationKind::Read,
-            Self::WaitingRebaseStep {} => GitOperationKind::Read,
             Self::PreviewBranchIntegration { .. }
             | Self::BranchIntegrationSessions { .. }
             | Self::BranchIntegrationMovedCommits { .. }
@@ -865,7 +867,6 @@ impl ReadOperation {
             Self::Submodules { .. } => GitOperationKind::Read,
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
-            Self::Stashes { .. } => GitOperationKind::Read,
             Self::Discards { .. } => GitOperationKind::Read,
             Self::ListUndoSteps { .. } => GitOperationKind::ListingRead,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
@@ -889,7 +890,6 @@ impl ReadOperation {
             | Self::SubmoduleRefs { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
-            Self::BranchRefs { .. } => GitOperationKind::Read,
             Self::IssuePrefixSources { .. } => GitOperationKind::ListingRead,
             Self::BranchRemoteContainment { .. } => GitOperationKind::HeavyRead,
             Self::BranchesContaining { .. } => GitOperationKind::HeavyRead,

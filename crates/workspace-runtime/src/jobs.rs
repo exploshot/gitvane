@@ -36,6 +36,7 @@ pub fn is_scheduler_shutdown(error: &Error) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitOperationKind {
     Read,
+    StateRead,
     ExclusiveRead,
     IndexedRead,
     Refresh,
@@ -170,6 +171,7 @@ enum ReadClass {
     General,
     Heavy,
     Listing,
+    State,
     Refresh,
     InitialGraph,
 }
@@ -1045,7 +1047,12 @@ impl GitScheduler {
             (_, GitOperationKind::IndexBuild) => &self.inner.index_build,
             (_, GitOperationKind::CodeIndexBuild) => &self.inner.code_index_build,
             (JobLane::Background, _) => &self.inner.background,
-            (_, GitOperationKind::Read | GitOperationKind::ExclusiveRead) => &self.inner.reads,
+            (
+                _,
+                GitOperationKind::Read
+                | GitOperationKind::StateRead
+                | GitOperationKind::ExclusiveRead,
+            ) => &self.inner.reads,
             (_, GitOperationKind::Refresh) => &self.inner.refresh,
             (_, GitOperationKind::IndexedRead) => &self.inner.indexed,
             (_, GitOperationKind::HeavyRead) => &self.inner.heavy,
@@ -1464,6 +1471,7 @@ impl GitScheduler {
             }
             (JobLane::Interactive, GitOperationKind::HeavyRead) => Some(ReadClass::Heavy),
             (JobLane::Interactive, GitOperationKind::ListingRead) => Some(ReadClass::Listing),
+            (JobLane::Interactive, GitOperationKind::StateRead) => Some(ReadClass::State),
             (JobLane::Interactive, GitOperationKind::Refresh) => Some(ReadClass::Refresh),
             (JobLane::Interactive, GitOperationKind::InitialGraph) => Some(ReadClass::InitialGraph),
             _ => None,
@@ -1478,6 +1486,7 @@ impl GitScheduler {
                             ReadClass::General => REPOSITORY_READ_CAPACITY,
                             ReadClass::Heavy
                             | ReadClass::Listing
+                            | ReadClass::State
                             | ReadClass::Refresh
                             | ReadClass::InitialGraph => REPOSITORY_SERIAL_READ_CAPACITY,
                         };
@@ -2222,7 +2231,10 @@ fn report_slow_job(
     if record.lane != JobLane::Interactive
         || !matches!(
             record.kind,
-            GitOperationKind::Read | GitOperationKind::ListingRead | GitOperationKind::Refresh
+            GitOperationKind::Read
+                | GitOperationKind::StateRead
+                | GitOperationKind::ListingRead
+                | GitOperationKind::Refresh
         )
         || total <= INTERACTIVE_READ_BUDGET
     {

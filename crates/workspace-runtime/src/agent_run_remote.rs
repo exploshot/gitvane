@@ -115,6 +115,11 @@ pub enum AgentRunOperation {
         revision: u64,
         expected_fence: Option<u64>,
     },
+    Finish {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
     Cancel {
         run_id: AgentRunId,
         revision: u64,
@@ -159,6 +164,7 @@ impl AgentRunResult {
                 | (Self::Run(_), AgentRunOperation::Show { .. })
                 | (Self::Run(_), AgentRunOperation::Pause { .. })
                 | (Self::Run(_), AgentRunOperation::Resume { .. })
+                | (Self::Run(_), AgentRunOperation::Finish { .. })
                 | (Self::Run(_), AgentRunOperation::Cancel { .. })
                 | (Self::Run(_), AgentRunOperation::Steer { .. })
                 | (Self::Detail(_), AgentRunOperation::Detail { .. })
@@ -396,6 +402,11 @@ pub async fn execute(
             let revision =
                 controlled_revision(services, admission, run_id, revision, expected_fence).await?;
             services.resume_external_admitted(run_id, revision).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::Finish { run_id, revision, expected_fence } => {
+            let revision =
+                controlled_revision(services, admission, run_id, revision, expected_fence).await?;
+            services.finish(run_id, revision).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Cancel { run_id, revision, expected_fence } => {
             granted_run(services, admission, run_id).await?;

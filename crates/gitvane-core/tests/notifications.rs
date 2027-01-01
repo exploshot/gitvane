@@ -475,3 +475,11 @@ fn an_automatic_review_run_gives_no_finished_event() {
     assert_eq!(kinds(&ended), vec![NotificationKind::AgentFinished]);
     assert_eq!(ended[0].target, target);
 }
+
+#[test]
+fn a_waiting_run_finished_by_hand_gives_no_finished_event() {
+    let mut watch = AgentRunWatch::default();
+    assert!(watch.observe_runs(watched(RunState::Idle), 1).is_empty());
+
+    assert!(watch.observe_runs(watched(RunState::Completed), 2).is_empty());
+}

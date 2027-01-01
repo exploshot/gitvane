@@ -134,6 +134,7 @@ const SESSION_ABOUT: &str = "Show the recorded microVM session";
 const OWNERS_ABOUT: &str = "List agent worktree ownership";
 const OWNER_FIELD_ABOUT: &str = "Read a bounded agent worktree ownership field chunk";
 const CANCEL_ABOUT: &str = "Cancel an agent run at an expected revision";
+const FINISH_ABOUT: &str = "Finish an idle agent run at an expected revision";
 const PAUSE_ABOUT: &str = "Pause an agent run at an expected revision";
 const RESUME_ABOUT: &str = "Resume an agent run at an expected revision";
 const SNAPSHOT_ABOUT: &str = "Show configured model accounts and capacity";
@@ -187,6 +188,7 @@ const OWNERSHIP_FIELDS: [(&str, OwnershipField); 6] = [
     ("owner-worktree-path", OwnershipField::OwnerWorktreePath),
 ];
 const CANCEL_COMMAND: &str = "agent.run.cancel";
+const FINISH_COMMAND: &str = "agent.run.finish";
 const PAUSE_COMMAND: &str = "agent.run.pause";
 const RESUME_COMMAND: &str = "agent.run.resume";
 const SNAPSHOT_COMMAND: &str = "agent.model.snapshot";
@@ -484,6 +486,13 @@ pub enum RunCommand {
         #[arg(long, help = "Revision to read or match")]
         revision: u64,
     },
+    #[command(about = FINISH_ABOUT)]
+    Finish {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+        #[arg(long, help = "Revision to read or match")]
+        revision: u64,
+    },
     #[command(about = PAUSE_ABOUT)]
     Pause {
         #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
@@ -673,7 +682,9 @@ async fn run_local(
         Err(error) if matches!(&error, Failure::Local(Error::AgentRunHostOutdated { .. })) => {
             match &command {
                 RunCommand::Stats => return stats_unavailable(),
-                RunCommand::Pause { .. } | RunCommand::Cancel { .. } => return Err(error),
+                RunCommand::Pause { .. }
+                | RunCommand::Finish { .. }
+                | RunCommand::Cancel { .. } => return Err(error),
                 _ => {}
             }
         }
@@ -892,6 +903,14 @@ async fn run_remote(
         RunCommand::Resume { run_id, revision } => (
             RESUME_COMMAND,
             AgentRunOperation::Resume {
+                run_id: run_id_value(run_id)?,
+                revision,
+                expected_fence: None,
+            },
+        ),
+        RunCommand::Finish { run_id, revision } => (
+            FINISH_COMMAND,
+            AgentRunOperation::Finish {
                 run_id: run_id_value(run_id)?,
                 revision,
                 expected_fence: None,
@@ -1466,6 +1485,10 @@ pub async fn run_with_services(
         RunCommand::Cancel { run_id, revision } => {
             let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
             run_output(CANCEL_COMMAND, &services.cancel(run_id, revision).await?)
+        }
+        RunCommand::Finish { run_id, revision } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            run_output(FINISH_COMMAND, &services.finish(run_id, revision).await?)
         }
         RunCommand::Pause { run_id, revision } => {
             let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;

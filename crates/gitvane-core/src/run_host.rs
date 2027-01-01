@@ -360,6 +360,7 @@ pub async fn owner_elsewhere(
         (
             AgentRunOperation::Pause { .. }
             | AgentRunOperation::Resume { .. }
+            | AgentRunOperation::Finish { .. }
             | AgentRunOperation::Cancel { .. },
             Err(code),
         ) if code == occupied => connect(common).await,
@@ -667,6 +668,17 @@ pub async fn resume(
     }
     admitted(revision)?;
     services.resume(run_id, revision).await
+}
+
+pub async fn finish(
+    services: &RunServices,
+    run_id: AgentRunId,
+    revision: u64,
+    admitted: impl Fn(u64) -> Result<()>,
+) -> Result<AgentRun> {
+    let outcome = services.finish(run_id, revision).await;
+    let operation = |revision| AgentRunOperation::Finish { run_id, revision, expected_fence: None };
+    settled_by_owner(services, run_id, revision, outcome, operation, admitted).await
 }
 
 pub async fn cancel(

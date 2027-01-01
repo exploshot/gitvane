@@ -432,12 +432,16 @@ impl AgentRunWatch {
                 title: run.display_name,
                 repository,
             };
-            let changed = match self.runs.get(&run.run_id) {
+            let held = self.runs.get(&run.run_id);
+            let finished_by_hand = held.is_some_and(|held| held.state == RunState::Idle);
+            let changed = match held {
                 Some(held) => (held.state, held.attempt) != (known.state, known.attempt),
                 None => !baseline,
             };
             let kind = match known.state {
-                RunState::Completed => Some(NotificationKind::AgentFinished),
+                RunState::Completed => {
+                    (!finished_by_hand).then_some(NotificationKind::AgentFinished)
+                }
                 RunState::Failed | RunState::RecoveryBlocked => Some(NotificationKind::AgentFailed),
                 RunState::Queued
                 | RunState::WaitingForAccount

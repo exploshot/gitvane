@@ -2394,6 +2394,7 @@ fn run_starts_agent(operation: &AgentRunOperation) -> bool {
         | AgentRunOperation::Owners { .. }
         | AgentRunOperation::OwnerField { .. }
         | AgentRunOperation::Pause { .. }
+        | AgentRunOperation::Finish { .. }
         | AgentRunOperation::Cancel { .. } => false,
     }
 }

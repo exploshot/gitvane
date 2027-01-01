@@ -802,6 +802,18 @@ async fn idle_run_with_unread_result(fixture: &Fixture) -> AgentRunId {
 }
 
 #[tokio::test]
+async fn finishing_an_idle_run_completes_it() {
+    let (fixture, services) = startable_guest().await;
+    let run_id = idle_run_with_unread_result(&fixture).await;
+    let idle = stored(&fixture, run_id).await.run;
+
+    let finished = services.finish(run_id, idle.revision).await.expect("finished run");
+
+    assert_eq!(finished.state, RunState::Completed);
+    assert_eq!(stored(&fixture, run_id).await.run.state, RunState::Completed);
+}
+
+#[tokio::test]
 async fn idle_runs_with_unread_results_never_keep_a_new_run_waiting() {
     let (fixture, services) = startable_guest().await;
     let mut idle = Vec::new();

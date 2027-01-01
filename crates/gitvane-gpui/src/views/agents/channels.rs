@@ -92,6 +92,9 @@ impl AgentsView {
             work,
             move |view, snapshot, cx| {
                 let again = view.channels.model.bus.apply(view.channels.model.run, run, snapshot);
+                if view.channels.model.run == Some(run) {
+                    view.runs.apply_unread_inbox(run, view.channels.model.unread_inbox());
+                }
                 let more = view.channels.model.seek_thread() || again;
                 if more && view.selected_run_id() == Some(run) {
                     view.load_bus(run, cx);

@@ -47,19 +47,18 @@ use crate::element_ids::{
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
 use crate::model::{
-    AgentFolders, AgentsScope, ChangesTarget, ChromeAction, CloneTarget, CommandKind,
-    CommandPalette, CommitDrafts, FirstRun, HighlightStep, HostLookupReports, IssueTicket,
-    LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction, RemoteHealth,
-    RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
-    RepositoryShortcut, RepositorySubview, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
-    ReviewSideTab, ReviewTarget, ReviewVerdict, SavedAction, SavedKind, SettingsDestination,
-    ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
-    SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel, TabRect,
-    TabStatus, TaskBase, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
-    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabKind, TerminalTabStatus,
-    TerminalTabs, UnsavedWork, WizardStep, default_clone_folder, is_browsable, local_listing_error,
-    repository_display, terminal_palette_colors, unavailable_line, unavailable_reason,
-    without_credentials,
+    AgentFolders, AgentsScope, ChromeAction, CloneTarget, CommandKind, CommandPalette,
+    CommitDrafts, FirstRun, HighlightStep, HostLookupReports, IssueTicket, LocalPullRequestGroup,
+    ManagedPage, MergeShortcutKind, PaletteAction, RemoteHealth, RemoteHealthBoard, RemoteStep,
+    RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut, RepositorySubview,
+    RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes, ReviewSideTab, ReviewTarget,
+    ReviewVerdict, SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation,
+    ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, SourceState, SplitDrag,
+    SplitSide, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase,
+    TerminalEndReason, TerminalFolder, TerminalOpenRequest, TerminalPanelAction, TerminalTab,
+    TerminalTabId, TerminalTabKind, TerminalTabStatus, TerminalTabs, UnsavedWork, WizardStep,
+    default_clone_folder, is_browsable, local_listing_error, repository_display,
+    terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
     DialogFocus, IssueClick, WindowControlHandler, perform_window_control, window_resize_edges,
@@ -2303,12 +2302,7 @@ impl AppShell {
         let (opened, target) = (event.repository.clone(), event.target.clone());
         self.open_checked_repository(event.repository.clone(), cx, move |shell, cx| {
             if let Some(view) = shell.tab_view(&opened) {
-                view.update(cx, |view, cx| match target {
-                    ChangesTarget::Worktree { path, start } => {
-                        view.compare_worktree(path, start, cx)
-                    }
-                    ChangesTarget::Commits { old, new } => view.compare_commits(old, new, cx),
-                });
+                view.update(cx, |view, cx| view.show_changes(target, cx));
             }
         });
     }

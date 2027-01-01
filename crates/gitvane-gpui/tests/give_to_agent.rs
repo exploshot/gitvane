@@ -4,7 +4,9 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     AGENT_MODE_FLOWS_ID, FLOW_RUN_DIALOG_SELECTOR, FLOW_RUN_ID, RAIL_AGENTS_ID,
 };
-use gitvane_gpui::model::{AgentTaskDraft, IssueTarget, IssueTicket, TaskField};
+use gitvane_gpui::model::{
+    AgentTaskDraft, ChangesTarget, IssueTarget, IssueTicket, RepositorySubview, TaskField,
+};
 use gpui::{TestAppContext, VisualTestContext};
 
 use crate::click_support::click;
@@ -82,4 +84,29 @@ fn run_flow_without_an_agent_choice_opens_quietly() {
         messages.entries().iter().map(|entry| entry.summary.clone()).collect()
     });
     assert!(!reported, "{summaries:?}");
+}
+
+#[test]
+fn the_changes_of_a_run_leave_the_agents_tab_to_be_seen() {
+    let mut single = TestAppContext::single();
+    let cx = &mut single;
+    cx.executor().allow_parking();
+    let tokio = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime");
+    let directory = tempfile::tempdir().expect("directory");
+    let root = directory.path().canonicalize().expect("root");
+    committed_repository(&root);
+    let (shell, window, _, _) = repository_mount::mount_with_engine(cx, &tokio, &root);
+
+    wait_until(window, "the repository is not open", |window| {
+        shell.read_with(window, |shell, _| shell.repository_view().is_some())
+    });
+    let view = shell.read_with(window, |shell, _| shell.repository_view().cloned()).expect("view");
+    let subview = view.update(window, |view, cx| {
+        view.show_subview(RepositorySubview::Agents, cx);
+        let target = ChangesTarget::Commits { old: "HEAD".to_owned(), new: "HEAD".to_owned() };
+        view.show_changes(target, cx);
+        view.subview()
+    });
+
+    assert_eq!(subview, RepositorySubview::History);
 }

@@ -271,10 +271,10 @@ use crate::model::{
     ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LoadedSound, LoadedUasset,
     LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources, PcmSound, PictureId,
     PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
-    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, RunGroup, SoundPreview,
-    SoundSamples, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome, StackPlan,
-    SubmodulePage, TableRequest, TableSheet, UassetPreview, commit_range, conversation_comments,
-    image_preview, sound_preview, sound_samples, uasset_preview,
+    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SoundPreview, SoundSamples,
+    SourceOrigin, SourceRequest, SourceSyntax, StackOutcome, StackPlan, SubmodulePage,
+    TableRequest, TableSheet, UassetPreview, commit_range, conversation_comments, image_preview,
+    sound_preview, sound_samples, stoppable, uasset_preview,
 };
 use crate::preview_host::{self, PreviewHost, PreviewImagesFetched};
 use crate::pull_requests::{
@@ -1278,7 +1278,7 @@ async fn active_agent_runs(
     Ok(page
         .rows()
         .iter()
-        .filter(|run| RunGroup::of(run.state) != RunGroup::Finished)
+        .filter(|run| stoppable(run.state))
         .map(|run| (run.run_id, run.revision))
         .collect())
 }

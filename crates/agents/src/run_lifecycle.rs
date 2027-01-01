@@ -939,6 +939,7 @@ pub fn apply_run_transition(
         (Cancelling | Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
         (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
+        (Idle, RunTransition::Completed) => (Completed, RunStepKind::Reconcile),
         (Idle, RunTransition::ParentFlowEnded) => (Failed, RunStepKind::Reconcile),
         (
             Running,

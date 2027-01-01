@@ -416,6 +416,9 @@ impl RunServices {
                 self.admit_record(&record)?;
             }
             let result = match action {
+                Control::Finish => {
+                    return Err(invalid_transition(record.run.state, RunState::Completed));
+                }
                 Control::Cancel => {
                     entry
                         .lifecycle
@@ -539,10 +542,11 @@ impl RunServices {
             self.queue_notify.notify_one();
             return Ok(cleaned);
         }
-        if matches!(action, Control::Cancel)
-            && matches!(record.run.state, RunState::Idle | RunState::Paused)
-            && controlled.state == RunState::Cancelled
-        {
+        if matches!(
+            (action, record.run.state, controlled.state),
+            (Control::Cancel, RunState::Idle | RunState::Paused, RunState::Cancelled)
+                | (Control::Finish, RunState::Idle, RunState::Completed)
+        ) {
             let cleaned = self.cleanup_paused_cancel(&record).await?;
             self.queue_notify.notify_one();
             return Ok(cleaned);

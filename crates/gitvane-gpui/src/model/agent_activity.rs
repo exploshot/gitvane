@@ -163,7 +163,9 @@ fn tool_rows<'a>(
 fn end_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
     let run = &detail.run;
     let (kind, text) = match run.state {
-        RunState::Completed => (ActivityKind::Finished, copy::AGENT_RUN_GROUP_FINISHED.to_owned()),
+        RunState::Idle | RunState::Completed => {
+            (ActivityKind::Finished, copy::AGENT_RUN_GROUP_FINISHED.to_owned())
+        }
         RunState::Failed | RunState::RecoveryBlocked => (
             ActivityKind::Failed,
             run.failure

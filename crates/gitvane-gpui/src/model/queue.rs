@@ -28,6 +28,7 @@ pub enum SourceState<T> {
 pub enum QueueKind {
     PlanNeedsYou,
     AgentAsks,
+    AgentNeedsYou,
     RemoteClosed,
     PathMissing,
     ReviewRequested,
@@ -71,6 +72,7 @@ impl QueueKind {
         match self {
             Self::PlanNeedsYou => copy::QUEUE_LABEL_PLAN,
             Self::AgentAsks => copy::QUEUE_LABEL_AGENT_ASKS,
+            Self::AgentNeedsYou => copy::QUEUE_LABEL_AGENT_NEEDS_YOU,
             Self::RemoteClosed => copy::QUEUE_LABEL_REMOTE,
             Self::PathMissing => copy::QUEUE_LABEL_MISSING,
             Self::ReviewRequested => copy::QUEUE_LABEL_REVIEW,
@@ -88,14 +90,16 @@ impl QueueKind {
             Self::PathMissing => IconName::CircleX,
             Self::ReviewRequested | Self::ChecksFailing => IconName::GitPullRequest,
             Self::MergeConflicts => IconName::GitMerge,
-            Self::AgentAsks | Self::AgentFinished => IconName::Bot,
+            Self::AgentAsks | Self::AgentNeedsYou | Self::AgentFinished => IconName::Bot,
             Self::BehindRemote => IconName::Download,
         }
     }
 
     pub const fn tone(self) -> BadgeTone {
         match self {
-            Self::PlanNeedsYou | Self::AgentAsks | Self::MergeConflicts => BadgeTone::Warning,
+            Self::PlanNeedsYou | Self::AgentAsks | Self::AgentNeedsYou | Self::MergeConflicts => {
+                BadgeTone::Warning
+            }
             Self::RemoteClosed | Self::PathMissing | Self::ChecksFailing => BadgeTone::Danger,
             Self::ReviewRequested | Self::BehindRemote => BadgeTone::Info,
             Self::AgentFinished => BadgeTone::Success,
@@ -105,7 +109,9 @@ impl QueueKind {
     pub const fn group(self) -> QueueGroup {
         match self {
             Self::ReviewRequested | Self::ChecksFailing => QueueGroup::Reviews,
-            Self::PlanNeedsYou | Self::AgentAsks | Self::AgentFinished => QueueGroup::Plans,
+            Self::PlanNeedsYou | Self::AgentAsks | Self::AgentNeedsYou | Self::AgentFinished => {
+                QueueGroup::Plans
+            }
             Self::RemoteClosed | Self::PathMissing | Self::MergeConflicts | Self::BehindRemote => {
                 QueueGroup::Sync
             }
@@ -276,6 +282,9 @@ pub fn agent_items(state: &SourceState<Vec<RunRow>>) -> Vec<QueueItem> {
         .filter_map(|run| {
             let (kind, text) = if run.waiting_calls > 0 {
                 (QueueKind::AgentAsks, copy::queue_agent_asks_text(&run.title, run.waiting_calls))
+            } else if run.needs_you {
+                let text = copy::agent_run_event(&run.title, run.state_label);
+                (QueueKind::AgentNeedsYou, text)
             } else if run.newly_completed {
                 (QueueKind::AgentFinished, copy::queue_agent_text(&run.title))
             } else {

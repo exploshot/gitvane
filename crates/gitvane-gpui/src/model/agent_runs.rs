@@ -52,6 +52,7 @@ use super::rebase::short_oid;
 use super::times::SECONDS_PER_DAY;
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::element_ids;
 use crate::messages::{MessageSeverity, escape_control};
 use crate::model::{AgentFolder, LogFold, ModelSignIn};
 use crate::theme;
@@ -115,7 +116,7 @@ super::enum_metadata! {
 }
 
 impl RunGroup {
-    pub const LISTED: [Self; 3] = [Self::Active, Self::NeedsYou, Self::Finished];
+    pub const LISTED: [Self; 3] = [Self::NeedsYou, Self::Active, Self::Finished];
 
     pub fn listed(self) -> Self {
         match self {
@@ -126,8 +127,7 @@ impl RunGroup {
 
     pub fn of(state: RunState) -> Self {
         match state {
-            RunState::Idle
-            | RunState::WaitingForAccount
+            RunState::WaitingForAccount
             | RunState::Paused
             | RunState::Failed
             | RunState::RecoveryBlocked => Self::NeedsYou,
@@ -135,7 +135,7 @@ impl RunGroup {
                 Self::Active
             }
             RunState::Queued => Self::Queued,
-            RunState::Completed | RunState::Cancelled => Self::Finished,
+            RunState::Idle | RunState::Completed | RunState::Cancelled => Self::Finished,
         }
     }
 }
@@ -150,6 +150,7 @@ super::enum_metadata! {
             copy::JOB_CHECKING_AGENT_RUN_INBOX.as_str(),
             "check-inbox",
         ),
+        Finish => (copy::AGENT_RUN_CONTROL_FINISH.as_str(), copy::JOB_FINISHING_AGENT_RUN.as_str(), element_ids::AGENT_RUN_FINISH_SLUG),
         Cancel => (copy::AGENT_RUN_CONTROL_CANCEL.as_str(), copy::JOB_CANCELLING_AGENT_RUN.as_str(), "cancel"),
         RunAgain => (
             copy::AGENT_RUN_CONTROL_RUN_AGAIN.as_str(),
@@ -173,7 +174,10 @@ pub fn run_controls(state: RunState, kind: RunKind) -> Vec<RunControl> {
     match state {
         RunState::Running => vec![RunControl::Pause, RunControl::Cancel],
         RunState::Paused => vec![RunControl::Resume, RunControl::Cancel],
-        RunState::Idle => vec![RunControl::CheckInbox, RunControl::Cancel],
+        RunState::Idle if kind == RunKind::Author => {
+            vec![RunControl::Publish, RunControl::Finish, RunControl::CheckInbox]
+        }
+        RunState::Idle => vec![RunControl::Finish, RunControl::CheckInbox],
         RunState::Queued
         | RunState::WaitingForAccount
         | RunState::Preparing
@@ -197,11 +201,10 @@ pub fn run_state_label(state: RunState) -> ::texts::Text {
         RunState::WaitingForAccount => copy::AGENT_RUN_STATE_WAITING_FOR_ACCOUNT,
         RunState::Preparing => copy::AGENT_RUN_STATE_PREPARING,
         RunState::Running => copy::AGENT_RUN_STATE_RUNNING,
-        RunState::Idle => copy::AGENT_RUN_STATE_IDLE,
         RunState::Pausing => copy::AGENT_RUN_STATE_PAUSING,
         RunState::Paused => copy::AGENT_RUN_STATE_PAUSED,
         RunState::Cancelling => copy::AGENT_RUN_STATE_CANCELLING,
-        RunState::Completed => copy::AGENT_RUN_STATE_COMPLETED,
+        RunState::Idle | RunState::Completed => copy::AGENT_RUN_STATE_COMPLETED,
         RunState::Failed => copy::AGENT_RUN_STATE_FAILED,
         RunState::Cancelled => copy::AGENT_RUN_STATE_CANCELLED,
         RunState::RecoveryBlocked => copy::AGENT_RUN_STATE_RECOVERY_BLOCKED,
@@ -213,9 +216,8 @@ pub fn run_state_tone(state: RunState) -> BadgeTone {
         RunState::Queued | RunState::Cancelled => BadgeTone::Neutral,
         RunState::Preparing => BadgeTone::Info,
         RunState::Running => BadgeTone::Accent,
-        RunState::Completed => BadgeTone::Success,
+        RunState::Idle | RunState::Completed => BadgeTone::Success,
         RunState::WaitingForAccount
-        | RunState::Idle
         | RunState::Pausing
         | RunState::Paused
         | RunState::Cancelling => BadgeTone::Warning,
@@ -269,6 +271,10 @@ fn ended(state: RunState) -> bool {
         state,
         RunState::Completed | RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked
     )
+}
+
+pub fn stoppable(state: RunState) -> bool {
+    !matches!(state, RunState::Completed | RunState::Cancelled)
 }
 
 fn diagnostic_text(diagnostic: &str) -> Option<String> {
@@ -740,6 +746,7 @@ pub struct RunRow {
     pub repository: String,
     pub state_label: &'static str,
     pub tone: BadgeTone,
+    pub needs_you: bool,
     pub newly_completed: bool,
     pub waiting_calls: usize,
     pub age: String,
@@ -764,6 +771,8 @@ pub struct AgentRunsModel {
     changes: Option<(AgentRunId, AgentRunChanges)>,
     output_tail: Option<(AgentRunId, Vec<String>)>,
     answer: Option<(AgentRunId, Option<RunAnswer>)>,
+    first_result: Option<(AgentRunId, Option<RunAnswer>)>,
+    unread_inbox: Option<AgentRunId>,
     pub mode: AgentsMode,
     scope: AgentsScope,
     home: Option<String>,
@@ -803,6 +812,8 @@ impl Default for AgentRunsModel {
             changes: None,
             output_tail: None,
             answer: None,
+            first_result: None,
+            unread_inbox: None,
             mode: AgentsMode::default(),
             scope: AgentsScope::default(),
             home: None,
@@ -1067,7 +1078,10 @@ impl AgentRunsModel {
     pub fn controls_of(&self, run: &AgentRun) -> Vec<RunControl> {
         let mut controls = run_controls(run.state, run.kind);
         if self.folder_missing(run) {
-            controls.retain(|control| *control == RunControl::Cancel);
+            controls.retain(|control| matches!(control, RunControl::Cancel | RunControl::Finish));
+        }
+        if self.unread_inbox != Some(run.run_id) {
+            controls.retain(|control| *control != RunControl::CheckInbox);
         }
         controls
     }
@@ -1187,7 +1201,7 @@ impl AgentRunsModel {
             RunState::Failed | RunState::RecoveryBlocked => {
                 Some((state_reason(run), BadgeTone::Danger))
             }
-            RunState::Idle | RunState::Paused => Some((state_reason(run), BadgeTone::Warning)),
+            RunState::Paused => Some((state_reason(run), BadgeTone::Warning)),
             _ => None,
         }
     }
@@ -1504,7 +1518,9 @@ impl AgentRunsModel {
 
     pub fn row_progress(&self, run: &AgentRun) -> RunProgress {
         match run.state {
-            RunState::Completed | RunState::Failed | RunState::Cancelled => RunProgress::Unknown,
+            RunState::Idle | RunState::Completed | RunState::Failed | RunState::Cancelled => {
+                RunProgress::Unknown
+            }
             _ => self.progress_of(run.run_id),
         }
     }
@@ -1877,8 +1893,53 @@ impl AgentRunsModel {
     }
 
     pub fn answer(&self) -> Option<&RunAnswer> {
-        let held = self.answer.as_ref().filter(|held| Some(held.0) == self.selected);
+        self.held_answer(&self.first_result).or_else(|| self.held_answer(&self.answer))
+    }
+
+    pub fn later_answer(&self) -> Option<&RunAnswer> {
+        let first = self.held_answer(&self.first_result)?;
+        self.held_answer(&self.answer).filter(|later| *later != first)
+    }
+
+    fn held_answer<'a>(
+        &self,
+        held: &'a Option<(AgentRunId, Option<RunAnswer>)>,
+    ) -> Option<&'a RunAnswer> {
+        let held = held.as_ref().filter(|held| Some(held.0) == self.selected);
         held.and_then(|held| held.1.as_ref())
+    }
+
+    pub fn request_first_result(&mut self) -> Option<(AgentRunId, String)> {
+        let detail = self.selected_detail()?;
+        let run = &detail.run;
+        let settled = matches!(run.state, RunState::Idle | RunState::Completed);
+        if !settled || self.first_result.as_ref().is_some_and(|held| held.0 == run.run_id) {
+            return None;
+        }
+        let first = detail
+            .steps
+            .iter()
+            .find(|step| step.kind == RunStepKind::GuestExit && step.run_state == RunState::Idle)?;
+        let attempt = first.attempt.value();
+        if attempt >= run.attempt.value() {
+            return None;
+        }
+        let artifact = detail.artifacts.iter().rfind(|file| {
+            artifact_rank(&file.kind) == Some(RUN_OUTPUT_RANK)
+                && output_attempt(&file.kind) == Some(attempt)
+        })?;
+        let request = (run.run_id, artifact.id.clone());
+        self.first_result = Some((run.run_id, None));
+        Some(request)
+    }
+
+    pub fn apply_first_result(&mut self, run_id: AgentRunId, text: &str) {
+        let reviewer = self.run(run_id).is_some_and(|run| run.kind == RunKind::Reviewer);
+        self.first_result = Some((run_id, run_answer(reviewer, text)));
+    }
+
+    pub fn apply_unread_inbox(&mut self, run_id: AgentRunId, unread: bool) {
+        self.unread_inbox = unread.then_some(run_id);
     }
 
     fn keep_output_tail(&mut self, run_id: AgentRunId, text: &str) {
@@ -1972,7 +2033,8 @@ impl AgentRunsModel {
                 repository: self.repository_name(run),
                 state_label: run_state_label(run.state).as_str(),
                 tone: run_state_tone(run.state),
-                newly_completed: run.state == RunState::Completed
+                needs_you: self.group_of(run) == RunGroup::NeedsYou,
+                newly_completed: matches!(run.state, RunState::Idle | RunState::Completed)
                     && now_seconds.saturating_sub(run.updated_at_ms / MILLIS_PER_SECOND)
                         < SECONDS_PER_DAY,
                 waiting_calls: self.calls_of(run.run_id).count(),
@@ -2169,14 +2231,10 @@ impl AgentRunsModel {
     }
 
     pub fn active_count(&self) -> usize {
-        self.runs.iter().filter(|run| RunGroup::of(run.state) != RunGroup::Finished).count()
+        self.runs.iter().filter(|run| stoppable(run.state)).count()
     }
 
     pub fn active_ids(&self) -> HashSet<AgentRunId> {
-        self.runs
-            .iter()
-            .filter(|run| RunGroup::of(run.state) != RunGroup::Finished)
-            .map(|run| run.run_id)
-            .collect()
+        self.runs.iter().filter(|run| stoppable(run.state)).map(|run| run.run_id).collect()
     }
 }

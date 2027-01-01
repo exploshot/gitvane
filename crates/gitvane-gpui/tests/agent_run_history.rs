@@ -1,6 +1,7 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{AgentRunsModel, RunAnswer};
-use shared_types::agent_history::AgentRunDetail;
+use shared_types::agent_history::{AgentArtifact, AgentRunDetail};
+use shared_types::agent_runtime::RunAttempt;
 use shared_types::{AgentRunId, RunState, RunStepKind};
 
 use crate::support;
@@ -63,4 +64,33 @@ fn a_run_with_stored_output_only_shows_its_answer() {
     assert_eq!(model.answer(), Some(&answer));
     let shown = model.log_content().lines;
     assert!(shown.iter().any(|line| line.as_ref() == "The sum is correct now."), "{shown:?}");
+}
+
+#[test]
+fn a_later_turn_does_not_replace_the_first_result() {
+    let mut model = AgentRunsModel::default();
+    model.select(run_id());
+    let mut first = support::run_step(run_id(), 1, RunStepKind::GuestExit);
+    first.run_state = RunState::Idle;
+    let mut detail = support::run_detail(run_id(), RunState::Idle, vec![first]);
+    detail.run.attempt = RunAttempt::new(2);
+    detail.artifacts = vec![AgentArtifact {
+        id: "first".to_owned(),
+        run_id: run_id(),
+        kind: "run-output-1-final".to_owned(),
+        step_sequence: None,
+        sha256_hex: String::new(),
+        size_bytes: 1,
+        created_at_ms: 0,
+        expires_at_ms: None,
+    }];
+    model.apply_detail(detail);
+    model.apply_output_text(run_id(), "The inbox is empty.");
+
+    assert_eq!(model.request_first_result(), Some((run_id(), "first".to_owned())));
+    model.apply_first_result(run_id(), "Committed five files.");
+
+    assert_eq!(model.answer(), Some(&RunAnswer::Text("Committed five files.".to_owned())));
+    assert_eq!(model.later_answer(), Some(&RunAnswer::Text("The inbox is empty.".to_owned())));
+    assert_eq!(model.request_first_result(), None);
 }

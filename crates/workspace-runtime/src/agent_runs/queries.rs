@@ -1215,6 +1215,10 @@ impl RunServices {
         Ok(())
     }
 
+    pub async fn finish(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
+        Box::pin(self.control(run_id, revision, Control::Finish)).await
+    }
+
     pub async fn pause(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         Box::pin(self.control(run_id, revision, Control::Pause)).await
     }

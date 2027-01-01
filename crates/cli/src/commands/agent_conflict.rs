@@ -1,5 +1,5 @@
 use crate::GlobalArgs;
-use crate::commands::agent::{isolation_required, run_id_value};
+use crate::commands::agent::{isolation_required, run_id_value, state_word};
 use crate::commands::agent_bus::field;
 use crate::copy;
 use crate::data_dir;
@@ -353,7 +353,7 @@ pub async fn respond_to_dispatch(
 }
 
 fn dispatch_output(run: &AgentRun) -> Result<Output, Failure> {
-    Output::new(DISPATCH_COMMAND, run, format!("{}\t{}", run.run_id, texts::words(&run.state)))
+    Output::new(DISPATCH_COMMAND, run, format!("{}\t{}", run.run_id, state_word(run.state)))
 }
 
 fn settled_dispatch_output(run: &AgentRun) -> Result<Output, Failure> {

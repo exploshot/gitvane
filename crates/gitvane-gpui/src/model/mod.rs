@@ -268,7 +268,8 @@ pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentWindow, AgentsMode, AgentsScope, ChoiceLoad, ConsoleTab,
     ControlRequest, LineBuffer, LogContent, ReplayOutcome, RunAnswer, RunControl, RunGroup, RunRow,
     Selection, artifact_name, cli_exit_reason, output_note, publish_notice, review_answers,
-    run_controls, run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
+    run_controls, run_kind_label, run_state_label, run_state_tone, run_title, stoppable,
+    tool_call_deadline,
 };
 pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupKey, SetupStep, SetupStepState};
 pub use agent_start_question::{

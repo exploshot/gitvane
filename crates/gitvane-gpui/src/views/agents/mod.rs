@@ -824,6 +824,7 @@ impl AgentsView {
                 view.runs.apply_detail(detail);
                 view.publish_attention(cx);
                 view.load_output_if_wanted(cx);
+                view.load_first_result(cx);
             },
             cx,
         );
@@ -900,6 +901,24 @@ impl AgentsView {
         );
     }
 
+    fn load_first_result(&mut self, cx: &mut Context<Self>) {
+        let Some((run_id, artifact_id)) = self.runs.request_first_result() else {
+            return;
+        };
+        let work = self.runs_backend.artifact_text(run_id, artifact_id);
+        self.runs_job(
+            RunsJob::new(
+                Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT.as_str()),
+                copy::AGENT_OUTPUT_LOAD_FAILED.as_str(),
+                element_ids::AGENT_OUTPUT_LOAD_GROUP,
+            )
+            .of_listed_run(),
+            work,
+            move |view, text, _| view.runs.apply_first_result(run_id, &text),
+            cx,
+        );
+    }
+
     fn load_latest_output(&mut self, cx: &mut Context<Self>) {
         let Some(run_id) = self.runs.live_output_run().filter(|_| !self.output_in_flight) else {
             return;
@@ -952,7 +971,7 @@ impl AgentsView {
     fn open_changes(&mut self, cx: &mut Context<Self>) {
         let (Some(repository), Some(target)) = (self.selected_folder(), self.runs.changes_target())
         else {
-            return;
+            return self.warn(copy::AGENT_CHANGES_CANNOT_OPEN.to_owned(), cx);
         };
         self.runs.close_window();
         cx.emit(AgentChangesRequested { repository, target });
@@ -1133,8 +1152,10 @@ impl AgentsView {
     }
 
     fn run_control(&mut self, (run_id, revision, control): ControlRequest, cx: &mut Context<Self>) {
-        if matches!(control, RunControl::Resume | RunControl::CheckInbox | RunControl::Cancel)
-            && self.person_writes_in_run(run_id)
+        if matches!(
+            control,
+            RunControl::Resume | RunControl::CheckInbox | RunControl::Finish | RunControl::Cancel
+        ) && self.person_writes_in_run(run_id)
         {
             return self.warn(copy::TERMINAL_CLOSE_BEFORE_GIVING_BACK.to_owned(), cx);
         }
@@ -1144,6 +1165,7 @@ impl AgentsView {
             RunControl::Resume | RunControl::CheckInbox => {
                 self.runs_backend.resume(run_id, revision)
             }
+            RunControl::Finish => self.runs_backend.finish(run_id, revision),
             RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
             RunControl::RunAgain => return self.rerun(run_id, cx),
             RunControl::Publish => return self.publish(run_id, cx),

@@ -86,7 +86,8 @@ use crate::model::NewPullRequestForm;
 use crate::model::UnsavedWork;
 use crate::model::times::{epoch_seconds, relative_bucket};
 use crate::model::{
-    AgentMarks, ContextCommand, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan,
+    AgentMarks, ChangesTarget, ContextCommand, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest,
+    MarkPlan,
 };
 use crate::model::{
     AskStep, BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CiViewAction,

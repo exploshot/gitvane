@@ -11,6 +11,7 @@ queue-label-checks = Checks fehlgeschlagen
 queue-label-conflicts = Merge-Konflikte
 queue-label-agent = Agent fertig
 queue-label-agent-asks = Agent fragt
+queue-label-agent-needs-you = Agent braucht dich
 queue-label-behind = Hinter dem Remote
 queue-label-missing = Repository fehlt
 relocate-repository = Suchen

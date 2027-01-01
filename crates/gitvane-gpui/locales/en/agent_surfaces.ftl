@@ -13,6 +13,7 @@ agent-page-more = More
 agent-page-close = Close
 agent-page-happened = What happened
 agent-page-result = Result
+agent-page-later-reply = Later reply
 agent-page-files = Files the run produced
 agent-page-log-window = Log
 agent-page-refused-window = Blocked addresses

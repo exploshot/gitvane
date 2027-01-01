@@ -2616,6 +2616,8 @@ pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";
 
 prefixed_id!(agent_run_row_id, AGENT_RUN_ROW_PREFIX = "agent-run-row-", &AgentRunId);
 prefixed_id!(agent_run_answer_id, AGENT_RUN_ANSWER_PREFIX = "agent-run-answer-", &AgentRunId);
+prefixed_id!(agent_run_later_answer_id, AGENT_RUN_LATER_PREFIX = "agent-run-later-", &AgentRunId);
+pub const AGENT_RUN_FINISH_SLUG: &str = "finish";
 formatted_id!(agent_run_toolbar_id(run_id: &AgentRunId, control: RunControl) -> SharedString, "agent-run-toolbar-{}-{run_id}", control.slug());
 pub const AGENT_TASK_ROLE_KEY: &str = "agent-task-role";
 prefixed_id!(agent_task_kind_id, AGENT_TASK_KIND_PREFIX = "agent-task-kind-", &str);

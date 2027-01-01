@@ -366,6 +366,27 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn artifact_text(&self, run_id: AgentRunId, artifact_id: String) -> RuntimeFuture<String> {
+        self.with_services(move |services| async move {
+            let mut bytes = Vec::new();
+            loop {
+                let offset = bytes.len() as u64;
+                let chunk = services
+                    .read_artifact_chunk(
+                        run_id,
+                        artifact_id.clone(),
+                        offset,
+                        AGENT_ARTIFACT_CHUNK_BYTES,
+                    )
+                    .await?;
+                bytes.extend_from_slice(&chunk.bytes);
+                if chunk.eof || chunk.bytes.is_empty() {
+                    return Ok(String::from_utf8_lossy(&bytes).into_owned());
+                }
+            }
+        })
+    }
+
     pub fn replay(&self, sequence: u64) -> RuntimeFuture<AgentRunReplay> {
         self.with_services(move |services| async move {
             services.replay_all_events_since(sequence).await
@@ -639,6 +660,10 @@ impl AgentRunBackend {
 
     pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
         self.with_engine(move |engine| engine.confirm_fork_run(path, head_commit))
+    }
+
+    pub fn finish(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
+        self.with_services(move |services| async move { services.finish(run_id, revision).await })
     }
 
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {

@@ -193,9 +193,18 @@ fn every_run_control_is_offered_in_some_state() {
         RunControl::Cancel,
         RunControl::RunAgain,
         RunControl::Publish,
+        RunControl::Finish,
     ] {
         assert!(offered.contains(&control), "{control:?} is not offered");
     }
+}
+
+#[test]
+fn an_idle_author_run_offers_its_work_first_and_is_never_cancelled() {
+    assert_eq!(
+        run_controls(RunState::Idle, RunKind::Author),
+        [RunControl::Publish, RunControl::Finish, RunControl::CheckInbox]
+    );
 }
 
 fn change_set() -> AgentRunChangeSet {

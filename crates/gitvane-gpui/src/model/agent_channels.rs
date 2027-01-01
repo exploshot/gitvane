@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use gpui::SharedString;
 use shared_types::agent_bus::{
     BusConversationEntry, BusDeliveryId, BusDeliverySummary, BusMailbox, BusPrincipalId,
-    BusPrincipalKind, BusThreadId, MailboxMode,
+    BusPrincipalKind, BusThreadId, DeliveryState, MailboxMode,
 };
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::agent_tooling::{
@@ -254,6 +254,17 @@ impl AgentChannelsModel {
             threads.push(ConversationThread { id, title, entries: vec![entry] });
         }
         threads
+    }
+
+    pub fn unread_inbox(&self) -> bool {
+        let agents = self.agent_principals();
+        self.bus_snapshot()
+            .into_iter()
+            .flat_map(|snapshot| &snapshot.conversation)
+            .flat_map(|entry| entry.delivery.iter().chain(&entry.receipts))
+            .any(|receipt| {
+                receipt.state == DeliveryState::Pending && agents.contains(&receipt.recipient)
+            })
     }
 
     fn agent_principals(&self) -> Vec<BusPrincipalId> {

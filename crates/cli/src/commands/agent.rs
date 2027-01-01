@@ -1668,7 +1668,7 @@ fn run_line(run: &AgentRun, repository_choice: Option<Option<RepositoryAgentChoi
         "{}\t{}\t{}\t{}\t{}\t{}{}{}",
         run.run_id,
         texts::words(&run.kind),
-        texts::words(&run.state),
+        state_word(run.state),
         run.revision,
         run.worktree_path.as_deref().map_or_else(String::new, field),
         texts::words(&run.disposition),
@@ -1769,6 +1769,11 @@ fn debug_output<T: Serialize + std::fmt::Debug>(
     value: &T,
 ) -> Result<Output, Failure> {
     bounded_output(name, value, field(&texts::words(value)))
+}
+
+pub(super) fn state_word(state: RunState) -> String {
+    let shown = if state == RunState::Idle { RunState::Completed } else { state };
+    texts::words(&shown)
 }
 
 fn session_output(session: &SessionDescription) -> Result<Output, Failure> {

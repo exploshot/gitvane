@@ -20,7 +20,8 @@ use crate::element_ids::{
     AGENT_PAGE_REASON_LOG_ID, AGENT_PAGE_REFUSED_ID, AGENT_RUN_APPROVE_ENVIRONMENT_ID,
     AGENT_RUN_CHANGE_AGENT_ACCESS_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_INSPECTOR_ID,
     AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_TICKET_ID, AGENT_RUNS_EMPTY_SELECTOR,
-    agent_run_answer_id, agent_run_toolbar_id, agent_tool_call_allow_id, agent_tool_call_deny_id,
+    agent_run_answer_id, agent_run_later_answer_id, agent_run_toolbar_id, agent_tool_call_allow_id,
+    agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
@@ -149,7 +150,11 @@ fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
     let model = page.model;
     let controls = model.controls_of(run).into_iter().map(|control| {
         button(
-            if control.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
+            match control {
+                RunControl::Publish => ButtonKind::Primary,
+                control if control.destructive() => ButtonKind::Danger,
+                _ => ButtonKind::Secondary,
+            },
             agent_run_toolbar_id(&id, control),
             control.label(),
             press(action_click(on_action, AgentRunAction::Control(id, control))),
@@ -266,9 +271,14 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> O
                 .child(muted_text(copy::JOB_LOADING_AGENT_RUN_OUTPUT)),
         ),
         RunState::Completed | RunState::Idle => model.answer().map(|answer| {
+            let later = model.later_answer().map(|later| {
+                let body = answer_body(&agent_run_later_answer_id(&run.run_id), later);
+                v_flex().child(section_title(copy::AGENT_PAGE_LATER_REPLY)).child(body)
+            });
             card(BadgeTone::Success)
                 .child(section_title(copy::AGENT_PAGE_RESULT))
                 .child(answer_body(&agent_run_answer_id(&run.run_id), answer))
+                .children(later)
         }),
         _ => None,
     }

@@ -539,6 +539,7 @@ enum ReconcileScope {
 enum Control {
     Cancel,
     Pause,
+    Finish,
 }
 
 async fn cleanup_live(
@@ -620,15 +621,14 @@ fn apply_control(
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
         );
     }
-    let intent = transition_record(
-        runtime,
-        store,
-        &current,
-        match action {
-            Control::Cancel => RunTransition::CancelRequested,
-            Control::Pause => RunTransition::PauseRequested,
-        },
-    )?;
+    let requested = match action {
+        Control::Cancel => RunTransition::CancelRequested,
+        Control::Pause => RunTransition::PauseRequested,
+        Control::Finish => {
+            return transition_record(runtime, store, &current, RunTransition::Completed);
+        }
+    };
+    let intent = transition_record(runtime, store, &current, requested)?;
     let intent_record = runtime.block_on(store.get_agent_run(run_id))?;
     if intent_record.run.revision != intent.revision {
         return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
@@ -642,7 +642,7 @@ fn apply_control(
         {
             RunTransition::Cancelled
         }
-        Control::Cancel | Control::Pause => {
+        Control::Cancel | Control::Pause | Control::Finish => {
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
         }
     };

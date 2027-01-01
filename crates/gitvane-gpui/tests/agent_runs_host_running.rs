@@ -1,4 +1,6 @@
-use gitvane_gpui::model::{AgentRunsModel, AgentsScope, SourceState, agent_items};
+use gitvane_gpui::model::{
+    AgentRunsModel, AgentsScope, QueueKind, RunControl, SourceState, agent_items,
+};
 use shared_types::agent_runtime::{IsolationClass, RunAttempt, RunGroupId, WorktreeDisposition};
 use shared_types::{AgentRun, AgentRunId, RunKind, RunState};
 
@@ -101,6 +103,24 @@ fn every_agent_row_names_its_repository() {
     assert_eq!(named, ["other", "repository", "repository"]);
 
     let queued = agent_items(&SourceState::Ready(rows));
-    assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].source, "repository");
+    assert_eq!(queued.len(), 3);
+}
+
+#[test]
+fn an_idle_run_is_finished_and_needs_nobody() {
+    let mut model = AgentRunsModel::default();
+    model.set_scope(AgentsScope::AllRepositories);
+    model.apply_run(run(10, RunState::Idle, None));
+    model.apply_run(run(11, RunState::Failed, None));
+
+    assert_eq!(model.needs_you_count(), 1);
+    let kinds: Vec<QueueKind> =
+        agent_items(&SourceState::Ready(model.rows(3_600))).iter().map(|item| item.kind).collect();
+    assert_eq!(kinds, [QueueKind::AgentNeedsYou, QueueKind::AgentFinished]);
+    let idle = model.runs().iter().find(|run| run.state == RunState::Idle).expect("idle run");
+    assert!(!model.controls_of(idle).contains(&RunControl::CheckInbox));
+
+    model.apply_unread_inbox(AgentRunId::from_bytes([10; 16]), true);
+    let idle = model.runs().iter().find(|run| run.state == RunState::Idle).expect("idle run");
+    assert!(model.controls_of(idle).contains(&RunControl::CheckInbox));
 }

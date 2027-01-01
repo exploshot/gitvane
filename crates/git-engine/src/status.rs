@@ -532,8 +532,17 @@ pub(crate) fn dirty_workdir_paths(
     include_untracked: bool,
     include_staged: bool,
 ) -> Result<Vec<Vec<u8>>, Error> {
+    dirty_workdir_paths_until(repo, include_untracked, include_staged, &|| Ok(()))
+}
+
+pub(crate) fn dirty_workdir_paths_until(
+    repo: &Repository,
+    include_untracked: bool,
+    include_staged: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<Vec<u8>>, Error> {
     let mode = if include_untracked { UntrackedFilesMode::All } else { UntrackedFilesMode::No };
-    changed_paths(status_entries(repo, &mode, &|| Ok(()))?, include_staged)
+    changed_paths(status_entries(repo, &mode, checkpoint)?, include_staged)
 }
 
 pub(crate) fn edited_paths(repo: &Repository, include_staged: bool) -> Result<Vec<Vec<u8>>, Error> {

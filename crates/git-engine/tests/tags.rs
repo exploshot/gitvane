@@ -457,3 +457,37 @@ fn describe_names_a_commit_after_the_nearest_usable_tag() {
     };
     assert_eq!(run(&excluded), named("light".to_owned()));
 }
+
+#[test]
+fn describe_counts_a_merged_history_older_than_the_tagged_line() {
+    let fixture = Fixture::new("tag-describe-merged");
+    let tree = fixture.repo.find_commit(fixture.head_oid).unwrap().tree().unwrap();
+    let commit = |seconds, parents: &[&git2::Commit<'_>]| {
+        let time = git2::Time::new(seconds, 0);
+        let signature = git2::Signature::new(TAGGER_NAME, TAGGER_EMAIL, &time).unwrap();
+        let oid = fixture
+            .repo
+            .commit(None, &signature, &signature, &seconds.to_string(), &tree, parents)
+            .unwrap();
+        fixture.repo.find_commit(oid).unwrap()
+    };
+    let root = commit(100, &[]);
+    let tagged = commit(200, &[&root]);
+    let unrelated = commit(10, &[]);
+    let side = commit(20, &[&unrelated]);
+    let merge = commit(300, &[&tagged, &side]);
+    let elsewhere = commit(30, &[]);
+    let tagger = git2::Signature::now(TAGGER_NAME, TAGGER_EMAIL).unwrap();
+    for (name, target) in [("v1", &tagged), ("v2", &elsewhere)] {
+        fixture.repo.tag(name, target.as_object(), &tagger, ANNOTATION_MESSAGE, false).unwrap();
+    }
+    let spec = git_engine::DescribeSpec {
+        revision: Some(merge.id().to_string()),
+        ..git_engine::DescribeSpec::default()
+    };
+    let abbreviated = &merge.id().to_string()[..7];
+    assert_eq!(
+        git_engine::describe(fixture.path(), &spec, &|| Ok(())).unwrap(),
+        git_engine::DescribeOutcome::Described(format!("v1-3-g{abbreviated}"))
+    );
+}

@@ -3,17 +3,16 @@ use std::collections::hash_map::Entry;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
 
-use git2::{ObjectType, Oid, Repository};
+use git2::{Object, ObjectType, Oid, Reference, Repository};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::WorkingTreeStatus;
 
-use crate::git_environment::readable_repo_config;
+use crate::git_environment::{optional_config, readable_repo_config};
 use crate::history_topology::{CommitGraphFile, ReplaceMap, Topology};
 use crate::log_text::{abbreviation_length, unique_abbreviation};
 use crate::repository::{git_err, open_repository};
 use crate::revision::revparse_peeled;
-use crate::status::get_repository_status_with_checkpoint;
+use crate::status::dirty_workdir_paths_until;
 use crate::wildmatch::{WildOptions, wildmatch};
 
 pub const DESCRIBE_OPERATION: &str = "describe";
@@ -139,13 +138,8 @@ pub fn describe(
         refusal @ DescribeOutcome::Refused(_) => return Ok(refusal),
     };
     let Some(mark) = &spec.dirty else { return Ok(DescribeOutcome::Described(name)) };
-    let clean =
-        [WorkingTreeStatus::Unmodified, WorkingTreeStatus::Untracked, WorkingTreeStatus::Ignored];
-    let status = get_repository_status_with_checkpoint(repo_path, checkpoint)?;
-    let dirty = status.entries.iter().any(|entry| {
-        !clean.contains(&entry.index_status) || !clean.contains(&entry.worktree_status)
-    });
-    Ok(DescribeOutcome::Described(if dirty { name + mark } else { name }))
+    let changed = dirty_workdir_paths_until(&repo, false, true, checkpoint)?;
+    Ok(DescribeOutcome::Described(if changed.is_empty() { name } else { name + mark }))
 }
 
 pub(crate) fn load_tags(
@@ -157,8 +151,10 @@ pub(crate) fn load_tags(
         checkpoint()?;
         let reference = reference.map_err(describe_error)?;
         let Some(short) = reference.name_bytes().strip_prefix(TAG_PREFIX) else { continue };
-        let Some(target) = reference.resolve().map_err(describe_error)?.target() else { continue };
-        let mut object = repo.find_object(target, None).map_err(describe_error)?;
+        let Some(mut object) = tagged_object(repo, &reference)? else {
+            tracing::warn!(tag = %String::from_utf8_lossy(short), "tag points at a missing object");
+            continue;
+        };
         let (label, tagged) = match object.as_tag() {
             Some(tag) => (
                 String::from_utf8_lossy(tag.name_bytes()).into_owned(),
@@ -170,7 +166,8 @@ pub(crate) fn load_tags(
             None => (String::from_utf8_lossy(short).into_owned(), None),
         };
         while let Some(tag) = object.as_tag() {
-            object = tag.target().map_err(describe_error)?;
+            let Some(next) = optional_config(tag.target(), DESCRIBE_OPERATION)? else { break };
+            object = next;
         }
         if object.kind() == Some(ObjectType::Commit) {
             tags.push(TagRef { short: short.to_vec(), commit: object.id(), label, tagged });
@@ -178,6 +175,17 @@ pub(crate) fn load_tags(
     }
     tags.sort_by(|left, right| left.short.cmp(&right.short));
     Ok(tags)
+}
+
+fn tagged_object<'repo>(
+    repo: &'repo Repository,
+    reference: &Reference<'repo>,
+) -> Result<Option<Object<'repo>>, Error> {
+    let resolved = optional_config(reference.resolve(), DESCRIBE_OPERATION)?;
+    match resolved.and_then(|resolved| resolved.target()) {
+        Some(target) => optional_config(repo.find_object(target, None), DESCRIBE_OPERATION),
+        None => Ok(None),
+    }
 }
 
 fn names_by_commit<'a>(tags: &'a [TagRef], spec: &DescribeSpec) -> HashMap<Oid, &'a TagRef> {
@@ -269,7 +277,7 @@ pub(crate) fn name_commit(
                 candidate.depth += 1;
             }
         }
-        if !candidates.is_empty() && walk.queue.is_empty() {
+        if walk.queue.is_empty() && covered_by_best(&candidates, flags) {
             break;
         }
         walk.spread(current)?;
@@ -304,6 +312,14 @@ pub(crate) fn name_commit(
         return Ok(DescribeOutcome::Described(best.label.to_owned()));
     }
     suffixed(best.label, best.depth)
+}
+
+fn covered_by_best(candidates: &[Candidate<'_>], flags: u32) -> bool {
+    let Some(best) = candidates.iter().map(|candidate| candidate.depth).min() else { return false };
+    candidates
+        .iter()
+        .filter(|candidate| candidate.depth == best)
+        .all(|candidate| flags & candidate.within != 0)
 }
 
 fn refused(reason: &str) -> DescribeOutcome {

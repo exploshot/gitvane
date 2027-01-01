@@ -2,7 +2,6 @@ use crate::element_ids;
 use crate::symbols;
 use std::path::Path;
 
-use gitvane_core::agent_run_choice_copy::agent_run_fork_confirmation_prompt;
 use gpui::{AnyElement, Context};
 use shared_types::RepositoryAgentChoice;
 use shared_types::account_registry::KeyAccountUse;
@@ -93,7 +92,7 @@ impl AgentsView {
         match self.start_question.question()? {
             AgentStartQuestion::Choice => question.documented = true,
             AgentStartQuestion::Fork { head_commit } => {
-                let prompt = agent_run_fork_confirmation_prompt(&short_oid(head_commit));
+                let prompt = copy::agent_run_fork_question(short_oid(head_commit));
                 question.selector = AGENT_ACCESS_FORK_MODAL_SELECTOR;
                 question.title = copy::AGENT_ACCESS_FORK_TITLE;
                 question.body = Some(match question.body {

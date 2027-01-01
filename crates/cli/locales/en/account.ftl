@@ -16,7 +16,6 @@ account-device = device { $id }
 account-endpoint-pending = endpoint registration pending; check status to retry ({ $code })
 account-status-enrollment = open { $url } and enter code { $code }
 account-announce-enrollment = Open { $url } and enter code { $code }
-account-invite-only = GitVane is invite-only for now. If the browser says you need an invitation, stop waiting and ask for one, or use another account.
 account-browser-unavailable = Could not open a browser; open the address above manually
 account-gitvane-unconfigured = not configured
 account-gitvane-disconnected = disconnected

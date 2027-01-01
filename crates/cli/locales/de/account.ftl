@@ -16,7 +16,6 @@ account-device = Gerät { $id }
 account-endpoint-pending = Registrierung des Endpunkts steht aus; prüfe den Stand, um es erneut zu versuchen ({ $code })
 account-status-enrollment = öffne { $url } und gib den Code { $code } ein
 account-announce-enrollment = Öffne { $url } und gib den Code { $code } ein
-account-invite-only = GitVane ist vorerst nur auf Einladung. Sagt der Browser, dass du eine Einladung brauchst, brich das Warten ab und bitte um eine, oder nimm ein anderes Konto.
 account-browser-unavailable = Kein Browser ließ sich öffnen; öffne die Adresse oben von Hand
 account-gitvane-unconfigured = nicht eingerichtet
 account-gitvane-disconnected = getrennt

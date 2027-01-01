@@ -506,9 +506,9 @@ SETTING_SURFACES = tuple(f'{GPUI_SRC}/{path}' for path in (
 SENTENCE = re.compile(r'[\w)}]\.$')
 DIALOG_OR_ERROR = re.compile(r'\w+_(?:ABOUT|WARNING|FAILED)|UPDATE_(?:BLOCKED|HOW)_\w+')
 SENTENCES_SHOWN = frozenset((
-    'COMPANION_CONFIRM_HINT', 'COMPANION_SCAN_HINT', 'REPO_SETTINGS_TARGET_VANISHED',
-    'RULE_PLACEHOLDER', 'UPDATE_UNSIGNED_NOTE', 'ai_help_search_lines', 'settings_kept_as',
-    'space_step'))
+    'ACCOUNT_INVITE_ONLY', 'COMPANION_CONFIRM_HINT', 'COMPANION_SCAN_HINT',
+    'REPO_SETTINGS_TARGET_VANISHED', 'RULE_PLACEHOLDER', 'UPDATE_UNSIGNED_NOTE',
+    'ai_help_search_lines', 'settings_kept_as', 'space_step'))
 
 
 def check_setting_sentences(read, listing):

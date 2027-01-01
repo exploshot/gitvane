@@ -524,7 +524,10 @@ async fn preflight(
         }
         if report.spending.agents > 0 {
             text.push('\t');
-            text.push_str(&copy::flow_spending_limit(report.spending));
+            text.push_str(&copy::flow_spending_limit(
+                report.spending.limits(),
+                report.spending.agents,
+            ));
         }
         text.push('\n');
         Output::new(FLOW_PREFLIGHT, &report, text)
@@ -768,7 +771,7 @@ async fn run_execution(
             let spending =
                 FlowSpending::of(&definition, &store.load_configured_account_registry()?)?;
             if spending.agents > 0 {
-                eprintln!("{}", copy::flow_spending_limit(spending));
+                eprintln!("{}", copy::flow_spending_limit(spending.limits(), spending.agents));
             }
             let execution = FlowService::new(store, runner).start(id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)

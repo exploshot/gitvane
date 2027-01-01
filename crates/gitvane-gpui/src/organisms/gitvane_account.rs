@@ -1,5 +1,4 @@
 use crate::organisms::modal;
-use gitvane_core::gitvane_account::INVITE_ONLY;
 use gpui::prelude::*;
 use gpui::{AnyElement, FocusHandle};
 use shared_types::gitvane_account::{
@@ -89,7 +88,7 @@ pub fn gitvane_sign_in_modal(
                 cancel: action_press_if(!props.calling, on_action, AccountAction::CancelGitVane),
             },
         ))
-        .child(muted_text(INVITE_ONLY));
+        .child(muted_text(copy::ACCOUNT_INVITE_ONLY));
     let body = v_flex()
         .flex_1()
         .min_h_0()

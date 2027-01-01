@@ -46,43 +46,6 @@ pub struct PullRequestCheckedOut {
     pub maintainers_can_edit: Option<bool>,
 }
 
-impl PullRequestCheckedOut {
-    pub fn note(&self) -> Option<String> {
-        let mut sentences = Vec::new();
-        if let Some(taken) = &self.taken_name {
-            sentences.push(format!(
-                "Checked out as {}, because the branch {taken} already exists.",
-                self.branch.branch_name
-            ));
-        }
-        if self.branch.local_commits {
-            sentences.push(
-                "The branch differs from the pull request head, so it was left where it is."
-                    .to_owned(),
-            );
-        }
-        match &self.head {
-            PullRequestHeadSource::Tracked { .. } => {}
-            PullRequestHeadSource::Unknown {} => sentences.push(
-                "GitVane cannot tell where its source branch is, so a push from it is refused."
-                    .to_owned(),
-            ),
-            PullRequestHeadSource::Fork { path, branch, .. } => {
-                sentences.push(format!("A push goes to {path}:{branch}."));
-                match self.maintainers_can_edit {
-                    Some(true) => sentences.push("Its author lets maintainers edit it.".to_owned()),
-                    Some(false) => sentences.push(
-                        "Its author does not let maintainers edit it, so a push may be refused."
-                            .to_owned(),
-                    ),
-                    None => {}
-                }
-            }
-        }
-        (!sentences.is_empty()).then(|| sentences.join(" "))
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestCheckoutPlan {
     pub fetch: FetchRequest,

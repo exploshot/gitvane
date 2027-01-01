@@ -8,4 +8,4 @@ flow-saved-draft = Entwurf gespeichert: { $id }
 flow-saved-version = Version { $number } gespeichert
 flow-imported = Importiert: { $id }
 flow-protected-branch = Der Branch ist geschützt; erstelle einen Pull Request: { $source } -> { $target }
-flow-spending-limit = Ausgabenlimit dieses Flows: { $spending }
+flow-spending-limit = Ausgabenlimit dieses Flows: { $limits } für { $agents } Agents, die per Key bezahlt werden

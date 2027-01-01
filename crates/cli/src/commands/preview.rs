@@ -23,9 +23,9 @@ use shared_types::preview::{
 };
 use shared_types::preview_backend::PreviewBackend;
 use shared_types::preview_images::PreviewImagesState;
-use shared_types::preview_recipe::PreviewRecipe;
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
+use texts::errors::shown;
 use workspace_runtime::interrupt::Signals;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::preview::{
@@ -36,7 +36,7 @@ use workspace_runtime::preview::{
 use workspace_runtime::preview_adapter::existing_source_paths;
 use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
 use workspace_runtime::preview_images::preview_image_plan;
-use workspace_runtime::preview_setup::{PreviewSetup, PreviewSetupChange};
+use workspace_runtime::preview_setup::{PreviewSetup, PreviewSetupChange, PreviewValueState};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -821,7 +821,7 @@ async fn run_configuration_edit(
         PreviewConfigurationOutcome::Rejected(reason) => Ok(Output::new(
             CONFIG_EDIT,
             &outcome,
-            format!("{}\n", copy::preview_config_rejected(format!("{reason:?}"))),
+            format!("{}\n", copy::preview_config_rejected(shown(&reason.to_string()))),
         )?
         .with_exit_class(ErrorClass::InvalidInput)),
         PreviewConfigurationOutcome::Unavailable(reason) => unavailable_for(CONFIG_EDIT, *reason),
@@ -903,7 +903,7 @@ async fn run_pr_configuration(
 }
 
 fn recipe_text(proposal: &PreviewProposal) -> String {
-    let lines = proposal.recipe.iter().flat_map(PreviewRecipe::summary);
+    let lines = proposal.recipe.iter().flat_map(texts::preview::recipe);
     lines.map(|line| line + "\n").collect()
 }
 
@@ -1429,6 +1429,14 @@ fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<
     }
 }
 
+fn value_state(state: PreviewValueState) -> texts::Text {
+    match state {
+        PreviewValueState::Missing => copy::PREVIEW_VALUE_MISSING,
+        PreviewValueState::Created => copy::PREVIEW_VALUE_CREATED,
+        PreviewValueState::Taken => copy::PREVIEW_VALUE_TAKEN,
+    }
+}
+
 fn setup_text(setup: &PreviewSetup) -> String {
     let shown = |value: &Option<String>| match value {
         Some(value) => value.clone(),
@@ -1446,7 +1454,7 @@ fn setup_text(setup: &PreviewSetup) -> String {
         setup
             .values
             .iter()
-            .map(|value| copy::preview_setup_value(&value.name, format!("{:?}", value.state))),
+            .map(|value| copy::preview_setup_value(&value.name, value_state(value.state))),
     );
     lines.push(copy::preview_setup_released(setup.released));
     lines.into_iter().map(|line| escaped_path(&line) + "\n").collect()
@@ -1509,7 +1517,8 @@ async fn run_images(
         images.approve(&plan, digest).await?;
     }
     let state = if fetch { images.fetch(&plan, None).await? } else { images.state(&plan).await? };
-    let lines: String = state.summary().into_iter().map(|line| line + "\n").collect();
+    let lines: String =
+        texts::preview::images(&state).into_iter().map(|line| line + "\n").collect();
     let text = format!("{}\n{lines}", state.approval_sha256);
     Output::new(IMAGES, &Some(state), text)
 }

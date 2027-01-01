@@ -444,7 +444,7 @@ fn stopped_output(
     reason: BisectRunStop,
     output_excerpt: &str,
 ) -> Result<Output, Failure> {
-    let message = reason.message();
+    let message = texts::outcomes::bisect_stop(&reason);
     let mut text =
         format!("{}\n{}\n", sanitize(&state.worktree_path), copy::bisect_run_stopped(message));
     if !output_excerpt.is_empty() {

@@ -2,6 +2,7 @@ use crate::interrupted;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use texts::errors::shown;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
@@ -232,7 +233,7 @@ pub(super) fn confirmed_receipt_output<T: Serialize>(
     confirmed: bool,
     detail: &str,
 ) -> Result<Output, Failure> {
-    let output = Output::new(command, receipt, format!("{}\n", views::sanitize(detail)))?;
+    let output = Output::new(command, receipt, format!("{}\n", views::sanitize(shown(detail))))?;
     if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
 }
 

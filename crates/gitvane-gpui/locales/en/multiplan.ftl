@@ -317,3 +317,5 @@ multiplan-window-line = Builds { $span } · { $names }
 multiplan-window-line-off = Builds { $span } · { $names } · off
 multiplan-blocked-by = blocked by { $blocker }
 multiplan-blocker-unknown = blocker unknown
+due-build-cancelled = { $title }: the scheduled build was cancelled and is not restarted. Start the build from the pull request in the programme to run it again.
+due-build-exhausted = { $title }: { $attempts } scheduled attempts failed in the window that opened { $opened }. Start the build from the pull request in the programme to run it again.

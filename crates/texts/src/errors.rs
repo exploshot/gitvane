@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use shared_errors::ErrorClass;
 
 use crate::{Language, Text, copy, language};
@@ -13,10 +11,10 @@ pub fn error_note(code: &str, class: ErrorClass, message: &str) -> &'static str 
     }
 }
 
-pub fn shown(sentence: &str) -> Cow<'_, str> {
-    match language() {
-        Language::English => Cow::Borrowed(sentence),
-        Language::German => german(sentence).map_or(Cow::Borrowed(sentence), Cow::Borrowed),
+pub fn shown(sentence: &str) -> &str {
+    match (language(), german(sentence)) {
+        (Language::German, Some(note)) => note,
+        _ => sentence,
     }
 }
 

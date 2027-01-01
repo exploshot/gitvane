@@ -9,6 +9,7 @@ use gitvane_core::app_update::{
 };
 use serde::Serialize;
 use shared_types::app_update::UpdateChannel;
+use texts::errors::shown;
 
 const COMMAND: &str = "version";
 
@@ -35,14 +36,12 @@ fn way_text(way: &UpdateWay) -> String {
         UpdateWay::DiskImage(address)
         | UpdateWay::DebianPackage(address)
         | UpdateWay::ReleasePage(address) => address.clone(),
-        UpdateWay::NixStore => {
-            [copy::VERSION_NIX_RUN, copy::VERSION_NIX_PROFILE, copy::VERSION_NIX_INPUT]
-                .into_iter()
-                .zip(NIX_RUNNABLE_UPDATES.into_iter().chain([NIX_FLAKE_INPUT_UPDATE]))
-                .map(|(how, (_, command))| format!("{how}: {command}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
+        UpdateWay::NixStore => NIX_RUNNABLE_UPDATES
+            .into_iter()
+            .chain([NIX_FLAKE_INPUT_UPDATE])
+            .map(|(how, command)| format!("{}: {command}", shown(how)))
+            .collect::<Vec<_>>()
+            .join("\n"),
     }
 }
 

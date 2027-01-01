@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use clap::{Subcommand, ValueEnum};
-use gitvane_core::agent_run_choice_copy::{AGENT_RUN_CHOICE_NOT_SET_TEXT, agent_run_choice_key};
+use gitvane_core::agent_run_choice_copy::agent_run_choice_key;
 use gitvane_core::automatic_reviews::{open_review_records, review_day};
 use serde::Serialize;
 use shared_errors::Error;
@@ -226,7 +226,7 @@ async fn status(store: &SqlStore, common: &Path) -> Result<Output, Failure> {
     };
     let agent_choice = match show_repository_choice(store, common)? {
         Some(choice) => agent_run_choice_key(choice),
-        None => AGENT_RUN_CHOICE_NOT_SET_TEXT,
+        None => texts::copy::AGENT_RUN_CHOICE_NOT_SET.as_str(),
     };
     let not_reviewed = open_review_records(store, common)
         .await?

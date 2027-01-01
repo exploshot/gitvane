@@ -1085,7 +1085,8 @@ impl FlowLibraryModel {
     pub fn spending_notice(&self) -> Option<String> {
         match self.isolation_gate()? {
             IsolationGate::Checked(preflight) if preflight.spending.agents > 0 => {
-                Some(copy::labelled(copy::FLOW_SPENDING_LIMIT, preflight.spending))
+                let spending = preflight.spending;
+                Some(copy::flow_spending_limit(spending.limits(), spending.agents))
             }
             IsolationGate::Checked(_)
             | IsolationGate::Checking

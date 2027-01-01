@@ -750,7 +750,7 @@ impl ReviewView {
                     let status = ReviewBridgeOutcome::from_bridge(&bridge);
                     let text = match (status, reason) {
                         (ReviewBridgeOutcome::SavedOnly, Some(reason)) => reason,
-                        (status, _) => status.text().to_owned(),
+                        (status, _) => texts::errors::shown(status.text()).to_owned(),
                     };
                     if view.model.target().key() == key {
                         view.model.diff.bridge_comment(comment_id, bridge);

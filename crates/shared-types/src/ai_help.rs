@@ -1,5 +1,3 @@
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 
 use crate::account_registry::AccountId;
@@ -55,30 +53,6 @@ impl AiHelpConsentScope {
             Self::StagedChanges | Self::History => &Self::ALL,
             Self::CodeSearch => &[Self::CodeSearch],
         }
-    }
-
-    pub fn asked(self) -> &'static str {
-        match self {
-            Self::StagedChanges => {
-                "This yes covers commit messages only: the staged changes, the commit being amended, the commit rules and earlier commit titles. Explain and Split ask again."
-            }
-            Self::History => {
-                "This yes covers commit messages, Explain and Split: staged and unstaged changes, the commit rules and earlier commit titles, and the messages and changes of any commit, range or file in the history."
-            }
-            Self::CodeSearch => {
-                "This yes covers code search by meaning: the text of this repository's files and your search words. Commit messages, Explain and Split ask separately."
-            }
-        }
-    }
-}
-
-impl fmt::Display for AiHelpConsentScope {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::StagedChanges => "commit messages from staged changes",
-            Self::History => "Explain and Split, with unstaged changes and the history",
-            Self::CodeSearch => "code search by meaning, with the text of the files",
-        })
     }
 }
 
@@ -210,38 +184,12 @@ pub enum MaterialOmission {
     Unreadable { detail: String },
 }
 
-impl fmt::Display for MaterialOmission {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::SecretLooking => "looks like a secret",
-            Self::Ignored => "ignored by this repository",
-            Self::Binary => "binary",
-            Self::Budget => "did not fit",
-            Self::TooLarge => "too large",
-            Self::OutsideRepository => "outside this repository",
-            Self::NotRegularFile => "not a regular file",
-            Self::Missing => "file not found",
-            Self::Unreadable { detail } => return write!(formatter, "cannot be read: {detail}"),
-        })
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MaterialShortenReason {
     Generated,
     LockFile,
     LongContext,
-}
-
-impl fmt::Display for MaterialShortenReason {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Generated => "a generated file",
-            Self::LockFile => "a lock file",
-            Self::LongContext => "shortened to fit",
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

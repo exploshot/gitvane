@@ -11,6 +11,7 @@ use crate::agent_run_accounts::{account_usable, tool_for_cli};
 use crate::flows::FlowAgent;
 
 const SINGLE_AGENT: u32 = 1;
+const LIMIT_SEPARATOR: &str = " + ";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,18 +19,6 @@ pub struct FlowSpending {
     pub agents: u64,
     pub usd_cents: u64,
     pub tokens: u64,
-}
-
-impl std::fmt::Display for FlowSpending {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let limits: Vec<String> =
-            [RunSpendingLimit::UsdCents(self.usd_cents), RunSpendingLimit::Tokens(self.tokens)]
-                .into_iter()
-                .filter(|limit| limit.amount() > 0)
-                .map(|limit| limit.to_string())
-                .collect();
-        write!(formatter, "{} for {} agents paid by key", limits.join(" and "), self.agents)
-    }
 }
 
 fn may_be_paid_by(agent: &FlowAgent, account: &AccountProfile) -> bool {
@@ -49,6 +38,15 @@ pub fn automatic_may_pay_by_key(registry: &AccountRegistry) -> bool {
 }
 
 impl FlowSpending {
+    pub fn limits(self) -> String {
+        [RunSpendingLimit::UsdCents(self.usd_cents), RunSpendingLimit::Tokens(self.tokens)]
+            .into_iter()
+            .filter(|limit| limit.amount() > 0)
+            .map(|limit| limit.to_string())
+            .collect::<Vec<_>>()
+            .join(LIMIT_SEPARATOR)
+    }
+
     pub fn of(definition: &FlowDefinition, registry: &AccountRegistry) -> Result<Self> {
         let mut total = Self::default();
         for node in &definition.nodes {

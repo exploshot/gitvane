@@ -8,6 +8,7 @@ use shared_types::ai_help::{
     MaterialShortenReason,
 };
 use shared_types::text_safety::sanitize;
+use texts::ai_help::{left_out, shortened};
 
 pub fn ai_help_search_lines(silent: &[String], problems: &[LocalAiHelpProblem]) -> String {
     problems
@@ -91,11 +92,11 @@ pub fn ai_help_consent_size_line(request_bytes: usize, estimated_tokens: usize) 
 }
 
 pub fn ai_help_consent_omitted_line(path: &str, reason: &MaterialOmission) -> String {
-    format!("{path} ({reason})")
+    format!("{path} ({})", left_out(reason))
 }
 
 pub fn ai_help_consent_shortened_line(path: &str, reason: MaterialShortenReason) -> String {
-    format!("{path} ({reason})")
+    format!("{path} ({})", shortened(reason))
 }
 
 const AI_HELP_ANSWER_NOTE_FILES: usize = 12;

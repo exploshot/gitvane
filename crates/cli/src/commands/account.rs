@@ -530,7 +530,7 @@ fn announce_enrollment(enrollment: &GitVaneEnrollment) -> Result<(), Failure> {
     let prompt = format!(
         "{}\n{}\n",
         copy::account_announce_enrollment(&enrollment.verification_url, &enrollment.user_code),
-        copy::ACCOUNT_INVITE_ONLY
+        texts::copy::ACCOUNT_INVITE_ONLY
     );
     stderr
         .write_all(prompt.as_bytes())

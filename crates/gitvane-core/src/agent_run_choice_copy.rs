@@ -4,17 +4,6 @@ pub const AGENTS_DOCS_URL: &str = crate::docs_page!("agents.md");
 pub const AGENT_RUN_CHOICE_NOT_ALLOWED_KEY: &str = "not-allowed";
 pub const AGENT_RUN_CHOICE_THIS_COMPUTER_KEY: &str = "this-computer";
 pub const AGENT_RUN_CHOICE_MICROVM_KEY: &str = "microvm";
-pub const AGENT_RUN_CHOICE_NOT_SET_TEXT: &str = "not set";
-
-pub const AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT: &str = "No agent starts in this repository.";
-pub const AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT: &str = "The agent runs as you: it can read and change your files, use your keys and your \
-     network, change GitVane's own settings and approve its own requests. Your approvals \
-     protect you reliably only in a microVM. A separate worktree only avoids mix-ups; it does \
-     not protect you. A program it leaves in the background can keep running after Stop.";
-pub const AGENT_RUN_CHOICE_MICROVM_TEXT: &str = "The agent runs in a small virtual machine on a copy of this repository's files. Needs virtualization on this computer and a download.";
-const AGENT_RUN_FORK_CONFIRMATION_PREFIX: &str = "GitVane cannot tell that this code is yours or on your remote. The agent or check runs \
-     it as you. Run it for commit ";
-const AGENT_RUN_FORK_CONFIRMED_PREFIX: &str = "Agents and checks may now run as you on commit ";
 
 pub fn agent_run_choice_key(choice: RepositoryAgentChoice) -> &'static str {
     match choice {
@@ -31,12 +20,4 @@ pub fn parse_agent_run_choice(value: &str) -> Option<RepositoryAgentChoice> {
         AGENT_RUN_CHOICE_MICROVM_KEY => Some(RepositoryAgentChoice::InMicroVm),
         _ => None,
     }
-}
-
-pub fn agent_run_fork_confirmation_prompt(short_commit: &str) -> String {
-    format!("{AGENT_RUN_FORK_CONFIRMATION_PREFIX}{short_commit}?")
-}
-
-pub fn agent_run_fork_confirmed_text(short_commit: &str) -> String {
-    format!("{AGENT_RUN_FORK_CONFIRMED_PREFIX}{short_commit}.")
 }

@@ -292,7 +292,7 @@ pub fn plan_show(
         .enumerate()
         .filter_map(|(number, fault)| fault.map(|f| copy::stack_plan_layer(number + 1, f)));
     let lines: Vec<String> = stack_name_fault(&draft.display_name)
-        .map(|fault| fault.message().to_owned())
+        .map(|fault| texts::errors::shown(fault.message()).to_owned())
         .into_iter()
         .chain(layer_lines)
         .collect();

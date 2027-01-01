@@ -1,6 +1,7 @@
 use super::{render_table, sanitize};
 use crate::copy;
 use shared_types::{UndoStep, UndoStepStatus, UndoStepsListing};
+use texts::outcomes::undo_effect;
 
 pub fn render(listing: &UndoStepsListing) -> String {
     let mut text = if listing.entries.is_empty() {
@@ -37,6 +38,6 @@ fn row(step: &UndoStep) -> [String; 6] {
 
 fn effect(step: &UndoStep) -> String {
     let redo = step.status == UndoStepStatus::Undone;
-    let effect = step.ref_effect.as_ref().and_then(|effect| effect.describe(redo));
+    let effect = step.ref_effect.as_ref().and_then(|effect| undo_effect(effect, redo));
     effect.map(|effect| sanitize(&effect)).into_iter().collect()
 }

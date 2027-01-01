@@ -8,4 +8,4 @@ flow-saved-draft = Saved draft { $id }
 flow-saved-version = Saved version { $number }
 flow-imported = Imported { $id }
 flow-protected-branch = The branch is protected; open a pull request: { $source } -> { $target }
-flow-spending-limit = Spending limit of this flow: { $spending }
+flow-spending-limit = Spending limit of this flow: { $limits } for { $agents } agents paid by key

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::Path;
+use texts::errors::shown;
 
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
@@ -34,7 +35,7 @@ pub fn pull_request_command_work(
                 Ok(if receipt.confirmed {
                     PullRequestCommandOutcome::Done
                 } else {
-                    PullRequestCommandOutcome::Uncertain(receipt.detail)
+                    PullRequestCommandOutcome::Uncertain(shown(&receipt.detail).to_owned())
                 })
             }))
         }
@@ -44,7 +45,14 @@ pub fn pull_request_command_work(
             })?;
             let checkout = runtime.checkout_pull_request(path.to_path_buf(), target);
             Ok(Box::pin(async move {
-                Ok(match checkout.await?.note() {
+                let checked_out = checkout.await?;
+                let note = texts::outcomes::checked_out(
+                    &checked_out.branch,
+                    checked_out.taken_name.as_deref(),
+                    &checked_out.head,
+                    checked_out.maintainers_can_edit,
+                );
+                Ok(match note {
                     Some(note) => PullRequestCommandOutcome::Noted(note),
                     None => PullRequestCommandOutcome::Done,
                 })
@@ -102,7 +110,7 @@ fn no_connection_detail(error: &Error) -> Option<String> {
         } => Some(format!(
             "{}{}",
             copy::pr_provider_unreachable(host),
-            local_network_hint(host, *cause)
+            shown(local_network_hint(host, *cause))
         )),
         _ => None,
     }

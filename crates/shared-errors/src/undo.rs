@@ -3,7 +3,7 @@ use crate::render_conflict_paths;
 pub const UNDO_MAX_STEPS: usize = 200;
 pub const UNDO_RETENTION_DAYS: i64 = 30;
 
-pub fn undo_limits() -> String {
+fn undo_limits() -> String {
     format!("steps are kept for {UNDO_RETENTION_DAYS} days, at most {UNDO_MAX_STEPS}")
 }
 

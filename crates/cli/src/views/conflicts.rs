@@ -12,10 +12,9 @@ const BASE64: &str = "base64";
 
 pub fn location(paths: &Result<Vec<String>, Failure>) -> String {
     match paths {
-        Ok(paths) => format!(
-            "{}\n",
-            copy::conflicts_location(shared_errors::render_conflict_location(paths))
-        ),
+        Ok(paths) => {
+            format!("{}\n", copy::conflicts_location(texts::outcomes::conflict_location(paths)))
+        }
         Err(failure) => {
             format!("{}\n", copy::conflicts_location_unread(unread(failure)))
         }

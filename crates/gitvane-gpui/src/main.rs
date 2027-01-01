@@ -608,7 +608,7 @@ fn main() {
                     &messages,
                     MessageSeverity::Warning,
                     LEGACY_STATE_DISCARDED,
-                    Some(notice.summary()),
+                    Some(texts::errors::shown(&notice.summary()).to_owned()),
                     None,
                     cx,
                 ),

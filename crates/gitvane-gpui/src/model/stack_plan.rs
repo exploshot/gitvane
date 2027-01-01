@@ -1,10 +1,10 @@
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use texts::errors::shown;
 
 use gitvane_core::stack_plan::{
-    PlanSeed, StackNameFault, layer_bases, layer_branch, layer_faults, seeded_draft,
-    stack_name_fault,
+    PlanSeed, layer_bases, layer_branch, layer_faults, seeded_draft, stack_name_fault,
 };
 use shared_errors::Result;
 use shared_types::{BranchRef, RefKind};
@@ -297,7 +297,7 @@ impl StackPlanModel {
     pub fn issues(&self, context: &PlanContext<'_>) -> PlanIssues {
         match &self.draft {
             Some(draft) => (
-                stack_name_fault(&draft.display_name).map(StackNameFault::message),
+                stack_name_fault(&draft.display_name).map(|fault| shown(fault.message())),
                 layer_faults(&draft.layers, &context.branches, &context.owned),
             ),
             None => (None, Vec::new()),

@@ -295,3 +295,7 @@ settings-language = Sprache
 settings-language-german-english = sprache german english deutsch
 settings-language-english = English
 settings-language-german = Deutsch
+settings-file-newer = { $path } stammt von einer neueren GitVane-Version. Deine Einstellungen bleiben unverändert. Aktualisiere GitVane, um sie zu verwenden.
+settings-file-place = Zeile { $line } von { $path }
+settings-file-unknown = { $place }, { $name }: GitVane kennt diese Einstellung nicht. Vielleicht ist es ein Tippfehler, oder sie stammt aus einer neueren Version. Die Einstellungen bleiben unverändert, bis das korrigiert ist.
+settings-file-unreadable = GitVane kann { $place } nicht lesen. Deine Einstellungen bleiben unverändert, bis die Datei repariert ist.

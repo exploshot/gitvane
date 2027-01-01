@@ -1171,7 +1171,7 @@ impl SettingsView {
                 let condition = store::settings_condition(&path, scope);
                 let note = match condition {
                     SettingsCondition::Usable => reason,
-                    _ => shared_errors::settings_file_sentence(&file, line, &reason),
+                    _ => copy::settings_file_sentence(&file, line, &reason),
                 };
                 let action = match condition {
                     SettingsCondition::Damaged => Some(self.start_defaults_action(path, scope, cx)),

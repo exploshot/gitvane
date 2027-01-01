@@ -72,45 +72,6 @@ pub enum PreviewServiceRefusal {
     UnsupportedSetting(String),
 }
 
-impl std::fmt::Display for PreviewServiceRefusal {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let text = match self {
-            Self::Privileged => "privileged containers are not allowed",
-            Self::HostNamespace => "the host network and host namespaces are not allowed",
-            Self::Devices => "devices are not available",
-            Self::ContainerSocket => "the container socket is not available",
-            Self::OutsideRepository => "it mounts a path outside the repository",
-            Self::Platform => "only Linux images for this computer's architecture can run",
-            Self::Swarm => "swarm deployment settings are not supported",
-            Self::Extends => "extends is not supported",
-            Self::Include => "include is not supported",
-            Self::External => "it needs a volume or network that exists outside the file",
-            Self::MissingDockerfile(path) => {
-                return write!(formatter, "the repository has no {path}");
-            }
-            Self::UnresolvedBaseImage(image) => {
-                return write!(formatter, "the base image {image} cannot be fetched by name");
-            }
-            Self::BuildSecret => "its build needs a secret or an SSH key",
-            Self::RemoteBuild => "remote build contexts are not supported",
-            Self::NoImage => "no image is named",
-            Self::MissingEnvironmentFile => "a file named in env_file is not in the repository",
-            Self::Profile => "it belongs to a profile that is not started by default",
-            Self::DependencyUnavailable => "a service it needs cannot start",
-            Self::DependencyCycle => "its dependencies form a circle",
-            Self::OverLimit => "it exceeds the limits of the preview",
-            Self::Unreadable => "its settings cannot be read",
-            Self::MissingVariable(name) => {
-                return write!(formatter, "the variable {name} has no value in the repository");
-            }
-            Self::UnsupportedSetting(name) => {
-                return write!(formatter, "the setting {name} is not supported");
-            }
-        };
-        formatter.write_str(text)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PreviewDependencyCondition {

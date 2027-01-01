@@ -1,11 +1,14 @@
 extern crate self as texts;
 
 pub mod age;
+pub mod ai_help;
 pub mod consequence;
 pub mod errors;
 mod generate;
 mod language;
+pub mod outcomes;
 mod pattern;
+pub mod preview;
 
 pub mod copy {
     include!(concat!(env!("OUT_DIR"), "/texts.rs"));

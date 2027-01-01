@@ -2,6 +2,8 @@ use shared_errors::Error;
 use shared_types::provider::{
     ProviderMinimizedReason, ProviderReviewComment, ProviderReviewThread,
 };
+use texts::errors::shown;
+use workspace_runtime::agent_bus::ReviewBridgeOutcome;
 
 use crate::commands::review_provider_comment::{ClassifierArg, ReactionArg, value_name};
 use crate::views::sanitize;
@@ -105,8 +107,6 @@ pub fn bridge(bridge: &shared_types::agent_bus::BusReviewBridge) -> String {
     if let Some(run) = bridge.receiving_run {
         fields.push(format!("run={run}"));
     }
-    fields.push(
-        workspace_runtime::agent_bus::ReviewBridgeOutcome::from_bridge(bridge).text().to_owned(),
-    );
+    fields.push(shown(ReviewBridgeOutcome::from_bridge(bridge).text()).to_owned());
     fields.join(FIELD_SEPARATOR)
 }

@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::mem::{Discriminant, discriminant};
+use texts::errors::shown;
 
 use shared_errors::{Error, Result};
 use shared_types::WorkspaceReview;
@@ -251,7 +252,11 @@ pub enum PullRequestCommandOutcome {
 
 impl From<ProviderPullRequestActionReceipt> for PullRequestCommandOutcome {
     fn from(receipt: ProviderPullRequestActionReceipt) -> Self {
-        if receipt.confirmed { Self::Done } else { Self::Uncertain(receipt.detail) }
+        if receipt.confirmed {
+            Self::Done
+        } else {
+            Self::Uncertain(shown(&receipt.detail).to_owned())
+        }
     }
 }
 

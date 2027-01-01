@@ -19,8 +19,6 @@ const DEFAULT_TAG: &str = "latest";
 const LOCAL_NAME: &str = "localhost";
 const MAX_TAG_BYTES: usize = 128;
 const MAX_HOST_BYTES: usize = 253;
-const BYTES_PER_MEGABYTE: u64 = 1024 * 1024;
-const SHORT_DIGEST_CHARS: usize = 12;
 const KNOWN_REGISTRIES: [(&str, &[&str]); 6] = [
     (
         DOCKER_HUB,
@@ -174,26 +172,5 @@ pub struct PreviewImagesState {
 impl PreviewImagesState {
     pub fn complete(&self) -> bool {
         self.images.iter().all(|image| image.present)
-    }
-
-    pub fn summary(&self) -> Vec<String> {
-        let mut lines: Vec<String> = self
-            .images
-            .iter()
-            .map(|status| {
-                let state = match (status.present, &status.digest, status.bytes) {
-                    (true, Some(digest), Some(bytes)) => format!(
-                        "downloaded, {}, {} MB",
-                        digest.chars().take(SHORT_DIGEST_CHARS).collect::<String>(),
-                        bytes.div_ceil(BYTES_PER_MEGABYTE)
-                    ),
-                    _ => "not downloaded".to_owned(),
-                };
-                format!("Image {} ({}): {state}", status.image, status.services.join(", "))
-            })
-            .collect();
-        let approval = if self.approved { "approved" } else { "not approved" };
-        lines.push(format!("Registry hosts ({approval}): {}", self.hosts.join(", ")));
-        lines
     }
 }

@@ -1,10 +1,6 @@
 use crate::organisms::modal;
 use std::rc::Rc;
 
-use gitvane_core::agent_run_choice_copy::{
-    AGENT_RUN_CHOICE_MICROVM_TEXT, AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
-    AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
-};
 use shared_types::RepositoryAgentChoice;
 
 use crate::molecules::content_layout as layout;
@@ -39,19 +35,19 @@ pub const fn repository_access_options(ids: [&'static str; 3]) -> [AgentAccessOp
         AgentAccessOption {
             id: ids[0],
             label: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
-            detail: ::texts::Caption::Plain(AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT),
+            detail: ::texts::Caption::Key(copy::AGENT_RUN_CHOICE_THIS_COMPUTER),
             answer: StartAnswer::Access(RepositoryAgentChoice::OnThisComputer),
         },
         AgentAccessOption {
             id: ids[1],
             label: copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
-            detail: ::texts::Caption::Plain(AGENT_RUN_CHOICE_MICROVM_TEXT),
+            detail: ::texts::Caption::Key(copy::AGENT_RUN_CHOICE_MICROVM),
             answer: StartAnswer::Access(RepositoryAgentChoice::InMicroVm),
         },
         AgentAccessOption {
             id: ids[2],
             label: copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
-            detail: ::texts::Caption::Plain(AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT),
+            detail: ::texts::Caption::Key(copy::AGENT_RUN_CHOICE_NOT_ALLOWED),
             answer: StartAnswer::Access(RepositoryAgentChoice::NotAllowed),
         },
     ]

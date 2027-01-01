@@ -1,5 +1,6 @@
 use std::time::{Duration, SystemTime};
 use texts::Caption;
+use texts::errors::shown;
 
 use gitvane_core::ci_runs::ci_blocked_reason;
 use gpui::prelude::*;
@@ -141,7 +142,7 @@ fn toolbar(model: &CiRunsModel, on_action: &ActionHandler<CiViewAction>) -> Div 
                         copy::CI_START,
                         press_if(startable, action_click(on_action, CiViewAction::OpenStart)),
                     )
-                    .when_some(blocked, |start, blocked| start.hint(ci_blocked_reason(blocked))),
+                    .when_some(blocked, |start, blocked| start.hint(blocked_text(blocked))),
                 ),
         )
         .child(
@@ -258,7 +259,7 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
     ];
     let mut buttons = Vec::new();
     for (id, label, action, state_reason) in entries {
-        let blocked = support.and_then(|support| support.blocked(action)).map(ci_blocked_reason);
+        let blocked = support.and_then(|support| support.blocked(action)).map(blocked_text);
         let sending = model.sending.then_some(copy::CI_REASON_SENDING);
         let reason = blocked
             .or(sending.map(|text| text.as_str()))
@@ -325,9 +326,8 @@ fn job_detail(
     on_action: &ActionHandler<CiViewAction>,
 ) -> Div {
     let blocked = model.session.as_ref().and_then(|session| session.support().logs);
-    let reason = blocked
-        .map(ci_blocked_reason)
-        .or((!job.has_log).then_some(copy::CI_REASON_NO_LOG.as_str()));
+    let reason =
+        blocked.map(blocked_text).or((!job.has_log).then_some(copy::CI_REASON_NO_LOG.as_str()));
     let steps = selected.steps_of(job).iter().map(|step| {
         layout::row(layout::NORMAL)
             .child(badge(copy::ci_state_label(step.state), ci_state_tone(step.state)))
@@ -467,7 +467,7 @@ fn run_detail(
         let empty = if detail.jobs_offered {
             copy::CI_NO_JOBS.as_str()
         } else {
-            ci_blocked_reason(CiBlocked::ServerVersion)
+            blocked_text(CiBlocked::ServerVersion)
         };
         return column.child(empty_state(empty, None, CI_EMPTY_SELECTOR));
     }
@@ -500,4 +500,8 @@ pub fn ci_panel(
                 .child(run_list(props, on_action))
                 .child(run_detail(props, on_action, on_canvas)),
         )
+}
+
+fn blocked_text(blocked: CiBlocked) -> &'static str {
+    shown(ci_blocked_reason(blocked))
 }

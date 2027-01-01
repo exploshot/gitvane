@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+use texts::errors::shown;
 
 use chrono::{DateTime, FixedOffset};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
@@ -2600,7 +2601,7 @@ pub fn split_status_diagnostics(status: &ProviderReviewStatus) -> (Vec<String>, 
     let (checks, other): (Vec<_>, Vec<_>) =
         status.diagnostics.iter().partition(|diagnostic| is_checks_diagnostic(diagnostic));
     let messages = |diagnostics: Vec<&ProviderReviewDiagnostic>| {
-        diagnostics.into_iter().map(|diagnostic| diagnostic.message.clone()).collect()
+        diagnostics.into_iter().map(|diagnostic| shown(&diagnostic.message).to_owned()).collect()
     };
     (messages(checks), messages(other))
 }

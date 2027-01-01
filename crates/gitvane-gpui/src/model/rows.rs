@@ -2,6 +2,7 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use chrono::TimeZone;
+use texts::errors::shown;
 use workspace_runtime::dashboard::{
     DashboardRow, DashboardSnapshot, RepositoryReport, RepositorySummary, RowFailureSource,
     RowState, Tracking, UnavailableReason,
@@ -61,7 +62,7 @@ pub struct RowView {
 }
 
 pub(crate) fn title_of(row: &DashboardRow) -> String {
-    display_name(row).to_owned()
+    shown(display_name(row)).to_owned()
 }
 
 pub(crate) fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
@@ -174,7 +175,7 @@ where
     RowView {
         path: row.entry.path.clone(),
         title: title_of(row),
-        display_path: copy::home_relative(describe(&row.entry)),
+        display_path: copy::home_relative(shown(&describe(&row.entry))),
         host: row.entry.remote.as_ref().map(|remote| remote.host.clone()),
         status,
         body,

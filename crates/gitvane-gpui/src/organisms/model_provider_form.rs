@@ -2,6 +2,7 @@ use crate::organisms::{modal, modal_around};
 use gitvane_core::antigravity::{ANTIGRAVITY_TERMS_NOTE, ANTIGRAVITY_TERMS_URL};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, div, px};
+use texts::errors::shown;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
@@ -68,7 +69,7 @@ fn antigravity_terms(sign_in: bool, on_action: &ActionHandler<ModelFormAction>) 
     };
     let text = ManagementConfirmation {
         title: copy::MODEL_ANTIGRAVITY_TERMS_TITLE.as_str(),
-        warning: ANTIGRAVITY_TERMS_NOTE,
+        warning: shown(ANTIGRAVITY_TERMS_NOTE),
         confirm: confirm.as_str(),
         subject: ANTIGRAVITY_TERMS_URL.to_owned(),
     };

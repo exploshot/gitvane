@@ -3,7 +3,9 @@ use std::collections::BTreeSet;
 use gitvane_core::notifications::NightBuildTally;
 use gpui::{App, AppContext, AsyncApp, Entity};
 use shared_errors::Result;
-use workspace_runtime::build_window::DueBuildReport;
+use workspace_runtime::build_window::{
+    DueBuildReport, DueBuildStop, DueBuildStopReason, MAX_SCHEDULED_ATTEMPTS,
+};
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobOutcome, track_routine};
@@ -57,7 +59,7 @@ fn failure_lines(outcome: Result<DueBuildReport>) -> BTreeSet<String> {
                 let error = ensure_build_started(execution).err()?;
                 Some(format!("{}: {error}", execution.package.title))
             });
-            let stopped = report.stopped.iter().map(ToString::to_string);
+            let stopped = report.stopped.iter().map(stopped_line);
             report
                 .failures
                 .iter()
@@ -67,5 +69,18 @@ fn failure_lines(outcome: Result<DueBuildReport>) -> BTreeSet<String> {
                 .collect()
         }
         Err(error) => BTreeSet::from([error.to_string()]),
+    }
+}
+
+fn stopped_line(stop: &DueBuildStop) -> String {
+    match &stop.reason {
+        DueBuildStopReason::Cancelled => copy::due_build_cancelled(&stop.title),
+        DueBuildStopReason::Exhausted { opened, cause } => {
+            let line = copy::due_build_exhausted(&stop.title, MAX_SCHEDULED_ATTEMPTS, opened);
+            match cause {
+                Some(cause) => format!("{line} ({cause})"),
+                None => line,
+            }
+        }
     }
 }

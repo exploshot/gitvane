@@ -3,6 +3,7 @@ use crate::model::RepositoryKind;
 use crate::views::bind;
 use std::rc::Rc;
 use texts::Caption;
+use texts::errors::shown;
 
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, IntoElement, ParentElement, Pixels, Point,
@@ -279,7 +280,7 @@ impl RepositoryView {
             cx,
             |view, outcome, cx| match outcome {
                 Ok(bridge) => {
-                    let text = ReviewBridgeOutcome::from_bridge(&bridge).text().to_owned();
+                    let text = shown(ReviewBridgeOutcome::from_bridge(&bridge).text()).to_owned();
                     push_severity(&view.messages, MessageSeverity::Info, text, None, None, cx);
                 }
                 Err(error) => {

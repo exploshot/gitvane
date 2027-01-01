@@ -9,7 +9,8 @@ const WARNING_PREFIX: &str = "warning: legacy state notice unavailable: ";
 const LINE_END: &str = "\n";
 
 fn take_notice(directory: &Path) -> Result<Option<String>, Error> {
-    Ok(store::take_legacy_state_notice(directory)?.map(|notice| notice.summary()))
+    Ok(store::take_legacy_state_notice(directory)?
+        .map(|notice| texts::errors::shown(&notice.summary()).to_owned()))
 }
 
 pub fn announce(directory: &Path) -> Result<(), Error> {

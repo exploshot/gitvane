@@ -331,7 +331,12 @@ pub async fn run_checkout(
     let plan = plan_pull_request_for_checkout(&service, &remotes, checkout).await?;
     let host = CliCheckoutHost { target, token: &args.token };
     let checked_out = run_pull_request_checkout(&host, &plan).await?;
-    let note = checked_out.note();
+    let note = texts::outcomes::checked_out(
+        &checked_out.branch,
+        checked_out.taken_name.as_deref(),
+        &checked_out.head,
+        checked_out.maintainers_can_edit,
+    );
     let mut text = format!(
         "{}\t{}\n",
         views::sanitize(&checked_out.branch.branch_name),

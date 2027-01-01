@@ -426,7 +426,7 @@ fn agents_runs_display(choice: Option<RepositoryAgentChoice>) -> String {
         Some(choice) => {
             gitvane_core::agent_run_choice_copy::agent_run_choice_key(choice).to_owned()
         }
-        None => gitvane_core::agent_run_choice_copy::AGENT_RUN_CHOICE_NOT_SET_TEXT.to_owned(),
+        None => texts::copy::AGENT_RUN_CHOICE_NOT_SET.to_owned(),
     }
 }
 
@@ -1073,8 +1073,8 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                     .map(|entry| {
                         format!(
                             "{}\n",
-                            views::sanitize(&workspace_runtime::recent_repositories::describe(
-                                entry
+                            views::sanitize(texts::errors::shown(
+                                &workspace_runtime::recent_repositories::describe(entry)
                             ))
                         )
                     })
@@ -1422,9 +1422,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             confirm_fork_commit(&store, metadata.common(), &commit)?;
             let text = format!(
                 "{}\n",
-                gitvane_core::agent_run_choice_copy::agent_run_fork_confirmed_text(
-                    &crate::views::short_sha(&commit)
-                )
+                texts::copy::agent_run_fork_confirmed(crate::views::short_sha(&commit))
             );
             Output::new(CONFIRM_FORK_COMMAND, &commit, text)
         }

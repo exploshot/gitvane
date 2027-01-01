@@ -21,10 +21,7 @@ pub const DEFAULT_DAYS: [i32; 7] = [0, 1, 2, 3, 4, 5, 6];
 
 const BUILD_WINDOW_CONCURRENCY: usize = 1;
 const RETRY_PAUSES_MS: [i64; 2] = [5 * 60 * 1000, 20 * 60 * 1000];
-const STOPPED_CANCELLED: &str = "the scheduled build was cancelled and is not restarted";
-const STOPPED_EXHAUSTED: &str = "scheduled attempts failed in the window that opened";
-const STOPPED_RESTART: &str =
-    "start the build from the pull request in the programme to run it again";
+pub const MAX_SCHEDULED_ATTEMPTS: usize = RETRY_PAUSES_MS.len() + 1;
 const CLOCK_SEPARATOR: char = ':';
 const CANDIDATE_START_DAYS_BACK: [i64; 2] = [0, 1];
 
@@ -56,23 +53,6 @@ pub struct DueBuildStop {
     pub pr_id: String,
     pub title: String,
     pub reason: DueBuildStopReason,
-}
-
-impl fmt::Display for DueBuildStop {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}: ", self.title)?;
-        match &self.reason {
-            DueBuildStopReason::Cancelled => formatter.write_str(STOPPED_CANCELLED)?,
-            DueBuildStopReason::Exhausted { opened, cause } => {
-                let attempts = RETRY_PAUSES_MS.len() + 1;
-                write!(formatter, "{attempts} {STOPPED_EXHAUSTED} {opened}")?;
-                if let Some(cause) = cause {
-                    write!(formatter, " ({cause})")?;
-                }
-            }
-        }
-        write!(formatter, "; {STOPPED_RESTART}")
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

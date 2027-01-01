@@ -119,7 +119,7 @@ fn named_refusal(startable: &BTreeSet<String>, found: &PlannedServices) -> Resul
     match left_out {
         Some((service, reasons)) => Err(Error::PreviewServiceRefused {
             service: service.clone(),
-            reason: reasons.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "),
+            reason: reasons.iter().map(texts::preview::refusal).collect::<Vec<_>>().join("; "),
         }),
         None => Ok(()),
     }

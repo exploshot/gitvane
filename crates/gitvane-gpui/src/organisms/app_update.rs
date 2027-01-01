@@ -1,6 +1,7 @@
 use crate::organisms::modal;
 use std::path::PathBuf;
 use std::rc::Rc;
+use texts::errors::shown;
 
 use gitvane_core::app_install::InstallBlock;
 use gitvane_core::app_update::{
@@ -178,7 +179,7 @@ fn nix_commands(on_action: &ActionHandler<UpdateAction>) -> Div {
         .flex()
         .flex_col()
         .children(lines.flat_map(|(how, command)| {
-            [muted_text(how), mono_text(command, theme::palette().text)]
+            [muted_text(shown(how)), mono_text(command, theme::palette().text)]
         }))
         .child(text_action(
             UPDATE_COPY_PROFILE_ID,

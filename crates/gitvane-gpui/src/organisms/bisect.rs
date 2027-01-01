@@ -496,11 +496,7 @@ fn bisect_run_body(
         BisectRunStage::Paused { commit_oid } => layout::column(layout::NORMAL)
             .p_3()
             .child(section_title(copy::BISECT_RUN_PAUSED_TITLE))
-            .child(muted_text(SharedString::from(
-                gitvane_core::agent_run_choice_copy::agent_run_fork_confirmation_prompt(
-                    &short_oid(commit_oid),
-                ),
-            ))),
+            .child(muted_text(copy::agent_run_fork_question(short_oid(commit_oid)))),
         BisectRunStage::Running | BisectRunStage::Stopping => bisect_run_progress_body(model),
         BisectRunStage::Stopped { reason } => layout::column(layout::NORMAL)
             .p_3()

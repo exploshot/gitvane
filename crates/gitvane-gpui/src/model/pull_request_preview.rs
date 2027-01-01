@@ -10,7 +10,6 @@ use shared_types::preview::{
 };
 use shared_types::preview_backend::PreviewBackend;
 use shared_types::preview_images::PreviewImagesState;
-use shared_types::preview_recipe::PreviewRecipe;
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
 use workspace_runtime::preview::{
@@ -113,7 +112,7 @@ pub struct PreviewForm {
 }
 
 fn recipe_lines(proposal: &PreviewProposal) -> Vec<String> {
-    proposal.recipe.iter().flat_map(PreviewRecipe::summary).collect()
+    proposal.recipe.iter().flat_map(texts::preview::recipe).collect()
 }
 
 impl PreviewForm {
@@ -917,7 +916,7 @@ impl PreviewModel {
                 }));
                 view.commands.extend(recipe_lines(proposal));
                 if let Some(Ok(images)) = &opened.images {
-                    view.commands.extend(images.summary());
+                    view.commands.extend(texts::preview::images(images));
                 }
                 view.images_action = fetchable_images(opened).map(|images| {
                     match (images.approved, images.complete()) {

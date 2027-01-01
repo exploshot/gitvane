@@ -1,3 +1,4 @@
+pub use shared_types::bisect::BisectRunStop;
 use std::future::{Future, poll_fn};
 use std::path::Path;
 use std::pin::Pin;
@@ -40,35 +41,6 @@ const PROGRAM_UNAVAILABLE: &str = "the run guest has no shell program";
 pub enum BisectRunAdmission {
     Admitted,
     Paused,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum BisectRunStop {
-    CommandNotRunnable { exit_code: i32 },
-    ExitCode { exit_code: i32 },
-    Signal { signal: i32 },
-    TimedOut,
-    StartFailed { reason: String },
-}
-
-impl BisectRunStop {
-    pub fn message(&self) -> String {
-        match self {
-            Self::CommandNotRunnable { exit_code } => {
-                format!("the command cannot be run (exit {exit_code})")
-            }
-            Self::ExitCode { exit_code } => format!("the command exited {exit_code}"),
-            Self::Signal { signal } => format!("the command was killed by signal {signal}"),
-            Self::TimedOut => "the command timed out".to_owned(),
-            Self::StartFailed { reason } => {
-                format!(
-                    "the command could not start: {}",
-                    shared_types::text_safety::sanitize(reason)
-                )
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

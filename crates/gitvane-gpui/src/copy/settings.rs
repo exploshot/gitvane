@@ -4,6 +4,7 @@ use super::{
     SETTINGS_RESET_INHERITED, SETTINGS_VALUE_KIND_MISMATCH, SETTINGS_VALUE_MISSING,
     SIGNING_DEFAULT_SOURCE, VALUE_UNSET,
 };
+use shared_errors::{NEWER_SETTINGS_REASON, UNKNOWN_SETTING_REASON};
 
 use crate::element_ids::{SETTINGS_GLOBAL_INVALID_GROUP, SETTINGS_REPOSITORY_INVALID_GROUP};
 use crate::symbols::SETTINGS_BREADCRUMB_SEPARATOR;
@@ -403,5 +404,19 @@ pub fn syntax_kind_label(kind: SyntaxKind) -> &'static str {
         SyntaxKind::Tag => "Tag",
         SyntaxKind::Constant => super::SETTINGS_CONSTANT.as_str(),
         SyntaxKind::Label => "Label",
+    }
+}
+
+pub fn settings_file_sentence(path: &str, line: Option<u32>, reason: &str) -> String {
+    if reason.ends_with(NEWER_SETTINGS_REASON) {
+        return super::settings_file_newer(path);
+    }
+    let place = match line {
+        Some(line) => super::settings_file_place(line, path),
+        None => path.to_owned(),
+    };
+    match reason.split_once(UNKNOWN_SETTING_REASON) {
+        Some((_, name)) => super::settings_file_unknown(place, name.trim_start()),
+        None => super::settings_file_unreadable(place),
     }
 }

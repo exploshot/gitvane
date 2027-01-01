@@ -1,6 +1,7 @@
 use super::{render_table, sanitize};
 use crate::copy;
 use shared_types::{SubtreeEntry, SubtreeListing, SubtreePushOutcome};
+use texts::outcomes::subtree_skips;
 
 const SKIPPED_SEPARATOR: &str = ", ";
 
@@ -47,7 +48,7 @@ pub fn pushed(prefix: &str, remote: &str, outcome: &SubtreePushOutcome) -> Strin
 "
     );
     if !outcome.skipped.is_empty() {
-        let lines = outcome.skipped.lines().join(SKIPPED_SEPARATOR);
+        let lines = subtree_skips(&outcome.skipped).join(SKIPPED_SEPARATOR);
         rendered.push_str(&format!(
             "{}
 ",

@@ -15,6 +15,7 @@ use shared_types::{
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, StaleRemoteUrl,
 };
 use texts::Text;
+use texts::errors::shown;
 
 use crate::copy;
 use crate::views::{provider_comment_lines, render_table, sanitize};
@@ -111,7 +112,7 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> Result<String, Error> {
         lines.push(format!("{REVIEW_WARNING_LABEL}\t{PIPELINE_IN_FORK}"));
     }
     for diagnostic in &detail.diagnostics {
-        lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(&diagnostic.message)));
+        lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(shown(&diagnostic.message))));
     }
     Ok(format!("{}\n", lines.join("\n")))
 }

@@ -29,3 +29,6 @@ preview-setup-image = image { $image }: { $value }
 preview-setup-script = start script: { $value }
 preview-setup-value = value { $name }: { $state }
 preview-setup-released = readable by this pull request: { $value }
+preview-value-missing = missing
+preview-value-created = created by GitVane
+preview-value-taken = entered by you

@@ -95,3 +95,13 @@ pub struct BisectState {
     pub first_parent: bool,
     pub paths: Option<Vec<String>>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum BisectRunStop {
+    CommandNotRunnable { exit_code: i32 },
+    ExitCode { exit_code: i32 },
+    Signal { signal: i32 },
+    TimedOut,
+    StartFailed { reason: String },
+}

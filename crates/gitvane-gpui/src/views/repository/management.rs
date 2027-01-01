@@ -614,7 +614,7 @@ impl RepositoryView {
             let lines: Vec<String> =
                 settled.into_iter().chain(push_warning_lines(&outcome.warnings)).collect();
             let warning = (!lines.is_empty()).then(|| lines.join("\n"));
-            Ok((outcome.skipped.lines(), warning))
+            Ok((texts::outcomes::subtree_skips(&outcome.skipped), warning))
         };
         self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {

@@ -6,6 +6,3 @@ version-available = { $version } available: { $way }
 version-checking-on = checking for new versions: on
 version-checking-off = checking for new versions: off
 version-channel = channel: { $channel }
-version-nix-run = With nix run
-version-nix-profile = With nix profile
-version-nix-input = As a flake input

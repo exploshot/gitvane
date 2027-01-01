@@ -1,22 +1,20 @@
 use super::SWITCH_DIALOG_IGNORED_HINT;
 
-use shared_errors::{SwitchMutationRefusal, render_conflict_location};
+use shared_errors::SwitchMutationRefusal;
 use shared_types::SwitchReturnStatus;
+use texts::outcomes::conflict_location;
 
 use crate::model::short_oid;
 
 pub fn switch_refusal_detail(reason: &SwitchMutationRefusal) -> String {
     match reason {
         SwitchMutationRefusal::FilesInTheWay { ignored, .. } if !ignored.is_empty() => {
-            super::switch_ignored_in_way(
-                render_conflict_location(ignored),
-                SWITCH_DIALOG_IGNORED_HINT,
-            )
+            super::switch_ignored_in_way(conflict_location(ignored), SWITCH_DIALOG_IGNORED_HINT)
         }
         SwitchMutationRefusal::FilesInTheWay { tracked, untracked, ignored, .. } => {
             let paths: Vec<String> =
                 tracked.iter().chain(untracked).chain(ignored).cloned().collect();
-            super::switch_changes_in_way(render_conflict_location(&paths))
+            super::switch_changes_in_way(conflict_location(&paths))
         }
         SwitchMutationRefusal::UntrackedConsentRequired { .. } => {
             super::SWITCH_UNTRACKED_CONSENT_REQUIRED.to_owned()

@@ -1,7 +1,8 @@
 use super::{REDO_LABEL, UNDO_LABEL, UNDO_OPERATION_IN_PROGRESS, UNDO_REMOTE_NOTE};
 
-use shared_errors::{UndoRejection, undo_limits};
+use shared_errors::{UNDO_MAX_STEPS, UNDO_RETENTION_DAYS, UndoRejection};
 use shared_types::{UndoKind, UndoOutcome, UndoStep, text_safety::sanitize};
+use texts::outcomes::undo_effect;
 
 pub fn undo_kind(kind: UndoKind) -> &'static str {
     match kind {
@@ -32,7 +33,7 @@ pub fn undo_kind(kind: UndoKind) -> &'static str {
 pub fn undo_step(step: &UndoStep, redo: bool) -> String {
     let action = if redo { REDO_LABEL } else { UNDO_LABEL };
     let text = described_step(action.as_str(), step);
-    match step.ref_effect.as_ref().and_then(|effect| effect.describe(redo)) {
+    match step.ref_effect.as_ref().and_then(|effect| undo_effect(effect, redo)) {
         Some(effect) => format!("{text}: {}", sanitize(&effect)),
         None => text,
     }
@@ -100,7 +101,9 @@ fn ref_moved(name: &str, expected: Option<&str>, actual: Option<&str>) -> String
 
 pub fn undo_rejection(reason: &UndoRejection) -> String {
     let text = match reason {
-        UndoRejection::NothingToUndo => super::undo_nothing_to_undo(undo_limits()),
+        UndoRejection::NothingToUndo => {
+            super::undo_nothing_to_undo(UNDO_RETENTION_DAYS, UNDO_MAX_STEPS)
+        }
         UndoRejection::NothingToRedo => super::UNDO_NOTHING_TO_REDO.to_owned(),
         UndoRejection::RefMoved { name, expected, actual } => {
             ref_moved(name, expected.as_deref(), actual.as_deref())

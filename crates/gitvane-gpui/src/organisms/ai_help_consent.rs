@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, px};
 use gpui_base::v_flex;
 use shared_types::ai_help::AiHelpConsentState;
+use texts::ai_help::consent_asked;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion as _, TooltipExt as _, action_press, button, meta_text,
@@ -87,7 +88,7 @@ pub fn ai_help_consent_dialog<A: Clone + 'static>(
     };
     let already_allowed = matches!(details.consent, AiHelpConsentState::Granted);
     let asks_consent = matches!(details.consent, AiHelpConsentState::NeedsConsent);
-    let covers = asks_consent.then(|| details.function.consent_scope().asked());
+    let covers = asks_consent.then(|| consent_asked(details.function.consent_scope()));
     let facts = v_flex()
         .flex_1()
         .min_h_0()
@@ -115,7 +116,7 @@ pub fn code_meaning_consent_dialog<A: Clone + 'static>(
         .flex_1()
         .min_h_0()
         .gap_2()
-        .child(muted_text(question.scope().asked()))
+        .child(muted_text(consent_asked(question.scope())))
         .children(copy::code_meaning_consent_lines(question).map(muted_text))
         .scroll_y(AI_HELP_CONSENT_FACTS_ID);
     let body = v_flex().child(facts_box(facts));

@@ -9,7 +9,7 @@ pub use lore::LoreRefusal;
 mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
-pub use undo::{UNDO_MAX_STEPS, UNDO_RETENTION_DAYS, UndoRejection, undo_limits};
+pub use undo::{UNDO_MAX_STEPS, UNDO_RETENTION_DAYS, UndoRejection};
 
 pub const CONFLICT_MARKERS_CODE: &str = "conflict_markers";
 pub const CHANGES_BY_HAND_CODE: &str = "discard_changes_by_hand";

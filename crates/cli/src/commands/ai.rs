@@ -18,6 +18,7 @@ use shared_types::ai_help::{
     AiHelpServiceIdentity, AiHelpSettings,
 };
 use shared_types::endpoint::{RepositoryEndpoint, is_remote_endpoint, parse_repository_endpoint};
+use texts::ai_help::{consent_asked, consent_scope, left_out, shortened};
 use workspace_runtime::explain_answers::ExplainAnswers;
 
 use super::{companion, history};
@@ -147,27 +148,27 @@ pub(crate) fn request_text(details: &AiHelpRequestDetails) -> String {
     let omitted = details
         .omitted
         .iter()
-        .map(|entry| (copy::AI_REQUEST_LEFT_OUT, &entry.path, entry.reason.to_string()));
-    let shortened = details
+        .map(|entry| (copy::AI_REQUEST_LEFT_OUT, &entry.path, left_out(&entry.reason)));
+    let cut_down = details
         .shortened
         .iter()
-        .map(|entry| (copy::AI_REQUEST_SHORTENED, &entry.path, entry.reason.to_string()));
+        .map(|entry| (copy::AI_REQUEST_SHORTENED, &entry.path, shortened(entry.reason).to_owned()));
     let named_only = details
         .named_only
         .iter()
         .map(|path| (copy::AI_REQUEST_NAMED_ONLY, path, copy::AI_REQUEST_NO_CONTENT.to_string()));
-    let mut left_out: String = omitted
-        .chain(shortened)
+    let mut kept_back: String = omitted
+        .chain(cut_down)
         .chain(named_only)
         .map(|(label, path, reason)| {
             format!("{label}: {} ({})\n", views::sanitize(path), views::sanitize(&reason))
         })
         .collect();
-    if left_out.is_empty() {
-        left_out = format!("{}\n", copy::AI_REQUEST_NOTHING_LEFT_OUT);
+    if kept_back.is_empty() {
+        kept_back = format!("{}\n", copy::AI_REQUEST_NOTHING_LEFT_OUT);
     }
     format!(
-        "{}{}\n{cost}{left_out}",
+        "{}{}\n{cost}{kept_back}",
         service_model_text(&details.service, &details.model),
         copy::ai_request_size(details.request_bytes, details.estimated_tokens)
     )
@@ -181,22 +182,6 @@ pub(crate) async fn confirm(prompt: &str, required: &str, declined: &str) -> Res
         return Ok(());
     }
     Err(Error::Validation { reason: declined.to_owned() }.into())
-}
-
-fn scope_question(scope: AiHelpConsentScope) -> ::texts::Text {
-    match scope {
-        AiHelpConsentScope::StagedChanges => copy::AI_CONSENT_ASKED_STAGED,
-        AiHelpConsentScope::History => copy::AI_CONSENT_ASKED_HISTORY,
-        AiHelpConsentScope::CodeSearch => copy::AI_CONSENT_ASKED_CODE_SEARCH,
-    }
-}
-
-fn scope_name(scope: AiHelpConsentScope) -> ::texts::Text {
-    match scope {
-        AiHelpConsentScope::StagedChanges => copy::AI_CONSENT_SCOPE_STAGED,
-        AiHelpConsentScope::History => copy::AI_CONSENT_SCOPE_HISTORY,
-        AiHelpConsentScope::CodeSearch => copy::AI_CONSENT_SCOPE_CODE_SEARCH,
-    }
 }
 
 fn repository_text(question: &AiHelpConsentQuestion) -> String {
@@ -213,7 +198,7 @@ fn repository_text(question: &AiHelpConsentQuestion) -> String {
 fn consent_text(question: &AiHelpConsentQuestion, allowed: bool) -> String {
     let answer = if allowed { copy::AI_ALLOWED } else { copy::AI_DECLINED };
     let covers =
-        if allowed { format!("{}\n", scope_question(question.scope())) } else { String::new() };
+        if allowed { format!("{}\n", consent_asked(question.scope())) } else { String::new() };
     format!("{answer}\n{}{}{covers}", repository_text(question), service_text(question.service()))
 }
 
@@ -232,7 +217,7 @@ fn saved_consent_text(record: &AiHelpConsentRecord) -> String {
         &record.id,
         views::sanitize(&record.repository_directory),
         answer,
-        scope_name(record.scope),
+        consent_scope(record.scope),
         views::sanitize(&record.address),
         views::sanitize(&record.model),
         account,
@@ -341,7 +326,7 @@ async fn asked_consent(question: &AiHelpConsentQuestion) -> Result<bool, Failure
         copy::ASK_AI_CONSENT,
         repository_text(question),
         service_text(question.service()),
-        scope_question(question.scope()),
+        consent_asked(question.scope()),
         copy::ASK_DECLINE
     );
     let answer = companion::read_answer().await?;

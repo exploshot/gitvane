@@ -482,9 +482,6 @@ fn a_proposal_names_why_a_service_cannot_start() {
     assert_eq!(recipe.services[0].refusals, [PreviewServiceRefusal::Privileged]);
     assert_eq!(recipe.services[1].name, "db");
     assert!(recipe.services[1].refusals.is_empty());
-    let lines = recipe.summary().join("\n");
-    assert!(lines.contains("cannot start: privileged containers are not allowed"));
-    assert!(lines.contains("can start"));
 }
 
 #[test]

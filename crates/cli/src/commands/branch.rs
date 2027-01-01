@@ -246,7 +246,7 @@ impl HygieneCleanupResult {
             });
             lines.push(copy::cleanup_skipped_branch(
                 views::sanitize(&skip.branch_name),
-                views::sanitize(&skip.reason),
+                views::sanitize(texts::errors::shown(&skip.reason)),
                 format!("{location}{ignored}{blocker}"),
             ));
         }

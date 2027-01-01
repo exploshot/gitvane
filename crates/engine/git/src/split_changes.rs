@@ -3,6 +3,7 @@ use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use engine_shared::{JUJUTSU_DIRECTORY, jujutsu_manages};
 use git2::{Delta, DiffFindOptions, DiffOptions, FileMode, Index, Oid, Patch, Repository};
 use shared_errors::{Error, Result};
 use shared_types::split_changes::{
@@ -852,10 +853,16 @@ fn listed_paths(repo: &Repository, base: &git2::Tree<'_>) -> Result<BTreeSet<Pat
         &|| Ok(()),
         || repo.diff_tree_to_workdir_with_index(Some(base), Some(&mut options)).map_err(failed),
     )?;
+    let beside_jujutsu = match repo.workdir() {
+        Some(folder) => jujutsu_manages(folder, repo.commondir(), crate::tracked_jujutsu_paths)?,
+        None => false,
+    };
     let mut paths = BTreeSet::new();
     for delta in diff.deltas() {
         for file in [delta.old_file(), delta.new_file()] {
-            if let Some(path) = file.path() {
+            if let Some(path) = file.path()
+                && !(beside_jujutsu && path.starts_with(JUJUTSU_DIRECTORY))
+            {
                 paths.insert(path.to_path_buf());
             }
         }

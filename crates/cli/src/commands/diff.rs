@@ -1,9 +1,11 @@
 use crate::commands::revision::resolve_revision;
+use crate::commands::uasset;
 use crate::reply::{Failure, OperationResult, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
 use git_engine::MAX_STATS_PATHS;
+use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffFileStats, DiffFileSummary, DiffTarget};
 use std::collections::HashSet;
@@ -380,12 +382,40 @@ async fn full(
         let tracked = tracked_paths(target, diff_target).await?;
         retain_tracked(&mut files, &tracked);
     }
+    patched(target, ReadResult::Diff(files), show_empty_message).await
+}
+
+#[derive(Serialize)]
+struct Patched {
+    #[serde(flatten)]
+    result: ReadResult,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    uassets: Vec<uasset::Comparison>,
+}
+
+async fn patched(
+    target: &Target,
+    result: ReadResult,
+    show_empty_message: bool,
+) -> Result<Output, Failure> {
+    let files = match &result {
+        ReadResult::Diff(files) => files.as_slice(),
+        ReadResult::DiffFile(file) => std::slice::from_ref(file),
+        _ => return Err(result_mismatch(COMMAND)),
+    };
+    let mut uassets = Vec::new();
+    let mut details = Vec::new();
+    for file in files {
+        let comparison = uasset::compare(target, file).await?;
+        details.push(comparison.as_ref().map(uasset::comparison_text));
+        uassets.extend(comparison);
+    }
     let text = if files.is_empty() && !show_empty_message {
         String::new()
     } else {
-        views::diff_patch(&files, true)
+        views::diff_described(files, true, &details)
     };
-    Output::new(COMMAND, &ReadResult::Diff(files), text)
+    Output::new(COMMAND, &Patched { result, uassets }, text)
 }
 
 pub(crate) async fn all_files(
@@ -427,16 +457,11 @@ async fn single_file(
     path: String,
 ) -> Result<Output, Failure> {
     let mut files = selected_files(target, diff_target, &path, None).await?;
-    if files.is_empty() {
-        return Output::new(COMMAND, &ReadResult::Diff(files), String::new());
-    }
     if files.len() != 1 || !diff_file_exactly_matches(&files[0], &path) {
-        let text = views::diff_patch(&files, true);
-        return Output::new(COMMAND, &ReadResult::Diff(files), text);
+        return patched(target, ReadResult::Diff(files), false).await;
     }
     let file = files.remove(0);
-    let text = views::diff_patch(std::slice::from_ref(&file), true);
-    Output::new(COMMAND, &ReadResult::DiffFile(file), text)
+    patched(target, ReadResult::DiffFile(file), false).await
 }
 
 async fn multiple_files(
@@ -445,8 +470,7 @@ async fn multiple_files(
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
     let files = selected_files_for_paths(target, diff_target, paths).await?;
-    let text = if files.is_empty() { String::new() } else { views::diff_patch(&files, true) };
-    Output::new(COMMAND, &ReadResult::Diff(files), text)
+    patched(target, ReadResult::Diff(files), false).await
 }
 
 async fn selected_files_for_paths(

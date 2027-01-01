@@ -1,10 +1,9 @@
-use std::collections::HashSet;
 use texts::Caption;
 
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, SharedString, Window, px, rgb};
-use shared_types::UassetSummaryRead;
+use shared_types::{UassetSummaryRead, names_missing_from};
 
 use crate::atoms::{meta_text, muted_text, scroll_column};
 use crate::copy;
@@ -43,11 +42,6 @@ fn names_of(ready: Option<&UassetReady>, list: NameList) -> Option<&[String]> {
     }
 }
 
-fn missing_from<'a>(names: &'a [String], other: &[String]) -> Vec<&'a str> {
-    let other: HashSet<&str> = other.iter().map(String::as_str).collect();
-    names.iter().map(String::as_str).filter(|name| !other.contains(name)).collect()
-}
-
 fn changed_lines(names: &[&str], line: fn(&str) -> String) -> Vec<Div> {
     let shown = names.iter().take(theme::DIFF_UASSET_LISTED_LINES);
     let hidden = names.len().saturating_sub(theme::DIFF_UASSET_LISTED_LINES);
@@ -66,8 +60,8 @@ fn list_changes(before: Option<&UassetReady>, after: Option<&UassetReady>) -> Ve
             else {
                 return section.child(muted_text(copy::uasset_list_unknown(label.as_str())));
             };
-            let added = missing_from(after, before);
-            let removed = missing_from(before, after);
+            let added = names_missing_from(after, before);
+            let removed = names_missing_from(before, after);
             section
                 .child(muted_text(copy::uasset_list_heading(label, added.len(), removed.len())))
                 .children(changed_lines(&added, copy::uasset_added_line))

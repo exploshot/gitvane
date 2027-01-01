@@ -671,6 +671,8 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "ai.off",
         "ai.consent",
         "ai.forget",
+        "ai.code-search",
+        "space.code-index",
         "issue.tracker.connect",
         "issue.tracker.disconnect",
         "issue.tracker.bind",

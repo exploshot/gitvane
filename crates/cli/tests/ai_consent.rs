@@ -1,3 +1,4 @@
+use shared_types::CodeMeaningChoice;
 use shared_types::account_registry::{AccountCredentialReference, AccountId, AccountToolKind};
 use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
 
@@ -74,4 +75,63 @@ fn consent_names_the_root_and_the_model_and_an_unreadable_choice_can_be_forgotte
     assert_eq!(consents["unreadable"], serde_json::json!([]), "{reply}");
     assert_eq!(consents["readable"].as_array().expect("readable").len(), 2, "{reply}");
     assert_eq!(consents["readable"][0]["repository_directory"], root, "{reply}");
+}
+
+#[test]
+fn code_search_is_off_and_its_consent_is_refused_without_a_switch() {
+    let fixture = common::repository();
+    let root = fixture.path.to_str().expect("root");
+    let data = tempfile::tempdir().expect("data");
+    let store = store::open_app_sql_store(data.path()).expect("store");
+    save_account_service(&store);
+    drop(store);
+    let run = |arguments: &[&str]| common::json_command(data.path(), arguments);
+    let consent = ["ai", "consent", root, "--code-search", "--allow", ADDRESS, "--model", MODEL];
+
+    let (exit, reply) = run(&["ai", "code-search"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["model"], serde_json::Value::Null, "{reply}");
+    let (exit, reply) = run(&consent);
+    assert_ne!(exit, 0, "{reply}");
+
+    let store = store::open_app_sql_store(data.path()).expect("store");
+    let service = store::get_ai_help_settings(&store).expect("settings").service;
+    let choice = CodeMeaningChoice { service, model: MODEL.to_owned(), dimensions: 8 };
+    store::set_code_meaning_choice(&store, Some(&choice)).expect("choice");
+    drop(store);
+    let (exit, reply) = run(&consent);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["scope"], "codeSearch", "{reply}");
+    let (exit, reply) = run(&["ai", "code-search", "--off"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["model"], serde_json::Value::Null, "{reply}");
+}
+
+#[test]
+fn a_space_shares_no_code_index_until_it_is_switched_on() {
+    let data = tempfile::tempdir().expect("data");
+    let store = store::open_app_sql_store(data.path()).expect("store");
+    let space = [7; 32];
+    let stored = store::StoredSpace {
+        genesis: space,
+        head: space,
+        seen: space,
+        role: shared_types::SpaceRole::Admin,
+        admin_work: None,
+        unanswered_cuts: Vec::new(),
+    };
+    store::adopt_space(&store, &space, &stored, &[]).expect("space");
+    drop(store);
+    let run = |arguments: &[&str]| common::json_command(data.path(), arguments);
+    let (exit, reply) = run(&["space", "list"]);
+    assert_eq!(exit, 0, "{reply}");
+    let id = reply["result"][0]["spaceId"].as_str().expect("id").to_owned();
+
+    let shown = ["space", "code-index", id.as_str()];
+    let switched = ["space", "code-index", id.as_str(), "on"];
+    for (arguments, sharing) in [(&shown[..], "off"), (&switched[..], "on"), (&shown[..], "on")] {
+        let (exit, reply) = run(arguments);
+        assert_eq!(exit, 0, "{reply}");
+        assert_eq!(reply["result"]["codeIndexSharing"], sharing, "{reply}");
+    }
 }

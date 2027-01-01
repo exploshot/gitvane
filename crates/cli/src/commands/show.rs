@@ -1,6 +1,7 @@
 use crate::commands::diff::{all_files, stat_entries};
 use crate::commands::pretty::{self, Pretty};
 use crate::commands::revision::resolve_revision;
+use crate::commands::uasset;
 use crate::reply::{Failure, OperationResult, Output, expect_read};
 use crate::target::Target;
 use crate::views;
@@ -10,10 +11,12 @@ use shared_errors::Error;
 use shared_types::{
     CommitNode, DiffFile, DiffFileStats, DiffTarget, GraphPageRequest, GraphSeedFilter,
 };
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "show";
+const THUMBNAIL_HELP: &str = "Write the thumbnail of the Unreal asset at REV:PATH to this new file";
+const NOT_A_UASSET: &str = "--thumbnail-output needs REV:PATH of an Unreal asset";
 const COMMIT_PREFIX: &str = "commit ";
 const BINARY_FILE: &str = "binary file cannot be displayed";
 const STAT_REQUIRES_REVISION: &str = "--stat cannot be combined with REV:PATH";
@@ -44,6 +47,8 @@ pub struct ShowArgs {
     pub format: Option<Pretty>,
     #[arg(long, value_name = "STYLE", help = pretty::DATE_HELP, requires = "format", value_parser = crate::parse_text)]
     pub date: Option<String>,
+    #[arg(long, value_name = "FILE", help = THUMBNAIL_HELP)]
+    pub thumbnail_output: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -56,7 +61,7 @@ pub(crate) struct ShowResult {
 }
 
 pub async fn run(target: &Target, args: ShowArgs) -> Result<Output, Failure> {
-    let ShowArgs { revision, no_patch, stat, format, date } = args;
+    let ShowArgs { revision, no_patch, stat, format, date, thumbnail_output } = args;
     let revision = revision.as_str();
     if let Some((revision, path)) = revision.split_once(':') {
         if stat {
@@ -65,7 +70,10 @@ pub async fn run(target: &Target, args: ShowArgs) -> Result<Output, Failure> {
         if format.is_some() {
             return Err(Error::Validation { reason: FORMAT_REQUIRES_REVISION.to_owned() }.into());
         }
-        return file_at_revision(target, revision, path).await;
+        return file_at_revision(target, revision, path, thumbnail_output.as_deref()).await;
+    }
+    if thumbnail_output.is_some() {
+        return Err(Error::Validation { reason: NOT_A_UASSET.to_owned() }.into());
     }
     let sha = resolve_revision(target, COMMAND, revision).await?;
     let request = GraphPageRequest {
@@ -165,7 +173,19 @@ struct ShowFileAtRevisionData {
     content: String,
 }
 
-async fn file_at_revision(target: &Target, revision: &str, path: &str) -> Result<Output, Failure> {
+#[derive(Serialize)]
+struct ShowUassetData {
+    revision: String,
+    path: String,
+    uasset: uasset::Side,
+}
+
+async fn file_at_revision(
+    target: &Target,
+    revision: &str,
+    path: &str,
+    thumbnail_output: Option<&Path>,
+) -> Result<Output, Failure> {
     let candidate = Path::new(path);
     if candidate.is_absolute()
         || path.contains('\0')
@@ -174,6 +194,17 @@ async fn file_at_revision(target: &Target, revision: &str, path: &str) -> Result
         return Err(Error::Validation { reason: INVALID_TREE_PATH.to_owned() }.into());
     }
     let sha = resolve_revision(target, COMMAND, revision).await?;
+    if let Some((side, thumbnail)) = uasset::at_revision(target, &sha, path).await? {
+        if let Some(output) = thumbnail_output {
+            uasset::write_thumbnail(output, thumbnail.as_ref())?;
+        }
+        let text = uasset::metadata_text(&side);
+        let data = ShowUassetData { revision: sha, path: path.to_owned(), uasset: side };
+        return Output::new(COMMAND, &OperationResult { operation: COMMAND, data }, text);
+    }
+    if thumbnail_output.is_some() {
+        return Err(Error::Validation { reason: NOT_A_UASSET.to_owned() }.into());
+    }
     let path = path.to_owned();
     let result = target
         .read(ReadOperation::FileAtRevision { path: path.clone(), revision: sha.clone() })

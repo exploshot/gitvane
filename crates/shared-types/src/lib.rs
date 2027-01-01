@@ -1006,6 +1006,11 @@ pub struct UassetPackageSummary {
     pub thumbnail: Option<UassetThumbnail>,
 }
 
+pub fn names_missing_from<'a>(names: &'a [String], other: &[String]) -> Vec<&'a str> {
+    let other: std::collections::HashSet<&str> = other.iter().map(String::as_str).collect();
+    names.iter().map(String::as_str).filter(|name| !other.contains(name)).collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UassetThumbnail {

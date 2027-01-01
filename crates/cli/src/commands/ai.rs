@@ -7,6 +7,7 @@ use gitvane_core::ai_help::{
     UnreadableAiHelpConsent, ai_help_consent_question, ai_help_status, list_ai_help_consents,
     list_ai_help_models, test_ai_help_connection,
 };
+use gitvane_core::code_meaning::{code_meaning_choice, switch_code_meaning};
 use gitvane_core::explain::{
     answer_ai_help_consent, save_ai_help_settings, withdraw_ai_help_consent,
 };
@@ -293,6 +294,25 @@ struct StatusReport<'a> {
     #[serde(flatten)]
     status: &'a AiHelpStatus,
     consents: &'a AiHelpConsents,
+    code_search_model: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CodeSearchState {
+    model: Option<String>,
+}
+
+async fn code_search_model(store: Arc<store::SqlStore>) -> Result<Option<String>, Failure> {
+    let status = ai_help_status(Arc::clone(&store)).await?;
+    let choice = code_meaning_choice(store).await?;
+    Ok(choice.filter(|choice| choice.service == status.settings.service).map(|choice| choice.model))
+}
+
+fn code_search_text(model: Option<&str>) -> String {
+    match model {
+        Some(model) => copy::ai_code_search_on(views::sanitize(model)),
+        None => copy::AI_CODE_SEARCH_OFF.to_string(),
+    }
 }
 
 #[derive(Serialize)]
@@ -337,14 +357,15 @@ async fn asked_consent(question: &AiHelpConsentQuestion) -> Result<bool, Failure
 }
 
 async fn consent(store: Arc<store::SqlStore>, args: ConsentArgs) -> Result<Output, Failure> {
-    let ConsentArgs { repository, allow, model, decline } = args;
+    let ConsentArgs { repository, allow, model, decline, code_search } = args;
     let endpoint = if is_remote_endpoint(&repository) {
         parse_repository_endpoint(&repository)?
     } else {
         RepositoryEndpoint::Local { path: repository.into() }
     };
-    let question =
-        ai_help_consent_question(Arc::clone(&store), endpoint, AiHelpConsentScope::History).await?;
+    let scope =
+        if code_search { AiHelpConsentScope::CodeSearch } else { AiHelpConsentScope::History };
+    let question = ai_help_consent_question(Arc::clone(&store), endpoint, scope).await?;
     let allowed = match (allow, decline) {
         (Some(address), _) => {
             require_named_service(&address, &model, question.service())?;
@@ -433,6 +454,8 @@ pub struct ConsentArgs {
     pub model: Vec<String>,
     #[arg(long)]
     pub decline: bool,
+    #[arg(long, help = "Decide for code search by meaning instead of the AI help")]
+    pub code_search: bool,
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -456,6 +479,20 @@ pub enum AiCommand {
     Models,
     #[command(about = "Turn AI help off")]
     Off,
+    #[command(
+        about = "Show or switch code search by meaning; off by default, and a model account also needs gv ai consent --code-search per repository"
+    )]
+    CodeSearch {
+        #[arg(
+            long,
+            value_name = "MODEL",
+            conflicts_with = "off",
+            help = "Switch it on with this model of the saved service; code and searches are sent to that service"
+        )]
+        model: Option<String>,
+        #[arg(long, help = "Switch it off")]
+        off: bool,
+    },
     #[command(about = "Send one harmless question and show the model, time and any error")]
     Test,
 }
@@ -481,6 +518,14 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
             save_ai_help_settings(store, saved_answers()?, AiHelpSettings::default()).await?;
             Output::line("ai.off", &AiHelpSettings::default(), &copy::AI_DISABLED)
         }
+        AiCommand::CodeSearch { model, off } => {
+            if off || model.is_some() {
+                switch_code_meaning(Arc::clone(&store), model).await?;
+            }
+            let model = code_search_model(store).await?;
+            let text = format!("{}\n", code_search_text(model.as_deref()));
+            Output::new("ai.code-search", &CodeSearchState { model }, text)
+        }
         AiCommand::Models => {
             let (_sender, cancel) = tokio::sync::watch::channel(false);
             let models = list_ai_help_models(store, cancel).await?;
@@ -488,9 +533,16 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
         }
         AiCommand::Status => {
             let status = ai_help_status(Arc::clone(&store)).await?;
-            let consents = list_ai_help_consents(store).await?;
-            let text = format!("{}{}", status_text(&status), consents_text(&consents));
-            Output::new("ai.status", &StatusReport { status: &status, consents: &consents }, text)
+            let consents = list_ai_help_consents(Arc::clone(&store)).await?;
+            let code_search_model = code_search_model(store).await?;
+            let text = format!(
+                "{}{}\n{}",
+                status_text(&status),
+                code_search_text(code_search_model.as_deref()),
+                consents_text(&consents)
+            );
+            let report = StatusReport { status: &status, consents: &consents, code_search_model };
+            Output::new("ai.status", &report, text)
         }
         AiCommand::Test => {
             let (_sender, cancel) = tokio::sync::watch::channel(false);

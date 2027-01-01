@@ -16,7 +16,7 @@ EXPECTED_MODULES = {
     'crates/providers': ('providers', 66),
     'crates/shared-types': ('shared-types', 66),
     'crates/workspace-runtime': ('workspace-runtime', 148),
-    'crates/cli': ('cli', 113),
+    'crates/cli': ('cli', 114),
     'crates/gitvane-gpui': ('gitvane-gpui', 148),
 }
 STANDALONE_TARGETS = {

@@ -31,12 +31,23 @@ pub fn hunks(entries: &[HunkEntry]) -> String {
 }
 
 pub fn patch(files: &[DiffFile], lfs_notice: bool) -> String {
+    described(files, lfs_notice, &[])
+}
+
+pub fn described(files: &[DiffFile], lfs_notice: bool, details: &[Option<String>]) -> String {
     if files.is_empty() {
         return format!("{}\n", copy::DIFF_NONE);
     }
     let mut output = String::new();
-    for file in files {
-        output.push_str(&render_file(file, lfs_notice));
+    for (index, file) in files.iter().enumerate() {
+        let rendered = render_file(file, lfs_notice);
+        match details.get(index).and_then(Option::as_ref) {
+            Some(detail) => {
+                output.push_str(&rendered.replace(BINARY_NOTICE, ""));
+                output.push_str(detail);
+            }
+            None => output.push_str(&rendered),
+        }
     }
     output
 }

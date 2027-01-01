@@ -95,3 +95,5 @@ space-left = Space verlassen
 space-deleted-local = Kopie des Space auf diesem Gerät gelöscht
 space-git-consequence = Reviews dieses Repositorys können dann wieder über Git veröffentlicht werden, auch Inhalte aus dem Space.
 space-link-consequence = Alle Branch-Reviews und lokalen Pull-Request-Reviews dieses Repositorys, auch die vorhandenen, werden mit jedem Mitglied des Space geteilt. Ebenso die Programme mit seinen Pull Requests: Titel, Ziel, Gruppen, Pull-Request-Titel und -Links, Schritte, Abhängigkeiten und Pull-Request-Stand. Auch die Code-Notizen dieses Repositorys, die vorhandenen eingeschlossen, werden mit jedem Mitglied geteilt.
+space-code-index-on = Codeindex teilen: an
+space-code-index-off = Codeindex teilen: aus

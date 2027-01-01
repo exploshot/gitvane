@@ -48,7 +48,8 @@ pub use conflicts::{
     unread as conflicts_unread,
 };
 pub use diff::{
-    hunks as diff_hunks, names as diff_names, patch as diff_patch, stats as diff_stats,
+    described as diff_described, hunks as diff_hunks, names as diff_names, patch as diff_patch,
+    stats as diff_stats,
 };
 pub use discard::deleted as discard_deleted;
 pub use discard::note as discard_note;

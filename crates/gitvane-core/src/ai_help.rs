@@ -641,7 +641,13 @@ pub async fn ai_help_consent_question(
             detail: error.to_string(),
         })?;
         let named_folder = Some(utf8_path(&named)?).filter(|named| *named != directory);
-        let service = consent_service(&store)?;
+        let service = match scope {
+            AiHelpConsentScope::CodeSearch => crate::code_meaning::consent_service(&store)?
+                .ok_or_else(|| refused(AiHelpRefusal::Off))?,
+            AiHelpConsentScope::StagedChanges | AiHelpConsentScope::History => {
+                consent_service(&store)?
+            }
+        };
         let clone = RepositoryClone::read(directory)?;
         clone.identity()?;
         Ok(AiHelpConsentQuestion { clone, named_folder, service, scope })

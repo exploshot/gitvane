@@ -95,3 +95,5 @@ space-left = Left the space
 space-deleted-local = Deleted this device's copy of the space
 space-git-consequence = Reviews of this repository can then be published through Git again, including content that came from the space.
 space-link-consequence = All branch reviews and local pull request reviews of this repository, also the existing ones, will be shared with every member of the space. So will the programmes that contain its pull requests: title, goal, groups, pull request titles and links, steps, dependencies and pull request state. Notes on code in this repository, also the existing ones, are shared with every member too.
+space-code-index-on = share code index: on
+space-code-index-off = share code index: off

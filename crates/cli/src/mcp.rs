@@ -82,6 +82,9 @@ const RESOURCE_DIR_ARG: &str = "resource_dir";
 const RESOURCE_DIR_TOOLS: [&str; 3] =
     ["review.local.check.run", "review.local.agent.capability", "review.local.agent.start"];
 const COMMIT_TOOL: &str = "commit";
+const SHOW_TOOL: &str = "show";
+const THUMBNAIL_ARG: &str = "thumbnail_output";
+const THUMBNAIL_REFUSED: &str = "MCP tools cannot write a thumbnail file";
 const MESSAGE_ARG: &str = "message";
 const COMMIT_SUGGEST_ARGS: [&str; 4] =
     ["suggest", "suggest_hint", "suggest_again", "suggest_previous"];
@@ -135,6 +138,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "space.delete",
     "space.take-version",
     "space.drop-trust",
+    "space.code-index",
     "team-document.create",
     "team-document.rebind",
     "team-document.sync",
@@ -164,6 +168,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "ai.off",
     "ai.consent",
     "ai.forget",
+    "ai.code-search",
     "settings.set",
     "settings.unset",
     "issue.jira.transition",
@@ -759,6 +764,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             || (RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG)
             || (tool == BRANCH_DELETE_TOOL && REMOTE_BRANCH_ARGS.contains(&name))
             || (tool == COMMIT_TOOL && COMMIT_SUGGEST_ARGS.contains(&name))
+            || (tool == SHOW_TOOL && name == THUMBNAIL_ARG)
         {
             continue;
         }
@@ -1698,6 +1704,9 @@ fn truncate_string(value: &mut String, max_bytes: usize) -> bool {
 
 fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     let object = required_parameter(input.as_object())?;
+    if tool.name == SHOW_TOOL && object.contains_key(THUMBNAIL_ARG) {
+        return Err(argument_error(THUMBNAIL_REFUSED));
+    }
     if RESOURCE_DIR_TOOLS.contains(&tool.name.as_str()) && object.contains_key(RESOURCE_DIR_ARG) {
         return Err(argument_error(RESOURCE_DIR_OVERRIDE));
     }

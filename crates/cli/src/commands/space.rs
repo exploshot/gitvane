@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
-use gitvane_core::space_service::{ConflictedDocument, SpaceAccountName, SpaceService};
+use gitvane_core::space_service::{
+    CodeSharing, ConflictedDocument, SpaceAccountName, SpaceService,
+};
 use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use serde::Serialize;
 use shared_errors::{Error, RelaySpaceError};
@@ -35,6 +37,10 @@ const SYNC_COMMAND: &str = "space.sync";
 const DELETE_COMMAND: &str = "space.delete";
 const TAKE_VERSION_COMMAND: &str = "space.take-version";
 const DROP_TRUST_COMMAND: &str = "space.drop-trust";
+const CODE_INDEX_COMMAND: &str = "space.code-index";
+const SHARING_ON: &str = "on";
+const SHARING_OFF: &str = "off";
+const UNKNOWN_SPACE: &str = "this device has no space with this ID; gv space list shows them";
 const SPACE_HELP: &str = "Space ID as 32 hex characters";
 const DEVICE_HELP: &str = "Device ID as 64 hex characters";
 const LABEL_HELP: &str = "Name of this device that the other members see";
@@ -171,6 +177,15 @@ pub enum SpaceCommand {
         space: SpaceId,
         #[arg(long, help = "Mark the reported changes of the device list as seen")]
         acknowledge: bool,
+    },
+    #[command(
+        about = "Show or switch whether a space shares the code index of linked repositories; off by default"
+    )]
+    CodeIndex {
+        #[arg(value_parser = SpaceId::from_hex, help = SPACE_HELP)]
+        space: SpaceId,
+        #[arg(value_parser = [SHARING_ON, SHARING_OFF], help = "New state; without it the state is shown")]
+        state: Option<String>,
     },
     #[command(about = "Delete an own space for all members, or leave the space of someone else")]
     Delete {
@@ -517,6 +532,34 @@ async fn sync(
     Output::new(SYNC_COMMAND, &report, view::synced(&report, space)?)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeIndexState {
+    space_id: String,
+    code_index_sharing: CodeSharing,
+}
+
+async fn code_index(
+    service: &SpaceService,
+    space: SpaceId,
+    state: Option<String>,
+) -> Result<Output, Failure> {
+    let space_id = space.to_hex();
+    if !service.list().await?.iter().any(|known| known.space_id == space_id) {
+        return Err(invalid(UNKNOWN_SPACE));
+    }
+    if let Some(state) = state {
+        service.set_code_sharing(space, state == SHARING_ON).await?;
+    }
+    let code_index_sharing = service.code_sharing(space).await?;
+    let text = match code_index_sharing {
+        CodeSharing::On => copy::SPACE_CODE_INDEX_ON,
+        CodeSharing::Off | CodeSharing::Unavailable => copy::SPACE_CODE_INDEX_OFF,
+    };
+    let report = CodeIndexState { space_id, code_index_sharing };
+    Output::new(CODE_INDEX_COMMAND, &report, format!("{text}\n"))
+}
+
 pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     let service = service()?;
     match command {
@@ -582,6 +625,7 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
             Output::new(UNLINK_COMMAND, &unlinked, view::unlinked(unlinked, allow_git))
         }
         SpaceCommand::Sync { space, acknowledge } => sync(&service, space, acknowledge).await,
+        SpaceCommand::CodeIndex { space, state } => code_index(&service, space, state).await,
         SpaceCommand::Delete { space, yes } => {
             confirm(&view::delete_question(space, service.deletion(space).await?), yes)?;
             let deletion = service.delete(space).await?;

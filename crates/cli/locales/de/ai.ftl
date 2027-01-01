@@ -46,3 +46,5 @@ ai-repository = Repository: { $directory }
 ai-named-below = du hast { $folder } angegeben, der darunter liegt
 ai-forgot = { $id } vergessen
 ai-explain-written-by = (geschrieben von { $model })
+ai-code-search-on = Codesuche nach Bedeutung: an, Modell { $model }
+ai-code-search-off = Codesuche nach Bedeutung: aus

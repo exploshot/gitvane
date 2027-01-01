@@ -92,6 +92,7 @@ pub mod switch;
 pub mod tag;
 pub mod team_document;
 pub mod transport;
+mod uasset;
 pub mod undo;
 pub mod version;
 pub mod worktree;

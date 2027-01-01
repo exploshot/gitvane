@@ -7,9 +7,8 @@ use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
 };
 use store::{
-    CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
-    SqlStore, StoredDeployment, StoredProviderKind, list_team_changes, merge_team_snapshot,
-    open_app_sql_store,
+    CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord, RecordId, SqlStore,
+    list_team_changes, merge_team_snapshot, open_app_sql_store,
 };
 use team_docs::{ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord};
 use workspace_runtime::team_thread_mirror::{
@@ -31,15 +30,12 @@ async fn machine(
     let account = RecordId::generate().expect("account id");
     store
         .upsert_provider_account(ProviderAccountRecord {
-            id: account.clone(),
-            provider_kind: StoredProviderKind::GitHub,
-            deployment: StoredDeployment::Cloud,
-            host: ProviderHost::parse("github.com").expect("host"),
             origin: origin.to_owned(),
-            remote_account_id: "account-1".to_owned(),
-            credential_reference: CredentialReference::parse("keychain:credential-1")
-                .expect("credential"),
-            login: None,
+            ..crate::record_seed::github_account(
+                account.clone(),
+                "account-1".to_owned(),
+                CredentialReference::parse("keychain:credential-1").expect("credential"),
+            )
         })
         .await
         .expect("account");

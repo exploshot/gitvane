@@ -23,9 +23,9 @@ use shared_types::provider::{
 use shared_types::{AnchorResolution, STACK_SCHEMA_VERSION};
 use store::{
     CommitOid, CredentialReference, DraftCommentRecord, OutboxState, ProviderAccountRecord,
-    ProviderHost, ProviderRepositoryRecord, RecordId, RepoRelativePath, ReviewDraftRecord,
-    ReviewDraftVerdict, StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord,
-    StackRecord, StoredDeployment, StoredProviderKind, StoredStackOperationKind,
+    ProviderHost, RecordId, RepoRelativePath, ReviewDraftRecord, ReviewDraftVerdict,
+    StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord, StackRecord,
+    StoredDeployment, StoredProviderKind, StoredStackOperationKind,
 };
 
 const HOST: &str = "git.example.test";
@@ -136,13 +136,11 @@ async fn assert_profile_selected(
     assert_eq!(profiles.profiles.len(), origins.len());
     let account = profile_account(target_origin);
     sql.upsert_provider_account(account.clone()).await.expect("account stored");
-    sql.seed_provider_repository(ProviderRepositoryRecord {
-        id: RecordId::generate().expect("provider repository id"),
-        provider_account_id: account.id,
-        remote_repository_id: "repository-1028".to_owned(),
-        display_name: "repository".to_owned(),
-        full_path: "group/repository".to_owned(),
-    })
+    sql.seed_provider_repository(crate::record_seed::group_repository(
+        RecordId::generate().expect("provider repository id"),
+        account.id,
+        "repository-1028".to_owned(),
+    ))
     .await
     .expect("provider repository stored");
     let discovery = RepositoryLinkDiscovery {
@@ -190,13 +188,11 @@ async fn seed_draft_target(
     let account = profile_account(&format!("https://{HOST}:443"));
     sql.upsert_provider_account(account.clone()).await.expect("account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.seed_provider_repository(ProviderRepositoryRecord {
-        id: provider_repository_id.clone(),
-        provider_account_id: account.id,
-        remote_repository_id: "repository-1183".to_owned(),
-        display_name: "repository".to_owned(),
-        full_path: "group/repository".to_owned(),
-    })
+    sql.seed_provider_repository(crate::record_seed::group_repository(
+        provider_repository_id.clone(),
+        account.id,
+        "repository-1183".to_owned(),
+    ))
     .await
     .expect("provider repository stored");
     let pull_request_id = RecordId::generate().expect("pull request id");

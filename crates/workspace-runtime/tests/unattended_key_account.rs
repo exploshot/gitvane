@@ -13,16 +13,13 @@ fn account(
     key_account_use: KeyAccountUse,
 ) -> AccountProfile {
     AccountProfile {
-        id: AccountId::try_from(id.to_owned()).expect("account id"),
-        tool: AccountToolKind::Antigravity,
-        label: id.to_owned(),
-        credential,
-        enabled: true,
-        concurrency_cap: 1,
         key_account_use,
-        run_limit: None,
-        created_at_unix_seconds: 1,
-        updated_at_unix_seconds: 1,
+        ..crate::record_seed::enabled_account(
+            AccountId::try_from(id.to_owned()).expect("account id"),
+            AccountToolKind::Antigravity,
+            id.to_owned(),
+            credential,
+        )
     }
 }
 

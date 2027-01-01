@@ -45,15 +45,16 @@ async fn ownership_provider_kind_uses_connected_self_hosted_account() {
     let store = open_app_sql_store(directory.path()).expect("store opened");
     store
         .upsert_provider_account(store::ProviderAccountRecord {
-            id: RecordId::generate().expect("account id"),
             provider_kind: store::StoredProviderKind::GitLab,
             deployment: store::StoredDeployment::SelfHosted,
             host: store::ProviderHost::parse("gitlab.corp.test").expect("provider host"),
             origin: CUSTOM_GITLAB_ORIGIN.to_owned(),
-            remote_account_id: "team".to_owned(),
-            credential_reference: store::CredentialReference::parse(CREDENTIAL_REFERENCE)
-                .expect("credential reference"),
-            login: None,
+            ..crate::record_seed::github_account(
+                RecordId::generate().expect("account id"),
+                "team".to_owned(),
+                store::CredentialReference::parse(CREDENTIAL_REFERENCE)
+                    .expect("credential reference"),
+            )
         })
         .await
         .expect("account stored");

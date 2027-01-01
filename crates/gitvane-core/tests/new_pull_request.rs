@@ -14,10 +14,7 @@ use shared_errors::{DispatchPhase, Error};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
-use store::{
-    CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, StoredDeployment,
-    StoredProviderKind,
-};
+use store::{CredentialReference, ProviderAccountRecord, RecordId};
 
 fn commit(repository: &git2::Repository, files: &[(&str, &str)]) -> String {
     let root = repository.workdir().expect("workdir").to_path_buf();
@@ -130,15 +127,12 @@ fn linked_account() -> LinkedAccount {
             oauth: None,
         },
         account: ProviderAccountRecord {
-            id: RecordId::generate().expect("record id"),
-            provider_kind: StoredProviderKind::GitHub,
-            deployment: StoredDeployment::Cloud,
-            host: ProviderHost::parse("github.com").expect("host"),
             origin: web_origin,
-            remote_account_id: "1".to_owned(),
-            credential_reference: CredentialReference::parse("keychain:credential-1")
-                .expect("reference"),
-            login: None,
+            ..crate::record_seed::github_account(
+                RecordId::generate().expect("record id"),
+                "1".to_owned(),
+                CredentialReference::parse("keychain:credential-1").expect("reference"),
+            )
         },
         full_path: "group/project".to_owned(),
         linked_remote_id: None,

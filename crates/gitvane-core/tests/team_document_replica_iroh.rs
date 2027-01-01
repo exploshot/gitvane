@@ -19,8 +19,8 @@ use shared_types::pull_request_snapshot::{
 };
 use shared_types::{PresenceSettings, TeamRelay};
 use store::{
-    CredentialReference, DocumentHolding, ForeignOwner, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment, StoredProviderKind,
+    CredentialReference, DocumentHolding, ForeignOwner, ProviderRepositoryRecord, RecordId,
+    RepositoryRecord,
 };
 use team_docs::{
     DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, ProgrammeGroup,
@@ -337,16 +337,11 @@ fn scoped_name(prefix: &str, root: &str, scope: &str) -> String {
 async fn link_provider(data_dir: &Path, repository: &Path) -> String {
     let store = store::open_peer_sql_store(data_dir).unwrap();
     let common = repository.join(".git").canonicalize().unwrap();
-    let account = ProviderAccountRecord {
-        id: RecordId::generate().unwrap(),
-        provider_kind: StoredProviderKind::GitHub,
-        deployment: StoredDeployment::Cloud,
-        host: ProviderHost::parse("github.com").unwrap(),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: "account-1".to_owned(),
-        credential_reference: CredentialReference::parse("keychain:credential-1").unwrap(),
-        login: None,
-    };
+    let account = crate::record_seed::github_account(
+        RecordId::generate().unwrap(),
+        "account-1".to_owned(),
+        CredentialReference::parse("keychain:credential-1").unwrap(),
+    );
     store.upsert_provider_account(account.clone()).await.unwrap();
     let provider = ProviderRepositoryRecord {
         id: RecordId::generate().unwrap(),

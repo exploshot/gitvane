@@ -129,14 +129,15 @@ async fn fixture_with_path(
     };
     store
         .upsert_provider_account(ProviderAccountRecord {
-            id: account_id.clone(),
             provider_kind: identity.provider_kind,
             deployment: identity.deployment,
             host: identity.host.clone(),
             origin: identity.origin.canonical(),
-            remote_account_id: identity.remote_account_id.clone(),
-            credential_reference: CredentialReference::parse(CREDENTIAL).expect("credential"),
-            login: None,
+            ..crate::record_seed::github_account(
+                account_id.clone(),
+                identity.remote_account_id.clone(),
+                CredentialReference::parse(CREDENTIAL).expect("credential"),
+            )
         })
         .await
         .expect("account stored");

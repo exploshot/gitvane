@@ -9,9 +9,7 @@ use gitvane_core::vm_sign_in::{
     offered_plans, program_refusal, sign_in_url, started_in_time, status_refusal,
 };
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
-};
+use shared_types::account_registry::{AccountCredentialReference, AccountId, AccountToolKind};
 use tokio::sync::{oneshot, watch};
 
 fn running() -> ModelProviderLoginStatus {
@@ -162,18 +160,12 @@ fn a_pasted_code_is_one_short_line_and_codex_takes_none() {
 async fn earlier_copies_of_a_sign_in_are_deleted_once_and_the_account_is_named() {
     let root = tempfile::tempdir().expect("root");
     let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
-    let profile = AccountProfile {
-        id: AccountId::try_from("00000000-0000-0000-0000-000000000001".to_owned()).expect("ID"),
-        tool: AccountToolKind::Codex,
-        label: "Work".to_owned(),
-        credential: AccountCredentialReference::SubscriptionProfile,
-        enabled: true,
-        concurrency_cap: 1,
-        key_account_use: KeyAccountUse::Unasked,
-        run_limit: None,
-        created_at_unix_seconds: 1,
-        updated_at_unix_seconds: 1,
-    };
+    let profile = crate::record_seed::enabled_account(
+        AccountId::try_from("00000000-0000-0000-0000-000000000001".to_owned()).expect("ID"),
+        AccountToolKind::Codex,
+        "Work".to_owned(),
+        AccountCredentialReference::SubscriptionProfile,
+    );
     let profiles = root.path().join("profiles");
     let directory = profiles.join(profile.directory_name());
     std::fs::create_dir_all(directory.join(".gitvane-staging-1")).expect("staging");

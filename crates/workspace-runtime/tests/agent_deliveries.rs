@@ -3,10 +3,9 @@ use git_fixtures::commit_blobs;
 use git2::{Oid, Repository};
 use shared_types::RunState;
 use store::{
-    CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
-    RepositoryProviderLinkOutcome, RepositoryRecord, SqlStore, StoredAgentRunDelivery,
-    StoredDeliveredCommits, StoredDeployment, StoredProviderKind,
+    CommitOid, CredentialReference, LocalDirectoryPath, ProviderRepositoryRecord,
+    PullRequestRecord, PullRequestState, RecordId, RepositoryProviderLinkOutcome, RepositoryRecord,
+    SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits,
 };
 use workspace_runtime::agent_deliveries::settle_linked_deliveries;
 use workspace_runtime::agent_stats::counted_state;
@@ -51,25 +50,20 @@ fn pull_request(repository: &RecordId, number: i32, base: Oid, head: Oid) -> Pul
 async fn linked(store: &SqlStore, git_dir: &str) -> RecordId {
     let account = RecordId::generate().expect("id");
     store
-        .upsert_provider_account(ProviderAccountRecord {
-            id: account.clone(),
-            provider_kind: StoredProviderKind::GitHub,
-            deployment: StoredDeployment::Cloud,
-            host: ProviderHost::parse("github.com").expect("host"),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "account-1".to_owned(),
-            credential_reference: CredentialReference::parse("keychain:credential-1")
-                .expect("credential"),
-            login: None,
-        })
+        .upsert_provider_account(crate::record_seed::github_account(
+            account.clone(),
+            "account-1".to_owned(),
+            CredentialReference::parse("keychain:credential-1").expect("credential"),
+        ))
         .await
         .expect("account");
     let remote = ProviderRepositoryRecord {
-        id: RecordId::generate().expect("id"),
-        provider_account_id: account,
-        remote_repository_id: "42".to_owned(),
-        display_name: "repository".to_owned(),
         full_path: "acme/repository".to_owned(),
+        ..crate::record_seed::group_repository(
+            RecordId::generate().expect("id"),
+            account,
+            "42".to_owned(),
+        )
     };
     let local = RepositoryRecord {
         id: RecordId::generate().expect("id"),

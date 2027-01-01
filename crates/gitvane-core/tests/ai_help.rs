@@ -96,22 +96,16 @@ fn account(store: &store::SqlStore, address: &str, id: &str) -> AiHelpService {
     store
         .mutate_configured_account_registry(
             revision,
-            store::AccountRegistryMutation::Add(AccountProfile {
-                id: id.clone(),
-                tool: AccountToolKind::Codex,
-                label: "AI help account".to_owned(),
-                credential: AccountCredentialReference::OpenAiCompatible {
+            store::AccountRegistryMutation::Add(crate::record_seed::enabled_account(
+                id.clone(),
+                AccountToolKind::Codex,
+                "AI help account".to_owned(),
+                AccountCredentialReference::OpenAiCompatible {
                     handle: providers::model_keys::model_key_handle(id.as_str()),
                     url: address.to_owned(),
                     model: "model".to_owned(),
                 },
-                enabled: true,
-                concurrency_cap: 1,
-                key_account_use: KeyAccountUse::Unasked,
-                run_limit: None,
-                created_at_unix_seconds: 1,
-                updated_at_unix_seconds: 1,
-            }),
+            )),
         )
         .expect("add account");
     AiHelpService::Account { account: id }

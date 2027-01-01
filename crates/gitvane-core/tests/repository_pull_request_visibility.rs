@@ -24,10 +24,7 @@ use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
-use store::{
-    CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, PullRequestRecord,
-    RecordId, StoredDeployment, StoredProviderKind,
-};
+use store::{CommitOid, CredentialReference, ProviderAccountRecord, PullRequestRecord, RecordId};
 
 const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
 const API_ORIGIN: &str = "https://api.github.com";
@@ -339,15 +336,13 @@ async fn an_internal_server_error_propagates_for_the_message_centre() {
 async fn an_account_outside_the_session_is_not_asked_about_the_candidate() {
     let fixture = fixture(StatusCode::OK);
     let account = ProviderAccountRecord {
-        id: RecordId::generate().expect("account id"),
-        provider_kind: StoredProviderKind::GitHub,
-        deployment: StoredDeployment::Cloud,
-        host: ProviderHost::parse("github.com").expect("host"),
         origin: CANONICAL_WEB_ORIGIN.to_owned(),
-        remote_account_id: VIEWER_ID.to_string(),
-        credential_reference: CredentialReference::parse("keychain:github.com/octo")
-            .expect("credential"),
         login: Some(LOGIN.to_owned()),
+        ..crate::record_seed::github_account(
+            RecordId::generate().expect("account id"),
+            VIEWER_ID.to_string(),
+            CredentialReference::parse("keychain:github.com/octo").expect("credential"),
+        )
     };
     let account_id = account.id.clone();
     fixture.store.upsert_provider_account(account).await.expect("account stored");

@@ -17,9 +17,8 @@ use shared_types::provider::{
     ProviderReviewSubmit,
 };
 use store::{
-    CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestState, RecordId, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
+    CommitOid, CredentialReference, ProviderAccountRecord, PullRequestRecord, PullRequestState,
+    RecordId, RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict,
 };
 
 const NOW: i64 = 1_700_000_000;
@@ -114,28 +113,23 @@ async fn seeded(
     .expect("repository stored");
     let account_id = RecordId::generate().expect("account id");
     sql.upsert_provider_account(ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: StoredProviderKind::GitHub,
-        deployment: StoredDeployment::Cloud,
-        host: ProviderHost::parse("github.com").expect("host"),
         origin: providers::transport::origin::InstanceOrigin::parse("https://github.com")
             .expect("origin")
             .canonical(),
-        remote_account_id: "1".to_owned(),
-        credential_reference: CredentialReference::parse("keychain:github.com/1")
-            .expect("credential"),
-        login: None,
+        ..crate::record_seed::github_account(
+            account_id.clone(),
+            "1".to_owned(),
+            CredentialReference::parse("keychain:github.com/1").expect("credential"),
+        )
     })
     .await
     .expect("account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.seed_provider_repository(ProviderRepositoryRecord {
-        id: provider_repository_id.clone(),
-        provider_account_id: account_id,
-        remote_repository_id: "repository-1".to_owned(),
-        display_name: "repository".to_owned(),
-        full_path: "group/repository".to_owned(),
-    })
+    sql.seed_provider_repository(crate::record_seed::group_repository(
+        provider_repository_id.clone(),
+        account_id,
+        "repository-1".to_owned(),
+    ))
     .await
     .expect("provider repository stored");
     let pull_request_id = RecordId::generate().expect("pull request id");

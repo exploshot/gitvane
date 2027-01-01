@@ -1,6 +1,4 @@
-use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
-};
+use shared_types::account_registry::{AccountCredentialReference, AccountId, AccountToolKind};
 use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
 
 use crate::common;
@@ -15,22 +13,16 @@ pub fn save_account_service(store: &store::SqlStore) {
     store
         .mutate_configured_account_registry(
             revision,
-            store::AccountRegistryMutation::Add(AccountProfile {
-                id: id.clone(),
-                tool: AccountToolKind::Codex,
-                label: "AI help account".to_owned(),
-                credential: AccountCredentialReference::OpenAiCompatible {
+            store::AccountRegistryMutation::Add(crate::record_seed::enabled_account(
+                id.clone(),
+                AccountToolKind::Codex,
+                "AI help account".to_owned(),
+                AccountCredentialReference::OpenAiCompatible {
                     handle: format!("keychain:{ACCOUNT_ID}"),
                     url: ADDRESS.to_owned(),
                     model: MODEL.to_owned(),
                 },
-                enabled: true,
-                concurrency_cap: 1,
-                key_account_use: KeyAccountUse::Unasked,
-                run_limit: None,
-                created_at_unix_seconds: 1,
-                updated_at_unix_seconds: 1,
-            }),
+            )),
         )
         .expect("add account");
     let settings = AiHelpSettings {

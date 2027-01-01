@@ -15,8 +15,8 @@ use shared_types::pull_request_inbox::{
     PrInboxFilter, PrInboxListRequest, PrInboxStaleReason,
 };
 use store::{
-    CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, SqlStore, StoredDeployment,
-    StoredProviderKind, open_app_sql_store,
+    CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, SqlStore,
+    open_app_sql_store,
 };
 
 const STORE_DIRECTORY: &str = "app";
@@ -38,15 +38,13 @@ async fn register_account(
     let id = RecordId::generate().expect("account id");
     store
         .upsert_provider_account(ProviderAccountRecord {
-            id: id.clone(),
-            provider_kind: StoredProviderKind::GitHub,
-            deployment: StoredDeployment::Cloud,
             host: ProviderHost::parse(PROVIDER_HOST).expect("host"),
             origin: PROVIDER_ORIGIN.to_owned(),
-            remote_account_id: remote_account_id.to_owned(),
-            credential_reference: CredentialReference::parse(credential_reference)
-                .expect("credential reference"),
-            login: None,
+            ..crate::record_seed::github_account(
+                id.clone(),
+                remote_account_id.to_owned(),
+                CredentialReference::parse(credential_reference).expect("credential reference"),
+            )
         })
         .await
         .expect("account persisted");

@@ -24,9 +24,8 @@ use shared_types::review_draft_ipc::{
 };
 use store::{
     CommitOid, CredentialReference, DiffSide, DraftCommentRecord, OutboxState,
-    ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord, RecordId,
-    RepoRelativePath, RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict, StoredDeployment,
-    StoredProviderKind,
+    ProviderAccountRecord, ProviderHost, PullRequestRecord, RecordId, RepoRelativePath,
+    RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
 };
 
 const ORIGIN: &str = "https://github.com";
@@ -219,27 +218,25 @@ async fn seed_pull_request(
 
     let account_id = RecordId::generate().expect("account id");
     sql.upsert_provider_account(ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: StoredProviderKind::GitHub,
-        deployment: StoredDeployment::Cloud,
         host: ProviderHost::parse(HOST).expect("provider host"),
         origin: providers::transport::origin::InstanceOrigin::parse(ORIGIN)
             .expect("provider origin")
             .canonical(),
-        remote_account_id: ACCOUNT_ID.to_owned(),
-        credential_reference: CredentialReference::parse(CREDENTIAL).expect("credential"),
         login: Some("reviewer".to_owned()),
+        ..crate::record_seed::github_account(
+            account_id.clone(),
+            ACCOUNT_ID.to_owned(),
+            CredentialReference::parse(CREDENTIAL).expect("credential"),
+        )
     })
     .await
     .expect("provider account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.seed_provider_repository(ProviderRepositoryRecord {
-        id: provider_repository_id.clone(),
-        provider_account_id: account_id,
-        remote_repository_id: REMOTE_REPOSITORY_ID.to_owned(),
-        display_name: "repository".to_owned(),
-        full_path: "group/repository".to_owned(),
-    })
+    sql.seed_provider_repository(crate::record_seed::group_repository(
+        provider_repository_id.clone(),
+        account_id,
+        REMOTE_REPOSITORY_ID.to_owned(),
+    ))
     .await
     .expect("provider repository stored");
 

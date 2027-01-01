@@ -12,10 +12,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use store::{
-    CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, StoredDeployment,
-    StoredProviderKind,
-};
+use store::{CredentialReference, ProviderAccountRecord, ProviderHost, RecordId};
 
 const ACCOUNT_ONE: &str = "one";
 const ACCOUNT_TWO: &str = "two";
@@ -29,17 +26,15 @@ fn account(sql: &store::SqlStore, remote_account_id: &str) -> String {
 async fn account_async(sql: &store::SqlStore, remote_account_id: &str) -> String {
     let id = RecordId::generate().expect("account id");
     sql.upsert_provider_account(ProviderAccountRecord {
-        id: id.clone(),
-        provider_kind: StoredProviderKind::GitHub,
-        deployment: StoredDeployment::Cloud,
         host: ProviderHost::parse(GITHUB_HOST).expect("provider host"),
         origin: GITHUB_ORIGIN.to_owned(),
-        remote_account_id: remote_account_id.to_owned(),
-        credential_reference: CredentialReference::parse(&format!(
-            "keychain:{GITHUB_HOST}/{remote_account_id}"
-        ))
-        .expect("credential reference"),
         login: Some(remote_account_id.to_owned()),
+        ..crate::record_seed::github_account(
+            id.clone(),
+            remote_account_id.to_owned(),
+            CredentialReference::parse(&format!("keychain:{GITHUB_HOST}/{remote_account_id}"))
+                .expect("credential reference"),
+        )
     })
     .await
     .expect("provider account");

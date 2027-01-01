@@ -402,15 +402,12 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
         ..crate::record_seed::open_repository(local_id, &common)
     };
     let account = store::ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").expect("host"),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: "fixture".to_owned(),
-        credential_reference: store::CredentialReference::parse("keychain:fixture")
-            .expect("credential"),
         login: Some("fixture".to_owned()),
+        ..crate::record_seed::github_account(
+            account_id.clone(),
+            "fixture".to_owned(),
+            store::CredentialReference::parse("keychain:fixture").expect("credential"),
+        )
     };
     let provider = store::ProviderRepositoryRecord {
         id: provider_id.clone(),

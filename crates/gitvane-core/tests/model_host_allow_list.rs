@@ -7,7 +7,7 @@ use providers::egress::{
 };
 use shared_errors::MicroVmSessionId;
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
 use shared_types::microvm::EgressDenyReason;
 use std::net::IpAddr;
@@ -62,18 +62,12 @@ impl HttpTransport for RecordingTransport {
 }
 
 fn subscription_account() -> AccountProfile {
-    AccountProfile {
-        id: AccountId::try_from(ACCOUNT_ID.to_owned()).expect("account id"),
-        tool: AccountToolKind::Codex,
-        label: ACCOUNT_ID.to_owned(),
-        credential: AccountCredentialReference::SubscriptionProfile,
-        enabled: true,
-        concurrency_cap: 1,
-        key_account_use: KeyAccountUse::Unasked,
-        run_limit: None,
-        created_at_unix_seconds: 1,
-        updated_at_unix_seconds: 1,
-    }
+    crate::record_seed::enabled_account(
+        AccountId::try_from(ACCOUNT_ID.to_owned()).expect("account id"),
+        AccountToolKind::Codex,
+        ACCOUNT_ID.to_owned(),
+        AccountCredentialReference::SubscriptionProfile,
+    )
 }
 
 fn request(capability: &[u8], url: &str, method: GatewayEgressMethod) -> GatewayEgressRequest {

@@ -1,7 +1,6 @@
 use gitvane_core::model_providers::{AgentSetupGap, agent_setup_gaps};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    KeyAccountUse,
 };
 use shared_types::{AgentSettingsStatus, RepositoryAgentChoice};
 
@@ -22,16 +21,14 @@ fn status_without_guest() -> AgentSettingsStatus {
 
 fn connected_account() -> AccountProfile {
     AccountProfile {
-        id: AccountId::try_from(ACCOUNT_ID.to_owned()).expect("valid account id"),
-        tool: AccountToolKind::Codex,
-        label: "Codex".to_owned(),
-        credential: AccountCredentialReference::SubscriptionProfile,
-        enabled: true,
-        concurrency_cap: 1,
-        key_account_use: KeyAccountUse::Unasked,
-        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        ..crate::record_seed::enabled_account(
+            AccountId::try_from(ACCOUNT_ID.to_owned()).expect("valid account id"),
+            AccountToolKind::Codex,
+            "Codex".to_owned(),
+            AccountCredentialReference::SubscriptionProfile,
+        )
     }
 }
 

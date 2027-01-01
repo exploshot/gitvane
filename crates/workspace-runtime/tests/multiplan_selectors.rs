@@ -78,17 +78,11 @@ async fn ingest_second_match(store: &SqlStore, provider: &store::ProviderReposit
 async fn mirror_for_second_account(store: &SqlStore, provider: &store::ProviderRepositoryRecord) {
     let account = store::RecordId::generate().expect("second account");
     store
-        .upsert_provider_account(store::ProviderAccountRecord {
-            id: account.clone(),
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse("github.com").expect("host"),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "second-account".to_owned(),
-            credential_reference: store::CredentialReference::parse("keychain:second-account")
-                .expect("credential"),
-            login: None,
-        })
+        .upsert_provider_account(crate::record_seed::github_account(
+            account.clone(),
+            "second-account".to_owned(),
+            store::CredentialReference::parse("keychain:second-account").expect("credential"),
+        ))
         .await
         .expect("second account upsert");
     let mirror = store::ProviderRepositoryRecord {

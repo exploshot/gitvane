@@ -1,6 +1,9 @@
 #![allow(dead_code)]
 
 use shared_errors::Result;
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
@@ -12,9 +15,9 @@ use store::engine::{
     REPOSITORY_BY_GIT_DIR, RecordKey, WriteSet,
 };
 use store::{
-    AgentRunRecord, CommitOid, LocalDirectoryPath, ProviderRepositoryHistoryRecord,
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
-    SqlStore,
+    AgentRunRecord, CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryHistoryRecord, ProviderRepositoryRecord, PullRequestRecord,
+    PullRequestState, RecordId, RepositoryRecord, SqlStore, StoredDeployment, StoredProviderKind,
 };
 
 pub(crate) fn open_repository(id: RecordId, git_dir: &Path) -> RepositoryRecord {
@@ -94,6 +97,57 @@ pub(crate) fn run_record(run: AgentRun, task_ref: String) -> AgentRunRecord {
         lease_fence: None,
         owner_instance_id: None,
         ended_at_ms: None,
+    }
+}
+
+pub(crate) fn enabled_account(
+    id: AccountId,
+    tool: AccountToolKind,
+    label: String,
+    credential: AccountCredentialReference,
+) -> AccountProfile {
+    AccountProfile {
+        id,
+        tool,
+        label,
+        credential,
+        enabled: true,
+        concurrency_cap: 1,
+        key_account_use: KeyAccountUse::Unasked,
+        run_limit: None,
+        created_at_unix_seconds: 1,
+        updated_at_unix_seconds: 1,
+    }
+}
+
+pub(crate) fn github_account(
+    id: RecordId,
+    remote_account_id: String,
+    credential_reference: CredentialReference,
+) -> ProviderAccountRecord {
+    ProviderAccountRecord {
+        id,
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: ProviderHost::parse("github.com").expect("host"),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id,
+        credential_reference,
+        login: None,
+    }
+}
+
+pub(crate) fn group_repository(
+    id: RecordId,
+    provider_account_id: RecordId,
+    remote_repository_id: String,
+) -> ProviderRepositoryRecord {
+    ProviderRepositoryRecord {
+        id,
+        provider_account_id,
+        remote_repository_id,
+        display_name: "repository".to_owned(),
+        full_path: "group/repository".to_owned(),
     }
 }
 

@@ -380,14 +380,12 @@ async fn a_push_is_watched_in_the_repository_of_the_remote_pushed_to() {
     let account = store::RecordId::generate().unwrap();
     store
         .upsert_provider_account(store::ProviderAccountRecord {
-            id: account.clone(),
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse("github.com").unwrap(),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "1".to_owned(),
-            credential_reference: store::CredentialReference::parse("keychain:fixture").unwrap(),
             login: Some("me".to_owned()),
+            ..crate::record_seed::github_account(
+                account.clone(),
+                "1".to_owned(),
+                store::CredentialReference::parse("keychain:fixture").unwrap(),
+            )
         })
         .await
         .unwrap();

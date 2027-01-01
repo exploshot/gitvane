@@ -1483,18 +1483,13 @@ fn an_mcp_client_cannot_start_a_run_with_an_account_paid_by_key() {
         .mutate_configured_account_registry(
             revision,
             store::AccountRegistryMutation::Add(AccountProfile {
-                id: account.clone(),
-                tool: AccountToolKind::ClaudeCode,
-                label: "Paid".to_owned(),
-                credential: AccountCredentialReference::ApiKey {
-                    handle: "keychain:mcp-test".to_owned(),
-                },
-                enabled: true,
-                concurrency_cap: 1,
                 key_account_use: KeyAccountUse::WhenNeeded,
-                run_limit: None,
-                created_at_unix_seconds: 1,
-                updated_at_unix_seconds: 1,
+                ..crate::record_seed::enabled_account(
+                    account.clone(),
+                    AccountToolKind::ClaudeCode,
+                    "Paid".to_owned(),
+                    AccountCredentialReference::ApiKey { handle: "keychain:mcp-test".to_owned() },
+                )
             }),
         )
         .unwrap();

@@ -402,17 +402,15 @@ async fn gv_flow_run_start_admits_its_first_agent_run() {
         .await
         .expect("account snapshot");
     let disabled = AccountProfile {
-        id: AccountId::try_from("00000000-0000-0000-0000-000000000097".to_owned())
-            .expect("account id"),
-        tool: AccountToolKind::Codex,
-        label: "disabled".to_owned(),
-        credential: AccountCredentialReference::SubscriptionProfile,
         enabled: false,
-        concurrency_cap: 1,
-        created_at_unix_seconds: 1,
-        updated_at_unix_seconds: 1,
         key_account_use: shared_types::account_registry::KeyAccountUse::Unasked,
-        run_limit: None,
+        ..crate::record_seed::enabled_account(
+            AccountId::try_from("00000000-0000-0000-0000-000000000097".to_owned())
+                .expect("account id"),
+            AccountToolKind::Codex,
+            "disabled".to_owned(),
+            AccountCredentialReference::SubscriptionProfile,
+        )
     };
     model_with_store(
         ModelCommand::Add {

@@ -11,9 +11,8 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
-    CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
-    PullRequestRecord, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
-    open_app_sql_store,
+    CommitOid, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
+    PullRequestRecord, RecordId, SqlStore, open_app_sql_store,
 };
 use workspace_runtime::pull_request_snapshot::{
     DeltaSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
@@ -236,15 +235,12 @@ async fn seed_repository(store: &SqlStore) -> RecordId {
     let account = RecordId::parse(ACCOUNT_ID).expect("account id");
     store
         .upsert_provider_account(ProviderAccountRecord {
-            id: account.clone(),
-            provider_kind: StoredProviderKind::GitHub,
-            deployment: StoredDeployment::Cloud,
-            host: ProviderHost::parse("github.com").expect("host"),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "4711".to_owned(),
-            credential_reference: CredentialReference::parse("keychain:github.com/ngg")
-                .expect("credential"),
             login: Some("octocat".to_owned()),
+            ..crate::record_seed::github_account(
+                account.clone(),
+                "4711".to_owned(),
+                CredentialReference::parse("keychain:github.com/ngg").expect("credential"),
+            )
         })
         .await
         .expect("account");

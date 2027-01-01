@@ -207,11 +207,12 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
             .expect("account registration");
     let account = sql.register_provider_account(registration).await.expect("account stored");
     let cached = store::ProviderRepositoryRecord {
-        id: store::RecordId::generate().expect("repository id"),
-        provider_account_id: account.id.clone(),
-        remote_repository_id: "42".to_owned(),
-        display_name: "repository".to_owned(),
         full_path: FULL_PATH.to_owned(),
+        ..crate::record_seed::group_repository(
+            store::RecordId::generate().expect("repository id"),
+            account.id.clone(),
+            "42".to_owned(),
+        )
     };
     sql.seed_provider_repository(cached.clone()).await.expect("repository stored");
     let service = provider_service_support::restored(

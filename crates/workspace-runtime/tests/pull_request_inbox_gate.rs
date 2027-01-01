@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{future::Future, pin::Pin};
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, PullRequestSyncFailure, RecordId,
-    SqlStore, StoredDeployment, StoredProviderKind, open_app_sql_store,
+    SqlStore, open_app_sql_store,
 };
 use tokio::sync::Notify;
 use workspace_runtime::pull_request_inbox_sweep::{
@@ -83,15 +83,13 @@ async fn peer_sweep_waits_for_active_gui_account_sweep() {
     let peer = store::open_peer_sql_store(directory.path()).expect("peer store");
     let account = RecordId::generate().expect("account id");
     gui.upsert_provider_account(ProviderAccountRecord {
-        id: account.clone(),
-        provider_kind: StoredProviderKind::GitHub,
-        deployment: StoredDeployment::Cloud,
         host: ProviderHost::parse(ACCOUNT_HOST).expect("account host"),
         origin: ACCOUNT_ORIGIN.to_owned(),
-        remote_account_id: ACCOUNT_REMOTE_ID.to_owned(),
-        credential_reference: CredentialReference::parse(ACCOUNT_CREDENTIAL)
-            .expect("account credential"),
-        login: None,
+        ..crate::record_seed::github_account(
+            account.clone(),
+            ACCOUNT_REMOTE_ID.to_owned(),
+            CredentialReference::parse(ACCOUNT_CREDENTIAL).expect("account credential"),
+        )
     })
     .await
     .expect("account persisted");

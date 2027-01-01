@@ -15,9 +15,8 @@ use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::ProviderKind;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{
-    CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
-    RepositoryRecord, ReviewBudget, ReviewRepository, StoredDeployment, StoredProviderKind,
-    open_app_sql_store, start_automatic_review,
+    CredentialReference, ProviderRepositoryRecord, RecordId, RepositoryRecord, ReviewBudget,
+    ReviewRepository, open_app_sql_store, start_automatic_review,
 };
 use tempfile::TempDir;
 use workspace_runtime::automatic_review::{set_default_review_settings, stored_review};
@@ -45,16 +44,11 @@ async fn fixture(enabled: bool) -> Fixture {
     let git_dir = git_engine::repository_identity(checkout.to_str().unwrap()).unwrap();
     let account_id = RecordId::generate().unwrap();
     store
-        .upsert_provider_account(ProviderAccountRecord {
-            id: account_id.clone(),
-            provider_kind: StoredProviderKind::GitHub,
-            deployment: StoredDeployment::Cloud,
-            host: ProviderHost::parse("github.com").unwrap(),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "1001".to_owned(),
-            credential_reference: CredentialReference::parse(CREDENTIAL).unwrap(),
-            login: None,
-        })
+        .upsert_provider_account(crate::record_seed::github_account(
+            account_id.clone(),
+            "1001".to_owned(),
+            CredentialReference::parse(CREDENTIAL).unwrap(),
+        ))
         .await
         .unwrap();
     store

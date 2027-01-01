@@ -364,15 +364,12 @@ async fn linked_submission_fixture() -> LinkedSubmissionFixture {
     let account_id = store::RecordId::generate().expect("account id");
     let first_id = store::RecordId::generate().expect("provider repository id");
     sql.upsert_provider_account(store::ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").expect("host"),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: "fixture".to_owned(),
-        credential_reference: store::CredentialReference::parse("keychain:fixture")
-            .expect("credential reference"),
         login: Some("fixture".to_owned()),
+        ..crate::record_seed::github_account(
+            account_id.clone(),
+            "fixture".to_owned(),
+            store::CredentialReference::parse("keychain:fixture").expect("credential reference"),
+        )
     })
     .await
     .expect("account stored");
@@ -772,14 +769,12 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
         .await
         .unwrap();
         sql.upsert_provider_account(store::ProviderAccountRecord {
-            id: account_id.clone(),
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse("github.com").unwrap(),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "fixture".to_owned(),
-            credential_reference: store::CredentialReference::parse("keychain:fixture").unwrap(),
             login: Some("fixture".to_owned()),
+            ..crate::record_seed::github_account(
+                account_id.clone(),
+                "fixture".to_owned(),
+                store::CredentialReference::parse("keychain:fixture").unwrap(),
+            )
         })
         .await
         .unwrap();
@@ -1023,12 +1018,8 @@ fn pending_review() -> PendingReview {
             remote_pull_request_id: "7".to_owned(),
             number: 7,
             title: "fixture review".to_owned(),
-            base_oid: Some(oid),
-            ..crate::record_seed::open_pull_request(
-                pull_request_id,
-                registered.repository.id,
-                oid.clone(),
-            )
+            base_oid: Some(oid.clone()),
+            ..crate::record_seed::open_pull_request(pull_request_id, registered.repository.id, oid)
         })
         .await
         .unwrap();

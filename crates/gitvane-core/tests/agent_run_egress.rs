@@ -9,7 +9,7 @@ use providers::egress::{
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
 use shared_types::microvm::EgressDenyReason;
 use shared_types::{AgentNetworkPolicy, AppSettings};
@@ -342,18 +342,12 @@ const MODEL_URL: &str = "https://api.anthropic.com/v1/messages";
 const TEST_HANDLE: &str = "keychain:egress-test";
 
 fn account(id: &str) -> AccountProfile {
-    AccountProfile {
-        id: AccountId::try_from(id.to_owned()).expect("account id"),
-        tool: AccountToolKind::ClaudeCode,
-        label: id.to_owned(),
-        credential: AccountCredentialReference::ApiKey { handle: TEST_HANDLE.to_owned() },
-        enabled: true,
-        concurrency_cap: 1,
-        key_account_use: KeyAccountUse::Unasked,
-        run_limit: None,
-        created_at_unix_seconds: 1,
-        updated_at_unix_seconds: 1,
-    }
+    crate::record_seed::enabled_account(
+        AccountId::try_from(id.to_owned()).expect("account id"),
+        AccountToolKind::ClaudeCode,
+        id.to_owned(),
+        AccountCredentialReference::ApiKey { handle: TEST_HANDLE.to_owned() },
+    )
 }
 
 #[test]

@@ -10,7 +10,6 @@ use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSna
 use std::sync::Arc;
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
-    StoredDeployment, StoredProviderKind,
 };
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::pull_request_snapshot::SnapshotFuture;
@@ -77,16 +76,16 @@ fn eviction_skips_pinned_and_open_drops_oldest() {
 async fn seed_snapshots(sql: &store::SqlStore, entries: [(u64, bool, i64); 4]) -> String {
     let account_id = RecordId::generate().expect("account id");
     sql.upsert_provider_account(ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: StoredProviderKind::GitHub,
-        deployment: StoredDeployment::Cloud,
         host: ProviderHost::parse(HOST).expect("provider host"),
         origin: providers::transport::origin::InstanceOrigin::parse(ORIGIN)
             .expect("provider origin")
             .canonical(),
-        remote_account_id: LOGIN.to_owned(),
-        credential_reference: CredentialReference::parse(CREDENTIAL).expect("credential"),
         login: Some(LOGIN.to_owned()),
+        ..crate::record_seed::github_account(
+            account_id.clone(),
+            LOGIN.to_owned(),
+            CredentialReference::parse(CREDENTIAL).expect("credential"),
+        )
     })
     .await
     .expect("account stored");

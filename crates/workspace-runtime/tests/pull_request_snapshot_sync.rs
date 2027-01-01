@@ -15,9 +15,8 @@ use shared_types::pull_request_snapshot::{
 use std::sync::Arc;
 use std::sync::Mutex;
 use store::{
-    CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
-    PullRequestRecord, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
-    open_app_sql_store,
+    CommitOid, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
+    PullRequestRecord, RecordId, SqlStore, open_app_sql_store,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::stored_review_comments;
@@ -252,15 +251,12 @@ pub(crate) async fn seed(store: &SqlStore) -> PullRequestSnapshotKey {
     let account = record_id();
     store
         .upsert_provider_account(ProviderAccountRecord {
-            id: account.clone(),
-            provider_kind: StoredProviderKind::GitHub,
-            deployment: StoredDeployment::Cloud,
-            host: ProviderHost::parse("github.com").expect("host"),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "4711".to_owned(),
-            credential_reference: CredentialReference::parse("keychain:github.com/ngg")
-                .expect("credential"),
             login: Some("octocat".to_owned()),
+            ..crate::record_seed::github_account(
+                account.clone(),
+                "4711".to_owned(),
+                CredentialReference::parse("keychain:github.com/ngg").expect("credential"),
+            )
         })
         .await
         .expect("account");

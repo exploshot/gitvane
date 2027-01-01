@@ -217,16 +217,15 @@ async fn headless_start_reports_unavailable_without_persisting_a_run() {
 
 fn profile(id: &str, label: &str) -> AccountProfile {
     AccountProfile {
-        id: AccountId::try_from(id.to_owned()).unwrap(),
-        tool: AccountToolKind::Codex,
-        label: label.to_owned(),
-        credential: AccountCredentialReference::SubscriptionProfile,
-        enabled: true,
-        concurrency_cap: 1,
         created_at_unix_seconds: TEST_ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: TEST_ACCOUNT_TIMESTAMP,
         key_account_use: shared_types::account_registry::KeyAccountUse::Unasked,
-        run_limit: None,
+        ..crate::record_seed::enabled_account(
+            AccountId::try_from(id.to_owned()).unwrap(),
+            AccountToolKind::Codex,
+            label.to_owned(),
+            AccountCredentialReference::SubscriptionProfile,
+        )
     }
 }
 

@@ -1060,15 +1060,13 @@ fn launch_fixture_from(
         ..crate::record_seed::open_repository(repository_id, &common)
     };
     let account = store::ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").expect("host"),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: "fixture-account".to_owned(),
-        credential_reference: store::CredentialReference::parse("keychain:github.com/ngg")
-            .expect("credential reference"),
         login: Some("fixture".to_owned()),
+        ..crate::record_seed::github_account(
+            account_id.clone(),
+            "fixture-account".to_owned(),
+            store::CredentialReference::parse("keychain:github.com/ngg")
+                .expect("credential reference"),
+        )
     };
     let provider = store::ProviderRepositoryRecord {
         id: provider_id.clone(),

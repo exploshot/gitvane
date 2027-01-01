@@ -4,7 +4,7 @@ use gitvane_core::model_providers::{
 };
 use shared_errors::{Error, MicroVmRefusal};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind, KeyAccountUse,
+    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,17 +38,16 @@ const PROBE_START_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn endpoint_profile(endpoint: &str) -> AccountProfile {
     AccountProfile {
-        id: shared_types::account_registry::AccountId::try_from(ACCOUNT_ID.to_owned())
-            .expect("account ID"),
-        tool: AccountToolKind::Codex,
-        label: "Local Codex".to_owned(),
-        credential: AccountCredentialReference::Endpoint { url: endpoint.to_owned() },
-        enabled: true,
         concurrency_cap: ACCOUNT_CAP,
-        key_account_use: KeyAccountUse::Unasked,
-        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        ..crate::record_seed::enabled_account(
+            shared_types::account_registry::AccountId::try_from(ACCOUNT_ID.to_owned())
+                .expect("account ID"),
+            AccountToolKind::Codex,
+            "Local Codex".to_owned(),
+            AccountCredentialReference::Endpoint { url: endpoint.to_owned() },
+        )
     }
 }
 

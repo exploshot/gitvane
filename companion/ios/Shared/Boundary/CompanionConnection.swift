@@ -43,7 +43,7 @@ protocol CompanionConnection: AnyObject, Sendable {
     func dashboard(refresh: Bool) async throws -> CompanionDashboard
     func issues(query: CompanionIssueQuery) async throws -> CompanionIssueList
     func issue(repository: String, tracker: String?, key: String) async throws -> CompanionIssue
-    func actions() async throws -> [CompanionActionRecord]
+    func actions() async throws -> CompanionActionList
     func act(sequence: UInt64, action: CompanionAction) async throws
 
     func watchRun(runId: String) async throws -> UInt64

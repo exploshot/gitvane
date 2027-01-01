@@ -30,6 +30,7 @@ struct HostSnapshot: Codable {
     var reviewCounts: [String: UInt64]?
     var inbox: CompanionInbox?
     var dashboard: [CompanionDashboardRow]?
+    var dashboardMore: Bool?
 
     private static let failuresShownFor: TimeInterval = 24 * 60 * 60
 

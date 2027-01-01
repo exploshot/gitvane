@@ -28,8 +28,8 @@ struct FixtureWorld: Sendable {
             flows: [
                 CompanionAgentFlow(id: "review", name: "Implement and review", version: 1, onComputer: false, paidByKey: false),
                 CompanionAgentFlow(id: "release", name: "Release train", version: 2, onComputer: true, paidByKey: false),
-            ],
-            executions: [], stamp: "shown")
+            ], flowCount: 2,
+            executions: [], executionCount: 0, stamp: "shown")
     }
 
     var isBusy: Bool { repositories.count > 1 }
@@ -63,7 +63,7 @@ struct FixtureWorld: Sendable {
     ) -> CompanionCommit {
         CompanionCommit(
             id: String(repeating: digit, count: 40), subject: subject, author: author,
-            atSeconds: ago(minutes) / 1_000, names: names)
+            atSeconds: ago(minutes) / 1_000, names: names, nameCount: UInt64(names.count))
     }
 
     static let commits = [
@@ -176,7 +176,7 @@ struct FixtureWorld: Sendable {
             comments: [
                 CompanionIssueComment(author: "ada", body: "I can see it too.", atSeconds: ago(60) / 1_000)
             ],
-            missingComments: false, canComment: true, moves: moves)
+            missingComments: false, canComment: true, moves: moves, moveCount: UInt64(moves.count))
     }
 
     static let quiet = FixtureWorld(repositories: [CompanionRepository(id: "a", name: "gitvane")])

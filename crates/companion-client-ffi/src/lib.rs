@@ -904,6 +904,7 @@ pub struct CompanionCommit {
     pub author: String,
     pub at_seconds: Option<i64>,
     pub names: Vec<String>,
+    pub name_count: u64,
 }
 
 impl From<CoreCommit> for CompanionCommit {
@@ -914,6 +915,7 @@ impl From<CoreCommit> for CompanionCommit {
             author: commit.author,
             at_seconds: commit.at_seconds,
             names: commit.names,
+            name_count: commit.name_count as u64,
         }
     }
 }
@@ -996,6 +998,12 @@ pub struct CompanionWorktreeList {
 #[derive(uniffi::Record)]
 pub struct CompanionApprovalList {
     pub approvals: Vec<CompanionApproval>,
+    pub count: u64,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionActionList {
+    pub actions: Vec<CompanionActionRecord>,
     pub count: u64,
 }
 
@@ -1588,6 +1596,7 @@ pub struct CompanionIssue {
     pub missing_comments: bool,
     pub can_comment: bool,
     pub moves: Vec<CompanionIssueMove>,
+    pub move_count: u64,
 }
 
 impl From<CoreIssue> for CompanionIssue {
@@ -1612,6 +1621,7 @@ impl From<CoreIssue> for CompanionIssue {
                 .into_iter()
                 .map(|offered| CompanionIssueMove { id: offered.id, name: offered.name })
                 .collect(),
+            move_count: issue.move_count as u64,
         }
     }
 }
@@ -1717,7 +1727,9 @@ pub struct CompanionAgentOptions {
     pub branches: Vec<CompanionAgentBranch>,
     pub branch_count: u64,
     pub flows: Vec<CompanionAgentFlow>,
+    pub flow_count: u64,
     pub executions: Vec<CompanionFlowExecution>,
+    pub execution_count: u64,
     pub stamp: String,
 }
 
@@ -1794,6 +1806,8 @@ impl From<CoreAgentOptions> for CompanionAgentOptions {
                     paid_by_key: flow.paid_by_key,
                 })
                 .collect(),
+            flow_count: options.flow_count as u64,
+            execution_count: options.execution_count as u64,
             executions: options
                 .executions
                 .into_iter()
@@ -2410,9 +2424,10 @@ impl CompanionClient {
         Ok(CompanionIssue::from(issue))
     }
 
-    pub async fn actions(&self) -> Result<Vec<CompanionActionRecord>, CompanionError> {
-        let actions = self.core.actions().await.map_err(map_error)?;
-        Ok(actions.into_iter().map(CompanionActionRecord::from).collect())
+    pub async fn actions(&self) -> Result<CompanionActionList, CompanionError> {
+        let (actions, count) = self.core.actions().await.map_err(map_error)?;
+        let actions = actions.into_iter().map(CompanionActionRecord::from).collect();
+        Ok(CompanionActionList { actions, count: count as u64 })
     }
 
     pub async fn act(&self, sequence: u64, action: CompanionAction) -> Result<(), CompanionError> {

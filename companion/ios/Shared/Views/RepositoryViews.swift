@@ -281,6 +281,10 @@ struct RepositoryView: View {
             Text(.agentsTitle)
         } footer: {
             if runs.count > Self.runsShown { Text(.runsShown(Self.runsShown)) }
+            if host.mayStartAgents, let flows = host.executions[repository.id],
+                let count = host.executionCounts[repository.id], UInt64(flows.count) < count {
+                Text(.listShortened(flows.count, Int(clamping: count)))
+            }
         }
         .surfaceRow()
     }

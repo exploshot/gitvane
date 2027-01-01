@@ -517,7 +517,11 @@ pub struct CompanionAgentOptions {
     #[serde(default)]
     pub branch_count: usize,
     pub flows: Vec<CompanionAgentFlow>,
+    #[serde(default)]
+    pub flow_count: usize,
     pub executions: Vec<CompanionFlowExecution>,
+    #[serde(default)]
+    pub execution_count: usize,
     pub stamp: String,
 }
 
@@ -1033,6 +1037,8 @@ pub enum CompanionReply {
     },
     Actions {
         actions: Vec<CompanionActionRecord>,
+        #[serde(default)]
+        count: usize,
     },
     Run {
         run: CompanionRun,
@@ -1074,6 +1080,8 @@ pub struct CompanionCommit {
     pub author: String,
     pub at_seconds: Option<i64>,
     pub names: Vec<String>,
+    #[serde(default)]
+    pub name_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1249,6 +1257,8 @@ pub struct CompanionIssue {
     pub missing_comments: bool,
     pub can_comment: bool,
     pub moves: Vec<CompanionIssueMove>,
+    #[serde(default)]
+    pub move_count: usize,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

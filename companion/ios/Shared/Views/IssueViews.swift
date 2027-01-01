@@ -284,6 +284,10 @@ struct IssueView: View {
                         Text(verbatim: title(of: move))
                     }
                 }
+            } footer: {
+                if UInt64(issue.moves.count) < issue.moveCount {
+                    Text(.listShortened(issue.moves.count, Int(clamping: issue.moveCount)))
+                }
             }
             .disabled(!host.isConnected || host.isActing)
             .surfaceRow()

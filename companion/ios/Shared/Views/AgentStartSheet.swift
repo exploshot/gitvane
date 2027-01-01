@@ -136,6 +136,9 @@ struct AgentStartSheet: View {
             if UInt64(options.branches.count) < options.branchCount {
                 Text(.listShortened(options.branches.count, Int(clamping: options.branchCount)))
             }
+            if startsFlow && UInt64(options.flows.count) < options.flowCount {
+                Text(.listShortened(options.flows.count, Int(clamping: options.flowCount)))
+            }
         }
         .surfaceRow()
         Section {

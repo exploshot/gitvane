@@ -93,7 +93,8 @@ struct OverviewView: View {
 
     @ViewBuilder
     private func attention(_ rows: [CompanionDashboardRow]) -> some View {
-        if !rows.isEmpty {
+        let isCut = host.snapshot.dashboardMore == true
+        if !rows.isEmpty || isCut {
             Section {
                 ForEach(rows, id: \.repository) { row in
                     let repository = CompanionRepository(id: row.repository, name: row.name)
@@ -102,6 +103,8 @@ struct OverviewView: View {
                 .surfaceRow()
             } header: {
                 Text(.overviewRepositories)
+            } footer: {
+                if isCut { Text(.dashboardShortened) }
             }
         }
     }

@@ -833,9 +833,9 @@ impl CompanionClient {
         }
     }
 
-    pub async fn actions(&self) -> Result<Vec<CompanionActionRecord>> {
+    pub async fn actions(&self) -> Result<(Vec<CompanionActionRecord>, usize)> {
         match self.request(CompanionRequest::Actions).await? {
-            CompanionReply::Actions { actions } => Ok(actions),
+            CompanionReply::Actions { actions, count } => Ok((actions, count)),
             _ => self.unexpected(),
         }
     }

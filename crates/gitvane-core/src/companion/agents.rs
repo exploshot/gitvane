@@ -422,11 +422,13 @@ async fn listed_flows(
     session: &DashboardSession,
     services: &Arc<RunServices>,
     local: &str,
-) -> Result<Vec<CompanionAgentFlow>> {
+) -> Result<(Vec<CompanionAgentFlow>, usize)> {
     let store = session.store();
     let mut flows = Vec::new();
-    let summaries = flow_library::list(&store).await?;
-    for summary in summaries.into_iter().filter(|held| !held.archived).take(MAX_AGENT_FLOWS) {
+    let mut summaries = flow_library::list(&store).await?;
+    summaries.retain(|held| !held.archived);
+    let count = summaries.len();
+    for summary in summaries.into_iter().take(MAX_AGENT_FLOWS) {
         let record = store.get_flow(summary.id.clone()).await?;
         let (version, on_computer, paid_by_key) = match record.versions.into_iter().last() {
             Some(latest) => {
@@ -449,15 +451,16 @@ async fn listed_flows(
         let id = summary.id;
         flows.push(CompanionAgentFlow { id, name, version, on_computer, paid_by_key });
     }
-    Ok(flows)
+    Ok((flows, count))
 }
 
 async fn listed_executions(
     session: &DashboardSession,
     path: &Path,
-) -> Result<Vec<CompanionFlowExecution>> {
+) -> Result<(Vec<CompanionFlowExecution>, usize)> {
     let common = session.granted_common(path)?;
     let mut executions = Vec::new();
+    let mut count = 0;
     for execution in flow_service::list_live_executions(&session.store()).await? {
         let interrupted = match execution.state {
             FlowExecutionState::Interrupted => true,
@@ -475,6 +478,10 @@ async fn listed_executions(
         if session.granted_common(repository).ok().as_ref() != Some(&common) {
             continue;
         }
+        count += 1;
+        if executions.len() == MAX_FLOW_EXECUTIONS {
+            continue;
+        }
         executions.push(CompanionFlowExecution {
             execution: execution.id,
             revision: execution.revision,
@@ -482,11 +489,8 @@ async fn listed_executions(
             flow: text(&execution.definition.name),
             title: text(&execution.package.title),
         });
-        if executions.len() == MAX_FLOW_EXECUTIONS {
-            break;
-        }
     }
-    Ok(executions)
+    Ok((executions, count))
 }
 
 async fn options(
@@ -498,7 +502,7 @@ async fn options(
     let local =
         path.to_str().ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?.to_owned();
     let place = place(&services, &local)?;
-    let executions = listed_executions(session, path).await?;
+    let (executions, execution_count) = listed_executions(session, path).await?;
     let choice = match place {
         CompanionAgentPlace::Computer if !executions_only => RepositoryAgentChoice::OnThisComputer,
         CompanionAgentPlace::MicroVm if !executions_only => RepositoryAgentChoice::InMicroVm,
@@ -514,7 +518,9 @@ async fn options(
                 branches: Vec::new(),
                 branch_count: 0,
                 flows: Vec::new(),
+                flow_count: 0,
                 executions,
+                execution_count,
                 stamp: String::new(),
             });
         }
@@ -539,7 +545,7 @@ async fn options(
     let registry = store.load_configured_account_registry()?;
     let accounts = listed_accounts(&registry)?;
     let automatic_paid_by_key = automatic_may_pay_by_key(&registry);
-    let flows = listed_flows(session, &services, &local).await?;
+    let (flows, flow_count) = listed_flows(session, &services, &local).await?;
     let status = agent_settings_status(&app_data_dir()?, Some(choice)).await?;
     let ready = agent_setup_gaps(&registry, &status, Some(choice)).await?.is_empty();
     let stated = format!("{place:?}{accounts:?}{automatic_paid_by_key}{flows:?}");
@@ -551,7 +557,9 @@ async fn options(
         branches,
         branch_count,
         flows,
+        flow_count,
         executions,
+        execution_count,
         stamp: encode_hex(&digest(stated.as_bytes())),
     })
 }

@@ -145,25 +145,23 @@ fn short_name(reference: &str) -> Option<&str> {
     REFERENCE_PREFIXES.iter().find_map(|prefix| reference.strip_prefix(prefix))
 }
 
-fn names(references: &[GraphPageRef]) -> BTreeMap<&str, Vec<String>> {
-    let mut names = BTreeMap::<&str, Vec<String>>::new();
+fn names(references: &[GraphPageRef]) -> BTreeMap<&str, Vec<&str>> {
+    let mut names = BTreeMap::<&str, Vec<&str>>::new();
     for reference in references {
         let Some(name) = short_name(&reference.full_name) else { continue };
-        let held = names.entry(&reference.target_sha).or_default();
-        if held.len() < MAX_NAMES_PER_COMMIT {
-            held.push(text(name));
-        }
+        names.entry(&reference.target_sha).or_default().push(name);
     }
     names
 }
 
-fn commit(node: &CommitNode, names: Vec<String>) -> CompanionCommit {
+fn commit(node: &CommitNode, named: Vec<&str>) -> CompanionCommit {
     CompanionCommit {
         id: node.sha.clone(),
         subject: text(&node.summary),
         author: text(&node.author.name),
         at_seconds: Some(node.author.timestamp),
-        names,
+        name_count: named.len(),
+        names: named.into_iter().take(MAX_NAMES_PER_COMMIT).map(text).collect(),
     }
 }
 
@@ -174,6 +172,7 @@ fn stash_commit(stash: &StashEntry) -> CompanionCommit {
         author: String::new(),
         at_seconds: stash.created_at,
         names: stash.branch_name.as_deref().map(text).into_iter().collect(),
+        name_count: usize::from(stash.branch_name.is_some()),
     }
 }
 
@@ -604,6 +603,7 @@ impl RepositoryReader {
                 author: text(&entry.author),
                 at_seconds: Some(entry.timestamp),
                 names: Vec::new(),
+                name_count: 0,
             })
             .collect();
         let history = CompanionHistory { branch: None, commits, next: None, cut };

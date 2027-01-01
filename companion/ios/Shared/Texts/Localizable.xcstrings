@@ -1579,6 +1579,23 @@
         }
       }
     },
+    "dashboardShortened" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geprüft werden nur die ersten Repositorys. Der Rest ist nur am Computer."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the first repositories are checked. The rest is only on the computer."
+          }
+        }
+      }
+    },
     "delete" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3592,6 +3609,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The computer cannot be reached"
+          }
+        }
+      }
+    },
+    "listCut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt %1$lld. Der Rest ist nur am Computer."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows %1$lld. The rest is only on the computer."
           }
         }
       }

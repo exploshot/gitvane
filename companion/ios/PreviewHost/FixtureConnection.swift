@@ -126,12 +126,12 @@ actor FixtureConnection: CompanionConnection {
         let listed = world.reviews[repository] ?? []
         return CompanionReviewList(reviews: listed, count: UInt64(listed.count))
     }
-    func actions() async throws -> [CompanionActionRecord] {
+    func actions() async throws -> CompanionActionList {
         if losesNextRead {
             losesNextRead = false
             throw CompanionError.Unanswered
         }
-        return world.actions
+        return CompanionActionList(actions: world.actions, count: UInt64(world.actions.count))
     }
 
     func reviewSummary(repository: String, number: UInt64) async throws -> CompanionReviewSummary {

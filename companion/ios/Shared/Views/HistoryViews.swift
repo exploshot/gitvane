@@ -210,7 +210,9 @@ struct BranchesView: View {
         } header: {
             Text(.tagsTitle)
         } footer: {
-            if UInt64(refs.tags.count) < refs.tagCount || refs.tagsMore {
+            if refs.tagsMore {
+                Text(.listCut(refs.tags.count))
+            } else if UInt64(refs.tags.count) < refs.tagCount {
                 Text(.listShortened(refs.tags.count, Int(clamping: refs.tagCount)))
             }
         }
@@ -309,14 +311,20 @@ private struct CommitLink: View {
     var body: some View {
         let reference = CommitReference(repository: repository, commit: commit.id, stash: stash)
         NavigationLink(value: Destination.commit(reference)) {
-            EntryRow(
-                context: context,
-                date: commit.atSeconds.map { Date(timeIntervalSince1970: Double($0)) },
-                title: HostText.line(commit.subject),
-                detail: commit.names.isEmpty
-                    ? nil : commit.names.map { HostText.revealed($0) }.joined(separator: ", ")
-            ) {
-                EmptyView()
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
+                EntryRow(
+                    context: context,
+                    date: commit.atSeconds.map { Date(timeIntervalSince1970: Double($0)) },
+                    title: HostText.line(commit.subject),
+                    detail: commit.names.isEmpty
+                        ? nil : commit.names.map { HostText.revealed($0) }.joined(separator: ", ")
+                ) {
+                    EmptyView()
+                }
+                if UInt64(commit.names.count) < commit.nameCount {
+                    Text(.listShortened(commit.names.count, Int(clamping: commit.nameCount)))
+                        .font(.caption).foregroundStyle(Palette.muted)
+                }
             }
         }
     }

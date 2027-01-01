@@ -1394,11 +1394,12 @@ impl CompanionHost {
         self.serving_since_ms.get_or_try_init(|| async { now_ms() }).await.copied()
     }
 
-    async fn actions(&self, device: String) -> Result<Vec<CompanionActionRecord>> {
+    async fn actions(&self, device: String) -> Result<(Vec<CompanionActionRecord>, usize)> {
         let since = self.serving_since_ms().await?;
         let store = self.session.store();
         run_blocking(COMPANION_OPERATION, move || {
             let mut actions = store::list_companion_actions(&store, Some(&device))?;
+            let count = actions.len();
             actions.truncate(MAX_ACTIONS_SHOWN);
             let interrupted = actions.iter_mut().filter(|action| {
                 action.outcome == CompanionOutcome::Started && action.at_ms < since
@@ -1418,7 +1419,7 @@ impl CompanionHost {
                 let settled = CompanionActionRecord { outcome, ..action.clone() };
                 *action = store::settle_companion_action(&store, &settled)?;
             }
-            Ok(actions)
+            Ok((actions, count))
         })
         .await
     }
@@ -1511,7 +1512,8 @@ impl CompanionHost {
                 return self.watch(&device, run_id, &replies).await;
             }
             CompanionRequest::Actions => {
-                CompanionReply::Actions { actions: self.actions(device.to_hex()).await? }
+                let (actions, count) = self.actions(device.to_hex()).await?;
+                CompanionReply::Actions { actions, count }
             }
             CompanionRequest::Act { sequence, action } => {
                 self.act(&device, sequence, action).await?;

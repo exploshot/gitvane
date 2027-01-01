@@ -373,6 +373,10 @@ impl CompanionHost {
                     Some(held) => shown_comments(held)?,
                     None => (Vec::new(), true),
                 };
+                let moves = match may_write {
+                    true => forge_transitions(&repository, &issue),
+                    false => Vec::new(),
+                };
                 CompanionIssue {
                     row: forge_row(&issue),
                     author: Some(text(&issue.author)),
@@ -380,10 +384,8 @@ impl CompanionHost {
                     comments,
                     missing_comments: cut || details.is_some_and(|details| details.partial),
                     can_comment: true,
-                    moves: match may_write {
-                        true => forge_transitions(&repository, &issue),
-                        false => Vec::new(),
-                    },
+                    move_count: moves.len(),
+                    moves,
                 }
             }
             Found::Tracker { service, connection, issue, .. } => {
@@ -393,9 +395,9 @@ impl CompanionHost {
                     Some(held) => shown_comments(held)?,
                     None => (Vec::new(), true),
                 };
-                let moves = match may_write {
+                let (moves, move_count) = match may_write {
                     true => self.tracker_moves(&service, *connection, &issue.issue_id).await,
-                    false => Vec::new(),
+                    false => (Vec::new(), 0),
                 };
                 CompanionIssue {
                     row: tracker_row(&issue),
@@ -410,6 +412,7 @@ impl CompanionHost {
                     missing_comments: cut || details.is_some_and(|details| details.partial),
                     can_comment: true,
                     moves,
+                    move_count,
                 }
             }
         };
@@ -445,19 +448,23 @@ impl CompanionHost {
         service: &TrackerService,
         connection: TrackerConnection,
         key: &str,
-    ) -> Vec<CompanionIssueMove> {
+    ) -> (Vec<CompanionIssueMove>, usize) {
         match service.issue_transitions(connection, key.to_owned()).await {
-            Ok(offered) => offered
-                .into_iter()
-                .take(MAX_ISSUE_MOVES)
-                .map(|transition| CompanionIssueMove {
-                    name: text(&transition.name),
-                    id: transition.id,
-                })
-                .collect(),
+            Ok(offered) => {
+                let count = offered.len();
+                let moves = offered
+                    .into_iter()
+                    .take(MAX_ISSUE_MOVES)
+                    .map(|transition| CompanionIssueMove {
+                        name: text(&transition.name),
+                        id: transition.id,
+                    })
+                    .collect();
+                (moves, count)
+            }
             Err(error) => {
                 tracing::warn!(code = error.code(), "the states of an issue were not read");
-                Vec::new()
+                (Vec::new(), 0)
             }
         }
     }

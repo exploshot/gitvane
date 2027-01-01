@@ -221,7 +221,7 @@ async fn a_confirmed_phone_reads_and_acts_until_it_is_revoked() {
     for sequence in kept {
         refused(client.act(sequence, cancel.clone()).await, CompanionRejection::CapabilityMissing);
     }
-    let actions = client.actions().await.unwrap();
+    let (actions, _) = client.actions().await.unwrap();
     let mut logged: Vec<_> = actions.iter().map(|record| record.sequence).collect();
     logged.sort_unstable();
     assert_eq!(logged, kept);

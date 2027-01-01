@@ -66,6 +66,7 @@ final class HostModel {
     private(set) var workspaces: [String: CompanionWorkspace] = [:]
     private(set) var agents: [String: CompanionAgentOptions] = [:]
     private(set) var executions: [String: [CompanionFlowExecution]] = [:]
+    private(set) var executionCounts: [String: UInt64] = [:]
     private(set) var startedRun: String?
     var starting: AgentStartRequest?
     var blockedSwitch: BlockedSwitch?
@@ -73,6 +74,7 @@ final class HostModel {
     private(set) var rewrites = 0
     private(set) var rejectedPush: String?
     private(set) var actions: [CompanionActionRecord] = []
+    private(set) var actionCount: UInt64 = 0
     private(set) var toolCalls: [CompanionToolCall] = []
     private var toolCallRight: Right?
     private var lacksToolCalls = false
@@ -267,11 +269,11 @@ final class HostModel {
     private func readOverview(_ connection: any CompanionConnection) async {
         do {
             async let approvals = connection.approvals()
-            async let actions = connection.actions()
+            async let recorded = connection.actions()
             try await readToolCalls(connection)
             snapshot.repositories = try await connection.repositories()
             snapshot.keep(try await approvals)
-            self.actions = try await actions
+            keep(try await recorded)
             await readDashboard(connection, asking: false)
             snapshot.keepOnlyKnownRepositories()
             try await readEach { try await connection.runs(repository: $0) } into: {
@@ -282,6 +284,11 @@ final class HostModel {
         } catch {
             report(error)
         }
+    }
+
+    private func keep(_ listed: CompanionActionList) {
+        actions = listed.actions
+        actionCount = listed.count
     }
 
     private func readToolCalls(_ connection: any CompanionConnection) async throws {
@@ -302,9 +309,12 @@ final class HostModel {
 
     private func readDashboard(_ connection: any CompanionConnection, asking: Bool) async {
         do {
-            snapshot.dashboard = try await connection.dashboard(refresh: asking).repositories
+            let read = try await connection.dashboard(refresh: asking)
+            snapshot.dashboard = read.repositories
+            snapshot.dashboardMore = read.more
         } catch CompanionError.Refused(code: Refusal.malformedRequest) {
             snapshot.dashboard = nil
+            snapshot.dashboardMore = nil
         } catch {
             report(error)
         }
@@ -440,9 +450,9 @@ final class HostModel {
     func refreshExecutions(_ repository: String) async {
         guard isConnected, mayStartAgents else { return }
         await reading(reports: false) {
-            executions[repository] = try await connection.agentOptions(
-                repository: repository, executionsOnly: true
-            ).executions
+            let read = try await connection.agentOptions(repository: repository, executionsOnly: true)
+            executions[repository] = read.executions
+            executionCounts[repository] = read.executionCount
         }
     }
 
@@ -636,7 +646,7 @@ final class HostModel {
         guard isConnected, let attempt = unsent[key]?.attempt else { return false }
         var isSent = false
         await reading(reports: false) {
-            actions = try await connection.actions()
+            keep(try await connection.actions())
             guard let recorded = actions.first(where: { $0.sequence == attempt.sequence }),
                 recorded.outcome.isCarriedOut
             else { return }
@@ -689,7 +699,7 @@ final class HostModel {
         if settled[key]?.isSameRequest(as: action) == true { return .sent(isSameRequest: true) }
         guard let attempt = unsent[key]?.attempt else { return .none }
         guard isConnected else { throw CompanionError.NotConnected }
-        actions = try await connection.actions()
+        keep(try await connection.actions())
         let recorded = actions.first { $0.sequence == attempt.sequence }
         if attempt.isUnknown, recorded?.outcome.isCarriedOut != true, recorded?.outcome != .started {
             forget(attemptFor: key)
@@ -858,7 +868,7 @@ final class HostModel {
 
     private func outcome(of sequence: UInt64) async throws -> Recorded {
         for read in 1...Self.outcomeReads {
-            actions = try await connection.actions()
+            keep(try await connection.actions())
             guard let recorded = actions.first(where: { $0.sequence == sequence }) else {
                 return .missing
             }

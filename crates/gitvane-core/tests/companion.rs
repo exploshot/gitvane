@@ -1716,7 +1716,7 @@ async fn an_action_left_open_by_an_earlier_run_of_the_computer_is_reported_unkno
     };
     store::begin_companion_action(store, &running).unwrap();
 
-    let CompanionReply::Actions { actions } =
+    let CompanionReply::Actions { actions, .. } =
         reviewed.reply(CompanionRequest::Actions).await.unwrap()
     else {
         panic!("no actions");
@@ -2212,6 +2212,23 @@ async fn a_phone_is_told_that_the_computer_left_tags_out_of_its_own_list() {
     let CompanionReply::Refs { refs } = reply else { panic!("no references: {reply:?}") };
     assert!(refs.tags_more);
     assert!(!refs.tags.is_empty() && refs.tags.len() <= refs.tag_count);
+}
+
+#[tokio::test]
+async fn a_phone_is_told_how_many_names_a_commit_carries() {
+    const TAGS: usize = 7;
+    let browsed = browsed().await;
+    let repository = git2::Repository::open(browsed.directory.path()).unwrap();
+    let head = git2::Oid::from_str(&committed(&repository, "one\n")).unwrap();
+    for index in 0..TAGS {
+        repository.reference(&format!("refs/tags/v{index}"), head, false, "test").unwrap();
+    }
+
+    let history = browsed.history(None, None).await.unwrap();
+
+    let commit = history.commits.first().unwrap();
+    assert!(commit.names.len() < commit.name_count);
+    assert!(commit.name_count > TAGS);
 }
 
 fn answer_hanging_read(fifo: &Path) -> bool {

@@ -195,6 +195,10 @@ struct ComputerView: View {
             }
         } header: {
             Text(.actionsTitle)
+        } footer: {
+            if UInt64(host.actions.count) < host.actionCount {
+                Text(.listShortened(host.actions.count, Int(clamping: host.actionCount)))
+            }
         }
         .surfaceRow()
     }

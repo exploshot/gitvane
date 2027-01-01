@@ -455,9 +455,12 @@ where
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: repository.to_path_buf() })?
         .to_owned();
     let (from, through) = period.into_inner();
-    let bounds =
-        run_blocking(PERIOD_OPERATION, move || engine_git::period_bounds(&root, from, through))
-            .await?;
+    let bounds = run_blocking(PERIOD_OPERATION, move || {
+        workspace_runtime::jujutsu::with_own_head(Path::new(&root), || {
+            engine_git::period_bounds(&root, from, through)
+        })
+    })
+    .await?;
     let Some(engine_git::PeriodBounds { head, base }) = bounds else {
         return Ok(None);
     };
@@ -524,7 +527,10 @@ fn working_documents(
         paths.iter().flat_map(|path| origin_documents(path)).filter(searched).collect();
     wanted.extend(license_sources().map(str::to_owned));
     let mut incomplete = None;
-    match engine_git::resolve_revision(root, WORKING_BASE_REVISION) {
+    let base = workspace_runtime::jujutsu::with_own_head(worktree, || {
+        engine_git::resolve_revision(root, WORKING_BASE_REVISION)
+    });
+    match base {
         Ok(oid) => {
             let source = RevisionBlobSource::open(root)?;
             let (listing, cut) = list_documents(&source.revision(&oid)?, ecosystems)?;

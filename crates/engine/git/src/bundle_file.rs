@@ -205,18 +205,7 @@ fn listed_refs(references: References<'_>) -> Result<Vec<ListedRef>, Error> {
 }
 
 pub(crate) fn head_target(repo: &Repository) -> Result<Option<Oid>, Error> {
-    match repo.head() {
-        Ok(head) => Ok(head.target()),
-        Err(error)
-            if matches!(
-                error.code(),
-                git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(git_err(OPERATION, error)),
-    }
+    Ok(crate::staging::head_commit(repo)?.map(|commit| commit.id()))
 }
 
 fn resolve_all(repo: &Repository) -> Result<Wanted, Error> {
@@ -245,8 +234,9 @@ fn resolve_endpoint(repo: &Repository, text: &str, file: &str) -> Result<Endpoin
             head_target(repo)?.ok_or_else(|| refused(file, "HEAD does not point at a commit"))?;
         return Ok(Endpoint { tip, name: Some(HEAD_REVISION.as_bytes().to_vec()) });
     }
+    let named = crate::own_head::revision(repo, text)?;
     let (object, reference) = repo
-        .revparse_ext(text)
+        .revparse_ext(&named)
         .map_err(|_| refused(file, format!("unreadable revision {text}")))?;
     let name = reference.map(|reference| reference.name_bytes().to_vec());
     Ok(Endpoint { tip: object.id(), name })

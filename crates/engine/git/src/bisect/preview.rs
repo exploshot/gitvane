@@ -14,6 +14,7 @@ pub fn preview_bisect(
     environment: GitEnvironmentPolicy,
 ) -> Result<BisectPreview, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::own_head::require_own(&repo)?;
     super::validate_bisect_paths(&request.paths)?;
     let good_id = crate::revision::revparse_peeled(&repo, &request.good, ObjectType::Commit)?.id();
     let bad_id = crate::revision::revparse_peeled(&repo, &request.bad, ObjectType::Commit)?.id();

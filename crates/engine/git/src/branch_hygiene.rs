@@ -271,6 +271,10 @@ pub(crate) fn landed_note(
     let defaults = crate::branches::default_branch_names(repository)?;
     let mut bases = Vec::new();
     match repository.head() {
+        _ if crate::own_head::is_borrowed(repository) => bases.extend(
+            crate::own_head::own_branch(repository)?
+                .map(|branch| format!("{LOCAL_BRANCH_REF_PREFIX}{branch}")),
+        ),
         Ok(head) => bases.push(head.name().map_err(failed)?.to_owned()),
         Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {}
         Err(err) => return Err(failed(err)),
@@ -736,7 +740,7 @@ enum BranchListing {
 fn branch_listing(repository: &Repository, branch: &Branch<'_>) -> Result<BranchListing, Error> {
     let full_ref = reference_name(branch.get())?;
     let branch_name = branch_short_name(branch)?;
-    let is_head = branch.is_head();
+    let is_head = crate::own_head::is_head(repository, branch);
     let Some(tip) = branch.get().target() else {
         return Ok(BranchListing::Unresolved(UnresolvedBranch {
             branch_name,

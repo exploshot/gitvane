@@ -151,14 +151,10 @@ fn tracked_lfs_url(
     remote_name: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<String>, Error> {
-    let head = match repo.head() {
-        Ok(head) => head,
-        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {
-            return Ok(None);
-        }
-        Err(error) => return Err(git_err(LFS_ENDPOINT_OPERATION, error)),
+    let Some(head) = crate::staging::head_commit(repo)? else {
+        return Ok(None);
     };
-    let tree = head.peel_to_tree().map_err(|error| git_err(LFS_ENDPOINT_OPERATION, error))?;
+    let tree = head.tree().map_err(|error| git_err(LFS_ENDPOINT_OPERATION, error))?;
     let Some(entry) = tree.get_name(LFSCONFIG_FILE_NAME) else {
         return Ok(None);
     };

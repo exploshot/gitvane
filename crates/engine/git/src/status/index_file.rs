@@ -114,6 +114,7 @@ pub(crate) fn is_plain_index(path: &Path, format: ObjectFormat) -> Result<bool, 
 
 impl IndexFile {
     pub(super) fn read(repo: &Repository) -> Result<Self, Error> {
+        crate::own_head::require_own(repo)?;
         let path = &index_path(repo);
         let mut file = match std::fs::File::open(path) {
             Ok(file) => file,

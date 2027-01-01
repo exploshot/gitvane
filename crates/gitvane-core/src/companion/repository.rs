@@ -347,8 +347,9 @@ impl RepositoryReader {
                 Some(name) => engine_git::reference_commit(path, &name)?,
                 None => None,
             };
-            let snapshot =
-                engine_git::capture_commit_graph_refs_bounded(path, MAX_SCANNED_REFERENCES)?;
+            let snapshot = workspace_runtime::jujutsu::with_own_tips(Path::new(path), || {
+                engine_git::capture_commit_graph_refs_bounded(path, MAX_SCANNED_REFERENCES)
+            })?;
             Ok((named, snapshot))
         })
         .await?;

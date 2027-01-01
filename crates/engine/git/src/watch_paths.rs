@@ -145,7 +145,9 @@ impl WatchedWorktree {
             return Ok(true);
         }
         let mut index = self.repository.index().map_err(|error| git_err(OPERATION, error))?;
-        index.read(false).map_err(|error| git_err(OPERATION, error))?;
+        if !crate::own_head::is_borrowed(&self.repository) {
+            index.read(false).map_err(|error| git_err(OPERATION, error))?;
+        }
         indexes_at_or_under(&index, relative)
     }
 }

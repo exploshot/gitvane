@@ -21,6 +21,7 @@ pub fn history_reorder_preflight(
     repo_path: &str,
     branch_name: &str,
 ) -> Result<HistoryReorderPreflight, Error> {
+    crate::own_head::require_own(&open_repository(repo_path)?)?;
     let branches = list_branch_refs(repo_path)?;
     let branch = branches
         .iter()

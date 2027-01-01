@@ -291,6 +291,9 @@ fn return_message(repo: &Repository, branch: &str) -> Result<String, Error> {
 }
 
 fn head_state(repo: &Repository) -> Result<(Option<Oid>, Option<String>), Error> {
+    if let Some(own) = crate::own_head::held(repo)? {
+        return Ok(own);
+    }
     match repo.head() {
         Ok(head) => Ok((
             Some(head.peel_to_commit().map_err(|error| git_err(SWITCH, error))?.id()),
@@ -309,6 +312,9 @@ fn head_state(repo: &Repository) -> Result<(Option<Oid>, Option<String>), Error>
 
 pub fn unborn_branch(repo_path: &str) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;
+    if crate::own_head::is_borrowed(&repo) {
+        return crate::own_head::own_branch(&repo);
+    }
     symbolic_head_branch(&repo).map_err(|error| git_err(SWITCH, error))
 }
 

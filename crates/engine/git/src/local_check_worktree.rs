@@ -151,6 +151,7 @@ fn recover_locked(repository: &Repository, name: &str, path: &Path) -> Result<()
 
 pub fn preview_source_context(repo_path: &str) -> Result<(PathBuf, Option<String>), Error> {
     let repository = open_repository(repo_path)?;
+    crate::own_head::require_own(&repository)?;
     let root = repository
         .workdir()
         .ok_or_else(|| Error::Validation { reason: NON_BARE_REQUIRED.to_owned() })?;

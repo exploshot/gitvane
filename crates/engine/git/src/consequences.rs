@@ -21,6 +21,16 @@ pub fn preview_destructive_operation(
     operation: &DestructiveOperation,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<OperationConsequence> {
+    if !matches!(
+        operation,
+        DestructiveOperation::DeleteBranches { .. }
+            | DestructiveOperation::DeleteTag { .. }
+            | DestructiveOperation::DropStash { .. }
+            | DestructiveOperation::DiscardFiles { .. }
+            | DestructiveOperation::RemoveWorktreeWithBranch { .. }
+    ) {
+        crate::own_head::require_own(&crate::repository::open_repository(repo_path)?)?;
+    }
     let mut preview = match operation {
         DestructiveOperation::HistoryEdit { .. } | DestructiveOperation::RewriteRange { .. } => {
             Ok(OperationConsequence::unchanged(operation.clone()))

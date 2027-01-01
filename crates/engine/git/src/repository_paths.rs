@@ -72,6 +72,7 @@ fn git_path(repository: &Repository, name: &str) -> Result<PathBuf, Error> {
         return Err(Error::Validation { reason: NAME_NOT_INSIDE.to_owned() });
     }
     if relative == Path::new(INDEX_NAME) {
+        crate::own_head::require_own(repository)?;
         return Ok(index_path(repository));
     }
     if let Ok(hook) = relative.strip_prefix(HOOKS_NAME) {
@@ -83,6 +84,9 @@ fn git_path(repository: &Repository, name: &str) -> Result<PathBuf, Error> {
     }
     let shared = SHARED_ENTRIES.iter().any(|entry| relative.starts_with(entry))
         && !PER_WORKTREE_ENTRIES.iter().any(|entry| relative.starts_with(entry));
+    if !shared {
+        crate::own_head::require_own(repository)?;
+    }
     let directory = if shared { repository.commondir() } else { repository.path() };
     Ok(canonical(directory)?.join(relative))
 }

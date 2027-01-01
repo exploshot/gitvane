@@ -8,6 +8,22 @@ fn store(root: &Path, target: &str) {
     std::fs::write(store.join("git_target"), target).unwrap();
 }
 
+fn list(main: &Path, place: &str) {
+    let index = main.join(".jj/repo/workspace_store/index");
+    std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+    let length = u8::try_from(place.len()).unwrap();
+    let mut listed = vec![0x0a, length + 2, 0x12, length];
+    listed.extend_from_slice(place.as_bytes());
+    std::fs::write(index, listed).unwrap();
+}
+
+fn refuses(folder: &Path) -> bool {
+    matches!(
+        hidden_git_directory(folder),
+        Err(Error::Jujutsu { refusal: JujutsuRefusal::UnsupportedStore, .. })
+    )
+}
+
 #[test]
 fn only_a_git_folder_of_the_same_repository_is_opened_behind_jujutsu() {
     let directory = tempfile::tempdir().unwrap();
@@ -20,6 +36,10 @@ fn only_a_git_folder_of_the_same_repository_is_opened_behind_jujutsu() {
 
     std::fs::create_dir_all(second.join(".jj")).unwrap();
     std::fs::write(second.join(".jj/repo"), "../../main/.jj/repo").unwrap();
+    assert!(refuses(&second));
+    list(&main, "../../../elsewhere");
+    assert!(refuses(&second));
+    list(&main, "../../../second");
     assert_eq!(hidden_git_directory(&second).unwrap(), Some(hidden));
 
     std::fs::create_dir(main.join(".git")).unwrap();
@@ -28,8 +48,5 @@ fn only_a_git_folder_of_the_same_repository_is_opened_behind_jujutsu() {
     assert_eq!(hidden_git_directory(&second).unwrap(), Some(main.join(".git")));
 
     store(&other, "../../../../main/.git");
-    assert!(matches!(
-        hidden_git_directory(&other),
-        Err(Error::Jujutsu { refusal: JujutsuRefusal::UnsupportedStore, .. })
-    ));
+    assert!(refuses(&other));
 }

@@ -42,6 +42,9 @@ const INCOMPATIBLE_MARKERS: [&str; 7] = [
 
 pub fn merge_recovery_state(repo_path: &str) -> Result<MergeRecoveryState, Error> {
     let repo = open_repository(repo_path)?;
+    if crate::own_head::is_borrowed(&repo) {
+        return Ok(MergeRecoveryState::Idle);
+    }
     if repo.state() == RepositoryState::Clean {
         if repo.index().map_err(git_error)?.has_conflicts() {
             return Err(refusal(MergeRecoveryRejection::UnsupportedState));

@@ -37,6 +37,7 @@ pub fn read_stack_branch_summaries(
     }
     let repository = open_repository(repo_path)?;
     let checked_out = match repository.head() {
+        _ if crate::own_head::is_borrowed(&repository) => crate::own_head::own_branch(&repository)?,
         Ok(head) => Some(head.shorthand().map_err(|error| git_err(OPERATION, error))?.to_string()),
         Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
         Err(error) => return Err(git_err(OPERATION, error)),

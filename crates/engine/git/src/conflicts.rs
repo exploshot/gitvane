@@ -160,6 +160,9 @@ const CONFLICT_NOT_UTF8: &str = "conflict content is binary or not valid UTF-8";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
+    if crate::own_head::is_borrowed(&repo) {
+        return Ok(Vec::new());
+    }
     let side_labels = conflict_side_labels(&repo)?;
     let index = repo.index().map_err(|err| git_err("repo_index", err))?;
     let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;

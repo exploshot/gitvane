@@ -225,7 +225,10 @@ fn review_documents(
 ) -> Result<ReviewDocuments> {
     let mut hidden = None;
     let mut roots = store::review_roots(store)?;
-    if let Some(head) = engine_git::resolve_head_commit(path)? {
+    let head = crate::jujutsu::with_own_head(std::path::Path::new(path), || {
+        engine_git::resolve_head_commit(path)
+    })?;
+    if let Some(head) = head {
         match engine_git::first_parent_root(path, &head) {
             Ok(root) => {
                 roots.insert(root);

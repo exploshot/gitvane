@@ -102,6 +102,7 @@ mod open_change;
 pub use open_change::{OpenChange, completed_while_ending, finish_open_changes, is_ending};
 mod overlap;
 mod own_commits;
+mod own_head;
 mod patch;
 mod purge_repack;
 mod revert_file;
@@ -387,6 +388,7 @@ pub use own_commits::{
     adopt_agent_commits, amended_commits, is_earlier_agent_version, is_own_commit,
     worktree_created_commits,
 };
+pub use own_head::{OwnHead, with_own_head};
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{
     is_raw_path_identity, literal_path_identity, marked_name, readable_path, shown_path,

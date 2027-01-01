@@ -9,6 +9,7 @@ use shared_errors::Error;
 use shared_types::{CommitMark, CommitMarks, CommitNode, Signature};
 
 use crate::read::{contained, unreadable};
+use crate::references::{BOOKMARKS, REMOTE_BOOKMARKS, TAGS};
 use crate::{Checkpoint, JujutsuRepository};
 
 pub const WORKING_COPY_REVISION: &str = "@";
@@ -123,6 +124,28 @@ impl JujutsuRepository {
         Ok(commit)
     }
 
+    pub fn reference_target(&self, full_name: &str) -> Option<String> {
+        let view = self.repo.view();
+        let target = if let Some(name) = full_name.strip_prefix(BOOKMARKS) {
+            view.get_local_bookmark(RefName::new(name)).as_normal()
+        } else if let Some(name) = full_name.strip_prefix(TAGS) {
+            view.get_local_tag(RefName::new(name)).as_normal()
+        } else {
+            full_name.strip_prefix(REMOTE_BOOKMARKS).and_then(|name| self.published(name))
+        };
+        target.map(|id| id.hex())
+    }
+
+    fn published(&self, name: &str) -> Option<&CommitId> {
+        let mut remotes = self.repo.view().all_remote_bookmarks();
+        let (_, found) = remotes.find(|(symbol, _)| {
+            name.strip_prefix(symbol.remote.as_str())
+                .and_then(|rest| rest.strip_prefix(REMOTE_SEPARATOR))
+                == Some(symbol.name.as_str())
+        })?;
+        found.target.as_normal()
+    }
+
     async fn named(&self, revision: &str) -> Result<Option<CommitId>, Error> {
         let whole = CommitId::try_from_hex(revision)
             .filter(|id| id.as_bytes().len() == self.repo.store().commit_id_length());
@@ -132,16 +155,8 @@ impl JujutsuRepository {
         }
         let bookmark = self.repo.view().get_local_bookmark(RefName::new(revision));
         let tag = self.repo.view().get_local_tag(RefName::new(revision));
-        let remote = self.repo.view().all_remote_bookmarks().find(|(symbol, _)| {
-            revision
-                .strip_prefix(symbol.remote.as_str())
-                .and_then(|rest| rest.strip_prefix(REMOTE_SEPARATOR))
-                == Some(symbol.name.as_str())
-        });
-        let named = bookmark
-            .as_normal()
-            .or_else(|| tag.as_normal())
-            .or_else(|| remote.and_then(|(_, remote)| remote.target.as_normal()));
+        let named =
+            bookmark.as_normal().or_else(|| tag.as_normal()).or_else(|| self.published(revision));
         match named {
             Some(id) => Ok(Some(id.clone())),
             None => self.id_starting_with(revision).await,

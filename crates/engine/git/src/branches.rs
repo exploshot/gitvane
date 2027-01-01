@@ -214,7 +214,7 @@ fn collect_local_branches(
             kind: RefKind::LocalBranch,
             remote_name: None,
             target_sha: target.to_string(),
-            is_head: branch.is_head(),
+            is_head: crate::own_head::is_head(repo, &branch),
             upstream,
             upstream_gone,
             ahead: 0,

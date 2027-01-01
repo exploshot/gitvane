@@ -170,7 +170,11 @@ pub(crate) fn canonical_root(path: &str) -> Result<PathBuf> {
 }
 
 pub fn current_status(path: &str) -> Result<RepositoryStatus> {
-    read_status(path, StatusLookup::Bypass, || engine_git::get_repository_status(path))
+    read_status(path, StatusLookup::Bypass, || {
+        crate::jujutsu::status(Path::new(path), &|| Ok(()), || {
+            engine_git::get_repository_status(path)
+        })
+    })
 }
 
 pub fn read_status(

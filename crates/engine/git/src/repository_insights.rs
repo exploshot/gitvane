@@ -5,6 +5,7 @@ use shared_errors::Error;
 use shared_types::repository_insights::CouplingCommit;
 
 use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
+use crate::staging::head_commit;
 
 const PATH_ENCODING: &str = "commit contains a path that is not UTF-8";
 const HEAD_OPERATION: &str = "coupling_head";
@@ -34,14 +35,10 @@ pub fn period_bounds(
     through: i64,
 ) -> Result<Option<PeriodBounds>, Error> {
     let repo = open_repository(repo_path)?;
-    if repo.is_empty().map_err(|error| git_err(PERIOD_OPERATION, error))? {
+    let Some(tip) = head_commit(&repo)? else {
         return Ok(None);
-    }
+    };
     let cut = crate::purge_repack::shallow_boundaries(&repo)?;
-    let tip = repo
-        .head()
-        .and_then(|head| head.peel_to_commit())
-        .map_err(|error| git_err(PERIOD_OPERATION, error))?;
     let mut next = Some(tip);
     let mut head = None;
     let mut base = None;
@@ -68,15 +65,8 @@ pub fn period_bounds(
 
 pub fn coupling_head(repo_path: &str) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;
-    if repo.is_empty().map_err(|error| git_err(HEAD_OPERATION, error))? {
-        return Ok(None);
-    }
-    let head = repo
-        .head()
-        .map_err(|error| git_err(HEAD_OPERATION, error))?
-        .peel_to_commit()
-        .map_err(|error| git_err(HEAD_OPERATION, error))?;
-    Ok(Some(head.id().to_string()))
+    let head = head_commit(&repo)?;
+    Ok(head.map(|commit| commit.id().to_string()))
 }
 
 pub fn coupling_commits(

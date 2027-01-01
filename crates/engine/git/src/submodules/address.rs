@@ -13,6 +13,7 @@ use super::{
     require_owned_child_gitdir, require_parent_source_url, resolved_submodule_url,
 };
 use crate::pull_request_branch::PULL_REQUEST_REMOTE_KEY;
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::remote_address::scp_hides_password;
 use crate::remotes::{fetch_url, filesystem_location, filesystem_remote_path, remote_base};
 use crate::repository::{git_err, open_repository, repository_directory_error};
@@ -38,15 +39,15 @@ enum BaseRemote {
 
 fn upstream_remote(repository: &Repository) -> Result<Option<String>, Error> {
     let failed = |error| git_err(RESOLVE_OPERATION, error);
-    let head = match repository.head() {
-        Ok(head) if head.is_branch() => head,
-        Ok(_) => return Ok(None),
-        Err(_) => return Ok(None),
+    let branch = match repository.head() {
+        _ if crate::own_head::is_borrowed(repository) => crate::own_head::own_branch(repository)?,
+        Ok(head) if head.is_branch() => head.shorthand().ok().map(str::to_owned),
+        Ok(_) | Err(_) => None,
     };
-    let Ok(branch) = head.name() else {
+    let Some(branch) = branch else {
         return Ok(None);
     };
-    match repository.branch_upstream_remote(branch) {
+    match repository.branch_upstream_remote(&format!("{LOCAL_BRANCH_REF_PREFIX}{branch}")) {
         Ok(remote) => match remote.as_str() {
             Ok(name) => Ok(Some(name.to_owned())),
             Err(_) => Ok(None),

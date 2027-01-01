@@ -1025,10 +1025,12 @@ fn open_hidden(folder: &Path, git_directory: &Path) -> Result<Repository, Error>
         repository.set_workdir(folder, false)?;
         Ok(repository)
     });
-    opened.map_err(|error| match error.code() {
+    let repository = opened.map_err(|error| match error.code() {
         ErrorCode::Owner => foreign_owner(folder, &error),
         _ => git_err(OPEN_OPERATION, error),
-    })
+    })?;
+    crate::own_head::detach_index(&repository)?;
+    Ok(repository)
 }
 
 fn foreign_owner(start: &Path, error: &git2::Error) -> Error {
@@ -1264,6 +1266,9 @@ pub(crate) fn with_read_repository<T>(
             Some(repository) => repository,
             None => {
                 let repository = Rc::new(open_repository_at(&path)?);
+                if crate::own_head::is_borrowed(&repository) {
+                    return operation(&repository);
+                }
                 READ_REPOSITORIES.with(|repositories| {
                     let mut repositories =
                         repositories.try_borrow_mut().map_err(|_| Error::Repo {

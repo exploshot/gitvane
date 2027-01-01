@@ -23,6 +23,7 @@ pub fn changed_ranges_bounded(
     max_bytes: usize,
 ) -> Result<BoundedChangedRanges, Error> {
     let repository = open_repository(worktree_path)?;
+    crate::own_head::require_own(&repository)?;
     let target = repository
         .revparse_single(base_ref)
         .map_err(|error| git_err("overlap_base", error))?

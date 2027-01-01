@@ -1032,7 +1032,7 @@ fn resolve_input_commit<'repo>(
         return Err(Error::Validation { reason: format!("{object} input is invalid") });
     }
     let resolved = repository
-        .revparse_single(input)
+        .revparse_single(&crate::own_head::revision(repository, input)?)
         .map_err(|error| git_err("resolve_local_pull_request_commit", error))?;
     let oid = resolved.id();
     if resolved.as_commit().is_none() {
@@ -1505,7 +1505,10 @@ fn name_head_branches(
         let Ok(name) = str::from_utf8(branch.name_bytes().map_err(failed)?) else {
             continue;
         };
-        heads.entry(target.to_string()).or_default().push((name.to_owned(), branch.is_head()));
+        heads
+            .entry(target.to_string())
+            .or_default()
+            .push((name.to_owned(), crate::own_head::is_head(repository, &branch)));
     }
     for record in records {
         record.head_branch = heads.get(&record.head_oid).and_then(|at| shown_branch(at));

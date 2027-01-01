@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use crate::repository::{git_err, open_repository};
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, is_budget_exhausted, with_deadline};
+use crate::staging::head_commit;
 use crate::subtrees::trailers::parse_subtree_trailers;
 
 const SUBTREE_DISCOVERY_OPERATION: &str = "list_subtrees";
@@ -41,12 +42,7 @@ fn scan_subtrees(
     checkpoint()?;
 
     let repository = open_repository(repo_path)?;
-    let head_oid = match repository.head() {
-        Ok(reference) => reference.target(),
-        Err(error) if error.code() == ErrorCode::UnbornBranch => None,
-        Err(error) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
-    };
-    let Some(head_oid) = head_oid else {
+    let Some(head_oid) = head_commit(&repository)?.map(|commit| commit.id()) else {
         return Ok(SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 });
     };
 

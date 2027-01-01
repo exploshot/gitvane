@@ -7,6 +7,7 @@ use crate::branches::default_branch_names;
 use crate::repository::{git_err, open_repository};
 
 const OPERATION: &str = "local_change_range";
+const HEAD: &str = "HEAD";
 const EVERY_PATH: [&str; 1] = ["*"];
 const SNAPSHOT_NAME: &str = "GitVane";
 const SNAPSHOT_EMAIL: &str = "snapshot@gitvane.invalid";
@@ -32,7 +33,8 @@ pub fn open_change_source(repo_path: &str, target: &FitTarget) -> Result<ChangeS
 
 fn local_range(repo: &Repository, change: LocalChange) -> Result<(String, String)> {
     let failed = |error| git_err(OPERATION, error);
-    let head = repo.head().and_then(|head| head.peel_to_commit()).map_err(failed)?;
+    let head = crate::staging::head_commit(repo)?
+        .ok_or_else(|| Error::RevisionNotFound { revision: HEAD.to_owned() })?;
     let (base, tip) = match change {
         LocalChange::Unfinished => {
             let objects = repo.odb().map_err(failed)?;

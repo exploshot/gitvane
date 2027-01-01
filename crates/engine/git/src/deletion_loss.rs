@@ -67,8 +67,10 @@ fn holders(repo: &Repository, excluded: &[String], remotes_only: bool) -> Result
             Err(error) => return Err(failed(error)),
         }
     }
-    if !remotes_only && repo.head_detached().map_err(failed)? {
-        holders.push(repo.head().and_then(|head| head.peel_to_commit()).map_err(failed)?.id());
+    if !remotes_only
+        && (crate::own_head::is_borrowed(repo) || repo.head_detached().map_err(failed)?)
+    {
+        holders.extend(crate::staging::head_commit(repo)?.map(|commit| commit.id()));
     }
     Ok(holders)
 }

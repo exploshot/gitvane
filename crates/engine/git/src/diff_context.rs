@@ -286,7 +286,9 @@ fn source(
         | (DiffTarget::IndexToHead, false)
         | (DiffTarget::TreeToIndex { .. }, false) => {
             let mut index = repo.index().map_err(|error| git_err("context_index", error))?;
-            index.read(true).map_err(|error| git_err("context_index_read", error))?;
+            if !crate::own_head::is_borrowed(repo) {
+                index.read(true).map_err(|error| git_err("context_index_read", error))?;
+            }
             let Some(entry) = index.get_path(&path, 0) else {
                 return Ok(Source::Unavailable(MISSING_REASON));
             };

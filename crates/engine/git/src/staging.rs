@@ -604,6 +604,12 @@ pub fn discard_hunk(
 }
 
 pub(crate) fn head_commit(repo: &Repository) -> Result<Option<Commit<'_>>, Error> {
+    if let Some((own, _)) = crate::own_head::held(repo)? {
+        return own
+            .map(|oid| repo.find_commit(oid))
+            .transpose()
+            .map_err(|err| git_err("head_commit", err));
+    }
     match repo.head() {
         Ok(reference) => {
             let commit =
@@ -1359,7 +1365,9 @@ pub(crate) fn snapshot_path(repo: &Repository, path: &str) -> Result<Oid, Error>
     let mut bytes = Vec::new();
     append_digest(&mut bytes, relative.as_os_str().as_bytes())?;
     let mut index = repo.index().map_err(|err| staging_err("snapshot_index", err))?;
-    index.read(true).map_err(|err| staging_err("snapshot_index_read", err))?;
+    if !crate::own_head::is_borrowed(repo) {
+        index.read(true).map_err(|err| staging_err("snapshot_index_read", err))?;
+    }
     if let Some(entry) = index.get_path(&relative, 0) {
         bytes.push(1);
         bytes.extend_from_slice(entry.id.as_bytes());

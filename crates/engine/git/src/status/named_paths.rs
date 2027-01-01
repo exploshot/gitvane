@@ -43,7 +43,7 @@ fn merge(
     previous: &RepositoryStatus,
     paths: &BTreeSet<PathBuf>,
 ) -> Result<Option<RepositoryStatus>, Error> {
-    let Some(workdir) = repo.workdir() else {
+    let Some(workdir) = repo.workdir().filter(|_| !crate::own_head::is_borrowed(repo)) else {
         return Ok(None);
     };
     let conventions = Conventions::read(repo)?;

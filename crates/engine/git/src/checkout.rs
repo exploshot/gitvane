@@ -485,6 +485,7 @@ pub fn inspect_context_target(
         (None, None, None)
     };
     let head = match repo.head() {
+        _ if crate::own_head::is_borrowed(&repo) => None,
         Ok(head) if head.is_branch() => Some(head),
         Ok(_) => None,
         Err(err) if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
@@ -602,15 +603,9 @@ fn shared_merge_targets(
     repo: &Repository,
     operation: &'static str,
 ) -> Result<Vec<(Oid, String)>, Error> {
-    let mut targets = Vec::new();
-    match repo.head() {
-        Ok(head) => {
-            let target = head.peel_to_commit().map_err(|err| git_err(operation, err))?;
-            targets.push((target.id(), HEAD_REVISION.to_owned()));
-        }
-        Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {}
-        Err(err) => return Err(git_err(operation, err)),
-    }
+    let head = crate::staging::head_commit(repo)?;
+    let mut targets =
+        head.map(|commit| (commit.id(), HEAD_REVISION.to_owned())).into_iter().collect::<Vec<_>>();
     for remote in repo.branches(Some(BranchType::Remote)).map_err(|err| git_err(operation, err))? {
         let (remote, _) = remote.map_err(|err| git_err(operation, err))?;
         if remote.get().kind() != Some(ReferenceType::Direct) {

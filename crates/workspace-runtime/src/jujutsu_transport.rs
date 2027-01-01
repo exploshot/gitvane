@@ -11,7 +11,9 @@ use shared_types::{
     PullStatus, PushOutcome, PushWarning,
 };
 
-use crate::jujutsu::{LOCAL_BRANCHES, REMOTE_BRANCHES, branches, colocated, execution, path_of};
+use crate::jujutsu::{
+    LOCAL_BRANCHES, REMOTE_BRANCHES, branches, colocated, execution, path_of, with_own_head,
+};
 use crate::repository_scope::RepositoryAdmission;
 use crate::transport::{LazyPublication, TransportOperation, TransportResult};
 
@@ -93,13 +95,15 @@ pub(crate) fn prepared(
                 && let Some(lease) = lease
                 && (lease.default_branch_known
                     || engine_git::with_repository_binding(root, admission.metadata(), || {
-                        engine_git::pushes_to_default_branch(
-                            path_of(root)?,
-                            &request,
-                            credentials,
-                            checkpoint,
-                            environment,
-                        )
+                        with_own_head(root, || {
+                            engine_git::pushes_to_default_branch(
+                                path_of(root)?,
+                                &request,
+                                credentials,
+                                checkpoint,
+                                environment,
+                            )
+                        })
                     })? == Some(false))
             {
                 request.expected_local_oid.get_or_insert(lease.tip);

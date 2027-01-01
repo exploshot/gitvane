@@ -1,4 +1,4 @@
-use git2::{ErrorCode, ObjectType, Oid, Sort, TreeWalkMode, TreeWalkResult};
+use git2::{ObjectType, Oid, Sort, TreeWalkMode, TreeWalkResult};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::history_purge::RefScope;
@@ -42,11 +42,7 @@ pub fn capture_history_blob_snapshot(
         operation: OPERATION,
         detail: REPOSITORY_ID_UNAVAILABLE.to_owned(),
     })?;
-    let head_oid = match repository.head() {
-        Ok(head) => Some(head.peel_to_commit().map_err(|error| git_err(OPERATION, error))?.id()),
-        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
-        Err(error) => return Err(git_err(OPERATION, error)),
-    };
+    let head_oid = crate::staging::head_commit(&repository)?.map(|commit| commit.id());
     let references =
         if head_oid.is_some() { selected_refs(&repository, scope)? } else { Vec::new() };
     let mut hasher = Sha256::new();

@@ -11,6 +11,12 @@ pub fn current_worktree_branch(repo_path: &str) -> Result<WorktreeBranch, Error>
     if repo.workdir().is_none() {
         return Err(worktree_err(CURRENT_WORKTREE_OPERATION, BARE_REPOSITORY_WORKTREE));
     }
+    if crate::own_head::is_borrowed(&repo) {
+        return Ok(match crate::own_head::own_branch(&repo)? {
+            Some(name) => WorktreeBranch::Named(name),
+            None => WorktreeBranch::Detached,
+        });
+    }
     let head = repo.head().map_err(|err| git_err(CURRENT_WORKTREE_OPERATION, err))?;
     if !head.is_branch() {
         return Ok(WorktreeBranch::Detached);
@@ -705,6 +711,10 @@ fn admin_head_details(
 }
 
 pub(super) fn head_details(repo: &Repository) -> Result<(Option<String>, Option<String>), Error> {
+    if crate::own_head::is_borrowed(repo) {
+        let own = crate::own_head::in_scope();
+        return Ok(own.map_or((None, None), |own| (own.branch, own.commit)));
+    }
     match repo.head() {
         Ok(head) => {
             let detached = repo.head_detached().map_err(|err| git_err(STATE_OPERATION, err))?;

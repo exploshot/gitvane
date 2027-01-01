@@ -628,6 +628,7 @@ pub fn get_worktree_wip_diff_with_progress(
         return Err(Error::Validation { reason: "target revision is invalid".to_string() });
     }
     let repo = open_repository(worktree_path)?;
+    crate::own_head::require_own(&repo)?;
     let head = repo
         .head()
         .map_err(|err| git_err("worktree_wip_head", err))?

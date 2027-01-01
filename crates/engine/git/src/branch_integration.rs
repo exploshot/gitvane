@@ -561,6 +561,7 @@ pub fn preview_branch_integration_scoped(
 ) -> Result<BranchIntegrationPreview, Error> {
     let source_ref = &local_branch_ref(source_ref)?;
     let repo = open_repository(repo_path)?;
+    crate::own_head::require_own(&repo)?;
     let repo_root = canonical_path(current_path(&repo)?)?;
     let source_oid = tip(&repo, source_ref)?;
     let worktrees = list_worktrees(repo_path)?;

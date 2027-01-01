@@ -23,6 +23,7 @@ use team_docs::encode_hex;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::JobLane;
+use workspace_runtime::jujutsu::with_own_head;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -133,11 +134,13 @@ impl PushCheck {
 
     fn require(&self, path: &str) -> Result<()> {
         let environment = GitEnvironmentPolicy::HonourCaller;
-        let target = if self.publish {
-            engine_git::publish_push_target(path, self.remembered.as_deref(), environment)
-        } else {
-            engine_git::configured_push_target(path, environment)
-        }?;
+        let target = with_own_head(Path::new(path), || {
+            if self.publish {
+                engine_git::publish_push_target(path, self.remembered.as_deref(), environment)
+            } else {
+                engine_git::configured_push_target(path, environment)
+            }
+        })?;
         if target_key(path, &target)? != self.seen {
             return Err(rejected(CompanionRejection::StateChanged));
         }
@@ -205,10 +208,10 @@ pub(super) fn shown_target(check: &PushCheck, target: &PushRefspecRequest) -> Co
 }
 
 pub(super) fn head_of(path: &str) -> Result<(Option<String>, Option<String>)> {
-    match engine_git::resolve_head_state(path)? {
+    with_own_head(Path::new(path), || match engine_git::resolve_head_state(path)? {
         (None, None) => Ok((None, engine_git::unborn_branch(path)?)),
         held => Ok(held),
-    }
+    })
 }
 
 pub(super) struct RepositoryJob {

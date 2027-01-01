@@ -207,12 +207,16 @@ where
 }
 
 pub(super) fn read_head(repository: &Repository) -> Result<Head<'_>, Error> {
-    let reference = match repository.head() {
-        Ok(reference) => reference,
-        Err(error) if error.code() == git2::ErrorCode::UnbornBranch => return Ok(Head::Unborn),
-        Err(_) => return Ok(Head::Unavailable),
+    let target = match crate::own_head::held(repository)? {
+        Some((None, _)) => return Ok(Head::Unborn),
+        Some((own, _)) => own,
+        None => match repository.head() {
+            Ok(reference) => reference.target(),
+            Err(error) if error.code() == git2::ErrorCode::UnbornBranch => return Ok(Head::Unborn),
+            Err(_) => return Ok(Head::Unavailable),
+        },
     };
-    let Some(oid) = reference.target() else {
+    let Some(oid) = target else {
         return Ok(Head::Unavailable);
     };
     let Ok(database) = repository.odb() else {

@@ -455,9 +455,14 @@ impl<'a> ExportSubstitution<'a> {
         let repo = self.log.repo;
         let sha = oid.to_string();
         let mut names = Vec::new();
-        if repo.head_detached().map_err(log_error)?
-            && repo.head().map_err(log_error)?.target() == Some(*oid)
-        {
+        let detached = match crate::own_head::held(repo)? {
+            Some((own, branch)) => own.filter(|_| branch.is_none()),
+            None if repo.head_detached().map_err(log_error)? => {
+                repo.head().map_err(log_error)?.target()
+            }
+            None => None,
+        };
+        if detached == Some(*oid) {
             names.push("HEAD".to_owned());
         }
         let branches = match self.branches.get() {

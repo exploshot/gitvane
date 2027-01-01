@@ -19,8 +19,8 @@ use pollster::block_on;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::split_changes::{SplitCommit, SplitCommitRequest, SplitPlan};
 use shared_types::{
-    CommitRequest, DestructiveOperation, DiffTarget, HistoryEdit, Signature, SwitchChangesChoice,
-    SwitchWithChangesRequest, WorkingTreeStatus,
+    BranchCreateRequest, CommitRequest, DestructiveOperation, DiffTarget, HistoryEdit, Signature,
+    SwitchChangesChoice, SwitchWithChangesRequest, WorkingTreeStatus,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -493,7 +493,10 @@ async fn a_repository_without_a_visible_git_folder_shows_its_own_branches_and_he
     let preview = preview.into_preview_destructive_operation().unwrap();
     assert_eq!(preview.discarded_commits[0].sha, second);
     assert!(preview.blockers.is_empty());
-    opened.write(switch(&second)).await.unwrap();
+    let newest = fixture.commit("Third").id().hex();
+    let stale = opened.write(switch(&second)).await;
+    assert!(matches!(stale, Err(Error::SwitchMutationRefused { .. })));
+    opened.write(switch(&newest)).await.unwrap();
     assert_eq!(opened.resolve("HEAD").await.unwrap(), first);
     let edit = HistoryEdit::Drop { commit_oid: second };
     opened.write(MutationOperation::HistoryEdit { edit }).await.unwrap();
@@ -575,4 +578,72 @@ async fn a_workspace_is_added_and_removed_with_its_git_worktree() {
         .unwrap()
         .any(|reference| reference.unwrap().peel_to_tree().unwrap().get_name(KEPT).is_some());
     assert!(recorded);
+}
+
+#[tokio::test]
+async fn a_second_workspace_answers_with_its_own_head_and_branch() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First");
+    fixture.write(NOTE, "two\n");
+    let second = fixture.commit("Second");
+    let git = git2::Repository::open(fixture.root()).unwrap();
+    git.remote("origin", "https://example.com/team/app.git").unwrap();
+    let tip = git2::Oid::from_str(&second.id().hex()).unwrap();
+    git.reference("refs/heads/main", tip, true, "exported").unwrap();
+    git.set_head("refs/heads/main").unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let place = directory.path().canonicalize().unwrap().join(EXTRA);
+    std::fs::create_dir(&place).unwrap();
+    let (workspace, repo) = load(fixture.root());
+    block_on(Workspace::init_workspace_with_existing_repo(
+        &place,
+        workspace.repo_path(),
+        &repo,
+        default_working_copy_factory().as_ref(),
+        WorkspaceName::new(EXTRA).to_owned(),
+        None,
+    ))
+    .unwrap();
+    let path = place.to_str().unwrap();
+    let extra = Opened::new(&place);
+    let push = || ReadOperation::PublishPushTarget { remote_name: None };
+    assert!(matches!(extra.read(push()).await, Err(Error::Validation { .. })));
+    assert!(matches!(
+        engine_git::configured_push_target(path, engine_git::GitEnvironmentPolicy::ScrubInherited),
+        Err(Error::JujutsuRepository)
+    ));
+
+    let (first, second) = (first.id().hex(), second.id().hex());
+    let commit_oid = first.clone();
+    extra.write(MutationOperation::CheckoutCommit { commit_oid }).await.unwrap();
+    let request = BranchCreateRequest { branch_name: EXTRA.to_owned(), start_point: first.clone() };
+    extra.write(MutationOperation::CreateBranch { request }).await.unwrap();
+
+    let ReadResult::PublishPushTarget(target) = extra.read(push()).await.unwrap() else {
+        panic!("not a push target");
+    };
+    assert_eq!(target.source_branch, format!("refs/heads/{EXTRA}"));
+    for name in ["HEAD", "@-"] {
+        assert_eq!(extra.resolve(name).await.unwrap(), first, "{name}");
+    }
+    let staged = DiffTarget::TreeToIndex { old_sha: second.clone() };
+    let files = extra.read(ReadOperation::Diff { target: staged }).await.unwrap();
+    let lines = files.into_diff().unwrap();
+    let lines = lines.iter().flat_map(|file| &file.hunks).flat_map(|hunk| &hunk.lines);
+    assert_eq!(lines.map(|line| line.content.as_str()).collect::<Vec<_>>(), ["two\n", "one\n"]);
+    assert_eq!(Opened::new(fixture.root()).resolve("refs/heads/main").await.unwrap(), second);
+}
+
+#[tokio::test]
+async fn a_full_name_means_one_kind_of_reference() {
+    let mut fixture = Fixture::without_visible_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First");
+    fixture.bookmark("origin/main", &first);
+    let opened = Opened::new(fixture.root());
+    let id = first.id().hex();
+    assert_eq!(opened.resolve("refs/heads/origin/main").await.unwrap(), id);
+    assert_eq!(opened.resolve("origin/main").await.unwrap(), id);
+    assert!(opened.resolve("refs/remotes/origin/main").await.is_err());
 }

@@ -711,7 +711,7 @@ pub(crate) fn abort_merge_over(
 
 pub fn structurally_resolved_merge_paths(repo_path: &str) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    if repo.state() != RepositoryState::Merge {
+    if crate::own_head::is_borrowed(&repo) || repo.state() != RepositoryState::Merge {
         return Ok(Vec::new());
     }
     let file = match std::fs::File::open(repo.path().join(STRUCTURAL_MERGE_RECORD)) {

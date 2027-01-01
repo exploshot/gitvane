@@ -464,11 +464,7 @@ fn capture_ref_views<const N: usize>(
                     target_oid: seed_tip.target_oid.to_string(),
                 })
                 .collect();
-            let mut snapshot = snapshot_from_repo(&repo, tips, filter.cloned())?;
-            if own.branches.is_some() {
-                snapshot.head_ref_name = None;
-            }
-            Ok(snapshot)
+            snapshot_from_repo(&repo, tips, filter.cloned())
         })
         .collect::<Result<Vec<_>, Error>>()?;
     snapshots.try_into().map_err(|_| Error::Validation { reason: VIEW_COUNT_DETAIL.to_string() })
@@ -498,6 +494,13 @@ fn capture_log_refs(
 ) -> Result<CommitGraphRefSnapshot, Error> {
     if positive_refs.is_empty() && !has_hidden_refs {
         let repo = open_repository(repo_path)?;
+        if let Some((own, _)) = crate::own_head::held(&repo)? {
+            let seed = |oid: Oid| CommitGraphSeedTip {
+                name: HEAD_REF_NAME.to_owned(),
+                target_oid: oid.to_string(),
+            };
+            return snapshot_from_repo(&repo, own.map(seed).into_iter().collect(), None);
+        }
         let head = match repo.head() {
             Ok(head) => head,
             Err(error) if error.code() == git2::ErrorCode::UnbornBranch => {
@@ -548,6 +551,7 @@ fn snapshot_from_repo(
     seed_filter: Option<GraphSeedFilter>,
 ) -> Result<CommitGraphRefSnapshot, Error> {
     let head_ref_name = match repo.find_reference(HEAD_REF_NAME) {
+        _ if crate::own_head::is_borrowed(repo) => None,
         Ok(head) => head
             .symbolic_target()
             .map_err(|error| git_err(REFERENCE_NAME_OPERATION, error))?
@@ -680,6 +684,7 @@ fn collect_seed_tip_views(
                     sink.collect_commit(name, name, commit(id)?)?;
                 }
             }
+            None if crate::own_head::is_borrowed(repo) => {}
             None => collect_repository_head_seed(repo, HEAD_REF_NAME, &mut sink, "head")?,
         }
 

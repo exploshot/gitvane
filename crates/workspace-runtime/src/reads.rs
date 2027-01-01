@@ -2005,7 +2005,13 @@ fn dispatch_read(
                     crate::status_cache::read_status(
                         worktree,
                         crate::status_cache::StatusLookup::Use,
-                        || engine_git::get_repository_status_with_checkpoint(worktree, checkpoint),
+                        || {
+                            crate::jujutsu::status(Path::new(worktree), checkpoint, || {
+                                engine_git::get_repository_status_with_checkpoint(
+                                    worktree, checkpoint,
+                                )
+                            })
+                        },
                     )
                 },
                 checkpoint,
@@ -2349,7 +2355,11 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(
-            engine_git::get_status_snapshot_with_checkpoint(path, &paths, checkpoint)?,
+            engine_git::get_status_snapshot_with_checkpoint(path, &paths, checkpoint, || {
+                crate::jujutsu::status(Path::new(path), checkpoint, || {
+                    engine_git::get_repository_status_with_checkpoint(path, checkpoint)
+                })
+            })?,
         )),
         ReadOperation::ChangeToken {} => {
             Ok(ReadResult::ChangeToken(engine_git::get_repository_change_token(path)?))

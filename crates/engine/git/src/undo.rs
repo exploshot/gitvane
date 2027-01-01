@@ -1082,6 +1082,7 @@ fn next_timestamp(repo: &Repository) -> Result<i64, Error> {
 
 pub fn undo_rebase_branches(repo_path: &str, upstream: Option<&str>) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
+    crate::own_head::require_own(&repo)?;
     let head = repo.head().map_err(git_error)?.peel_to_commit().map_err(git_error)?.id();
     let base = match upstream {
         Some(upstream) => repo

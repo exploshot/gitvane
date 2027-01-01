@@ -348,20 +348,23 @@ where
                     admission.canonical(),
                     admission.metadata(),
                     || {
-                        let dispatched = dispatch_transport(
-                            path,
-                            operation.clone(),
-                            credentials.as_ref(),
-                            &context,
-                            environment,
-                            DispatchScope {
-                                data_dir: &data_dir,
-                                team_peer,
-                                vault: vault.as_ref(),
-                                submodule_source: submodule_source.as_ref(),
-                            },
-                            &checkpoint,
-                        );
+                        let dispatched =
+                            crate::jujutsu::with_own_head(admission.canonical(), || {
+                                dispatch_transport(
+                                    path,
+                                    operation.clone(),
+                                    credentials.as_ref(),
+                                    &context,
+                                    environment,
+                                    DispatchScope {
+                                        data_dir: &data_dir,
+                                        team_peer,
+                                        vault: vault.as_ref(),
+                                        submodule_source: submodule_source.as_ref(),
+                                    },
+                                    &checkpoint,
+                                )
+                            });
                         if let Some(pending) = pending.take() {
                             crate::undo::finish(path, pending, environment);
                         }

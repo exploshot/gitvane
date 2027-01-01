@@ -536,7 +536,11 @@ pub fn skip_native_rebase(
 }
 
 pub fn waiting_rebase_step(repo_path: &str) -> Result<Option<RebaseStepMessage>, Error> {
-    native_sequencer::waiting_step(&crate::repository::open_repository(repo_path)?)
+    let repo = crate::repository::open_repository(repo_path)?;
+    if crate::own_head::is_borrowed(&repo) {
+        return Ok(None);
+    }
+    native_sequencer::waiting_step(&repo)
 }
 
 pub fn continue_native_rebase_with_message(

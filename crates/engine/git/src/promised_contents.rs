@@ -53,7 +53,8 @@ struct Request<'a> {
 
 impl<'a> Request<'a> {
     fn root(&self, revision: &str) -> Result<Oid, Error> {
-        let object = self.repo.revparse_single(revision).map_err(failed)?;
+        let named = crate::own_head::revision(self.repo, revision)?;
+        let object = self.repo.revparse_single(&named).map_err(failed)?;
         if object.kind() == Some(ObjectType::Tree) {
             return Ok(object.id());
         }
@@ -61,11 +62,7 @@ impl<'a> Request<'a> {
     }
 
     fn head_root(&self) -> Result<Option<Oid>, Error> {
-        match self.repo.head() {
-            Ok(head) => Ok(Some(head.peel_to_commit().map_err(failed)?.tree_id())),
-            Err(error) if error.code() == git2::ErrorCode::UnbornBranch => Ok(None),
-            Err(error) => Err(failed(error)),
-        }
+        Ok(crate::staging::head_commit(self.repo)?.map(|commit| commit.tree_id()))
     }
 
     fn trees(&self, roots: impl IntoIterator<Item = Oid>) -> Result<usize, Error> {
@@ -82,7 +79,8 @@ impl<'a> Request<'a> {
     }
 
     fn commit(&self, revision: &str) -> Result<usize, Error> {
-        let tip = self.repo.revparse_single(revision).map_err(failed)?;
+        let named = crate::own_head::revision(self.repo, revision)?;
+        let tip = self.repo.revparse_single(&named).map_err(failed)?;
         let commit = tip.peel_to_commit().map_err(failed)?;
         let new_sha = commit.id().to_string();
         self.diff(&match commit.parents().next() {
@@ -138,7 +136,8 @@ impl<'a> Request<'a> {
         let searched = path.is_none();
         walk.set_sorting(if searched { Sort::TOPOLOGICAL | Sort::TIME } else { Sort::TOPOLOGICAL })
             .map_err(failed)?;
-        let tip = self.repo.revparse_single(revision).map_err(failed)?;
+        let named = crate::own_head::revision(self.repo, revision)?;
+        let tip = self.repo.revparse_single(&named).map_err(failed)?;
         walk.push(tip.peel_to_commit().map_err(failed)?.id()).map_err(failed)?;
         let mut commits = Vec::new();
         for (position, oid) in (0u32..).zip(walk) {

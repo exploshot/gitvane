@@ -838,8 +838,9 @@ where
 fn resolve_commits(repo: &Repository, references: &[String]) -> Result<Vec<Oid>, Error> {
     let mut commits = Vec::new();
     for reference in references {
+        let named = crate::own_head::revision(repo, reference)?;
         let target = repo
-            .revparse_single(reference)
+            .revparse_single(&named)
             .and_then(|object| {
                 if object.kind() == Some(ObjectType::Tag) {
                     object.peel(ObjectType::Any)

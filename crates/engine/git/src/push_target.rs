@@ -123,6 +123,10 @@ fn destination_branch(
 }
 
 fn current_branch(repo: &Repository) -> Result<(String, String), Error> {
+    if let Some((_, branch)) = crate::own_head::held(repo)? {
+        let branch = branch.ok_or_else(|| validation(DETACHED_HEAD.to_owned()))?;
+        return Ok((format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"), branch));
+    }
     let head = repo.head().map_err(|err| match err.code() {
         ErrorCode::UnbornBranch => validation(UNBORN_HEAD.to_owned()),
         _ => git_err(PUSH, err),

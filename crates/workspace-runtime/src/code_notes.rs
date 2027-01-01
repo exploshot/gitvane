@@ -1,5 +1,6 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
@@ -12,6 +13,8 @@ use team_docs::{
     CodeNote, CodeNotesDocument, DeviceId, DeviceKey, DocumentIdentity, MAX_AGENT_BYTES,
     SpaceIdentity, TeamDocumentKind, ThreadAnchor, rejected,
 };
+
+use crate::jujutsu::with_own_head;
 
 pub use team_docs::{AuthoredCodeNote, KeyVault};
 
@@ -184,7 +187,8 @@ impl<'a> CodeNotes<'a> {
     ) -> Result<CodeNoteOverview> {
         let unrooted = !self.has_document()?
             || engine_git::is_shallow_repository(self.path)?
-            || engine_git::resolve_head_commit(self.path)?.is_none();
+            || with_own_head(Path::new(self.path), || engine_git::resolve_head_commit(self.path))?
+                .is_none();
         if unrooted {
             return Ok(CodeNoteOverview::default());
         }
@@ -230,7 +234,8 @@ impl<'a> CodeNotes<'a> {
     }
 
     pub fn add(&self, vault: &dyn KeyVault, draft: CodeNoteDraft) -> Result<AuthoredCodeNote> {
-        let head = engine_git::resolve_revision(self.path, HEAD)?;
+        let head =
+            with_own_head(Path::new(self.path), || engine_git::resolve_revision(self.path, HEAD))?;
         let id =
             random_hex::<NOTE_ID_BYTES>().map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
         let now = timestamp()?;

@@ -84,6 +84,7 @@ pub fn configured_pull_policy(
     }
     let branch = match branch {
         Some(branch) => Some(crate::remotes::validated_branch_name(branch)?),
+        None if crate::own_head::is_borrowed(&repo) => crate::own_head::own_branch(&repo)?,
         None => {
             let head = repo.head().map_err(|error| git_err(PULL, error))?;
             if head.is_branch() {
@@ -144,18 +145,22 @@ pub fn pull_remote_name(
 ) -> Result<Option<String>, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let config = repo.config().map_err(|error| git_err(PULL, error))?;
-    let head = match repo.head() {
-        Ok(head) => head,
-        Err(err) if err.code() == ErrorCode::UnbornBranch => return Ok(None),
-        Err(err) => return Err(git_err(PULL, err)),
+    let branch = if crate::own_head::is_borrowed(&repo) {
+        crate::own_head::own_branch(&repo)?
+    } else {
+        let head = match repo.head() {
+            Ok(head) => head,
+            Err(err) if err.code() == ErrorCode::UnbornBranch => return Ok(None),
+            Err(err) => return Err(git_err(PULL, err)),
+        };
+        if !head.is_branch() {
+            return Ok(None);
+        }
+        Some(head.shorthand().map_err(|_| validation(INVALID_UTF8))?.to_owned())
     };
-    if !head.is_branch() {
+    let Some(branch) = branch else {
         return Ok(None);
-    }
-    let branch_ref = head.name().map_err(|_| validation(INVALID_UTF8))?;
-    let branch = branch_ref
-        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
-        .ok_or_else(|| validation(INVALID_UPSTREAM))?;
+    };
     optional_config(
         config.get_string(&format!("branch.{branch}{BRANCH_REMOTE_CONFIG_SUFFIX}")),
         PULL,

@@ -16,7 +16,7 @@ use crate::{Checkpoint, JujutsuRepository};
 
 pub(crate) const BOOKMARKS: &str = "refs/heads/";
 pub(crate) const REMOTE_BOOKMARKS: &str = "refs/remotes/";
-const TAGS: &str = "refs/tags/";
+pub(crate) const TAGS: &str = "refs/tags/";
 
 #[derive(Clone, Debug)]
 pub struct JujutsuReference {

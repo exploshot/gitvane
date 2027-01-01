@@ -149,6 +149,12 @@ const REMOTE_GRANT_UNAVAILABLE_CODE: &str = "repository_not_in_session";
 
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
+fn pull_remote(path: &str) -> Result<Option<String>, Error> {
+    workspace_runtime::jujutsu::with_own_head(Path::new(path), || {
+        engine_git::pull_remote_name(path, engine_git::GitEnvironmentPolicy::HonourCaller)
+    })
+}
+
 fn print_diff_progress(displayed: &mut Option<(u32, u32)>, progress: &JobProgress) {
     if let Some(total) = progress.total_units
         && std::io::stderr().is_terminal()
@@ -1036,8 +1042,7 @@ impl Target {
 
     pub fn configured_fetch_remote(&self) -> Result<String, Failure> {
         let path = self.local_path(FETCH_REMOTE_UNSUPPORTED)?;
-        let remote =
-            engine_git::pull_remote_name(path, engine_git::GitEnvironmentPolicy::HonourCaller)?;
+        let remote = pull_remote(path)?;
         Ok(match remote {
             Some(remote) if remote != LOCAL_REMOTE => remote,
             _ => DEFAULT_FETCH_REMOTE.to_owned(),
@@ -1740,10 +1745,9 @@ impl Local {
             }
             TransportOperation::Pull { .. }
             | TransportOperation::PullAbortingConflicts { .. }
-            | TransportOperation::PullWithChanges { .. } => (
-                engine_git::pull_remote_name(path, engine_git::GitEnvironmentPolicy::HonourCaller)?,
-                engine_git::RemoteIntent::Fetch,
-            ),
+            | TransportOperation::PullWithChanges { .. } => {
+                (pull_remote(path)?, engine_git::RemoteIntent::Fetch)
+            }
             TransportOperation::Push { request } => {
                 (Some(request.remote_name.clone()), engine_git::RemoteIntent::Push)
             }

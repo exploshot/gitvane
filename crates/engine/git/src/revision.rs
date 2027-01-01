@@ -30,7 +30,8 @@ pub(crate) fn revparse_named<'repo>(
     if revision.is_empty() || revision.len() > MAX_REVISION_BYTES || revision.contains('\0') {
         return Err(Error::RevisionInvalid { revision: revision.to_owned() });
     }
-    repo.revparse_single(revision).map_err(|error| match error.code() {
+    let named = crate::own_head::revision(repo, revision)?;
+    repo.revparse_single(&named).map_err(|error| match error.code() {
         ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_owned() },
         ErrorCode::UnbornBranch | ErrorCode::InvalidSpec | ErrorCode::Invalid => {
             Error::RevisionInvalid { revision: revision.to_owned() }
@@ -55,13 +56,8 @@ pub(crate) fn revparse_peeled<'repo>(
 
 pub fn resolve_head_commit(repo_path: &str) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let head = match repo.head() {
-        Ok(head) => head,
-        Err(error) if error.code() == ErrorCode::UnbornBranch => return Ok(None),
-        Err(error) => return Err(git_err(RESOLVE_REVISION, error)),
-    };
-    let commit = head.peel_to_commit().map_err(|error| git_err(RESOLVE_REVISION, error))?;
-    Ok(Some(commit.id().to_string()))
+    let head = crate::staging::head_commit(&repo)?;
+    Ok(head.map(|commit| commit.id().to_string()))
 }
 
 pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error> {

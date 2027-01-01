@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use engine_git::{GitEnvironmentPolicy, OwnTips};
+use engine_git::{GitEnvironmentPolicy, OwnHead, OwnTips};
 use engine_jujutsu::{
     Checkpoint, JujutsuBookmarkChange, JujutsuChange, JujutsuChanged, JujutsuChangedFile,
     JujutsuComparison, JujutsuPart, JujutsuRepository, JujutsuRewrite, JujutsuSplit, JujutsuStep,
@@ -33,6 +33,7 @@ use crate::repository_scope::RepositoryAdmission;
 mod workspaces;
 
 pub(crate) const LOCAL_BRANCHES: &str = "refs/heads/";
+const REFERENCES: &str = "refs/";
 pub(crate) const REMOTE_BRANCHES: &str = "refs/remotes/";
 const PARENT_SUFFIX: char = '-';
 const ANCESTOR_MARKS: [char; 2] = ['~', '^'];
@@ -482,6 +483,17 @@ pub fn with_own_tips<T>(root: &Path, run: impl FnOnce() -> Result<T, Error>) -> 
     }
 }
 
+pub fn with_own_head<T>(root: &Path, run: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    let own = match colocated(root)? {
+        Some(repository) => JujutsuReads::new(root, repository, &|| Ok(()))?.own_head()?,
+        None => None,
+    };
+    match own {
+        Some(own) => engine_git::with_own_head(own, run),
+        None => run(),
+    }
+}
+
 pub(crate) fn status(
     root: &Path,
     checkpoint: Checkpoint<'_>,
@@ -503,7 +515,9 @@ pub(crate) fn read(
     checkpoint: Checkpoint<'_>,
     git: impl FnOnce(ReadOperation) -> Result<ReadResult, Error>,
 ) -> Result<ReadResult, Error> {
-    if !differs_from_git(&operation) {
+    if !differs_from_git(&operation)
+        && (kept_apart(&operation) || engine_shared::hidden_git_directory(root)?.is_none())
+    {
         return git(operation);
     }
     let Some(repository) = colocated(root)? else {
@@ -541,6 +555,29 @@ fn differs_from_git(operation: &ReadOperation) -> bool {
                 | ReadOperation::Worktrees {}
         )
         || starts_at_the_tips(operation)
+}
+
+fn kept_apart(operation: &ReadOperation) -> bool {
+    matches!(
+        operation,
+        ReadOperation::CommitIndexProgress { .. }
+            | ReadOperation::CommitPosition { .. }
+            | ReadOperation::CommitRange { .. }
+            | ReadOperation::RevealCommit { .. }
+            | ReadOperation::RepositoryActivity { .. }
+            | ReadOperation::GraphDateMap { .. }
+            | ReadOperation::GraphDateSelection { .. }
+            | ReadOperation::GraphHeatRange { .. }
+            | ReadOperation::GraphRefsPage { .. }
+            | ReadOperation::GraphPage { .. }
+            | ReadOperation::CommitGraph { .. }
+            | ReadOperation::FirstWindowPreview { .. }
+            | ReadOperation::Remotes {}
+            | ReadOperation::AutomaticFetchStatus {}
+            | ReadOperation::Status {}
+            | ReadOperation::RefreshedStatus {}
+            | ReadOperation::ChangeToken {}
+    )
 }
 
 fn starts_at_the_tips(operation: &ReadOperation) -> bool {
@@ -597,11 +634,15 @@ impl<'a> JujutsuReads<'a> {
 
     fn head_state(&self, on_branch: bool) -> Result<(Option<String>, Option<String>), Error> {
         let current = if on_branch { self.repository.current_bookmark()? } else { None };
-        let Some(name) = current else {
-            return Ok((self.head()?, None));
-        };
-        let target = self.repository.revision(&name)?.commit.sha;
-        Ok((Some(target), Some(name)))
+        Ok((self.head()?, current))
+    }
+
+    fn own_head(&self) -> Result<Option<OwnHead>, Error> {
+        if !self.hidden {
+            return Ok(None);
+        }
+        let (commit, branch) = self.head_state(true)?;
+        Ok(Some(OwnHead { commit, branch }))
     }
 
     fn start(&self, revision: Option<String>) -> Result<Option<String>, Error> {
@@ -714,11 +755,13 @@ impl<'a> JujutsuReads<'a> {
             }
             _ => None,
         };
-        let mut result = if starts_at_the_tips(&operation) {
-            self.with_own_tips(|| git(operation))?
-        } else {
-            git(operation)?
+        let own = if kept_apart(&operation) { None } else { self.own_head()? };
+        let tips = starts_at_the_tips(&operation);
+        let run = || match own {
+            Some(own) => engine_git::with_own_head(own, || git(operation)),
+            None => git(operation),
         };
+        let mut result = if tips { self.with_own_tips(run)? } else { run()? };
         match &mut result {
             ReadResult::DiffPath(files) if files.is_empty() => {
                 if let Some((target, path)) = asked {
@@ -799,7 +842,8 @@ impl<'a> JujutsuReads<'a> {
                 Error::RevisionNotFound { .. }
                 | Error::RevisionNotCommit { .. }
                 | Error::RevisionInvalid { .. }
-                | Error::RevisionAmbiguous { .. },
+                | Error::RevisionAmbiguous { .. }
+                | Error::JujutsuRepository,
             ) => Ok(None),
             Err(error) => Err(error),
         }
@@ -810,11 +854,10 @@ impl<'a> JujutsuReads<'a> {
             Some(at) => name.split_at(at),
             None => (name, ""),
         };
-        let prefixes = [LOCAL_BRANCHES, REMOTE_BRANCHES];
-        let base = match prefixes.iter().find_map(|prefix| base.strip_prefix(prefix)) {
-            Some(short) => short,
-            None => base,
-        };
+        if base.starts_with(REFERENCES) {
+            let target = self.repository.reference_target(base);
+            return Ok(target.map(|id| format!("{id}{further}")));
+        }
         match self.repository.revision(base) {
             Ok(found) => Ok(Some(format!("{}{further}", found.commit.sha))),
             Err(Error::RevisionNotFound { .. }) => Ok(None),

@@ -71,6 +71,7 @@ struct Snapshot {
 
 pub fn list_split_blocks(repo_path: &str) -> Result<SplitBlocks> {
     let repo = open_repository(repo_path)?;
+    crate::own_head::require_own(&repo)?;
     Ok(capture(&repo, &|| Ok(()))?.listing)
 }
 
@@ -88,6 +89,7 @@ pub fn split_block_header(number: u32, mark: &str) -> String {
 
 pub fn read_split_texts(repo_path: &str, mark: &str) -> Result<(SplitBlocks, Vec<SplitFileText>)> {
     let repo = open_repository(repo_path)?;
+    crate::own_head::require_own(&repo)?;
     let snapshot = capture(&repo, &|| Ok(()))?;
     let mut files = Vec::new();
     for change in &snapshot.changes {

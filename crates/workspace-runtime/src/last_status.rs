@@ -27,6 +27,7 @@ pub fn known(store: &SqlStore, worktree: &Path) -> Result<Option<LastStatus>> {
         let head_sha = lore.status(&|| Ok(()))?.head_sha;
         return Ok(Some(last).filter(|last| last.status.head_sha == head_sha));
     }
-    let (head_sha, branch) = engine_git::resolve_head_state(path)?;
+    let (head_sha, branch) =
+        crate::jujutsu::with_own_head(worktree, || engine_git::resolve_head_state(path))?;
     Ok(Some(last).filter(|last| last.status.head_sha == head_sha && last.status.head == branch))
 }

@@ -130,6 +130,7 @@ pub fn get_status_snapshot_with_checkpoint(
     repo_path: &str,
     paths: &[String],
     checkpoint: &impl Fn() -> Result<(), Error>,
+    status: impl FnOnce() -> Result<RepositoryStatus, Error>,
 ) -> Result<StatusSnapshot, Error> {
     checkpoint()?;
     if paths.len() > MAX_STATUS_SNAPSHOT_PATHS {
@@ -156,7 +157,7 @@ pub fn get_status_snapshot_with_checkpoint(
             }
         }
     }
-    let status = repository_status_in(&repo, None, checkpoint)?;
+    let status = status()?;
     checkpoint()?;
     let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let mut identities = Vec::with_capacity(selected.len());
@@ -434,6 +435,9 @@ pub struct InProgressOperations {
 
 pub fn in_progress_operations(repo_path: &str) -> Result<InProgressOperations, Error> {
     let repo = open_repository(repo_path)?;
+    if crate::own_head::is_borrowed(&repo) {
+        return Ok(InProgressOperations::default());
+    }
     Ok(InProgressOperations {
         merging: repo.state() == RepositoryState::Merge,
         rebasing: crate::native_rebase::native_rebase_state(&repo),
@@ -448,7 +452,7 @@ pub fn paused_merge(repo_path: &str) -> Result<Option<MergeState>, Error> {
 }
 
 fn merge_state(repo: &Repository) -> Result<Option<MergeState>, Error> {
-    if repo.state() != RepositoryState::Merge {
+    if crate::own_head::is_borrowed(repo) || repo.state() != RepositoryState::Merge {
         return Ok(None);
     }
     let path = repo.path().join(MERGE_HEAD_REF);

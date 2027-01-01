@@ -97,32 +97,17 @@ impl FeedbackView {
                 let remembered = self.form.remember_email(settings.feedback.last_email);
                 self.form.set_anonymous(!settings.feedback.identified);
                 if let Err(error) = remembered {
-                    self.push(
-                        MessageSeverity::Error,
-                        copy::FEEDBACK_SETTINGS_LOAD_FAILED,
-                        Some(failure_detail(&error)),
-                        cx,
-                    );
+                    self.push_failed(copy::FEEDBACK_SETTINGS_LOAD_FAILED, &error, cx);
                 }
             }
-            Err(error) => self.push(
-                MessageSeverity::Error,
-                copy::FEEDBACK_SETTINGS_LOAD_FAILED,
-                Some(failure_detail(&error)),
-                cx,
-            ),
+            Err(error) => self.push_failed(copy::FEEDBACK_SETTINGS_LOAD_FAILED, &error, cx),
         }
         self.store = Some(store);
     }
 
     fn remember_email(&mut self, email: String, cx: &mut Context<Self>) {
         if let Err(error) = self.form.remember_email(email.clone()) {
-            return self.push(
-                MessageSeverity::Error,
-                copy::FEEDBACK_EMAIL_SAVE_FAILED.as_str(),
-                Some(failure_detail(&error)),
-                cx,
-            );
+            return self.push_failed(copy::FEEDBACK_EMAIL_SAVE_FAILED.as_str(), &error, cx);
         }
         self.save_email(email, cx);
     }
@@ -263,12 +248,7 @@ impl FeedbackView {
         if let Ok(image) = loaded
             && let Err(error) = self.form.add_image(image)
         {
-            self.push(
-                MessageSeverity::Error,
-                copy::FEEDBACK_VIEW_FAILED,
-                Some(failure_detail(&error)),
-                cx,
-            );
+            self.push_failed(copy::FEEDBACK_VIEW_FAILED, &error, cx);
         }
         if self.form.kinds().is_empty() {
             self.load_kinds(cx);
@@ -280,12 +260,7 @@ impl FeedbackView {
         self.form.pending = FeedbackPending::Idle;
         match outcome {
             Ok(kinds) => self.form.set_kinds(kinds),
-            Err(error) => self.push(
-                MessageSeverity::Error,
-                copy::FEEDBACK_LOAD_FAILED,
-                Some(failure_detail(&error)),
-                cx,
-            ),
+            Err(error) => self.push_failed(copy::FEEDBACK_LOAD_FAILED, &error, cx),
         }
         cx.notify();
     }
@@ -326,6 +301,10 @@ impl FeedbackView {
             }
         }
         cx.notify();
+    }
+
+    fn push_failed(&self, summary: impl Into<Label>, error: &Error, cx: &mut Context<Self>) {
+        self.push(MessageSeverity::Error, summary, Some(failure_detail(error)), cx);
     }
 
     fn push(
@@ -384,12 +363,7 @@ impl FeedbackView {
         self.form.pending = FeedbackPending::Idle;
         for image in loaded.into_iter().flatten() {
             if let Err(error) = self.form.add_image(image) {
-                self.push(
-                    MessageSeverity::Error,
-                    copy::FEEDBACK_IMAGES_FAILED,
-                    Some(failure_detail(&error)),
-                    cx,
-                );
+                self.push_failed(copy::FEEDBACK_IMAGES_FAILED, &error, cx);
             }
         }
         cx.notify();
@@ -415,12 +389,7 @@ impl FeedbackView {
         if let Err(error) =
             loaded.and_then(|preview| self.form.add_logs(preview.text, preview.attachment))
         {
-            self.push(
-                MessageSeverity::Error,
-                copy::FEEDBACK_LOGS_FAILED,
-                Some(failure_detail(&error)),
-                cx,
-            );
+            self.push_failed(copy::FEEDBACK_LOGS_FAILED, &error, cx);
         }
         cx.notify();
     }

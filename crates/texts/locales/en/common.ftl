@@ -16,6 +16,7 @@ common-changed-files = Changed files
 common-changes = Changes
 common-clean-2 = clean
 common-comments = Comments
+common-conflict-2 = conflict
 common-cooked-package-not-previewed = Cooked package, not previewed
 common-could-not-read-this-unreal-package = Could not read this Unreal package
 common-count-one-file-changed-other-files = {$count ->

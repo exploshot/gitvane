@@ -18,6 +18,8 @@ pub struct CommitRange {
     pub indexed_count: u64,
     pub is_complete: bool,
     pub layout_pending: bool,
+    #[serde(default, skip_serializing_if = "crate::CommitMarks::is_empty")]
+    pub marks: crate::CommitMarks,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -52,9 +52,6 @@ fn cause_text(cause: ProfilePeerUnknownCause) -> Text {
 
 pub fn render(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, Failure> {
     let mut output = format!("{}\n", head(status));
-    if status.jujutsu {
-        output.push_str(&format!("{}\n", copy::STATUS_JUJUTSU));
-    }
     if let Some(merge) = &status.merge_state {
         let source = match &merge.source_ref {
             Some(reference) => branch_name(reference),
@@ -98,6 +95,9 @@ fn branch_name(reference: &str) -> &str {
 }
 
 fn head(status: &RepositoryStatus) -> String {
+    if let Some(sha) = status.head_sha.as_deref().filter(|_| status.jujutsu) {
+        return copy::status_jujutsu(sanitize(sha));
+    }
     match (&status.head, &status.head_sha, status.detached) {
         (_, Some(sha), true) => copy::status_detached(sanitize(sha)),
         (Some(branch), Some(sha), false) => copy::status_on_branch(sanitize(branch), sanitize(sha)),

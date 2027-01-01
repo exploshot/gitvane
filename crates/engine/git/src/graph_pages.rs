@@ -946,6 +946,7 @@ impl GraphPageStore {
                 layout: session.layout[start..end].to_vec(),
                 opening_rails: opening_rails.clone(),
                 open_lanes: Default::default(),
+                marks: Default::default(),
                 next_cursor,
                 has_more,
                 truncation,

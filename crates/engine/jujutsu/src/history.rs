@@ -6,13 +6,14 @@ use jj_lib::ref_name::RefName;
 use jj_lib::repo::Repo as _;
 use jj_lib::revset::ResolvedRevsetExpression;
 use shared_errors::Error;
-use shared_types::{CommitNode, Signature};
+use shared_types::{CommitMark, CommitMarks, CommitNode, Signature};
 
 use crate::read::{contained, unreadable};
 use crate::{Checkpoint, JujutsuRepository};
 
 pub const WORKING_COPY_REVISION: &str = "@";
 const HEAD_REVISION: &str = "HEAD";
+const PARENT_SUFFIX: char = '-';
 const MILLIS_PER_SECOND: i64 = 1_000;
 
 #[derive(Clone, Debug)]
@@ -60,23 +61,78 @@ impl JujutsuRepository {
         contained(async { Ok(self.described(&self.resolve(revision).await?)) })
     }
 
+    pub fn marks(
+        &self,
+        shas: impl IntoIterator<Item = String>,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<CommitMarks, Error> {
+        contained(async {
+            let mut marks = CommitMarks::new();
+            for sha in shas {
+                checkpoint()?;
+                let Some(id) = CommitId::try_from_hex(&sha) else {
+                    return Err(Error::RevisionNotFound { revision: sha });
+                };
+                if !self.repo.index().has_id(&id).await.map_err(unreadable)? {
+                    continue;
+                }
+                let commit = self.commit(&id).await?;
+                let mark = CommitMark {
+                    change_id: commit.change_id().to_string(),
+                    conflicted: commit.has_conflict(),
+                    working_copies: self.working_copies_at(&id),
+                };
+                marks.insert(sha, mark);
+            }
+            Ok(marks)
+        })
+    }
+
     pub(crate) async fn commit(&self, id: &CommitId) -> Result<Commit, Error> {
         self.repo.store().get_commit_async(id).await.map_err(unreadable)
     }
 
     pub(crate) async fn resolve(&self, revision: &str) -> Result<Commit, Error> {
-        if matches!(revision, WORKING_COPY_REVISION | HEAD_REVISION) {
-            return self.working_copy_commit().await;
-        }
-        let bookmark = self.repo.view().get_local_bookmark(RefName::new(revision));
-        let found = match bookmark.as_normal() {
-            Some(id) => Some(id.clone()),
-            None => self.id_starting_with(revision).await?,
+        let not_found = || Error::RevisionNotFound { revision: revision.to_owned() };
+        let found = match revision {
+            WORKING_COPY_REVISION => return self.working_copy_commit().await,
+            HEAD_REVISION => self.working_copy_commit().await?.parent_ids().first().cloned(),
+            _ => self.named(revision).await?,
         };
-        match found {
-            Some(id) if !self.is_root(&id) => self.commit(&id).await,
-            _ => Err(Error::RevisionNotFound { revision: revision.to_owned() }),
+        if let Some(id) = found {
+            return if self.is_root(&id) { Err(not_found()) } else { self.commit(&id).await };
         }
+        let descendant = revision.trim_end_matches(PARENT_SUFFIX);
+        let mut commit = match descendant {
+            WORKING_COPY_REVISION => self.working_copy_commit().await?,
+            _ => {
+                let id = self.named(descendant).await?.ok_or_else(not_found)?;
+                self.commit(&id).await?
+            }
+        };
+        for _ in descendant.len()..revision.len() {
+            let [parent] = commit.parent_ids() else {
+                return Err(not_found());
+            };
+            commit = self.commit(parent).await?;
+        }
+        if descendant.len() == revision.len() || self.is_root(commit.id()) {
+            return Err(not_found());
+        }
+        Ok(commit)
+    }
+
+    async fn named(&self, revision: &str) -> Result<Option<CommitId>, Error> {
+        let bookmark = self.repo.view().get_local_bookmark(RefName::new(revision));
+        match bookmark.as_normal() {
+            Some(id) => Ok(Some(id.clone())),
+            None => self.id_starting_with(revision).await,
+        }
+    }
+
+    fn working_copies_at(&self, id: &CommitId) -> Vec<String> {
+        let names = self.repo.view().workspaces_for_wc_commit_id(id);
+        names.iter().map(|name| name.as_str().to_owned()).collect()
     }
 
     async fn id_starting_with(&self, text: &str) -> Result<Option<CommitId>, Error> {
@@ -114,7 +170,6 @@ impl JujutsuRepository {
             Some((summary, body)) => (summary, body.trim()),
             None => (commit.description(), ""),
         };
-        let view = self.repo.view();
         JujutsuRevision {
             commit: CommitNode {
                 sha: commit.id().hex(),
@@ -131,11 +186,7 @@ impl JujutsuRepository {
             },
             change_id: commit.change_id().to_string(),
             conflicted: commit.has_conflict(),
-            workspaces: view
-                .workspaces_for_wc_commit_id(commit.id())
-                .iter()
-                .map(|name| name.as_str().to_owned())
-                .collect(),
+            workspaces: self.working_copies_at(commit.id()),
         }
     }
 }

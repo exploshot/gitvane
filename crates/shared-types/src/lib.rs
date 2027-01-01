@@ -1640,6 +1640,16 @@ pub enum GraphTruncation {
     ResponseSizeBudgetExhausted,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitMark {
+    pub change_id: String,
+    pub conflicted: bool,
+    pub working_copies: Vec<String>,
+}
+
+pub type CommitMarks = std::collections::BTreeMap<String, CommitMark>;
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphPage {
@@ -1649,6 +1659,8 @@ pub struct GraphPage {
     pub layout: Vec<GraphLayoutRow>,
     pub opening_rails: Vec<Option<usize>>,
     pub open_lanes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, usize>>,
+    #[serde(default, skip_serializing_if = "CommitMarks::is_empty")]
+    pub marks: CommitMarks,
     pub next_cursor: Option<GraphCursor>,
     pub has_more: bool,
     pub truncation: Option<GraphTruncation>,

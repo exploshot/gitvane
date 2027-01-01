@@ -463,6 +463,7 @@ pub(crate) fn empty_graph_page(nodes: Vec<CommitNode>) -> GraphPage {
         layout: Vec::new(),
         opening_rails: Vec::new(),
         open_lanes: Default::default(),
+        marks: Default::default(),
         next_cursor: None,
         has_more: false,
         truncation: None,

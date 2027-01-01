@@ -25,6 +25,7 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "signal", "time", "net", "io-util", "macros"] }
 tracing = { workspace = true }
 engine-git = { workspace = true }
+engine-jujutsu = { workspace = true }
 engine-shared = { workspace = true }
 engine-lore = { workspace = true }
 review-analysis = { workspace = true }
@@ -47,6 +48,8 @@ shared-types = { workspace = true }
 [dev-dependencies]
 blake3 = { workspace = true }
 git2 = { workspace = true }
+jj-lib = { workspace = true }
+pollster = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }
 tempfile = { workspace = true }
 git-fixtures = { package = "test-support", path = "../test-support" }

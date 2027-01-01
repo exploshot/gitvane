@@ -334,6 +334,7 @@ impl GraphPageStore {
                 layout: Vec::new(),
                 opening_rails: Vec::new(),
                 open_lanes: Default::default(),
+                marks: Default::default(),
                 next_cursor: None,
                 has_more: false,
                 truncation: None,
@@ -356,6 +357,7 @@ impl GraphPageStore {
             layout: Vec::new(),
             opening_rails: Vec::new(),
             open_lanes: Default::default(),
+            marks: Default::default(),
             next_cursor: Some(GraphCursor {
                 snapshot_id: id.clone(),
                 position: portable_position_token(&id, self.limits.max_nodes, &session.key),
@@ -416,6 +418,7 @@ impl GraphPageStore {
             layout: body.layout,
             opening_rails: body.opening_rails,
             open_lanes: Default::default(),
+            marks: Default::default(),
             next_cursor,
             has_more,
             truncation: if node_budget_exhausted {

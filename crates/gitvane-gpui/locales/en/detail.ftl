@@ -7,6 +7,7 @@ detail-outside-window = Commit outside the loaded history
 detail-outside-window-line = This commit is older than the loaded graph window. Load more history to open it.
 detail-path-missing = A changed file has no path
 detail-no-files = This commit has no changed files
+detail-change-label = change
 detail-commit-label = commit
 detail-parent-label = parent
 detail-root-parent = root commit

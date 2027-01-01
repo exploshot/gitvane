@@ -126,7 +126,6 @@ stack-operation-paused = Angehalten
 stack-operation-aborted = Abgebrochen
 stack-kind-restack = Restack
 stack-kind-import = Import
-stack-pause-conflict = Konflikt
 stack-pause-join = zusammengeführter Stand weicht ab
 stack-restore-empty = Noch keine Wiederherstellungspunkte.
 stack-restore-not-loaded = Die Wiederherstellungspunkte sind nicht geladen.

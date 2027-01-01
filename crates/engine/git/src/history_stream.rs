@@ -4,12 +4,12 @@ use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::{Error, HistoryIndexRetry};
 use shared_types::{CommitNode, GraphSeedFilter};
 
-use crate::commit_graph::capture_unfiltered_and_selected_refs;
+use crate::commit_graph::{capture_refs_with_unnamed_heads, capture_unfiltered_and_selected_refs};
 use crate::commit_graph::{commit_node, commit_node_from};
 use crate::history_topology::CommitGraphFile;
 use crate::log_walk::{LogOrder, LogRange, LogWalker};
 use crate::repository::{git_err, open_captured_repository};
-use crate::{CommitGraphRefSnapshot, LogFilter, capture_commit_graph_refs_filtered};
+use crate::{CommitGraphRefSnapshot, LogFilter};
 
 const OPERATION: &str = "stream_commit_history";
 const ID_VERSION: &str = "gitvane-history-kahn-v1";
@@ -164,12 +164,13 @@ pub fn capture_commit_history_snapshot<F>(
 where
     F: FnMut() -> Result<(), Error>,
 {
-    capture_commit_history_snapshot_trusting(repo_path, filter, |_, _| Ok(false), checkpoint)
+    capture_commit_history_snapshot_trusting(repo_path, filter, &[], |_, _| Ok(false), checkpoint)
 }
 
 pub fn capture_commit_history_snapshot_trusting<T, F>(
     repo_path: &str,
     filter: Option<&GraphSeedFilter>,
+    unnamed_heads: &[String],
     mut already_stable: T,
     mut checkpoint: F,
 ) -> Result<CommitHistorySnapshot, Error>
@@ -179,7 +180,8 @@ where
 {
     for attempt in 0..MAX_REF_CAPTURE_ATTEMPTS {
         checkpoint()?;
-        let (before, selected) = capture_unfiltered_and_selected_refs(repo_path, filter)?;
+        let (before, selected) =
+            capture_unfiltered_and_selected_refs(repo_path, filter, unnamed_heads)?;
         let before_tips =
             before.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect::<HashSet<_>>();
         let selected_drifted = selected.tips().iter().any(|tip| {
@@ -196,7 +198,7 @@ where
             return Ok(CommitHistorySnapshot { selected, identity });
         }
         checkpoint()?;
-        let after = capture_commit_graph_refs_filtered(repo_path, None)?;
+        let after = capture_refs_with_unnamed_heads(repo_path, None, unnamed_heads)?;
         if before != after || selected_drifted {
             if attempt + 1 == MAX_REF_CAPTURE_ATTEMPTS {
                 return Err(Error::HistoryIndexRetry {
@@ -598,8 +600,9 @@ const PREVIEW_OPERATION: &str = "capture_first_window_preview";
 pub fn capture_first_window_preview(
     repo_path: &str,
     seed_filter: Option<&GraphSeedFilter>,
+    unnamed_heads: &[String],
 ) -> Result<(Vec<CommitNode>, Vec<shared_types::GraphPageRef>), Error> {
-    let snapshot = capture_commit_graph_refs_filtered(repo_path, seed_filter)?;
+    let snapshot = capture_refs_with_unnamed_heads(repo_path, seed_filter, unnamed_heads)?;
     let repository = open_captured_repository(snapshot.repository_id(), PREVIEW_OPERATION)?;
     let tips = snapshot
         .tips()

@@ -7,6 +7,7 @@ detail-outside-window = Commit außerhalb des geladenen Verlaufs
 detail-outside-window-line = Dieser Commit ist älter als der geladene Teil des Graphen. Lade mehr Verlauf, um ihn zu öffnen.
 detail-path-missing = Einer geänderten Datei fehlt der Pfad
 detail-no-files = Dieser Commit hat keine geänderten Dateien
+detail-change-label = Change
 detail-commit-label = Commit
 detail-parent-label = Parent
 detail-root-parent = Root-Commit

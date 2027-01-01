@@ -61,7 +61,7 @@ pub use history::{
     undone as history_undone,
 };
 pub use lease::render as leases;
-pub use log::render as log;
+pub use log::{mark_labels, render as log};
 pub use merge::render as merge;
 pub use pr::{PIPELINE_IN_FORK, merge_options, merge_state, provider_review, provider_timeline};
 pub use pr::{

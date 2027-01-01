@@ -16,6 +16,7 @@ common-changed-files = Geänderte Dateien
 common-changes = Änderungen
 common-clean-2 = sauber
 common-comments = Kommentare
+common-conflict-2 = Konflikt
 common-cooked-package-not-previewed = Gecooktes Paket, keine Vorschau
 common-could-not-read-this-unreal-package = Dieses Unreal-Paket konnte nicht gelesen werden
 common-count-one-file-changed-other-files = {$count ->

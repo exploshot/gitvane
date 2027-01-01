@@ -132,6 +132,7 @@ impl GraphPageStore {
                 layout,
                 opening_rails,
                 open_lanes: Default::default(),
+                marks: Default::default(),
                 next_cursor,
                 has_more,
                 truncation: truncated.then_some(GraphTruncation::ResponseSizeBudgetExhausted),

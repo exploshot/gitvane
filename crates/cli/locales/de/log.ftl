@@ -7,3 +7,5 @@ log-search-truncated = Die Suche hat an der Grenze für Commits oder Treffer auf
 log-truncated = gekürzt: { $reason }
 log-node-budget = Grenze für die Zahl der Commits erreicht
 log-size-budget = Grenze für die Größe der Antwort erreicht
+log-change = Change { $id }
+log-working-copy = Arbeitskopie von { $workspaces }

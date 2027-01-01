@@ -853,7 +853,7 @@ fn operation_kind_label(kind: StackOperationKind) -> ::texts::Text {
 
 pub(super) fn pause_reason_label(reason: StackPauseReason) -> ::texts::Text {
     match reason {
-        StackPauseReason::Conflict => copy::STACK_PAUSE_CONFLICT,
+        StackPauseReason::Conflict => copy::COMMON_CONFLICT_2,
         StackPauseReason::JoinTreeDiverged => copy::STACK_PAUSE_JOIN,
         StackPauseReason::Cancelled => copy::COMMON_CANCELLED_2,
     }

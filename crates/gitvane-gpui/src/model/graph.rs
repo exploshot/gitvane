@@ -10,8 +10,8 @@ use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
 use shared_types::{
-    BranchRef, CommitNode, CommitRange, GraphCursor, GraphHoverLineage, GraphPage, GraphSeedFilter,
-    Signature, Worktree,
+    BranchRef, CommitMark, CommitNode, CommitRange, GraphCursor, GraphHoverLineage, GraphPage,
+    GraphSeedFilter, Signature, Worktree,
 };
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 use workspace_runtime::history_reveal::page_from_range;
@@ -44,6 +44,8 @@ pub struct CommitRowView {
     pub parents: Rc<[String]>,
     pub short: String,
     pub summary: String,
+    pub conflicted: bool,
+    pub working_copies: Vec<String>,
     pub author: String,
     pub initials: SharedString,
     pub picture: Option<AvatarSource>,
@@ -198,6 +200,7 @@ pub struct GraphModel {
     rows: GraphRows,
     dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
+    marks: HashMap<String, CommitMark>,
     initials: RefCell<HashMap<String, SharedString>>,
     picture_origin: Option<AvatarOrigin>,
     picture_gate: LoadGate,
@@ -555,13 +558,14 @@ impl GraphModel {
         if self.previewing { None } else { self.rows.snapshot() }
     }
 
-    pub fn show_preview(&mut self, page: GraphPage) -> Result<bool> {
+    pub fn show_preview(&mut self, mut page: GraphPage) -> Result<bool> {
         if !self.is_empty() || self.failed || page.nodes.is_empty() {
             return Ok(false);
         }
         let dates =
             page.nodes.iter().map(|node| commit_date(&node.author)).collect::<Result<Vec<_>>>()?;
         let mut rows = GraphRows::starting_at(0);
+        self.take_marks(&mut page);
         rows.append(page, Self::node_limit())?;
         self.window_cache.get_mut().take();
         self.rows = rows;
@@ -662,7 +666,8 @@ impl GraphModel {
         self.loading = false;
         self.window_cache.get_mut().take();
         let prepending = self.backward.take();
-        let appended = outcome.and_then(|page| {
+        let appended = outcome.and_then(|mut page| {
+            self.take_marks(&mut page);
             let dates = page
                 .nodes
                 .iter()
@@ -775,6 +780,7 @@ impl GraphModel {
                 .refs
                 .get(&node.sha)
                 .is_some_and(|refs| refs.iter().any(|row| query.found_in(&row.name)))
+            || self.mark(&node.sha).is_some_and(|mark| query.found_in(&mark.change_id))
     }
 
     fn matching(&self, query: &str) -> Rc<VecDeque<usize>> {
@@ -1132,6 +1138,18 @@ impl GraphModel {
         picture
     }
 
+    fn take_marks(&mut self, page: &mut GraphPage) {
+        let marks = std::mem::take(&mut page.marks);
+        if !marks.is_empty() {
+            self.marks.extend(marks);
+            self.drop_row_views();
+        }
+    }
+
+    pub fn mark(&self, sha: &str) -> Option<&CommitMark> {
+        self.marks.get(sha)
+    }
+
     fn drop_row_views(&mut self) {
         self.row_cache.get_mut().clear();
         self.window_cache.get_mut().take();
@@ -1155,13 +1173,20 @@ impl GraphModel {
     fn row_view(&self, index: usize, node: &CommitNode) -> CommitRowView {
         let refs: Vec<GraphRefView> =
             self.refs.get(&node.sha).into_iter().flatten().cloned().collect();
+        let mark = self.marks.get(&node.sha);
         CommitRowView {
             unlinked_worktrees: self.unlinked_worktrees(&node.sha, &refs),
             index,
             sha: Rc::from(node.sha.as_str()),
             parents: Rc::from(node.parents.as_slice()),
-            short: short_oid(&node.sha),
+            short: short_oid(mark.map_or(node.sha.as_str(), |mark| mark.change_id.as_str())),
             summary: node.summary.clone(),
+            conflicted: mark.is_some_and(|mark| mark.conflicted),
+            working_copies: mark
+                .map(|mark| mark.working_copies.clone())
+                .into_iter()
+                .flatten()
+                .collect(),
             author: node.author.name.clone(),
             initials: self.initials_of(&node.author.name),
             picture: self.picture_of(&node.author.email),

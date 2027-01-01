@@ -1,0 +1,318 @@
+use std::path::Path;
+
+use engine_jujutsu::{Checkpoint, JujutsuChangedFile, JujutsuComparison, JujutsuRepository};
+use engine_shared::JUJUTSU_DIRECTORY;
+use shared_errors::Error;
+use shared_types::{
+    CommitMarks, CommitNode, DiffFile, DiffFileStats, DiffTarget, RepositoryStatus,
+};
+
+use crate::foreign_diff::{DiffBudget, diff_file, stats_of};
+use crate::reads::{ReadOperation, ReadResult};
+
+enum Answer {
+    Own(ReadResult),
+    Git(ReadOperation),
+}
+
+struct JujutsuReads<'a> {
+    repository: JujutsuRepository,
+    checkpoint: Checkpoint<'a>,
+}
+
+pub fn colocated(root: &Path) -> Result<Option<JujutsuRepository>, Error> {
+    if !root.join(JUJUTSU_DIRECTORY).exists()
+        || !engine_shared::jujutsu_manages(root, root, engine_git::tracked_jujutsu_paths)?
+    {
+        return Ok(None);
+    }
+    let path = root
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: root.to_path_buf() })?;
+    let metadata = engine_git::repository_metadata(path)?;
+    let repository = JujutsuRepository::open(root)?;
+    Ok(repository.keeps_commits_in(metadata.common())?.then_some(repository))
+}
+
+pub fn unnamed_heads(root: &Path) -> Result<Vec<String>, Error> {
+    Ok(match colocated(root)? {
+        Some(repository) => repository.heads_without_reference(),
+        None => Vec::new(),
+    })
+}
+
+pub(crate) fn status(
+    root: &Path,
+    checkpoint: Checkpoint<'_>,
+    git: impl FnOnce() -> Result<RepositoryStatus, Error>,
+) -> Result<RepositoryStatus, Error> {
+    match colocated(root)? {
+        Some(repository) => Ok(repository.status(checkpoint)?.status),
+        None => git(),
+    }
+}
+
+pub(crate) fn read(
+    root: &Path,
+    operation: ReadOperation,
+    checkpoint: Checkpoint<'_>,
+    git: impl FnOnce(ReadOperation) -> Result<ReadResult, Error>,
+) -> Result<ReadResult, Error> {
+    if !differs_from_git(&operation) {
+        return git(operation);
+    }
+    let Some(repository) = colocated(root)? else {
+        return git(operation);
+    };
+    let reads = JujutsuReads { repository, checkpoint };
+    match reads.answer(operation)? {
+        Answer::Own(result) => Ok(result),
+        Answer::Git(operation) => reads.completed(operation, git),
+    }
+}
+
+fn differs_from_git(operation: &ReadOperation) -> bool {
+    target_of(operation).is_some()
+        || matches!(
+            operation,
+            ReadOperation::ResolveRevision { .. }
+                | ReadOperation::RevealCommit { .. }
+                | ReadOperation::FileAtRevision { .. }
+                | ReadOperation::FileHistory { .. }
+                | ReadOperation::FileBlame { .. }
+                | ReadOperation::LogPage { .. }
+                | ReadOperation::GraphPage { .. }
+                | ReadOperation::CommitRange { .. }
+                | ReadOperation::FirstWindowPreview { .. }
+        )
+}
+
+fn target_of(operation: &ReadOperation) -> Option<&DiffTarget> {
+    match operation {
+        ReadOperation::Diff { target }
+        | ReadOperation::DiffFiles { target, .. }
+        | ReadOperation::DiffStats { target, .. }
+        | ReadOperation::DiffFile { target, .. }
+        | ReadOperation::DiffPath { target, .. } => Some(target),
+        _ => None,
+    }
+}
+
+fn in_folder(target: &DiffTarget) -> bool {
+    matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
+}
+
+impl JujutsuReads<'_> {
+    fn answer(&self, operation: ReadOperation) -> Result<Answer, Error> {
+        if let Some(target) = target_of(&operation) {
+            return if self.compares_itself(target)? {
+                self.compared(operation)
+            } else {
+                Ok(Answer::Git(operation))
+            };
+        }
+        Ok(match operation {
+            ReadOperation::ResolveRevision { revision } => match self.commit_id(&revision)? {
+                Some(id) => Answer::Own(ReadResult::ResolveRevision(id)),
+                None => Answer::Git(ReadOperation::ResolveRevision { revision }),
+            },
+            ReadOperation::RevealCommit { snapshot, revision } => {
+                let revision = self.for_git(revision)?;
+                Answer::Git(ReadOperation::RevealCommit { snapshot, revision })
+            }
+            ReadOperation::FileHistory { path, revision } => {
+                let revision = revision.map(|revision| self.for_git(revision)).transpose()?;
+                Answer::Git(ReadOperation::FileHistory { path, revision })
+            }
+            ReadOperation::FileBlame { path, revision } => {
+                let revision = revision.map(|revision| self.for_git(revision)).transpose()?;
+                Answer::Git(ReadOperation::FileBlame { path, revision })
+            }
+            ReadOperation::FileAtRevision { path, revision } => {
+                let revision = self.for_git(revision)?;
+                if !self.conflicted(&revision)? {
+                    return Ok(Answer::Git(ReadOperation::FileAtRevision { path, revision }));
+                }
+                let content = self.repository.file_at(&revision, &path)?;
+                let content = content.ok_or(Error::RevisionNotFound { revision })?;
+                Answer::Own(ReadResult::FileAtRevision(content))
+            }
+            ReadOperation::LogPage {
+                request,
+                mut positive_refs,
+                filter,
+                graph,
+                oneline,
+                cursor_budget_bytes,
+            } => {
+                let starts_here = positive_refs.is_empty()
+                    && request.cursor.is_none()
+                    && request.seed_filter.is_none();
+                if starts_here {
+                    positive_refs.extend(self.commit_id(engine_jujutsu::WORKING_COPY_REVISION)?);
+                }
+                Answer::Git(ReadOperation::LogPage {
+                    request,
+                    positive_refs,
+                    filter,
+                    graph,
+                    oneline,
+                    cursor_budget_bytes,
+                })
+            }
+            operation => Answer::Git(operation),
+        })
+    }
+
+    fn completed(
+        &self,
+        operation: ReadOperation,
+        git: impl FnOnce(ReadOperation) -> Result<ReadResult, Error>,
+    ) -> Result<ReadResult, Error> {
+        let asked = match &operation {
+            ReadOperation::DiffPath { target, path, .. } if in_folder(target) => {
+                Some((target.clone(), path.clone()))
+            }
+            _ => None,
+        };
+        let mut result = git(operation)?;
+        match &mut result {
+            ReadResult::DiffPath(files) if files.is_empty() => {
+                if let Some((target, path)) = asked {
+                    files.extend(self.files(&target, |file| file == path)?);
+                }
+            }
+            ReadResult::CommitRange(range) => range.marks = self.marks(&range.nodes)?,
+            ReadResult::RevealCommit(reveal) => {
+                if let Some(range) = &mut reveal.range {
+                    range.marks = self.marks(&range.nodes)?;
+                }
+            }
+            ReadResult::FirstWindowPreview(page)
+            | ReadResult::GraphPage(page)
+            | ReadResult::LogPage { page, .. } => {
+                page.marks = self.marks(&page.nodes)?;
+            }
+            _ => {}
+        }
+        Ok(result)
+    }
+
+    fn marks(&self, nodes: &[CommitNode]) -> Result<CommitMarks, Error> {
+        self.repository.marks(nodes.iter().map(|node| node.sha.clone()), self.checkpoint)
+    }
+
+    fn commit_id(&self, revision: &str) -> Result<Option<String>, Error> {
+        match self.repository.revision(revision) {
+            Ok(found) => Ok(Some(found.commit.sha)),
+            Err(Error::RevisionNotFound { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn for_git(&self, revision: String) -> Result<String, Error> {
+        Ok(match self.commit_id(&revision)? {
+            Some(id) => id,
+            None => revision,
+        })
+    }
+
+    fn conflicted(&self, revision: &str) -> Result<bool, Error> {
+        match self.repository.revision(revision) {
+            Ok(found) => Ok(found.conflicted),
+            Err(Error::RevisionNotFound { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn compares_itself(&self, target: &DiffTarget) -> Result<bool, Error> {
+        match target {
+            DiffTarget::EmptyTreeToTree { new_sha } => self.conflicted(new_sha),
+            DiffTarget::TreeToTree { old_sha, new_sha } => {
+                Ok(self.conflicted(old_sha)? || self.conflicted(new_sha)?)
+            }
+            DiffTarget::TreeToIndex { .. } => Ok(false),
+            DiffTarget::WorkdirToIndex
+            | DiffTarget::TreeToWorkdir { .. }
+            | DiffTarget::IndexToHead => Ok(true),
+        }
+    }
+
+    fn compared(&self, operation: ReadOperation) -> Result<Answer, Error> {
+        Ok(Answer::Own(match operation {
+            ReadOperation::Diff { target } => ReadResult::Diff(self.files(&target, |_| true)?),
+            ReadOperation::DiffFiles { target, .. } => ReadResult::DiffFiles(self.changed(
+                &target,
+                |_| true,
+                |_, file| Ok(file.summary),
+            )?),
+            ReadOperation::DiffStats { target, paths, .. } => {
+                ReadResult::DiffStats(self.stats(&target, &paths)?)
+            }
+            ReadOperation::DiffFile { target, path } => {
+                match self.files(&target, |file| file == path)?.pop() {
+                    Some(file) => ReadResult::DiffFile(file),
+                    None => return Ok(Answer::Git(ReadOperation::DiffFile { target, path })),
+                }
+            }
+            ReadOperation::DiffPath { target, path, ignore_whitespace } => {
+                if in_folder(&target) && self.repository.is_one_plain_change()? {
+                    return Ok(Answer::Git(ReadOperation::DiffPath {
+                        target,
+                        path,
+                        ignore_whitespace,
+                    }));
+                }
+                ReadResult::DiffPath(self.files(&target, |file| file == path)?)
+            }
+            operation => return Ok(Answer::Git(operation)),
+        }))
+    }
+
+    fn files(
+        &self,
+        target: &DiffTarget,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<Vec<DiffFile>, Error> {
+        let budget = DiffBudget::new(self.checkpoint);
+        self.changed(target, wanted, |comparison, file| {
+            let contents = comparison.contents(&file.summary)?;
+            let sides = [contents.before.as_deref(), contents.after.as_deref()];
+            diff_file(file.summary, sides, &budget)
+        })
+    }
+
+    fn stats(&self, target: &DiffTarget, paths: &[String]) -> Result<Vec<DiffFileStats>, Error> {
+        let wanted = |file: &str| paths.is_empty() || paths.iter().any(|path| path == file);
+        self.changed(target, wanted, |comparison, file| {
+            let contents = match comparison.contents(&file.summary) {
+                Ok(contents) => contents,
+                Err(error @ Error::Jujutsu { .. }) => {
+                    let reason = error.to_string();
+                    return Ok(DiffFileStats::Unavailable { path: file.path, reason });
+                }
+                Err(error) => return Err(error),
+            };
+            let sides = [contents.before.as_deref(), contents.after.as_deref()];
+            stats_of(file.path, file.summary, sides, self.checkpoint)
+        })
+    }
+
+    fn changed<T>(
+        &self,
+        target: &DiffTarget,
+        wanted: impl Fn(&str) -> bool,
+        built: impl Fn(&JujutsuComparison, JujutsuChangedFile) -> Result<T, Error>,
+    ) -> Result<Vec<T>, Error> {
+        if *target == DiffTarget::IndexToHead {
+            return Ok(Vec::new());
+        }
+        let comparison = self.repository.compare(target, self.checkpoint)?;
+        let files = comparison.files(self.checkpoint)?;
+        files
+            .into_iter()
+            .filter(|file| wanted(&file.path))
+            .map(|file| built(&comparison, file))
+            .collect()
+    }
+}

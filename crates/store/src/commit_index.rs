@@ -1521,6 +1521,7 @@ fn read_commit_range(
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
         layout_pending: false,
+        marks: Default::default(),
     };
     let envelope_json_bytes = json_size(&envelope)?;
     let mut json_bytes = envelope_json_bytes;
@@ -1629,6 +1630,7 @@ fn read_commit_range(
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
         layout_pending: false,
+        marks: Default::default(),
     };
     Ok((range, node_stored_bytes))
 }
@@ -1709,6 +1711,7 @@ pub fn get_commit_range_with_pin(
         indexed_count: range.indexed_count,
         is_complete: range.is_complete,
         layout_pending: range.layout_pending,
+        marks: Default::default(),
     };
     let envelope_bytes = json_size(&envelope)?;
     if bounded && envelope_bytes + bound_bytes <= MAX_RANGE_JSON_BYTES {

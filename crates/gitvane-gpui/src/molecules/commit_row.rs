@@ -10,9 +10,10 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, AvatarSource, ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler,
-    MoveHandler, RunOpen, TooltipExt, agent_mark, avatar, chip_overflow, edge_bar, edit_action,
-    icon_sized, lane_canvas, named, press, pressable, ref_chip, text_input,
+    ActionHandler, AvatarSource, BadgeTone, ClickHandler, HoverHandler, IconName, IconSize,
+    MouseDownHandler, MoveHandler, RunOpen, TooltipExt, agent_mark, avatar, chip_overflow,
+    edge_bar, edit_action, icon_sized, lane_canvas, named, press, pressable, ref_chip, soft_badge,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -87,6 +88,18 @@ fn worktree_marker(sha: &str, paths: &[String]) -> Stateful<Div> {
         .flex_none()
         .child(icon_sized(IconName::FolderTree, IconSize::Chip, theme::palette().text_muted))
         .hint(copy::graph_unlinked_worktrees(paths))
+}
+
+fn jujutsu_marks(view: &CommitRowView) -> Option<Div> {
+    let here = (!view.working_copies.is_empty())
+        .then(|| copy::jujutsu_working_copy(view.working_copies.join(", ")));
+    let conflicted = view.conflicted.then(|| soft_badge(copy::COMMON_CONFLICT, BadgeTone::Danger));
+    (here.is_some() || conflicted.is_some()).then(|| {
+        layout::inline(layout::COMPACT)
+            .flex_none()
+            .children(here.map(|here| soft_badge(here, BadgeTone::Accent)))
+            .children(conflicted)
+    })
 }
 
 fn menu_trigger(sha: &str, refs: Div, on_click: ClickHandler) -> Stateful<Div> {
@@ -302,6 +315,7 @@ pub fn commit_row(
                     ),
                     selected,
                 ))
+                .children(jujutsu_marks(view))
                 .children(agent.map(|mark| agent_slot(&view.sha, mark, handlers.open_run))),
         )
         .child(author_cell(

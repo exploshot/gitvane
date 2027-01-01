@@ -119,7 +119,7 @@ fn show(
         let result = lore.read(&read, &|| Ok(()))?;
         expect_read!(result, DiffStats(stats), SHOW_COMMAND);
         let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
-        let data = ShowResult { commit, files: Vec::new(), stats, text: None };
+        let data = ShowResult { commit, mark: None, files: Vec::new(), stats, text: None };
         return Output::new(SHOW_COMMAND, &OperationResult { operation: SHOW_COMMAND, data }, text);
     }
     let files = if no_patch { Vec::new() } else { changes(lore, &commit)? };
@@ -137,7 +137,7 @@ fn show(
             }
         }
     }
-    let data = ShowResult { commit, files, stats: Vec::new(), text: None };
+    let data = ShowResult { commit, mark: None, files, stats: Vec::new(), text: None };
     Output::new(SHOW_COMMAND, &OperationResult { operation: SHOW_COMMAND, data }, text)
 }
 

@@ -62,6 +62,16 @@ impl JujutsuRepository {
         })
     }
 
+    pub fn is_one_plain_change(&self) -> Result<bool, Error> {
+        contained(async {
+            let commit = self.working_copy_commit().await?;
+            let [parent] = commit.parent_ids() else {
+                return Ok(false);
+            };
+            Ok(!commit.has_conflict() && !self.commit(parent).await?.has_conflict())
+        })
+    }
+
     pub(crate) async fn working_files(&self) -> Result<WorkingFiles, Error> {
         let commit = self.working_copy_commit().await?;
         let mut locked =

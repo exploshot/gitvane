@@ -6,6 +6,7 @@ use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
 use jj_lib::default_backend_factories::{
     default_backend_factories, default_working_copy_factories,
 };
+use jj_lib::git_backend::GitBackend;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_walk::get_current_head_ops;
 use jj_lib::repo::{ReadonlyRepo, Repo as _};
@@ -54,6 +55,13 @@ impl JujutsuRepository {
 
     pub fn operation(&self) -> String {
         self.repo.op_id().hex()
+    }
+
+    pub fn keeps_commits_in(&self, git_directory: &Path) -> Result<bool, Error> {
+        let Some(backend) = self.repo.store().backend_impl::<GitBackend>() else {
+            return Ok(false);
+        };
+        Ok(backend.git_repo_path().canonicalize().map_err(unreadable)? == git_directory)
     }
 
     pub fn workspace(&self) -> &str {

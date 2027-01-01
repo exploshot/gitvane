@@ -26,6 +26,7 @@ impl RepositoryView {
         };
         let parents = node.parents.clone();
         let header = CommitHeader {
+            change_id: self.graph.mark(sha).map(|mark| mark.change_id.clone()),
             picture: self.graph.picture_of(&node.author.email),
             ..CommitHeader::new(node)
         };

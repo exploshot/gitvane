@@ -126,7 +126,6 @@ stack-operation-paused = Paused
 stack-operation-aborted = Aborted
 stack-kind-restack = Restack
 stack-kind-import = Import
-stack-pause-conflict = conflict
 stack-pause-join = join tree diverged
 stack-restore-empty = No restore points yet.
 stack-restore-not-loaded = Restore points have not loaded.

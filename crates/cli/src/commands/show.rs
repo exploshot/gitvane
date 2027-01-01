@@ -9,7 +9,7 @@ use clap::Args;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
-    CommitNode, DiffFile, DiffFileStats, DiffTarget, GraphPageRequest, GraphSeedFilter,
+    CommitMark, CommitNode, DiffFile, DiffFileStats, DiffTarget, GraphPageRequest, GraphSeedFilter,
 };
 use std::path::{Component, Path, PathBuf};
 use workspace_runtime::reads::ReadOperation;
@@ -54,6 +54,8 @@ pub struct ShowArgs {
 #[derive(Serialize)]
 pub(crate) struct ShowResult {
     pub(crate) commit: CommitNode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mark: Option<CommitMark>,
     pub(crate) files: Vec<DiffFile>,
     pub(crate) stats: Vec<DiffFileStats>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,7 +85,8 @@ pub async fn run(target: &Target, args: ShowArgs) -> Result<Output, Failure> {
         limit: 1,
     };
     let page = target.read(ReadOperation::GraphPage { request }).await?;
-    expect_read!(page, GraphPage(page), COMMAND);
+    expect_read!(page, GraphPage(mut page), COMMAND);
+    let mark = page.marks.remove(&sha);
     let commit = page
         .nodes
         .into_iter()
@@ -118,9 +121,16 @@ pub async fn run(target: &Target, args: ShowArgs) -> Result<Output, Failure> {
         files = patched;
         Some(patch)
     };
+    let header = match &mark {
+        Some(mark) => {
+            let labels = views::mark_labels(mark).join(", ");
+            format!("{}\n{}", header(&commit), views::sanitize(&labels))
+        }
+        None => header(&commit),
+    };
     let text = match (&custom, body) {
-        (None, None) => header(&commit),
-        (None, Some(body)) => format!("{}\n\n{body}", header(&commit)),
+        (None, None) => header,
+        (None, Some(body)) => format!("{header}\n\n{body}"),
         (Some((custom, _)), None) => custom.clone(),
         (Some((_, true)), Some(body)) => body,
         (Some((custom, false)), Some(body)) => {
@@ -133,7 +143,7 @@ pub async fn run(target: &Target, args: ShowArgs) -> Result<Output, Failure> {
         COMMAND,
         &OperationResult {
             operation: COMMAND,
-            data: ShowResult { commit, files, stats, text: formatted },
+            data: ShowResult { commit, mark, files, stats, text: formatted },
         },
         text,
     )?;

@@ -47,6 +47,7 @@ const EMPTY_FILTER_DETAIL: &str =
 const INVALID_FILTER_DETAIL: &str =
     "Graph filter contains invalid references or exceeds the reference budget.";
 const TAG_REF_PREFIX: &str = "refs/tags/";
+const UNNAMED_SEED_PREFIX: &str = "unnamed:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitGraphSeedTip {
@@ -423,33 +424,46 @@ fn capture_commit_graph_refs_internal(
     seed_filter: Option<&GraphSeedFilter>,
     reference_limit: usize,
 ) -> Result<CommitGraphRefSnapshot, Error> {
-    let [snapshot] = capture_ref_views(repo_path, [seed_filter], reference_limit)?;
+    let [snapshot] = capture_ref_views(repo_path, [seed_filter], &[], reference_limit)?;
     Ok(snapshot)
 }
 
 pub(crate) fn capture_unfiltered_and_selected_refs(
     repo_path: &str,
     seed_filter: Option<&GraphSeedFilter>,
+    unnamed_heads: &[String],
 ) -> Result<(CommitGraphRefSnapshot, CommitGraphRefSnapshot), Error> {
     if seed_filter.is_none() {
-        let [all] = capture_ref_views(repo_path, [None], UNBOUNDED_REFERENCE_SCAN)?;
+        let all = capture_refs_with_unnamed_heads(repo_path, None, unnamed_heads)?;
         return Ok((all.clone(), all));
     }
+    let filters = [None, seed_filter];
     let [all, selected] =
-        capture_ref_views(repo_path, [None, seed_filter], UNBOUNDED_REFERENCE_SCAN)?;
+        capture_ref_views(repo_path, filters, unnamed_heads, UNBOUNDED_REFERENCE_SCAN)?;
     Ok((all, selected))
+}
+
+pub(crate) fn capture_refs_with_unnamed_heads(
+    repo_path: &str,
+    seed_filter: Option<&GraphSeedFilter>,
+    unnamed_heads: &[String],
+) -> Result<CommitGraphRefSnapshot, Error> {
+    let [snapshot] =
+        capture_ref_views(repo_path, [seed_filter], unnamed_heads, UNBOUNDED_REFERENCE_SCAN)?;
+    Ok(snapshot)
 }
 
 fn capture_ref_views<const N: usize>(
     repo_path: &str,
     filters: [Option<&GraphSeedFilter>; N],
+    unnamed_heads: &[String],
     reference_limit: usize,
 ) -> Result<[CommitGraphRefSnapshot; N], Error> {
     for filter in filters {
         validate_seed_filter(filter)?;
     }
     let repo = open_repository(repo_path)?;
-    let views = collect_seed_tip_views(&repo, &filters, reference_limit)?;
+    let views = collect_seed_tip_views(&repo, &filters, unnamed_heads, reference_limit)?;
     let snapshots = views
         .into_iter()
         .zip(filters)
@@ -616,6 +630,7 @@ fn solo_oid_seed(repo: &Repository, revision: &str) -> Result<Vec<SeedTip>, Erro
 fn collect_seed_tip_views(
     repo: &Repository,
     filters: &[Option<&GraphSeedFilter>],
+    unnamed_heads: &[String],
     reference_limit: usize,
 ) -> Result<Vec<Vec<SeedTip>>, Error> {
     let mut views = filters.iter().map(|_| Vec::new()).collect::<Vec<_>>();
@@ -662,6 +677,12 @@ fn collect_seed_tip_views(
             }
         }
         collect_worktree_head_seeds(repo, &mut sink)?;
+        for head in unnamed_heads {
+            let oid = crate::validation::parse_repository_oid(repo, head)
+                .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+            let name = format!("{UNNAMED_SEED_PREFIX}{head}");
+            sink.collect_commit(&name, &name, oid)?;
+        }
     }
     for (view, (filter, selection)) in views.iter_mut().zip(filters.iter().zip(&selections)) {
         if selection.is_none() {
@@ -708,9 +729,9 @@ impl SeedSink<'_, '_> {
         Ok(())
     }
 
-    fn collect_commit(&mut self, seed_name: &str, oid: Oid) -> Result<(), Error> {
+    fn collect_commit(&mut self, seed_name: &str, match_name: &str, oid: Oid) -> Result<(), Error> {
         for (view, selection) in self.views.iter_mut().zip(self.selections) {
-            if selection.as_ref().is_some_and(|sel| sel.includes(HEAD_REF_NAME, HEAD_REF_NAME)) {
+            if selection.as_ref().is_some_and(|sel| sel.includes(match_name, match_name)) {
                 push_seed_tip(view, seed_name, oid)?;
             }
         }
@@ -792,7 +813,7 @@ fn worktree_head_seed(
     let database = repo.odb().map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
     match database.read_header(oid) {
         Ok((_, ObjectType::Commit)) => {
-            sink.collect_commit(seed_name, oid)?;
+            sink.collect_commit(seed_name, HEAD_REF_NAME, oid)?;
             Ok(true)
         }
         _ => Ok(false),

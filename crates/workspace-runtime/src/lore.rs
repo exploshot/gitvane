@@ -1,15 +1,14 @@
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use engine_lore::{Checkpoint, LoreChangedFile, LoreFileAction, LoreFileContents, LoreRevision};
+use engine_lore::{Checkpoint, LoreChangedFile, LoreFileAction, LoreRevision};
 use shared_errors::{Error, ForeignRepositoryKind};
 use shared_types::{
-    CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLine, DiffLineOrigin,
-    DiffTarget, GraphCursor, GraphLayoutRow, GraphPage, GraphPageRequest, RepositoryStatus,
-    Signature,
+    CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffTarget, GraphCursor,
+    GraphLayoutRow, GraphPage, GraphPageRequest, RepositoryStatus, Signature,
 };
 
+use crate::foreign_diff::{DiffBudget, diff_file, empty_diff_file, stats_of};
 use crate::reads::{ReadOperation, ReadResult};
 
 pub const MAX_PAGE_REVISIONS: u32 = engine_lore::MAX_HISTORY_REVISIONS as u32;
@@ -19,9 +18,6 @@ const UNKNOWN_AUTHOR: &str = "Unknown author";
 const NO_MESSAGE: &str = "No message";
 const UNRECORDED_TIME: i64 = 0;
 const MILLIS_PER_SECOND: u64 = 1_000;
-const LINE_BREAK: u8 = b'\n';
-const DIFF_OPERATION: &str = "read_lore_diff";
-const MAX_DIFF_LINE_BYTES: usize = 128 * 1024 * 1024;
 const NOT_A_PARENT: &str = "a Lore revision is only compared with its parent";
 const MALFORMED_CURSOR: &str = "the history position is not one GitVane gave out";
 const UNREADABLE_REVISION: &str = "Revision not readable";
@@ -172,6 +168,7 @@ impl LoreRepository {
             lanes.pop();
         }
         Ok(GraphPage {
+            marks: Default::default(),
             next_cursor: has_more.then(|| GraphCursor {
                 snapshot_id: snapshot_id.clone(),
                 position: position(row + nodes.len(), &lanes),
@@ -244,9 +241,12 @@ impl LoreRepository {
             .files
             .into_iter()
             .map(|change| match change.contents {
-                Ok(contents) => diff_file(change.file, &contents, &budget),
+                Ok(contents) => {
+                    let sides = [contents.before.as_deref(), contents.after.as_deref()];
+                    diff_file(summary(change.file), sides, &budget)
+                }
                 Err(error) => {
-                    let mut file = empty_diff_file(change.file);
+                    let mut file = empty_diff_file(summary(change.file));
                     file.context_unavailable_reason = Some(error.to_string());
                     Ok(file)
                 }
@@ -272,7 +272,17 @@ impl LoreRepository {
             .files
             .into_iter()
             .filter(|change| paths.is_empty() || paths.contains(&change.file.path))
-            .map(|change| stats_of(change.file, change.contents, checkpoint))
+            .map(|change| {
+                let path = change.file.path.clone();
+                let contents = match change.contents {
+                    Ok(contents) => contents,
+                    Err(error) => {
+                        return Ok(DiffFileStats::Unavailable { path, reason: error.to_string() });
+                    }
+                };
+                let sides = [contents.before.as_deref(), contents.after.as_deref()];
+                stats_of(path, summary(change.file), sides, checkpoint)
+            })
             .collect()
     }
 
@@ -289,34 +299,8 @@ impl LoreRepository {
             .find(|file| file.path == path)
             .ok_or_else(|| Error::RevisionNotFound { revision: revision.to_owned() })?;
         let contents = engine_lore::file_contents(&self.root, revision, path, checkpoint)?;
-        diff_file(file, &contents, &DiffBudget::new(checkpoint))
-    }
-}
-
-struct DiffBudget<'a> {
-    checkpoint: Checkpoint<'a>,
-    held: Cell<usize>,
-}
-
-impl<'a> DiffBudget<'a> {
-    fn new(checkpoint: Checkpoint<'a>) -> Self {
-        Self { checkpoint, held: Cell::new(0) }
-    }
-
-    fn room_for(&self, lines: usize) -> Result<usize, Error> {
-        let bytes = lines.saturating_mul(size_of::<DiffLine>()).saturating_add(self.held.get());
-        if bytes > MAX_DIFF_LINE_BYTES {
-            return Err(Error::OutputLimitExceeded {
-                operation: DIFF_OPERATION,
-                limit: MAX_DIFF_LINE_BYTES,
-            });
-        }
-        Ok(bytes)
-    }
-
-    fn line(&self) -> Result<(), Error> {
-        self.held.set(self.room_for(1)?);
-        (self.checkpoint)()
+        let sides = [contents.before.as_deref(), contents.after.as_deref()];
+        diff_file(summary(file), sides, &DiffBudget::new(checkpoint))
     }
 }
 
@@ -434,81 +418,4 @@ fn summary(file: LoreChangedFile) -> DiffFileSummary {
     let status = status_of(file.action);
     let (old_path, new_path) = paths_of(file);
     DiffFileSummary { old_path, new_path, status, similarity: None, identity: None }
-}
-
-fn empty_diff_file(file: LoreChangedFile) -> DiffFile {
-    let status = status_of(file.action);
-    let (old_path, new_path) = paths_of(file);
-    DiffFile {
-        context: None,
-        context_unavailable_reason: None,
-        old_path,
-        new_path,
-        status,
-        binary: false,
-        old_blob: None,
-        new_blob: None,
-        encoding: None,
-        hunks: Vec::new(),
-        content_unchanged: false,
-    }
-}
-
-fn diff_file(
-    change: LoreChangedFile,
-    contents: &LoreFileContents,
-    budget: &DiffBudget<'_>,
-) -> Result<DiffFile, Error> {
-    let mut file = empty_diff_file(change);
-    file.content_unchanged = contents.before == contents.after;
-    if file.content_unchanged {
-        return Ok(file);
-    }
-    let sides = [side(&contents.before), side(&contents.after)];
-    budget.room_for(sides.into_iter().flatten().filter(|byte| **byte == LINE_BREAK).count())?;
-    let hunks = engine_shared::text_hunks(side(&contents.before), side(&contents.after), &|| {
-        budget.line()
-    })?;
-    match hunks {
-        Some(hunks) => file.hunks = hunks,
-        None => file.binary = true,
-    }
-    Ok(file)
-}
-
-fn stats_of(
-    change: LoreChangedFile,
-    contents: Result<LoreFileContents, Error>,
-    checkpoint: Checkpoint<'_>,
-) -> Result<DiffFileStats, Error> {
-    let path = change.path.clone();
-    let unavailable =
-        |path, error: Error| Ok(DiffFileStats::Unavailable { path, reason: error.to_string() });
-    let contents = match contents {
-        Ok(contents) => contents,
-        Err(error) => return unavailable(path, error),
-    };
-    let file = match diff_file(change, &contents, &DiffBudget::new(checkpoint)) {
-        Err(error @ Error::OutputLimitExceeded { .. }) => return unavailable(path, error),
-        file => file?,
-    };
-    let count = |origin: DiffLineOrigin| {
-        file.hunks.iter().flat_map(|hunk| &hunk.lines).filter(|line| line.origin == origin).count()
-            as u32
-    };
-    Ok(DiffFileStats::Ready {
-        path,
-        additions: count(DiffLineOrigin::Addition),
-        deletions: count(DiffLineOrigin::Deletion),
-        binary: file.binary,
-        old_bytes: side(&contents.before).len() as u64,
-        new_bytes: side(&contents.after).len() as u64,
-    })
-}
-
-fn side(content: &Option<Vec<u8>>) -> &[u8] {
-    match content {
-        Some(content) => content,
-        None => &[],
-    }
 }

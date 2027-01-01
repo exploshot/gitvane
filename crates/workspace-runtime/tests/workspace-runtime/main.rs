@@ -130,6 +130,8 @@ mod job_deadlines;
 mod jobs;
 #[path = "../jujutsu_refusals.rs"]
 mod jujutsu_refusals;
+#[path = "../jujutsu_repository.rs"]
+mod jujutsu_repository;
 #[path = "../last_status.rs"]
 mod last_status;
 #[path = "../lease_gate.rs"]

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use futures_util::StreamExt as _;
 use jj_lib::backend::CommitId;
 use jj_lib::object_id::ObjectId as _;
@@ -48,6 +50,23 @@ impl JujutsuRepository {
             }
             Ok(references)
         })
+    }
+
+    pub fn heads_without_reference(&self) -> Vec<String> {
+        let view = self.repo.view();
+        let local = view.local_bookmarks().map(|(_, target)| target);
+        let remote = view.all_remote_bookmarks().map(|(_, remote)| &remote.target);
+        let named: HashSet<&CommitId> =
+            local.chain(remote).filter_map(|target| target.as_normal()).collect();
+        let root = self.repo.store().root_commit_id();
+        let mut heads: Vec<String> = view
+            .heads()
+            .iter()
+            .filter(|id| *id != root && !named.contains(id))
+            .map(|id| id.hex())
+            .collect();
+        heads.sort_unstable();
+        heads
     }
 
     async fn compare_with_upstream(

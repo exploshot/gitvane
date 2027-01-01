@@ -664,6 +664,7 @@ pub const DETAIL_LIST_ID: &str = "detail-list";
 pub const DETAIL_SCROLL_ID: &str = "detail-scroll";
 pub const DETAIL_EMPTY_SELECTOR: &str = "detail-empty";
 pub const DETAIL_ISSUE_TEXT_ID: &str = "detail-issue-text";
+pub const DETAIL_CHANGE_ROW_SELECTOR: &str = "detail-change-row";
 pub const DETAIL_COMMIT_ROW_SELECTOR: &str = "detail-commit-row";
 pub const DETAIL_PARENT_ROW_SELECTOR: &str = "detail-parent-row";
 pub const DETAIL_ROOT_NOTE_SELECTOR: &str = "detail-root-note";

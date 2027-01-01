@@ -1,7 +1,7 @@
 status-on-branch = Auf Branch { $branch } ({ $sha })
 status-detached = HEAD losgelöst bei { $sha }
 status-unborn-branch = Auf Branch { $branch } (noch keine Commits)
-status-jujutsu = Jujutsu-Repository: GitVane kann es noch nicht ändern
+status-jujutsu = Jujutsu-Repository (experimentell), Arbeitskopie ist Commit { $sha }
 status-clean = Keine Änderungen.
 status-merge-ready = Merge läuft; mit einem Commit abschließen.
 status-merging = Merge von { $source } in { $target }

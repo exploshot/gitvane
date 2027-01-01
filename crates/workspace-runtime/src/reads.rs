@@ -1595,7 +1595,10 @@ fn dispatch_explained_read(
     progress: &impl Fn(u32, Option<u32>) -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     let asked = format!("{operation:?}");
-    dispatch_read(path, operation, services, authority, environment, checkpoint, progress)
+    let git = |operation| {
+        dispatch_read(path, operation, services, authority, environment, checkpoint, progress)
+    };
+    crate::jujutsu::read(Path::new(path), operation, checkpoint, git)
         .map_err(|error| engine_git::explain_missing_content(path, &asked, error))
 }
 
@@ -2327,13 +2330,21 @@ fn dispatch_read(
         ReadOperation::Status {} => Ok(ReadResult::Status(crate::status_cache::read_status(
             path,
             crate::status_cache::StatusLookup::Use,
-            || engine_git::get_repository_status_with_checkpoint(path, checkpoint),
+            || {
+                crate::jujutsu::status(Path::new(path), checkpoint, || {
+                    engine_git::get_repository_status_with_checkpoint(path, checkpoint)
+                })
+            },
         )?)),
         ReadOperation::RefreshedStatus {} => {
             Ok(ReadResult::Status(crate::status_cache::read_status(
                 path,
                 crate::status_cache::StatusLookup::Bypass,
-                || engine_git::get_refreshing_repository_status(path, checkpoint),
+                || {
+                    crate::jujutsu::status(Path::new(path), checkpoint, || {
+                        engine_git::get_refreshing_repository_status(path, checkpoint)
+                    })
+                },
             )?))
         }
         ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(

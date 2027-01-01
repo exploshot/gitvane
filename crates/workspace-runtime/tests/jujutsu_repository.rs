@@ -1,0 +1,119 @@
+#[path = "../../engine/jujutsu/tests/fixture/mod.rs"]
+mod fixture;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fixture::Fixture;
+use jj_lib::object_id::ObjectId as _;
+use shared_errors::Error;
+use shared_types::{DiffTarget, WorkingTreeStatus};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+
+const NOTE: &str = "note";
+
+struct Opened {
+    path: PathBuf,
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+}
+
+impl Opened {
+    fn new(root: &Path) -> Self {
+        let path = root.canonicalize().unwrap();
+        let scope = Arc::new(RepositoryScope::default());
+        let identity = repository_identity_from_directory(&path).unwrap();
+        scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+        Self { path, scope, scheduler: GitScheduler::new(Default::default()).unwrap() }
+    }
+
+    async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Error> {
+        execute_read(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            ReadServices::default(),
+            self.path.clone(),
+            operation,
+            None,
+            engine_git::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+    }
+
+    async fn resolve(&self, revision: &str) -> Result<String, Error> {
+        let revision = revision.to_owned();
+        self.read(ReadOperation::ResolveRevision { revision }).await?.into_resolve_revision()
+    }
+}
+
+#[tokio::test]
+async fn history_status_and_revisions_come_from_jujutsu() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First");
+    fixture.write(NOTE, "two\n");
+    let second = fixture.commit("Second");
+    fixture.bookmark("older", &first);
+    fixture.write(NOTE, "three\n");
+    fixture.write("added", "new\n");
+    let opened = Opened::new(fixture.root());
+
+    let preview = ReadOperation::FirstWindowPreview { seed_filter: None };
+    let page = opened.read(preview).await.unwrap().into_first_window_preview().unwrap();
+    let [current, newer, older] = page.nodes.as_slice() else {
+        panic!("{:?}", page.nodes);
+    };
+    assert_eq!([&newer.sha, &older.sha], [&second.id().hex(), &first.id().hex()]);
+    assert_eq!(page.marks.len(), 3);
+    assert_eq!(page.marks[&current.sha].working_copies, ["default"]);
+    assert_eq!(page.marks[&newer.sha].change_id, second.change_id().to_string());
+
+    assert_eq!(opened.resolve("@").await.unwrap(), current.sha);
+    for name in ["@-", "HEAD", &second.change_id().to_string()] {
+        assert_eq!(opened.resolve(name).await.unwrap(), newer.sha, "{name}");
+    }
+    assert_eq!(opened.resolve("@--").await.unwrap(), older.sha);
+    assert_eq!(opened.resolve("older").await.unwrap(), older.sha);
+
+    let status = opened.read(ReadOperation::Status {}).await.unwrap().into_status().unwrap();
+    let entries = status.entries.iter().map(|entry| (entry.path.as_str(), entry.worktree_status));
+    assert_eq!(
+        entries.collect::<Vec<_>>(),
+        [("added", WorkingTreeStatus::Added), (NOTE, WorkingTreeStatus::Modified)]
+    );
+    let target = DiffTarget::WorkdirToIndex;
+    let files = opened.read(ReadOperation::Diff { target }).await.unwrap().into_diff().unwrap();
+    let note = files.iter().find(|file| file.new_path.as_deref() == Some(NOTE)).unwrap();
+    let lines = note.hunks.iter().flat_map(|hunk| &hunk.lines).map(|line| line.content.as_str());
+    assert_eq!(lines.collect::<Vec<_>>(), ["two\n", "three\n"]);
+}
+
+#[tokio::test]
+async fn a_conflict_inside_a_commit_is_one_changed_file() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "start\n");
+    let start = fixture.commit("Start");
+    fixture.write(NOTE, "right\n");
+    let right = fixture.commit("Right");
+    fixture.write(NOTE, "left\n");
+    let left = fixture.commit("Left");
+    let left = fixture.commit_on(&[&start], &[&left]);
+    let merged = fixture.commit_on(&[&left, &right], &[&left, &right]);
+    let opened = Opened::new(fixture.root());
+
+    let target = DiffTarget::TreeToTree { old_sha: left.id().hex(), new_sha: merged.id().hex() };
+    let listed = opened.read(ReadOperation::DiffFiles { target, tracked_only: false }).await;
+    let files = listed.unwrap().into_diff_files().unwrap();
+    let paths = files.iter().filter_map(|file| file.new_path.as_deref());
+    assert_eq!(paths.collect::<Vec<_>>(), [NOTE]);
+}
+
+#[test]
+fn a_repository_without_a_visible_git_folder_starts_no_git_history() {
+    let fixture = Fixture::without_visible_git();
+    assert!(workspace_runtime::jujutsu::unnamed_heads(fixture.root()).is_err());
+}

@@ -7,3 +7,5 @@ log-search-truncated = search stopped at its commit or hit bound
 log-truncated = truncated: { $reason }
 log-node-budget = node budget exhausted
 log-size-budget = response size budget exhausted
+log-change = change { $id }
+log-working-copy = working copy of { $workspaces }

@@ -153,6 +153,7 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
                 indexed_count: 2,
                 is_complete: true,
                 layout_pending: false,
+                marks: Default::default(),
             }),
         ),
         (
@@ -389,6 +390,7 @@ fn reveal_result_refuses_a_window_from_another_snapshot_or_with_duplicate_rows()
             indexed_count: numbers.len() as u64,
             is_complete: true,
             layout_pending: false,
+            marks: Default::default(),
         }
     };
     let request =

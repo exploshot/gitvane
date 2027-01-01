@@ -85,6 +85,8 @@ objc2-user-notifications = { workspace = true }
 zbus = { workspace = true }
 
 [dev-dependencies]
+jj-lib = { workspace = true }
+pollster = { workspace = true }
 test-support = { workspace = true }
 blake3 = { workspace = true }
 providers-remote = { workspace = true }

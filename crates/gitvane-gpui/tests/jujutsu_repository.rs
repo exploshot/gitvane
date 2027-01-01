@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use gitvane_gpui::element_ids::{
     BRANCH_SWITCHER_ID, STACK_TOGGLE_ID, toolbar_action_id, working_bulk_id,
 };
@@ -5,12 +7,29 @@ use gitvane_gpui::model::{
     RepositoryKind, RepositoryShortcut, RepositorySubview, ToolbarAction, WorkingGroup, WriteAction,
 };
 use gpui::{TestAppContext, VisualTestContext};
+use jj_lib::config::StackedConfig;
+use jj_lib::ref_name::WorkspaceName;
+use jj_lib::settings::UserSettings;
+use jj_lib::workspace::Workspace;
 use tokio::runtime::Runtime;
 
 use crate::git_fixture::git;
 use crate::{click_support, repository_mount, support};
 
 const TRACKED: &str = "a.txt";
+
+fn add_jujutsu(root: &Path) {
+    let settings = UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None)
+        .expect("settings");
+    let store = root.join(".git");
+    pollster::block_on(Workspace::init_external_git(
+        &settings,
+        root,
+        WorkspaceName::DEFAULT,
+        &store,
+    ))
+    .expect("jujutsu store");
+}
 
 #[gpui::test]
 fn a_jujutsu_repository_takes_no_click_on_a_writing_entry(cx: &mut TestAppContext) {
@@ -19,7 +38,7 @@ fn a_jujutsu_repository_takes_no_click_on_a_writing_entry(cx: &mut TestAppContex
     let directory = tempfile::tempdir().expect("directory");
     let root = repository_mount::init_repository(directory.path());
     repository_mount::commit_files(&root, &[(TRACKED.to_owned(), "one\n".to_owned())], "one");
-    std::fs::create_dir_all(root.join(".jj/repo")).expect("jujutsu store");
+    add_jujutsu(&root);
     std::fs::write(root.join(TRACKED), "two\n").expect("change");
     let (shell, window, messages) = repository_mount::mount_directory(
         cx,

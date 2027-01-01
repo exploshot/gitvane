@@ -12,9 +12,9 @@ use super::issue_text::{IssueHover, IssueOpen, issue_links};
 use crate::atoms::{RunOpen, agent_mark, markdown_text, text_action};
 use crate::copy;
 use crate::element_ids::{
-    DETAIL_AGENT_MARK_ID, DETAIL_BODY_ID, DETAIL_COMMIT_ROW_SELECTOR, DETAIL_EXPLAIN_ID,
-    DETAIL_ISSUE_TEXT_ID, DETAIL_MERGE_NOTE_SELECTOR, DETAIL_PARENT_ROW_SELECTOR,
-    DETAIL_ROOT_NOTE_SELECTOR,
+    DETAIL_AGENT_MARK_ID, DETAIL_BODY_ID, DETAIL_CHANGE_ROW_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR,
+    DETAIL_EXPLAIN_ID, DETAIL_ISSUE_TEXT_ID, DETAIL_MERGE_NOTE_SELECTOR,
+    DETAIL_PARENT_ROW_SELECTOR, DETAIL_ROOT_NOTE_SELECTOR,
 };
 use crate::model::times::relative_long;
 use crate::model::{AgentMarkView, CommitHeader};
@@ -111,6 +111,20 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
                 .mt(px(theme::SPACE_12_PX))
                 .font_family(theme::MONO_FONT_FAMILY)
                 .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
+                .children(header.change_id.clone().map(|change_id| {
+                    row(DETAIL_CHANGE_ROW_SELECTOR)
+                        .child(
+                            label(copy::DETAIL_CHANGE_LABEL)
+                                .w(px(theme::DETAIL_HASH_LABEL_WIDTH_PX)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(palette.text_secondary))
+                                .child(change_id),
+                        )
+                }))
                 .child(
                     row(DETAIL_COMMIT_ROW_SELECTOR)
                         .child(

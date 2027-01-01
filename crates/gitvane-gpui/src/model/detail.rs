@@ -25,6 +25,7 @@ const TRAILER_SEPARATOR: &str = ": ";
 #[derive(Debug, Clone)]
 pub struct CommitHeader {
     pub sha: String,
+    pub change_id: Option<String>,
     pub summary: SharedString,
     pub body: Option<SharedString>,
     pub author: SharedString,
@@ -81,6 +82,7 @@ impl CommitHeader {
     pub fn new(node: &CommitNode) -> Self {
         Self {
             sha: node.sha.clone(),
+            change_id: None,
             summary: SharedString::from(node.summary.clone()),
             body: trimmed_body(node),
             author: SharedString::from(node.author.name.clone()),

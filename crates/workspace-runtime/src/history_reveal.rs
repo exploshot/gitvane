@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
@@ -279,7 +280,9 @@ pub fn first_window_preview(
     path: &str,
     seed_filter: Option<&GraphSeedFilter>,
 ) -> Result<GraphPage> {
-    let (nodes, refs) = engine_git::capture_first_window_preview(path, seed_filter)?;
+    let unnamed_heads = crate::jujutsu::unnamed_heads(Path::new(path))?;
+    let (nodes, refs) =
+        engine_git::capture_first_window_preview(path, seed_filter, &unnamed_heads)?;
     let mut layout = engine_shared::IncrementalGraphLayout::default();
     let (mut rows, resolved) = layout.push_batch(0, &nodes, &|_| Ok(true))?;
     crate::history_index::attach_resolved_edges(&nodes, &mut rows, resolved)?;
@@ -291,6 +294,7 @@ pub fn first_window_preview(
         layout: rows,
         opening_rails: Vec::new(),
         open_lanes,
+        marks: Default::default(),
         next_cursor: None,
         has_more: false,
         truncation: None,
@@ -312,6 +316,7 @@ pub fn page_from_range(range: CommitRange) -> Result<GraphPage> {
         layout: range.layout,
         opening_rails: Vec::new(),
         open_lanes: Default::default(),
+        marks: range.marks,
         next_cursor,
         has_more,
         truncation: None,

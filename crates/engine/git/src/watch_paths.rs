@@ -14,6 +14,8 @@ const LOCK_SUFFIX: &str = ".lock";
 const INDEX_LOCK_FILE_NAME: &str = "index.lock";
 const INDEX_ENTRY: &str = "index";
 const GIT_ENTRY: &str = ".git";
+const JUJUTSU_LOCK_PATH: &str = ".jj/working_copy/working_copy.lock";
+const JUJUTSU_OPERATIONS_PATH: &str = ".jj/repo/op_heads/heads";
 const LISTED_WORKTREE_ENTRIES: [&str; 3] = ["HEAD", "gitdir", "locked"];
 pub(crate) const WORKTREE_METADATA_DIRECTORY: &str = "worktrees";
 const STATUS_REFRESH_FILE_NAME: &str = "gitvane-status-refresh";
@@ -87,6 +89,12 @@ impl WatchedWorktree {
             .map_err(|_| invalid("watch event escaped its worktree"))?;
         if relative.as_os_str().is_empty() || relative == Path::new(GIT_ENTRY) {
             return Ok(RepositoryWatchImpact::everything());
+        }
+        if relative == Path::new(JUJUTSU_LOCK_PATH) {
+            return Ok(RepositoryWatchImpact::default());
+        }
+        if relative.starts_with(JUJUTSU_OPERATIONS_PATH) {
+            return Ok(RepositoryWatchImpact { repository: true, ..self.touched() });
         }
         match self.is_unignored_or_indexed(relative) {
             Ok(false) if self.is_live_rule_file(relative)? => {

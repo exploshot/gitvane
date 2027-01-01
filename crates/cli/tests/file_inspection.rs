@@ -142,7 +142,7 @@ fn gv_archive_expands_export_subst_and_keeps_unknown_placeholders() {
     crate::common::commit_file(&fixture, ".gitattributes", "*.version export-subst\n");
     crate::common::commit_file(&fixture, "a.version", "id=$Format:%H|%an|%s|%%$ $Format:open\n");
     let crowded = format!("%(describe:{}tags)", "exclude=x,".repeat(17));
-    crate::common::commit_file(&fixture, "c.version", &format!("$Format:{crowded}$\n"));
+    crate::common::commit_file(&fixture, "c.version", format!("$Format:{crowded}$\n"));
     crate::common::commit_file(
         &fixture,
         "b.version",

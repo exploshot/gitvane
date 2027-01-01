@@ -386,6 +386,20 @@ fn a_clear_package_offline_has_no_known_problem_and_unknown_counts_stay_unknown(
 }
 
 #[test]
+fn problems_that_were_not_looked_up_are_not_counted_as_zero() {
+    let mut inventory = clear_inventory();
+    let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
+        panic!("a matched inventory is ready");
+    };
+    read.direct[0].status = DependencyInsightStatus::Offline;
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, inventory);
+    assert_eq!(status_count(&model, StatusFacet::Vulnerable), None);
+    assert_eq!(status_count(&model, StatusFacet::Unmaintained), None);
+}
+
+#[test]
 fn missing_advisory_data_reads_as_checking_until_loaded_and_then_as_not_downloaded() {
     let mut inventory = clear_inventory();
     let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {

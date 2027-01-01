@@ -1593,10 +1593,13 @@ impl InventoryData {
             .iter_mut()
             .flat_map(|group| &mut group.rows)
             .filter(|row| {
-                let vulnerable = row.value == FacetValue::Status(StatusFacet::Vulnerable);
+                let advisory = matches!(
+                    row.value,
+                    FacetValue::Status(StatusFacet::Vulnerable | StatusFacet::Unmaintained)
+                );
                 row.count == Some(0)
                     && (!versions_known && row.value.needs_versions(state.compare)
-                        || unmatched && vulnerable)
+                        || unmatched && advisory)
             })
             .for_each(|row| row.count = None);
     }

@@ -188,6 +188,7 @@ impl RunServices {
         let session_id = current.resume_session_id.clone();
         self.retry_terminal_transition(current, RunTransition::RetryAfterLimit { session_id })
             .await?;
+        self.keep_waiting(run_id, Arc::clone(&entry.permit))?;
         eprintln!(
             "agent run {} starts again, Codex could not read its model list",
             current.run.run_id

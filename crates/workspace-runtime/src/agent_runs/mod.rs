@@ -123,7 +123,7 @@ mod submit;
 mod terminal;
 mod vm_terminal;
 mod waiting;
-use waiting::{WaitingClaim, is_waiting};
+use waiting::is_waiting;
 
 pub use agents::microvm::session::{
     VmShell, VmShellEvent, VmShellInput, VmShellOutput, VmShellSize,
@@ -377,6 +377,7 @@ struct RunGrant {
     repository_path: String,
     owner: String,
     cancel: CloneCancelHandle,
+    coordination: Option<File>,
 }
 
 enum RunClaim {

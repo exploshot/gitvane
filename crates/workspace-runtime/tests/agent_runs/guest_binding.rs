@@ -597,27 +597,56 @@ fn hold_as_waiting(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLeas
     hold_run_lease_as(&fixture.scope, &fixture.path, run_id, &owner)
 }
 
+async fn waiting_antigravity_run(fixture: &Fixture) -> store::AgentRunRecord {
+    let path = fixture.path.to_str().expect("path UTF-8");
+    let input = pinned_request(fixture).input.with_selected_cli(AgentCli::Antigravity);
+    seed_queued_run_with_input(fixture, path, RunKind::LocalTask, "waiting task", Some(input)).await
+}
+
+async fn ends_as_left_behind(fixture: &Fixture, run_id: AgentRunId) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while stored(fixture, run_id).await.run.failure != Some(RunFailure::AppClosed) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the waiting run is ended");
+}
+
 #[tokio::test]
 async fn a_waiting_run_ends_only_after_the_app_that_holds_it_is_gone() {
     let (fixture, services, _host) = guest_fixture().await;
-    let path = fixture.path.to_str().expect("path UTF-8");
-    let input = pinned_request(&fixture).input.with_selected_cli(AgentCli::Antigravity);
-    let queued =
-        seed_queued_run_with_input(&fixture, path, RunKind::LocalTask, "waiting task", Some(input))
-            .await;
+    let queued = waiting_antigravity_run(&fixture).await;
     let run_id = queued.run.run_id;
     let second = services.with_owned_command_runs();
-
-    second.overview(None).await.expect("never held");
-    assert_eq!(stored(&fixture, run_id).await.run, queued.run);
-
     let first = hold_as_waiting(&fixture, run_id);
+
     second.overview(None).await.expect("held by a living app");
     assert_eq!(stored(&fixture, run_id).await.run, queued.run);
 
     first.release().expect("closed first app");
     second.overview(None).await.expect("left by a closed app");
-    assert_eq!(stored(&fixture, run_id).await.run.failure, Some(RunFailure::AppClosed));
+    ends_as_left_behind(&fixture, run_id).await;
+}
+
+#[tokio::test]
+async fn a_run_nobody_held_is_taken_over_only_without_another_process() {
+    let (fixture, services, _host) = guest_fixture().await;
+    let queued = waiting_antigravity_run(&fixture).await;
+    let run_id = queued.run.run_id;
+    let second = services.with_owned_command_runs();
+    let peers = fixture.store.database_path().with_extension("peers");
+    std::fs::create_dir_all(&peers).expect("peers");
+    std::fs::write(peers.join("1.json"), b"{}").expect("peer record");
+    let other = std::fs::File::create(peers.join("1.lock")).expect("peer lock");
+    rustix::fs::flock(&other, rustix::fs::FlockOperation::LockShared).expect("living peer");
+
+    second.overview(None).await.expect("another process is running");
+    assert_eq!(stored(&fixture, run_id).await.run, queued.run);
+
+    drop(other);
+    second.overview(None).await.expect("no other process");
+    ends_as_left_behind(&fixture, run_id).await;
 }
 
 #[tokio::test]

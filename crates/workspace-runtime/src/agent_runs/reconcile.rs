@@ -469,7 +469,7 @@ impl RunServices {
                     continue;
                 }
                 if record.run.state == RunState::WaitingForAccount
-                    && !self.proceeds_with_waiting(&record).await?
+                    && !self.claim_waiting(&record).await?
                 {
                     pending = true;
                     continue;
@@ -530,7 +530,7 @@ impl RunServices {
             if !self.permits_run(record.run.run_id)? || !self.in_reconciliation_scope(&record) {
                 continue;
             }
-            if !self.proceeds_with_waiting(&record).await? {
+            if !self.claim_waiting(&record).await? {
                 pending = true;
                 continue;
             }
@@ -614,7 +614,6 @@ impl RunServices {
             let run_id = record.run.run_id;
             let dispatched =
                 Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions)).await;
-            self.hold_waiting(run_id).await?;
             let mut held_too_long = false;
             let in_flight_here = self.live.lock().await.contains_key(&run_id);
             match &dispatched {

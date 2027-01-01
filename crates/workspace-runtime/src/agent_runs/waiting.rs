@@ -4,13 +4,7 @@ use crate::lease_gate::QUEUED_RUN_OWNER_PREFIX;
 #[derive(Default)]
 pub(super) struct WaitingRuns {
     seen: HashSet<AgentRunId>,
-    held: HashMap<AgentRunId, RepositoryLocalLeasePermit>,
-}
-
-pub(super) enum WaitingClaim {
-    Here,
-    Abandoned,
-    Elsewhere,
+    held: HashMap<AgentRunId, Arc<RepositoryLocalLeasePermit>>,
 }
 
 pub(super) fn is_waiting(state: RunState) -> bool {
@@ -26,54 +20,55 @@ impl RunServices {
         self.waiting.lock().map_err(|_| persistence())
     }
 
-    pub(super) fn claim_waiting(&self, record: &AgentRunRecord) -> Result<WaitingClaim> {
+    pub(super) fn mark_own_run(&self, run_id: AgentRunId) -> Result<()> {
+        self.waiting_runs()?.seen.insert(run_id);
+        Ok(())
+    }
+
+    pub(super) async fn claim_waiting(&self, record: &AgentRunRecord) -> Result<bool> {
         let run_id = record.run.run_id;
         let seen = {
             let waiting = self.waiting_runs()?;
             if waiting.held.contains_key(&run_id) {
-                return Ok(WaitingClaim::Here);
+                return Ok(true);
             }
             waiting.seen.contains(&run_id)
         };
         if self.admit_record(record).is_err() || self.admit_source(record).is_err() {
-            return self.unclaimed(record);
+            return Ok(!self.waiting_elsewhere(record)?);
         }
-        let abandoned = !seen && self.was_held_waiting(record)?;
+        let abandoned = !seen && self.is_left_behind(record)?;
         match self.acquire_run_folder(record, &queued_owner(run_id)) {
             Ok(mut permit) => {
                 permit.release_checkout_coordination().map_err(|_| persistence())?;
-                let mut waiting = self.waiting_runs()?;
-                waiting.seen.insert(run_id);
-                waiting.held.insert(run_id, permit);
-                Ok(if abandoned { WaitingClaim::Abandoned } else { WaitingClaim::Here })
+                self.keep_waiting(run_id, Arc::new(permit))?;
+                self.mark_own_run(run_id)?;
             }
             Err(error) => {
                 tracing::debug!(%error, "a waiting agent run could not be claimed");
-                self.unclaimed(record)
+                return Ok(!self.waiting_elsewhere(record)?);
             }
         }
-    }
-
-    pub(super) async fn proceeds_with_waiting(&self, record: &AgentRunRecord) -> Result<bool> {
-        Ok(match self.claim_waiting(record)? {
-            WaitingClaim::Here => true,
-            WaitingClaim::Abandoned => self.end_if_antigravity(record).await?.is_none(),
-            WaitingClaim::Elsewhere => false,
-        })
-    }
-
-    fn unclaimed(&self, record: &AgentRunRecord) -> Result<WaitingClaim> {
-        Ok(if self.waiting_elsewhere(record)? {
-            WaitingClaim::Elsewhere
-        } else {
-            WaitingClaim::Here
-        })
+        let antigravity = model_family(AccountToolKind::Antigravity);
+        if !abandoned
+            || !self.account_package(record).is_ok_and(|package| {
+                package.is_some_and(|package| package.model_family == antigravity)
+            })
+        {
+            return Ok(true);
+        }
+        let failed = RunTransition::Failed(RunFailure::AppClosed);
+        let ended = self.terminal_transition(record, failed).await?;
+        self.take_waiting(run_id)?;
+        self.retain_active_worktree(ended).await?;
+        Ok(false)
     }
 
     pub(super) async fn hold_waiting(&self, run_id: AgentRunId) -> Result<()> {
+        self.mark_own_run(run_id)?;
         let record = self.store.get_agent_run(run_id).await?;
         if is_waiting(record.run.state) {
-            self.claim_waiting(&record)?;
+            self.claim_waiting(&record).await?;
         }
         Ok(())
     }
@@ -90,23 +85,27 @@ impl RunServices {
         }
     }
 
-    pub(super) fn was_held_waiting(&self, record: &AgentRunRecord) -> Result<bool> {
-        Ok(self
-            .last_run_folder_lease(record)?
-            .is_some_and(|lease| lease.holder().owner() == queued_owner(record.run.run_id)))
+    pub(super) fn is_left_behind(&self, record: &AgentRunRecord) -> Result<bool> {
+        let owner = queued_owner(record.run.run_id);
+        if self.last_run_folder_lease(record)?.is_some_and(|lease| lease.holder().owner() == owner)
+        {
+            return Ok(true);
+        }
+        let Some(data) = self.store.database_path().parent() else { return Ok(false) };
+        Ok(store::durable_store_holders(data)?.iter().all(|process| *process == std::process::id()))
     }
 
     pub(super) fn take_waiting(
         &self,
         run_id: AgentRunId,
-    ) -> Result<Option<RepositoryLocalLeasePermit>> {
+    ) -> Result<Option<Arc<RepositoryLocalLeasePermit>>> {
         Ok(self.waiting_runs()?.held.remove(&run_id))
     }
 
     pub(super) fn keep_waiting(
         &self,
         run_id: AgentRunId,
-        permit: RepositoryLocalLeasePermit,
+        permit: Arc<RepositoryLocalLeasePermit>,
     ) -> Result<()> {
         self.waiting_runs()?.held.insert(run_id, permit);
         Ok(())
@@ -124,22 +123,5 @@ impl RunServices {
             }
         }
         Ok(())
-    }
-
-    pub(super) async fn end_if_antigravity(
-        &self,
-        record: &AgentRunRecord,
-    ) -> Result<Option<AgentRun>> {
-        let antigravity = model_family(AccountToolKind::Antigravity);
-        if !self
-            .account_package(record)
-            .is_ok_and(|package| package.is_some_and(|package| package.model_family == antigravity))
-        {
-            return Ok(None);
-        }
-        let failed = RunTransition::Failed(RunFailure::AppClosed);
-        let ended = self.terminal_transition(record, failed).await?;
-        self.take_waiting(record.run.run_id)?;
-        self.retain_active_worktree(ended).await.map(Some)
     }
 }

@@ -59,10 +59,8 @@ impl RunServices {
             runs.extend(own.into_iter().filter(|run| !listed.contains(&run.run_id)));
         }
         for run in &mut runs {
-            match self.take_over_waiting(run).await {
-                Ok(Some(ended)) => *run = ended,
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "a waiting agent run could not be taken over"),
+            if let Err(error) = self.take_over_waiting(run).await {
+                tracing::warn!(%error, "a waiting agent run could not be taken over");
             }
             if !control::has_owner(run.state) {
                 continue;
@@ -99,30 +97,24 @@ impl RunServices {
         Ok(AgentRunOverview { home: home.map(|(id, _)| id), repositories, runs })
     }
 
-    async fn take_over_waiting(&self, run: &AgentRun) -> Result<Option<AgentRun>> {
-        let Some(own) = &self.command_run_ids else { return Ok(None) };
-        if !matches!(run.state, RunState::Queued | RunState::WaitingForAccount)
-            || own.lock().map_err(|_| persistence())?.contains(&run.run_id)
-        {
-            return Ok(None);
+    async fn take_over_waiting(&self, run: &AgentRun) -> Result<()> {
+        let Some(own) = &self.command_run_ids else { return Ok(()) };
+        if !is_waiting(run.state) || own.lock().map_err(|_| persistence())?.contains(&run.run_id) {
+            return Ok(());
         }
         let record = self.store.get_agent_run(run.run_id).await?;
         if is_automatic_review(&record.task_ref)?
             || self.store.get_flow_execution_for_run(run.run_id.to_hex()).await?.is_some()
             || self.admit_record(&record).is_err()
             || self.admit_source(&record).is_err()
-            || !self.was_held_waiting(&record)?
-            || matches!(self.claim_waiting(&record)?, WaitingClaim::Elsewhere)
+            || !self.is_left_behind(&record)?
         {
-            return Ok(None);
-        }
-        if let Some(ended) = self.end_if_antigravity(&record).await? {
-            return Ok(Some(ended));
+            return Ok(());
         }
         own.lock().map_err(|_| persistence())?.insert(run.run_id);
         self.start_queue_worker();
         self.queue_notify.notify_one();
-        Ok(None)
+        Ok(())
     }
 
     pub async fn replay_all_events_since(&self, sequence: u64) -> Result<AgentRunReplay> {

@@ -101,6 +101,7 @@ impl RunServices {
             Err(error) => return Err(error),
         };
         drop(permit);
+        self.take_waiting(run_id)?;
         let started = Box::pin(self.start_prepared(
             Arc::clone(&lifecycle),
             prepared.clone(),
@@ -880,6 +881,12 @@ impl RunServices {
                             return;
                         }
                         services.outputs.lock().await.remove(&run_id);
+                        if !terminal_limit
+                            && let Err(error) =
+                                services.keep_waiting(run_id, Arc::clone(&entry.permit))
+                        {
+                            eprintln!("agent run retry lease not kept: {error}");
+                        }
                         if terminal_limit {
                             if let Some(lease) = entry.account_lease.as_mut()
                                 && let Err(error) = lease.release()
@@ -1358,6 +1365,7 @@ impl RunServices {
             ))
             .await?
         };
+        grant.coordination = None;
         Arc::get_mut(&mut grant.permit)
             .ok_or(Error::RepositoryLeaseStateUnavailable)?
             .release_checkout_coordination()

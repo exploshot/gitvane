@@ -434,10 +434,31 @@ impl RepositoryLocalLeasePermit {
         Ok(())
     }
 
-    pub(crate) fn retake_checkout_coordination(&mut self) -> LeaseResult<()> {
-        if self.coordination_guard.is_none() {
-            self.coordination_guard = Some(coordinate_checkout(&self.backend, true)?);
+    pub(crate) fn renew_for_checkout(&mut self) -> LeaseResult<File> {
+        let coordination = coordinate_checkout(&self.backend, true)?;
+        hold_within(&self.control, CONTROL_ATTEMPTS, || pending(&self.grant))?;
+        let advanced = self.advance_fence();
+        flock(&self.control, FlockOperation::Unlock).map_err(io)?;
+        advanced?;
+        Ok(coordination)
+    }
+
+    fn advance_fence(&mut self) -> LeaseResult<()> {
+        let old = frame(&self.control, &self.instance, self.lock_id)?;
+        if lock_rotated(&self.control, &self.instance, self.lock_id)?
+            || old.record != *self.grant.record()
+        {
+            return Err(fenced(&self.grant));
         }
+        let fence = old.record.fence().get().checked_add(1);
+        let record = RepositoryLeaseControlRecord::new(
+            old.record.holder().clone(),
+            old.record.worktree_path().to_path_buf(),
+            RepositoryLeaseFence::new(fence.ok_or(LeaseError::GenerationExhausted)?)?,
+            RepositoryLeaseStatus::Active,
+        )?;
+        write_frame(&mut self.control, old, record.clone())?;
+        self.grant = RepositoryLeaseGrant::new(self.backend.common.clone(), record)?;
         Ok(())
     }
 

@@ -114,7 +114,7 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             table_body(
                 dependency_table_header(true, false, props.view.sort, on_action),
                 props.scroll,
-                (total, Rc::new(move |index, _| lines.get(index).cloned())),
+                (total, Rc::new(move |index: usize, _: &mut App| lines.get(index).cloned())),
                 on_action,
             )
         }

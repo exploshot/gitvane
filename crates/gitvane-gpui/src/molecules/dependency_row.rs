@@ -216,12 +216,10 @@ fn places_list(
     places: &[String],
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let open = press({
-        let (toggle, key) = (Rc::clone(on_action), row.key);
-        move |_, _, cx| {
-            cx.stop_propagation();
-            toggle(DependencyAction::ShowPlaces(key), cx);
-        }
+    let (toggle, key) = (Rc::clone(on_action), row.key);
+    let open = press(move |_, _, cx| {
+        cx.stop_propagation();
+        toggle(DependencyAction::ShowPlaces(key), cx);
     });
     let color = theme::palette().accent;
     let label = mono_text(SharedString::from(copy::dependency_places_count(places.len())), color);

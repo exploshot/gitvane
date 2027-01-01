@@ -1001,8 +1001,9 @@ impl RepositoryView {
         let comparing = model.comparing_refs();
         let view = model.inventory_view(|total| 0..if comparing { total } else { 0 });
         let rows = cx.entity();
-        let line: LineSource =
-            Rc::new(move |index, cx| rows.read(cx).history_deps().inventory_line(index));
+        let line: LineSource = Rc::new(move |index: usize, cx: &mut App| {
+            rows.read(cx).history_deps().inventory_line(index)
+        });
         let search = self.search_field(DEPENDENCIES_SEARCH_ID);
         let detail = match model.delta_detail_view() {
             Some(delta) => {

@@ -42,9 +42,13 @@ impl IdentityForm {
         remote: bool,
         addresses: Vec<String>,
     ) -> Self {
+        let own = match effective == everywhere {
+            true => IdentityScope::Everywhere,
+            false => IdentityScope::Repository,
+        };
         let (scope, scopes): (_, &'static [IdentityScope]) = match (in_view, remote) {
             (true, false) => (
-                IdentityScope::Everywhere,
+                own,
                 &[IdentityScope::Everywhere, IdentityScope::Repository, IdentityScope::Commit],
             ),
             (true, true) => (IdentityScope::Commit, &[IdentityScope::Commit]),
@@ -64,6 +68,12 @@ impl IdentityForm {
         form.name = name;
         form.email = email;
         form
+    }
+
+    pub fn show(&mut self, shown: CommitIdentity) {
+        self.scope = IdentityScope::Commit;
+        self.name = shown.name;
+        self.email = shown.email;
     }
 
     fn prefill(&self, scope: IdentityScope) -> &IdentityValues {

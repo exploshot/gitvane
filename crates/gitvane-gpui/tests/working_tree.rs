@@ -4,13 +4,14 @@ use std::path::PathBuf;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ChangeCounts, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
-    DiffModel, HeadChip, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
-    WorkingTreeModel,
+    DiffModel, HeadChip, HunkAction, SUMMARY_LIMIT, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel,
 };
 use shared_errors::Error;
 use shared_types::{
     CommitIdentity, DiffFile, DiffFileStats, DiffHunk, DiffTarget, HunkLineSelection,
-    HunkSelection, RepositoryStatus, RepositoryUnavailableReason, StatusEntry, WorkingTreeStatus,
+    HunkSelection, IdentityValues, RepositoryStatus, RepositoryUnavailableReason, StatusEntry,
+    WorkingTreeStatus,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -477,6 +478,27 @@ fn a_commit_keeps_the_typed_stash_message_as_unsent_text() {
     let kept = drafts.take(path).expect("kept for the stash message");
     assert_eq!((kept.summary(), kept.stash_message()), ("", "later"));
     assert!(kept.holds_text());
+}
+
+#[test]
+fn the_identity_dialog_opens_where_the_shown_identity_comes_from() {
+    use gitvane_gpui::model::{IdentityForm, IdentityScope};
+    let named = |name: &str| IdentityValues {
+        name: Some(name.to_owned()),
+        email: Some("ada@example.com".to_owned()),
+    };
+    let own = IdentityForm::new(IdentityValues::default(), named("Own"), true, false, Vec::new());
+    assert_eq!((own.scope, own.name.as_str()), (IdentityScope::Repository, "Own"));
+    let global = IdentityForm::new(named("Ada"), named("Ada"), true, false, Vec::new());
+    assert_eq!((global.scope, global.name.as_str()), (IdentityScope::Everywhere, "Ada"));
+}
+
+#[test]
+fn the_counter_follows_the_guideline_of_the_repository() {
+    let composer = composer_with_summary();
+    let length = composer.summary().chars().count();
+    assert_eq!(composer.summary_remaining(Some(length)), 0);
+    assert_eq!(composer.summary_remaining(None), (SUMMARY_LIMIT - length) as i64);
 }
 
 #[test]

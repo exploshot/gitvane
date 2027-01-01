@@ -691,7 +691,6 @@ prefixed_id!(blame_cell_id, BLAME_CELL_PREFIX = "blame-cell-", usize);
 pub const WORKING_LIST_ID: &str = "working-list";
 pub const OWNERSHIP_PANEL_SELECTOR: &str = "ownership-gaps-panel";
 pub const OWNERSHIP_LIST_ID: &str = "ownership-gaps-list";
-pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
 pub const WORKING_FILTER_ID: &str = "working-filter";
 const HUNK_REVERT_PREFIX: &str = "hunk-revert-";

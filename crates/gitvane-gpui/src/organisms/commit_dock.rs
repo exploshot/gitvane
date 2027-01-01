@@ -104,7 +104,7 @@ pub fn commit_dock(fields: DockFields, props: &CommitDock, on: &ActionHandler<Do
             commit_row(props, on).into_any_element(),
         ],
         DockTab::Stash => [
-            message_box(stash_message, None, None, None).into_any_element(),
+            filled_box(stash_message).into_any_element(),
             untracked_row(props, on).into_any_element(),
             stash_button(props, on).into_any_element(),
         ],
@@ -334,14 +334,9 @@ fn counter(remaining: i64) -> Div {
     meta_text(remaining.to_string()).flex_none().text_color(rgb(color))
 }
 
-fn message_box(
-    summary: TextInput,
-    count: Option<Div>,
-    description: Option<TextInput>,
-    step: Option<TextInput>,
-) -> Div {
+fn box_frame() -> Div {
     let palette = theme::palette();
-    let frame = v_flex()
+    v_flex()
         .flex_1()
         .min_h_0()
         .min_w_0()
@@ -349,12 +344,28 @@ fn message_box(
         .rounded(px(theme::RADIUS_MD_PX))
         .border_1()
         .border_color(rgb(palette.control_border))
-        .bg(rgb(palette.surface));
-    let stretched = |input: TextInput| div().flex_1().min_h_0().child(input);
+        .bg(rgb(palette.surface))
+}
+
+fn stretched(input: TextInput) -> Div {
+    div().flex_1().min_h_0().child(input)
+}
+
+fn filled_box(input: TextInput) -> Div {
+    box_frame().child(stretched(input))
+}
+
+fn message_box(
+    summary: TextInput,
+    count: Option<Div>,
+    description: Option<TextInput>,
+    step: Option<TextInput>,
+) -> Div {
+    let palette = theme::palette();
     if let Some(step) = step {
-        return frame.child(stretched(step));
+        return filled_box(step);
     }
-    frame
+    box_frame()
         .child(
             layout::inline(px(theme::SPACE_8_PX))
                 .h(px(theme::COMMIT_DOCK_SUMMARY_PX))

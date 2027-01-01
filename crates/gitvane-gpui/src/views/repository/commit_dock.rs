@@ -32,6 +32,17 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(crate) fn chosen_author(&self) -> Option<CommitIdentity> {
+        self.composer.author_editing().then(|| CommitIdentity {
+            name: self.composer.author_name().to_owned(),
+            email: self.composer.author_email().to_owned(),
+        })
+    }
+
+    pub(crate) fn configured_author(&self) -> Option<CommitIdentity> {
+        self.identity.clone()
+    }
+
     pub(crate) fn use_commit_author(&mut self, identity: CommitIdentity, cx: &mut Context<Self>) {
         self.composer.use_author(identity);
         cx.notify();
@@ -137,8 +148,8 @@ impl RepositoryView {
                 COMPOSER_STASH_MESSAGE_ID,
                 self.composer.stash_message(),
                 copy::COMMON_SUMMARY,
-                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
-                false,
+                theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
+                true,
             ),
         };
         let entity = cx.entity();
@@ -167,8 +178,8 @@ impl RepositoryView {
         .tab_navigates()
         .selector(id);
         match field {
-            ComposerField::Summary | ComposerField::StashMessage => input.embedded(),
-            ComposerField::Description => input.embedded().stretch(),
+            ComposerField::Summary => input.embedded(),
+            ComposerField::Description | ComposerField::StashMessage => input.embedded().stretch(),
         }
     }
 
@@ -233,7 +244,7 @@ impl RepositoryView {
             tab: self.composer.tab(),
             menu: self.open_row_menu,
             staged,
-            remaining: self.composer.summary_remaining(),
+            remaining: self.composer.summary_remaining(self.subject_limit),
             committing: self.shown().committing(),
             amend,
             amend_available: head.is_some(),

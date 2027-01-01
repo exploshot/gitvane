@@ -88,27 +88,37 @@ impl RepositoryView {
             return;
         }
         self.commit_prefix = None;
+        self.subject_limit = None;
         match outcome {
             Ok(insights) => {
                 self.commit_prefix = commit_prefix(&insights);
-                self.sync_notices(
+                self.subject_limit = insights.subject_limit;
+            }
+            Err(error) => self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx),
+        }
+        cx.notify();
+    }
+
+    fn raise_message_guidelines(&mut self, cx: &mut Context<Self>) {
+        let subject = self.composer.commit_summary().trim().to_owned();
+        if self.guided_subject.as_ref() == Some(&subject) {
+            return;
+        }
+        self.guided_subject = Some(subject.clone());
+        let loading = self.runtime.message_insights(self.path.clone(), Some(subject));
+        self.spawn_tracked(copy::JOB_LOADING_MESSAGE_INSIGHTS, loading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(insights) => view.sync_notices(
                     MESSAGE_INSIGHTS_NOTICE_GROUP,
                     MessageKind::MessageInsightsNotice,
                     &message_notices(&insights),
                     cx,
-                );
+                ),
+                Err(error) => {
+                    view.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx)
+                }
             }
-            Err(error) => {
-                self.sync_notices(
-                    MESSAGE_INSIGHTS_NOTICE_GROUP,
-                    MessageKind::MessageInsightsNotice,
-                    &[],
-                    cx,
-                );
-                self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx);
-            }
-        }
-        cx.notify();
+        });
     }
 
     pub(super) fn select_working(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -638,7 +648,10 @@ impl RepositoryView {
             WorkingTarget::Inspected => &mut self.inspected_working,
         };
         match model.submit_commit(&self.composer, self.identity.as_ref(), moment) {
-            Ok(plan) => self.spawn_mutation(plan, Some(action), cx),
+            Ok(plan) => {
+                self.raise_message_guidelines(cx);
+                self.spawn_mutation(plan, Some(action), cx)
+            }
             Err(refusal) => {
                 push_note(&self.messages, refusal.line(), None, cx);
             }
@@ -839,7 +852,6 @@ impl RepositoryView {
                 model: self.shown(),
                 ownership: self.inspected.is_none().then_some(&self.ownership),
                 scroll: &self.working_scroll,
-                title: self.working_title(),
                 path: self.working_path_line(),
                 refused: self.refused(WriteAction::Stage),
             },

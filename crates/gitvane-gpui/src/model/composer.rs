@@ -173,8 +173,12 @@ impl ComposerModel {
         self.skip_hooks = !self.skip_hooks;
     }
 
-    pub fn summary_remaining(&self) -> i64 {
-        SUMMARY_LIMIT as i64 - self.summary.chars().count() as i64
+    pub fn summary_remaining(&self, guideline: Option<usize>) -> i64 {
+        let limit = match guideline {
+            Some(limit) => limit,
+            None => SUMMARY_LIMIT,
+        };
+        limit as i64 - self.summary.chars().count() as i64
     }
 
     pub fn commit_summary(&self) -> &str {

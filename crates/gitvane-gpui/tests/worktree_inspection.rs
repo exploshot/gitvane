@@ -9,7 +9,7 @@ use std::time::Duration;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     CODE_NOTES_MODAL_SELECTOR, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, UASSET_TABLE_SELECTOR,
-    WORKING_TITLE_SELECTOR, context_item_id, ref_row_selector, uncommitted_row_selector,
+    WORKING_PANEL_SELECTOR, context_item_id, ref_row_selector, uncommitted_row_selector,
     working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
@@ -155,7 +155,7 @@ fn selecting_a_linked_worktree_wip_row_lists_its_two_files_and_their_diff() {
     assert!(!mounted.present(&working_row_selector(0)));
     mounted.click(&linked_row(&fixture));
     mounted.wait_for(&working_row_selector(1));
-    assert!(mounted.present(WORKING_TITLE_SELECTOR));
+    assert!(mounted.present(WORKING_PANEL_SELECTOR));
     assert_eq!(mounted.file_rows(), TRACKED_FILES.len());
     mounted.click(&working_row_selector(0));
     mounted.wait_for(DIFF_HEADER_SELECTOR);

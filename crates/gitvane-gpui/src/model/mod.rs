@@ -359,7 +359,7 @@ pub use compare_files::{CompareBasis, CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerAction, ComposerField, ComposerModel,
-    ComposerRefusal, ComposerSnapshot, DockTab, commit_prefix, message_notices,
+    ComposerRefusal, ComposerSnapshot, DockTab, SUMMARY_LIMIT, commit_prefix, message_notices,
 };
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, HunkPick,

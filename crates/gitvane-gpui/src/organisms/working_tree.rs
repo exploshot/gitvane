@@ -14,14 +14,14 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    WORKING_LIST_ID, WORKING_TITLE_SELECTOR, working_action_id, working_bulk_id, working_group_id,
-    working_group_selector, working_row_id, working_row_selector,
+    WORKING_LIST_ID, working_action_id, working_bulk_id, working_group_id, working_group_selector,
+    working_row_id, working_row_selector,
 };
 use crate::model::times::{epoch_seconds, stored_age};
 use crate::model::{
     OwnershipGapsModel, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus, WorkingTreeModel,
 };
-use crate::molecules::{RowReveal, changed_file_row, ownership_panel, panel_header};
+use crate::molecules::{RowReveal, changed_file_row, ownership_panel};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::{h_flex, v_flex};
 
@@ -34,7 +34,6 @@ pub struct WorkingTree<'a> {
     pub model: &'a WorkingTreeModel,
     pub ownership: Option<&'a OwnershipGapsModel>,
     pub scroll: &'a ScrollHandle,
-    pub title: SharedString,
     pub path: Option<SharedString>,
     pub refused: Option<SharedString>,
 }
@@ -257,14 +256,9 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
     surface(SurfaceVariant::Standard)
         .flex_1()
         .min_h(px(theme::WORKING_TREE_MIN_HEIGHT_PX))
-        .child(
-            panel_header(props.title.clone())
-                .debug_selector(|| WORKING_TITLE_SELECTOR.to_owned())
-                .children(props.model.stored_at().map(stored_note)),
-        )
         .children(
             props.path.clone().map(|path| {
-                div().px(px(theme::SPACE_16_PX)).pb_1().truncate().child(muted_text(path))
+                div().px(px(theme::SPACE_16_PX)).pt_2().truncate().child(muted_text(path))
             }),
         )
         .children(
@@ -273,6 +267,12 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
                 .filter(|_| matches!(props.model.status(), WorkingStatus::Ready))
                 .and_then(|ownership| ownership_panel(ownership.rows())),
         )
-        .child(div().px(px(theme::SPACE_16_PX)).pb_2().child(filter))
+        .child(
+            layout::inline(px(theme::SPACE_8_PX))
+                .px(px(theme::SPACE_16_PX))
+                .py_2()
+                .child(layout::flexible().child(filter))
+                .children(props.model.stored_at().map(stored_note)),
+        )
         .child(v_flex().flex_1().min_h(px(theme::WORKING_LIST_MIN_HEIGHT_PX)).child(body))
 }

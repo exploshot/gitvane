@@ -30,6 +30,10 @@ impl AppShell {
         let remote = open.is_some_and(is_remote_path);
         let repository = open.filter(|_| !remote).map(Path::to_path_buf);
         let opened = repository.clone();
+        let chosen = view.as_ref().and_then(|view| view.read(cx).chosen_author());
+        let shown_remotely =
+            view.as_ref().filter(|_| remote).and_then(|view| view.read(cx).configured_author());
+        let shown = chosen.or(shown_remotely);
         let loading = cx.background_spawn(async move {
             let current = if remote {
                 Default::default()
@@ -47,8 +51,11 @@ impl AppShell {
             cx,
             move |shell, outcome, cx| match outcome {
                 Ok(((everywhere, effective), addresses)) => {
-                    let form =
+                    let mut form =
                         IdentityForm::new(everywhere, effective, view.is_some(), remote, addresses);
+                    if let Some(shown) = shown {
+                        form.show(shown);
+                    }
                     shell.identity_dialog = Some(IdentityDialog { form, repository, view });
                     cx.notify();
                 }

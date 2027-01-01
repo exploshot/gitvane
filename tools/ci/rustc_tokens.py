@@ -111,7 +111,9 @@ def report_wait(command, package, seconds, yields):
         return
     crate = command[command.index(CRATE_NAME_ARGUMENT) + 1]
     turn = 'yielding' if yields else 'first class'
-    print(f'rustc tokens: {package} {crate} waited {seconds:.1f} s, {turn}', file=sys.stderr, flush=True)
+    # cargo replays a compiler's stderr for fresh units, the clock tells them apart
+    finished = time.strftime('%H:%M:%SZ', time.gmtime())
+    print(f'rustc tokens: {package} {crate} waited {seconds:.1f} s, {turn}, at {finished}', file=sys.stderr, flush=True)
 
 
 def compiles(arguments):

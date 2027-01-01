@@ -63,13 +63,6 @@ fn snapshot_root() -> Result<PathBuf, Error> {
     Ok(std::env::temp_dir().canonicalize().map_err(|_| io_error())?.join(PREVIEW_SNAPSHOT_ROOT))
 }
 
-pub fn materialize_preview_revision(
-    repo_path: &str,
-    revision: &str,
-) -> Result<PreviewSnapshot, Error> {
-    materialize_preview_revision_with_record(repo_path, revision, |_| Ok(()))
-}
-
 pub fn materialize_preview_revision_with_record(
     repo_path: &str,
     revision: &str,

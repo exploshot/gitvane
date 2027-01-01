@@ -8,7 +8,7 @@ use shared_types::{
     WorkingFileVersion,
 };
 
-use self::platform::{inspect_source, inspect_source_bounded, read_source, write_source};
+use self::platform::{inspect_source_bounded, read_source, write_source};
 use crate::{
     repository::open_repository,
     validation::{is_canonical_oid_hex, validated_path},
@@ -31,12 +31,6 @@ pub(crate) enum WorkingImageInspection {
 pub(crate) enum WorkingImageHash {
     Ready { oid: String, size: u64 },
     TooLarge { size: u64 },
-}
-
-pub fn inspect_working_file(repo_path: &str, path: &str) -> Result<WorkingFileInspection, Error> {
-    let repo = open_repository(repo_path)?;
-    let relative = editable_path(path)?;
-    inspect_source(&workdir(&repo)?, &relative, path)
 }
 
 pub(crate) fn working_root(repo: &Repository) -> Result<PathBuf, Error> {
@@ -521,22 +515,6 @@ mod platform {
         }
     }
 
-    pub(super) fn inspect_source(
-        root: &Path,
-        relative: &Path,
-        path: &str,
-    ) -> Result<WorkingFileInspection, Error> {
-        match inspect_source_bounded(root, relative, path, super::MAX_EDIT_BYTES)? {
-            WorkingImageInspection::Ready(inspection) => Ok(inspection),
-            WorkingImageInspection::TooLarge { .. } => {
-                Err(unsupported(path, super::TOO_LARGE_REASON))
-            }
-            WorkingImageInspection::Unavailable(reason) => {
-                Err(unsupported(path, unavailable_reason(reason)))
-            }
-        }
-    }
-
     pub(super) fn inspect_source_bounded(
         root: &Path,
         relative: &Path,
@@ -773,17 +751,7 @@ mod platform {
         WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkingFileUnavailable,
     };
 
-    use super::{
-        UNSUPPORTED_PLATFORM_REASON, WorkingFileInspection, WorkingImageInspection, unsupported,
-    };
-
-    pub(super) fn inspect_source(
-        _root: &Path,
-        _relative: &Path,
-        path: &str,
-    ) -> Result<WorkingFileInspection, Error> {
-        Err(unsupported(path, UNSUPPORTED_PLATFORM_REASON))
-    }
+    use super::{UNSUPPORTED_PLATFORM_REASON, WorkingImageInspection, unsupported};
 
     pub(super) fn inspect_source_bounded(
         _root: &Path,

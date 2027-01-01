@@ -126,10 +126,6 @@ pub struct StatusIdentity {
     pub workdir_oid: Option<String>,
 }
 
-pub fn get_status_snapshot(repo_path: &str, paths: &[String]) -> Result<StatusSnapshot, Error> {
-    get_status_snapshot_with_checkpoint(repo_path, paths, &|| Ok(()))
-}
-
 pub fn get_status_snapshot_with_checkpoint(
     repo_path: &str,
     paths: &[String],

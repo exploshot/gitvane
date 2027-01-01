@@ -14,16 +14,6 @@ use crate::locate::lockfile_licenses;
 
 pub type Documents = BTreeMap<String, Vec<u8>>;
 
-type NodeKey<'a> = (&'a str, PackageSource, &'a str);
-
-fn node_key(node: &DependencyNode) -> NodeKey<'_> {
-    (node.identity.name.as_str(), node.identity.source, node.resolved_version.as_str())
-}
-
-fn parent_key(parent: &DependencyIdentity) -> Option<NodeKey<'_>> {
-    parent.version.as_deref().map(|version| (parent.name.as_str(), parent.source, version))
-}
-
 fn manifest_missing(manifest: &str) -> Error {
     Error::DependencyInsights {
         reason: DependencyInsightsRejection::ManifestNotInInventory {
@@ -57,27 +47,20 @@ fn lock_key(node: &DependencyNode) -> LockKey<'_> {
     )
 }
 
-fn reach<'a>(
-    inventory: &'a DependencyInventory,
-    manifest: &str,
-) -> Result<(Vec<Member<'a>>, bool)> {
+fn reach<'a>(nodes: &'a [DependencyNode], manifest: &str) -> (Vec<Member<'a>>, bool) {
     let own = |node: &&DependencyNode| node.manifest == manifest;
-    let mut roots: Vec<&DependencyNode> = inventory
-        .nodes
+    let mut roots: Vec<&DependencyNode> = nodes
         .iter()
         .filter(own)
         .filter(|node| node.relation == DependencyRelation::Direct)
         .collect();
-    if roots.is_empty() {
-        return Err(manifest_missing(manifest));
-    }
     roots.sort_by_key(|node| (&node.identity.name, &node.resolved_version));
     let mut locked: BTreeMap<LockKey<'a>, &'a DependencyNode> = BTreeMap::new();
-    let others = inventory.nodes.iter().filter(|node| !own(node));
-    for node in inventory.nodes.iter().filter(own).chain(others) {
+    let others = nodes.iter().filter(|node| !own(node));
+    for node in nodes.iter().filter(own).chain(others) {
         locked.entry(lock_key(node)).or_insert(node);
     }
-    let mut truncated = inventory.truncated || roots.len() > MAX_TREE_NODES;
+    let mut truncated = roots.len() > MAX_TREE_NODES;
     roots.truncate(MAX_TREE_NODES);
     let mut slots: BTreeMap<LockKey<'a>, usize> = BTreeMap::new();
     for (position, node) in roots.iter().enumerate() {
@@ -115,7 +98,14 @@ fn reach<'a>(
         members[next].children = children;
         next += 1;
     }
-    Ok((members, truncated))
+    (members, truncated)
+}
+
+pub fn manifest_packages<'a>(
+    nodes: &'a [DependencyNode],
+    manifest: &str,
+) -> impl Iterator<Item = &'a DependencyNode> {
+    reach(nodes, manifest).0.into_iter().map(|member| member.node)
 }
 
 pub fn dependency_tree(
@@ -123,7 +113,11 @@ pub fn dependency_tree(
     manifest: &str,
     lockfiles: &Documents,
 ) -> Result<DependencyTreeView> {
-    let (members, truncated) = reach(inventory, manifest)?;
+    let (members, capped) = reach(&inventory.nodes, manifest);
+    if members.is_empty() {
+        return Err(manifest_missing(manifest));
+    }
+    let truncated = inventory.truncated || capped;
     let mut order: Vec<usize> = (0..members.len()).collect();
     order.sort_by_key(|&position| {
         let member = &members[position];
@@ -179,53 +173,54 @@ pub fn dependency_paths(
 ) -> Result<Vec<DependencyPath>> {
     let version = identity.version.as_deref();
     let manifest = identity.manifest_path.as_str();
-    let members: Vec<&DependencyNode> =
-        inventory.nodes.iter().filter(|node| node.manifest == manifest).collect();
+    let (members, _) = reach(&inventory.nodes, manifest);
     if members.is_empty() {
         return Err(manifest_missing(manifest));
     }
-    let parents_of: BTreeMap<NodeKey<'_>, &[DependencyIdentity]> = members
-        .iter()
-        .filter_map(|node| match &node.relation {
-            DependencyRelation::Transitive { parents, .. } => {
-                Some((node_key(node), parents.as_slice()))
-            }
-            DependencyRelation::Direct => None,
-        })
-        .collect();
-    let target = members.iter().find(|node| {
-        node.identity.name == identity.name
-            && node.identity.source == identity.source
-            && version.is_none_or(|wanted| node.resolved_version == wanted)
+    let target = members.iter().position(|member| {
+        member.node.identity.name == identity.name
+            && member.node.identity.source == identity.source
+            && version.is_none_or(|wanted| member.node.resolved_version == wanted)
     });
     let Some(target) = target else { return Ok(Vec::new()) };
-    let mut paths = Vec::new();
-    let start = DependencyIdentity {
-        version: Some(target.resolved_version.clone()),
-        ..target.identity.clone()
-    };
-    let mut stack = vec![vec![start]];
-    while let Some(trail) = stack.pop() {
-        let Some(head) = trail.last() else { continue };
-        let Some(key) = parent_key(head) else { continue };
-        let Some(parents) = parents_of.get(&key) else {
-            let mut hops = trail;
-            hops.reverse();
-            paths.push(DependencyPath { hops });
-            if paths.len() >= MAX_PATHS_PER_PACKAGE {
-                break;
-            }
-            continue;
-        };
-        for parent in *parents {
-            let seen =
-                trail.iter().any(|hop| hop.name == parent.name && hop.version == parent.version);
-            if !seen {
-                let mut next = trail.clone();
-                next.push(parent.clone());
-                stack.push(next);
+    let mut before: Vec<Option<usize>> = vec![None; members.len()];
+    for (position, member) in members.iter().enumerate() {
+        for &child in &member.children {
+            if members[child].depth > 0 {
+                before[child].get_or_insert(position);
             }
         }
     }
-    Ok(paths)
+    let hop = |position: usize| {
+        let node = members[position].node;
+        DependencyIdentity {
+            version: Some(node.resolved_version.clone()),
+            manifest_path: manifest.to_owned(),
+            ..node.identity.clone()
+        }
+    };
+    let way = |end: usize| {
+        let mut way: Vec<usize> =
+            std::iter::successors(Some(end), |&position| before[position]).collect();
+        way.reverse();
+        way
+    };
+    let direct = (members[target].depth == 0).then(|| vec![target]);
+    let through = members
+        .iter()
+        .enumerate()
+        .filter(|(_, member)| member.children.contains(&target))
+        .map(|(position, _)| way(position))
+        .filter(|way| !way.contains(&target))
+        .map(|mut way| {
+            way.push(target);
+            way
+        });
+    let mut ways: Vec<Vec<usize>> = direct.into_iter().chain(through).collect();
+    ways.sort_by_key(Vec::len);
+    ways.truncate(MAX_PATHS_PER_PACKAGE);
+    Ok(ways
+        .into_iter()
+        .map(|way| DependencyPath { hops: way.into_iter().map(hop).collect() })
+        .collect())
 }

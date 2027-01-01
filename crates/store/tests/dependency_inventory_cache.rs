@@ -31,10 +31,8 @@ fn read(commit: &str) -> DependencyInventoryRead {
                 identity: identity("serde"),
                 resolved_version: "1.0.0".to_owned(),
                 requires: Vec::new(),
-                relation: DependencyRelation::Transitive {
-                    depth: 2,
-                    parents: vec![identity("root")],
-                },
+                used_by: 0,
+                relation: DependencyRelation::Transitive { depth: 2 },
                 manifest: "Cargo.toml".to_owned(),
                 lockfile: Some("Cargo.lock".to_owned()),
                 span: None,

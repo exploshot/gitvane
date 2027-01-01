@@ -10,7 +10,7 @@ use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, inval
 use crate::sbom::package_of;
 
 pub const MAX_WALK_DEPTH: u32 = 32;
-pub const MAX_NODE_PARENTS: usize = 16;
+const INVALID_LOCKFILE_USERS: &str = "lockfile names too many users of a package";
 const MISSING_LOCKFILE: &str = "lockfile graph is absent from the revision documents";
 
 pub(crate) struct LockNode {
@@ -63,13 +63,20 @@ impl LockGraphs {
         Ok(())
     }
 
-    fn require(&self, nodes: &mut [DependencyNode]) {
+    fn require(&self, nodes: &mut [DependencyNode]) -> Result<()> {
         let mut locked: BTreeMap<_, Vec<(&LockGraph, &LockNode)>> = BTreeMap::new();
+        let mut users: BTreeMap<_, BTreeSet<(&str, &str)>> = BTreeMap::new();
         for (lockfile, graph) in &self.graphs {
             for node in graph.values() {
                 let key =
                     (lockfile.as_str(), node.name.as_str(), node.source, node.version.as_str());
                 locked.entry(key).or_default().push((graph, node));
+                for used in node.dependencies.iter().filter_map(|id| graph.get(&**id)) {
+                    let used = (lockfile.as_str(), used.name.as_str(), used.source, &*used.version);
+                    if used != key {
+                        users.entry(used).or_default().insert((&node.name, &node.version));
+                    }
+                }
             }
         }
         for node in nodes {
@@ -93,8 +100,11 @@ impl LockGraphs {
                     version: found.version.clone(),
                 })
                 .collect();
+            let used_by = users.get(&key).map_or(0, BTreeSet::len);
+            node.used_by = u32::try_from(used_by).map_err(|_| invalid(INVALID_LOCKFILE_USERS))?;
             node.requires = requires.into_iter().collect();
         }
+        Ok(())
     }
 
     pub(crate) fn mark_private(
@@ -118,10 +128,9 @@ struct Reached<'g> {
     node: &'g LockNode,
     identity: DependencyIdentity,
     depth: u32,
-    parents: Vec<(&'g str, DependencyIdentity)>,
 }
 
-type Pending<'g> = (&'g str, &'g LockNode, DependencyIdentity, u32);
+type Pending<'g> = (&'g LockNode, DependencyIdentity, u32);
 
 type Documents = BTreeMap<String, Vec<u8>>;
 
@@ -194,7 +203,7 @@ pub fn inventory_with_direct(
                 .cloned();
         }
     }
-    graphs.require(&mut nodes);
+    graphs.require(&mut nodes)?;
     let inventory = DependencyInventory {
         revision_oid: revision_oid.to_owned(),
         ecosystems: ecosystems.to_vec(),
@@ -219,6 +228,7 @@ fn listed_node(row: &DependencyInsight) -> Option<DependencyNode> {
         resolved_version: version.to_owned(),
         relation: DependencyRelation::Direct,
         requires: Vec::new(),
+        used_by: 0,
         manifest: identity.manifest_path.clone(),
         lockfile,
         span: None,
@@ -440,18 +450,13 @@ fn walk<'g>(
                     version: Some(resolved.version.clone()),
                     ..row.identity.clone()
                 };
-                slot.insert(Reached {
-                    node,
-                    identity: root.clone(),
-                    depth: 0,
-                    parents: Vec::new(),
-                });
-                queue.push_back((*id, *node, root, 0));
+                slot.insert(Reached { node, identity: root.clone(), depth: 0 });
+                queue.push_back((*node, root, 0));
             }
         }
     }
     let roots = reached.len();
-    while let Some((id, node, identity, depth)) = queue.pop_front() {
+    while let Some((node, identity, depth)) = queue.pop_front() {
         if depth >= MAX_WALK_DEPTH {
             *truncated |= node.dependencies.iter().any(|dependency| {
                 graph.contains_key(&**dependency) && !reached.contains_key(&**dependency)
@@ -462,15 +467,7 @@ fn walk<'g>(
             let Some((key, target)) = graph.get_key_value(&**dependency) else { continue };
             let full = reached.len() - roots >= limit;
             match reached.entry(key.as_ref()) {
-                Entry::Occupied(entry) => {
-                    let known = entry.into_mut();
-                    if known.depth == 0 || known.parents.iter().any(|(parent, _)| *parent == id) {
-                        continue;
-                    }
-                    if known.parents.len() < MAX_NODE_PARENTS {
-                        known.parents.push((id, identity.clone()));
-                    }
-                }
+                Entry::Occupied(_) => {}
                 Entry::Vacant(_) if full => *truncated = true,
                 Entry::Vacant(slot) => {
                     let child = DependencyIdentity {
@@ -482,13 +479,8 @@ fn walk<'g>(
                         manifest_path: identity.manifest_path.clone(),
                         workspace_root: identity.workspace_root.clone(),
                     };
-                    queue.push_back((key.as_ref(), target, child.clone(), depth + 1));
-                    slot.insert(Reached {
-                        node: target,
-                        identity: child,
-                        depth: depth + 1,
-                        parents: vec![(id, identity.clone())],
-                    });
+                    queue.push_back((target, child.clone(), depth + 1));
+                    slot.insert(Reached { node: target, identity: child, depth: depth + 1 });
                 }
             }
         }
@@ -502,11 +494,9 @@ fn walk<'g>(
             lockfile: Some(lockfile.to_owned()),
             span: None,
             license: None,
-            relation: DependencyRelation::Transitive {
-                depth: found.depth,
-                parents: found.parents.into_iter().map(|(_, parent)| parent).collect(),
-            },
+            relation: DependencyRelation::Transitive { depth: found.depth },
             requires: Vec::new(),
+            used_by: 0,
             identity: found.identity,
         })
         .collect()

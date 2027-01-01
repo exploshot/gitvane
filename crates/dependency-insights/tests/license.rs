@@ -55,6 +55,7 @@ fn inventory(packages: &[(&str, &str, &str)]) -> DependencyInventory {
                 identity: identity(name),
                 resolved_version: (*version).to_owned(),
                 requires: Vec::new(),
+                used_by: 0,
                 relation: DependencyRelation::Direct,
                 manifest: MANIFEST.to_owned(),
                 lockfile: None,

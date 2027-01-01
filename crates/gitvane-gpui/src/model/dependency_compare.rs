@@ -262,7 +262,7 @@ impl DeltaFilter<'_> {
         FacetSubject {
             package,
             ecosystem: identity.ecosystem,
-            manifest: &identity.manifest_path,
+            used_in: std::slice::from_ref(&identity.manifest_path),
             status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
             update: entry.update,
             relation: profile.map(|profile| profile.relation),

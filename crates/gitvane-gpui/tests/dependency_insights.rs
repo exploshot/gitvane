@@ -35,8 +35,8 @@ use shared_types::{
     DeclaredConstraint, DependencyComparison, DependencyDelta, DependencyIdentity,
     DependencyInsight, DependencyInsightStatus, DependencyInventory, DependencyInventoryDiff,
     DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyRelation,
-    DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource, PolicyKind,
-    ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
+    DependencyRequirement, DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource,
+    PolicyKind, ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
 };
 use shared_types::{LicenseConcern, PackageLicenseConcern};
 
@@ -278,6 +278,7 @@ fn clear_inventory() -> MatchedInventory {
                     identity: identity.clone(),
                     resolved_version: "2.0.0".to_owned(),
                     requires: Vec::new(),
+                    used_by: 0,
                     relation: DependencyRelation::Direct,
                     manifest: MANIFEST.to_owned(),
                     lockfile: Some("Cargo.lock".to_owned()),
@@ -567,6 +568,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         identity: root.clone(),
         resolved_version: "2.0.0".to_owned(),
         requires: Vec::new(),
+        used_by: 0,
         relation: DependencyRelation::Direct,
         manifest: MANIFEST.to_owned(),
         lockfile: Some("Cargo.lock".to_owned()),
@@ -577,7 +579,8 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         identity: child.clone(),
         resolved_version: "1.4.2".to_owned(),
         requires: Vec::new(),
-        relation: DependencyRelation::Transitive { depth: 1, parents: vec![root.clone()] },
+        used_by: 0,
+        relation: DependencyRelation::Transitive { depth: 1 },
         manifest: MANIFEST.to_owned(),
         lockfile: Some("Cargo.lock".to_owned()),
         span: None,
@@ -790,6 +793,76 @@ fn lockfile_hover_cards_retain_the_originating_manifest() {
 }
 
 #[test]
+fn a_manifest_filter_lists_what_the_manifest_uses_under_another_manifest() {
+    let other = "crates/other/Cargo.toml";
+    let node = |name: &str, manifest: &str, requires: &[&str], relation: DependencyRelation| {
+        let identity = DependencyIdentity {
+            name: name.to_owned(),
+            version: Some("1.0.0".to_owned()),
+            manifest_path: manifest.to_owned(),
+            ..root_identity()
+        };
+        DependencyNode {
+            requires: requires
+                .iter()
+                .map(|&required| DependencyRequirement {
+                    name: required.to_owned(),
+                    source: identity.source,
+                    version: "1.0.0".to_owned(),
+                })
+                .collect(),
+            used_by: 0,
+            identity,
+            resolved_version: "1.0.0".to_owned(),
+            relation,
+            manifest: manifest.to_owned(),
+            lockfile: Some("Cargo.lock".to_owned()),
+            span: None,
+            license: None,
+        }
+    };
+    let nodes = vec![
+        node("first", MANIFEST, &["shared"], DependencyRelation::Direct),
+        node("second", other, &["shared"], DependencyRelation::Direct),
+        node("shared", other, &[], DependencyRelation::Transitive { depth: 1 }),
+    ];
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(
+        load.generation,
+        MatchedInventory {
+            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+                license_concerns: Vec::new(),
+                inventory: DependencyInventory {
+                    revision_oid: HEAD.to_owned(),
+                    ecosystems: vec![Ecosystem::CratesIo],
+                    nodes,
+                    truncated: false,
+                },
+                direct: Vec::new(),
+                incomplete: None,
+                notices: Vec::new(),
+            }),
+            transitive: Vec::new(),
+        },
+    );
+    model.toggle_facet(FacetValue::Manifest(0));
+    let DependencyInventoryBody::Rows { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("inventory rows");
+    };
+    let mut names: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Row(row) => Some(row.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["first", "shared"]);
+}
+
+#[test]
 fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
     let identity = root_identity();
     let advisory = |id: &str, ranges: [(&str, &str); 2]| AdvisoryFinding {
@@ -824,6 +897,7 @@ fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
         identity: identity.clone(),
         resolved_version: "4.4.0".to_owned(),
         requires: Vec::new(),
+        used_by: 0,
         relation: DependencyRelation::Direct,
         manifest: identity.manifest_path.clone(),
         lockfile: None,
@@ -873,6 +947,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         identity: identity.clone(),
         resolved_version: "2.0.0".to_owned(),
         requires: Vec::new(),
+        used_by: 0,
         relation: DependencyRelation::Direct,
         manifest: identity.manifest_path.clone(),
         lockfile: None,
@@ -1093,13 +1168,11 @@ fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
             identity: node.identity.clone(),
             resolved_version: node.version.clone(),
             requires: Vec::new(),
+            used_by: 0,
             relation: if tree.roots.contains(&(index as u32)) {
                 DependencyRelation::Direct
             } else {
-                DependencyRelation::Transitive {
-                    depth: 1,
-                    parents: vec![tree.nodes[0].identity.clone()],
-                }
+                DependencyRelation::Transitive { depth: 1 }
             },
             manifest: tree.manifest.clone(),
             lockfile: Some("Cargo.lock".to_owned()),
@@ -1857,6 +1930,7 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
         identity: identity.clone(),
         resolved_version: "2.0.0".to_owned(),
         requires: Vec::new(),
+        used_by: 0,
         relation: DependencyRelation::Direct,
         manifest: identity.manifest_path.clone(),
         lockfile: None,

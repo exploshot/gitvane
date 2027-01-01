@@ -299,4 +299,14 @@ fn tree_keeps_every_edge_of_a_diamond_with_a_cycle() {
         .collect();
     assert_eq!(view.nodes.len(), 4);
     assert_eq!(edges, [("a", "c"), ("b", "d"), ("c", "d"), ("d", "a"), ("d", "c")]);
+    let used: Vec<_> =
+        inventory.nodes.iter().map(|node| (&*node.identity.name, node.used_by)).collect();
+    assert_eq!(used, [("a", 2), ("b", 1), ("c", 2), ("d", 2)]);
+    let target = inventory.nodes.iter().find(|node| node.identity.name == "a").expect("a");
+    let ways: Vec<Vec<String>> = dependency_paths(&inventory, &target.identity)
+        .expect("paths")
+        .into_iter()
+        .map(|path| path.hops.into_iter().map(|hop| hop.name).collect())
+        .collect();
+    assert_eq!(ways, [vec!["a"], vec!["b", "d", "a"]]);
 }

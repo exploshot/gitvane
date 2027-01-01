@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use gitvane_core::dependency_policy::{RiskGroup, UpdateKind, UpdateStatus};
+use gitvane_core::dependency_policy::{RiskGroup, UpdateKind, UpdateStatus, manifest_packages};
 use shared_types::{
     DependencyDelta, DependencyIdentity, DependencyNode, DependencyPolicy, DependencyRelation,
     Ecosystem, PolicyKind, PolicyScope,
@@ -78,28 +78,33 @@ impl NeedGroup {
 pub(super) struct Packages {
     of: Vec<usize>,
     places: HashMap<usize, Vec<String>>,
+    used_in: HashMap<usize, Vec<String>>,
 }
 
 impl Packages {
-    pub(super) fn new(nodes: &[DependencyNode]) -> Self {
+    pub(super) fn new(nodes: &[DependencyNode], manifests: &[String]) -> Self {
         let mut first = HashMap::new();
         let mut packages = Self::default();
-        for (key, node) in nodes.iter().enumerate() {
+        let named = |node: &DependencyNode| {
             let identity = &node.identity;
-            let package = *first
-                .entry((
-                    identity.ecosystem,
-                    &identity.name,
-                    &identity.alias_of,
-                    &node.resolved_version,
-                ))
-                .or_insert(key);
+            let version = node.resolved_version.clone();
+            (identity.ecosystem, identity.name.clone(), identity.alias_of.clone(), version)
+        };
+        for (key, node) in nodes.iter().enumerate() {
+            let package = *first.entry(named(node)).or_insert(key);
             packages.of.push(package);
             packages.places.entry(package).or_default().push(node.manifest.clone());
         }
         for places in packages.places.values_mut() {
             places.sort();
             places.dedup();
+        }
+        for manifest in manifests {
+            for node in manifest_packages(nodes, manifest) {
+                if let Some(&package) = first.get(&named(node)) {
+                    packages.used_in.entry(package).or_default().push(manifest.clone());
+                }
+            }
         }
         packages
     }
@@ -110,6 +115,10 @@ impl Packages {
 
     pub(super) fn places(&self, key: usize) -> &[String] {
         self.places.get(&self.of(key)).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn used_in(&self, key: usize) -> &[String] {
+        self.used_in.get(&self.of(key)).map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn count(&self) -> usize {
@@ -307,7 +316,7 @@ impl FacetValue {
             Self::Update(kind) => subject.update == Some(kind),
             Self::Ecosystem(ecosystem) => subject.ecosystem == ecosystem,
             Self::Manifest(index) => {
-                manifests.get(index).is_some_and(|manifest| manifest == subject.manifest)
+                manifests.get(index).is_some_and(|manifest| subject.used_in.contains(manifest))
             }
             Self::Relation(relation) => subject.relation == Some(relation),
         }
@@ -354,7 +363,7 @@ fn labelled<T: Copy>(
 pub(super) struct FacetSubject<'a> {
     pub(super) package: usize,
     pub(super) ecosystem: Ecosystem,
-    pub(super) manifest: &'a str,
+    pub(super) used_in: &'a [String],
     pub(super) status: StatusFacet,
     pub(super) update: Option<UpdateKind>,
     pub(super) relation: Option<RelationFacet>,
@@ -451,9 +460,8 @@ impl FacetFilter<'_> {
         FacetSelection { selected: self.selected, manifests: self.manifests, groups: FACET_GROUPS }
     }
 
-    pub fn passes(&self, node: &DependencyNode, facts: &NodeFacts, manifest: &str) -> bool {
-        let subject = FacetSubject { manifest, ..facts.subject(0, node, self.query) };
-        self.selection().passes(&subject, None)
+    pub fn passes(&self, node: &DependencyNode, facts: &NodeFacts, used_in: &[String]) -> bool {
+        self.selection().passes(&facts.subject(0, node, used_in, self.query), None)
     }
 
     pub(super) fn groups(
@@ -466,7 +474,9 @@ impl FacetFilter<'_> {
             .iter()
             .zip(facts)
             .enumerate()
-            .map(|(key, (node, facts))| facts.subject(packages.of(key), node, self.query))
+            .map(|(key, (node, facts))| {
+                facts.subject(packages.of(key), node, packages.used_in(key), self.query)
+            })
             .collect();
         self.selection().views(&subjects)
     }

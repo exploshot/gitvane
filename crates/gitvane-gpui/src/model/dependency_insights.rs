@@ -1415,12 +1415,13 @@ impl NodeFacts {
         &self,
         package: usize,
         node: &'a DependencyNode,
+        used_in: &'a [String],
         query: &str,
     ) -> FacetSubject<'a> {
         FacetSubject {
             package,
             ecosystem: node.identity.ecosystem,
-            manifest: &node.identity.manifest_path,
+            used_in,
             status: match self.need() {
                 NeedGroup::Licence => StatusFacet::Licence,
                 NeedGroup::NotChecked => StatusFacet::Unassessed,
@@ -2741,7 +2742,7 @@ impl DependencyInsightsModel {
             .iter()
             .zip(data.facts.iter())
             .enumerate()
-            .filter(|(_, (node, facts))| filter.passes(node, facts, &node.manifest))
+            .filter(|(key, (node, facts))| filter.passes(node, facts, data.packages.used_in(*key)))
             .map(|(key, (node, facts))| (key, node, facts))
             .collect();
         let grouped = !state.flat;
@@ -2804,11 +2805,10 @@ impl DependencyInsightsModel {
         let query = state.normalised_query();
         let filter =
             FacetFilter { selected: &state.facets, query: &query, manifests: &data.manifests };
-        let shown = data
-            .nodes
-            .get(key)
-            .zip(data.facts.get(key))
-            .is_some_and(|(node, facts)| filter.passes(node, facts, &node.manifest));
+        let shown =
+            data.nodes.get(key).zip(data.facts.get(key)).is_some_and(|(node, facts)| {
+                filter.passes(node, facts, data.packages.used_in(key))
+            });
         if !shown {
             self.clear_filters();
         }
@@ -3027,7 +3027,7 @@ impl DependencyInsightsModel {
                     by_identity.entry(node.identity.clone()).or_insert(key);
                 }
                 let advisory_npm_packages = dependency_config::advisory_npm_packages(&read.direct);
-                let packages = Packages::new(&read.inventory.nodes);
+                let packages = Packages::new(&read.inventory.nodes, &manifests);
                 let nodes = std::mem::take(&mut read.inventory.nodes);
                 let loaded = LoadedRows::from(read);
                 let mut data = InventoryData {
@@ -3335,18 +3335,8 @@ impl DependencyInsightsModel {
                 (Vec::new(), project.into_iter().chain(hops).collect())
             }
         };
-        let dependents = self
-            .inventory
-            .data()?
-            .nodes
-            .iter()
-            .filter(|other| {
-                matches!(&other.relation, DependencyRelation::Transitive { parents, .. }
-                    if parents.contains(&node.identity))
-            })
-            .count();
-        if dependents > 0 {
-            why.push(copy::dependency_used_by(dependents));
+        if node.used_by > 0 {
+            why.push(copy::dependency_used_by(node.used_by as usize));
         }
         let cards = state
             .policies

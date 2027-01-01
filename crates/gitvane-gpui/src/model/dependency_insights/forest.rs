@@ -792,7 +792,7 @@ fn project_manifest(
             retained[index] = filter.passes(
                 nodes.get(key).ok_or_else(invalid)?,
                 facts.get(key).ok_or_else(invalid)?,
-                &tree.manifest,
+                std::slice::from_ref(&tree.manifest),
             );
         }
         until_stable(&prepared.order, |index| {

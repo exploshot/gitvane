@@ -282,13 +282,11 @@ fn pnpm_v9_snapshot_walks_the_transitive_edge_to_its_direct_parent() {
     assert_eq!(deep.len(), 1);
     assert_eq!(deep[0].identity.name, "right");
     assert_eq!(deep[0].resolved_version, "2.0.0");
-    let DependencyRelation::Transitive { depth, parents } = &deep[0].relation else {
-        panic!("relation must be transitive");
-    };
-    assert_eq!(*depth, 1);
-    assert_eq!(parents.len(), 1);
-    assert_eq!(parents[0].name, "left");
-    assert_eq!(parents[0].version.as_deref(), Some("1.0.0"));
+    assert_eq!(deep[0].relation, DependencyRelation::Transitive { depth: 1 });
+    assert_eq!(deep[0].used_by, 1);
+    let left = result.nodes.iter().find(|node| node.identity.name == "left").expect("left");
+    let required: Vec<_> = left.requires.iter().map(|it| (&*it.name, &*it.version)).collect();
+    assert_eq!(required, [("right", "2.0.0")]);
 }
 
 const PNPM_V9_MIXED_LOCK: &str = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      left:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  left@1.0.0:\n    resolution: {integrity: sha512-left}\n  packed@1.0.0:\n    resolution: {tarball: https://npm.corp.test/packed-1.0.0.tgz}\nsnapshots:\n  left@1.0.0:\n    dependencies:\n      width-cjs: string-width@4.2.3\n      '@corp/inner': 1.0.0\n      packed: 1.0.0\n  string-width@4.2.3: {}\n  '@corp/inner@1.0.0': {}\n  packed@1.0.0: {}\n";

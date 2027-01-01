@@ -5,7 +5,7 @@ use crate::package_versions::{
 };
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
-pub const DEPENDENCY_RESOLVER_VERSION: u32 = 7;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 8;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 9;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
@@ -702,7 +702,7 @@ pub struct DependencyComparison {
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum DependencyRelation {
     Direct,
-    Transitive { depth: u32, parents: Vec<DependencyIdentity> },
+    Transitive { depth: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -720,6 +720,7 @@ pub struct DependencyNode {
     pub resolved_version: String,
     pub relation: DependencyRelation,
     pub requires: Vec<DependencyRequirement>,
+    pub used_by: u32,
     pub manifest: String,
     pub lockfile: Option<String>,
     pub span: Option<SourceSpan>,

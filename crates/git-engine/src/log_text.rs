@@ -430,7 +430,8 @@ impl<'a> ExportSubstitution<'a> {
         let spec = DescribeSpec {
             tags: request.tags,
             abbrev: request.abbreviation,
-            matching: request.pattern.into_iter().map(str::to_owned).collect(),
+            matching: request.matching.iter().map(|&glob| glob.to_owned()).collect(),
+            excluding: request.excluding.iter().map(|&glob| glob.to_owned()).collect(),
             ..DescribeSpec::default()
         };
         let repo = self.log.repo;
@@ -456,7 +457,8 @@ impl<'a> ExportSubstitution<'a> {
 struct DescribeRequest<'a> {
     tags: bool,
     abbreviation: Option<u32>,
-    pattern: Option<&'a str>,
+    matching: Vec<&'a str>,
+    excluding: Vec<&'a str>,
 }
 
 impl<'a> DescribeRequest<'a> {
@@ -470,9 +472,8 @@ impl<'a> DescribeRequest<'a> {
                 None if option == "tags" => request.tags = true,
                 Some(("tags", value)) => request.tags = value.parse().ok()?,
                 Some(("abbrev", value)) => request.abbreviation = Some(value.parse().ok()?),
-                Some(("match", value)) if request.pattern.is_none() => {
-                    request.pattern = Some(value);
-                }
+                Some(("match", value)) => request.matching.push(value),
+                Some(("exclude", value)) => request.excluding.push(value),
                 _ => return None,
             }
         }

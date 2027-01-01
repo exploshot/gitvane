@@ -7,19 +7,34 @@ use shared_errors::Error;
 use crate::read::unreadable;
 use crate::repository::Repository;
 use crate::revision::Files;
-use crate::{Change, Checkpoint, LoreChangedFile, LoreFileAction, Source, staged_files};
+use crate::{Change, Checkpoint, LoreChangedFile, LoreFileAction, Source, compare, staged_files};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoreStagedFile {
     AsStaged,
-    Changed,
     Gone,
     Back,
 }
 
-struct OnDisk {
-    path: PathBuf,
-    length: u64,
+pub(crate) fn staged(
+    root: &Path,
+    head: Files,
+    mut index: Files,
+) -> Result<BTreeMap<String, Change>, Error> {
+    let mut on_disk_now = BTreeMap::new();
+    for (path, _) in index.iter().filter(|(_, node)| node.is_staged()) {
+        if let Some(found) = on_disk(root, path)? {
+            on_disk_now.insert(path.clone(), found);
+        }
+    }
+    index.retain(|path, node| !node.leaves_with_its_file() || on_disk_now.contains_key(path));
+    let mut changes = compare(head, index);
+    for (path, found) in on_disk_now {
+        if let Some(change) = changes.get_mut(&path) {
+            change.after = Some(Source::Disk(found));
+        }
+    }
+    Ok(changes)
 }
 
 pub(crate) fn changes(
@@ -29,8 +44,11 @@ pub(crate) fn changes(
 ) -> Result<BTreeMap<String, Change>, Error> {
     let mut changes = BTreeMap::new();
     for path in paths {
-        let before = index.remove(path).map(Source::Stored);
-        let after = on_disk(root, path)?.map(|found| Source::Disk(found.path));
+        let after = on_disk(root, path)?;
+        let before = index.remove(path).map(|node| match &after {
+            Some(found) if node.is_staged() => Source::Disk(found.clone()),
+            _ => Source::Stored(node),
+        });
         let action = match (&before, &after) {
             (None, None) => continue,
             (None, Some(_)) => LoreFileAction::Added,
@@ -38,7 +56,7 @@ pub(crate) fn changes(
             (Some(_), Some(_)) => LoreFileAction::Modified,
         };
         let file = LoreChangedFile { path: path.clone(), moved_from: None, action };
-        changes.insert(path.clone(), Change { file, before, after });
+        changes.insert(path.clone(), Change { file, before, after: after.map(Source::Disk) });
     }
     Ok(changes)
 }
@@ -51,31 +69,22 @@ pub fn compare_staged(
     if paths.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let repository = Repository::open(root, checkpoint)?;
-    let (_, index) = staged_files(&repository)?;
+    let (_, index) = staged_files(&Repository::open(root, checkpoint)?)?;
     paths
         .iter()
         .map(|path| {
             checkpoint()?;
-            let found = match (index.get(path), on_disk(root, path)?) {
-                (None, None) => LoreStagedFile::AsStaged,
-                (None, Some(_)) => LoreStagedFile::Back,
-                (Some(_), None) => LoreStagedFile::Gone,
-                (Some(node), Some(found)) => {
-                    repository.store.allow_all_reads_again();
-                    match repository.store.holds(&node.content, &found.path, found.length) {
-                        Ok(true) => LoreStagedFile::AsStaged,
-                        Ok(false) | Err(Error::Lore { .. }) => LoreStagedFile::Changed,
-                        Err(error) => return Err(error),
-                    }
-                }
+            let found = match (index.contains_key(path), on_disk(root, path)?) {
+                (true, None) => LoreStagedFile::Gone,
+                (false, Some(_)) => LoreStagedFile::Back,
+                _ => LoreStagedFile::AsStaged,
             };
             Ok((path.clone(), found))
         })
         .collect()
 }
 
-fn on_disk(root: &Path, path: &str) -> Result<Option<OnDisk>, Error> {
+fn on_disk(root: &Path, path: &str) -> Result<Option<PathBuf>, Error> {
     let failed = |error: std::io::Error| unreadable(format!("{path}: {error}"));
     let plain = Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
     if !plain || path.is_empty() {
@@ -95,5 +104,5 @@ fn on_disk(root: &Path, path: &str) -> Result<Option<OnDisk>, Error> {
     let folder = full.parent().ok_or_else(|| unreadable(format!("'{path}' has no folder")))?;
     let inside =
         folder.canonicalize().map_err(failed)?.starts_with(root.canonicalize().map_err(failed)?);
-    Ok(inside.then(|| OnDisk { path: full, length: metadata.len() }))
+    Ok(inside.then_some(full))
 }

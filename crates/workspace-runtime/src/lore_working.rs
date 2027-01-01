@@ -88,12 +88,14 @@ impl LoreRepository {
             .collect();
         let found = engine_lore::compare_staged(self.root(), &staged, checkpoint)?;
         for entry in entries.iter_mut().filter(|entry| only_staged(entry)) {
-            entry.worktree_status = match found.get(&entry.path) {
-                None | Some(LoreStagedFile::AsStaged) => WorkingTreeStatus::Unmodified,
-                Some(LoreStagedFile::Changed) => WorkingTreeStatus::Modified,
-                Some(LoreStagedFile::Gone) => WorkingTreeStatus::Deleted,
-                Some(LoreStagedFile::Back) => WorkingTreeStatus::Untracked,
-            };
+            match found.get(&entry.path) {
+                None | Some(LoreStagedFile::AsStaged) => {}
+                Some(LoreStagedFile::Gone) if entry.index_status == WorkingTreeStatus::Modified => {
+                    entry.index_status = WorkingTreeStatus::Deleted;
+                }
+                Some(LoreStagedFile::Gone) => entry.worktree_status = WorkingTreeStatus::Deleted,
+                Some(LoreStagedFile::Back) => entry.worktree_status = WorkingTreeStatus::Untracked,
+            }
         }
         Ok(())
     }

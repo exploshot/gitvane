@@ -14,7 +14,6 @@ const MAX_BUCKET_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FRAGMENT_BYTES: u32 = 256 * 1024;
 const MAX_FRAGMENT_DEPTH: usize = 8;
 const MAX_CONTENT_FRAGMENTS: u64 = 4096;
-const SMALL_FRAGMENT_BYTES: u64 = 1024;
 const MAX_READ_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const LOOKUP_BYTES: usize = 4096;
 const BUCKET_HEADER_BYTES: usize = 16;
@@ -47,13 +46,6 @@ struct Fragment {
     size_content: u64,
     payload: Vec<u8>,
 }
-
-enum Piece<'p> {
-    Bytes(&'p [u8]),
-    Zeros(u64),
-}
-
-type Sink<'s> = &'s mut dyn FnMut(Piece<'_>) -> Result<(), Error>;
 
 struct Stored {
     flags: u32,
@@ -101,18 +93,10 @@ fn entries(bucket: &[u8], versions: [u32; 2], size: usize) -> Result<&[u8], Erro
         .ok_or_else(|| unreadable("a store bucket ends early"))
 }
 
-fn all_reads() -> Budget {
-    Budget::new(MAX_READ_BYTES, "too much of the local store has to be read")
-}
-
 impl<'a> Store<'a> {
     pub(crate) fn new(control: PathBuf, partition: Id, checkpoint: Checkpoint<'a>) -> Self {
-        let reads = RefCell::new(all_reads());
-        Self { control, partition, checkpoint, reads, bucket: Cell::default() }
-    }
-
-    pub(crate) fn allow_all_reads_again(&self) {
-        *self.reads.borrow_mut() = all_reads();
+        let reads = Budget::new(MAX_READ_BYTES, "too much of the local store has to be read");
+        Self { control, partition, checkpoint, reads: RefCell::new(reads), bucket: Cell::default() }
     }
 
     fn spend(&self, bytes: usize) -> Result<(), Error> {
@@ -194,49 +178,8 @@ impl<'a> Store<'a> {
     }
 
     pub(crate) fn content(&self, hash: &Hash, limit: u64) -> Result<Vec<u8>, Error> {
-        let mut content = Vec::new();
-        let mut fragments =
-            Budget::new(MAX_CONTENT_FRAGMENTS, "content is cut into too many fragments");
-        self.pieces(hash, limit, &mut fragments, &mut |piece| {
-            match piece {
-                Piece::Bytes(bytes) => content.extend_from_slice(bytes),
-                Piece::Zeros(count) => {
-                    let end = content.len() as u64 + count;
-                    let end = usize::try_from(end).map_err(|_| too_large("content is too long"))?;
-                    content.resize(end, 0);
-                }
-            }
-            Ok(())
-        })?;
-        Ok(content)
-    }
-
-    pub(crate) fn holds(&self, hash: &Hash, path: &Path, length: u64) -> Result<bool, Error> {
         if *hash == Hash::default() {
-            return Ok(length == 0);
-        }
-        if self.fragment(hash)?.size_content != length {
-            return Ok(false);
-        }
-        let mut file = read::Compared::open(path)?;
-        let most = MAX_CONTENT_FRAGMENTS + length / SMALL_FRAGMENT_BYTES;
-        let mut fragments = Budget::new(most, "content is cut into too many fragments");
-        self.pieces(hash, length, &mut fragments, &mut |piece| match piece {
-            Piece::Bytes(bytes) => file.compare(bytes),
-            Piece::Zeros(count) => file.compare_zeros(count),
-        })?;
-        Ok(file.same())
-    }
-
-    fn pieces(
-        &self,
-        hash: &Hash,
-        limit: u64,
-        fragments: &mut Budget,
-        sink: Sink<'_>,
-    ) -> Result<(), Error> {
-        if *hash == Hash::default() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let fragment = self.fragment(hash)?;
         if fragment.size_content > limit {
@@ -244,12 +187,16 @@ impl<'a> Store<'a> {
         }
         self.spend(fragment.size_content as usize)?;
         if fragment.flags & FRAGMENTED != 0 {
-            return self.assemble(&fragment, 0, fragments, &mut 0, sink);
+            let mut content = Vec::new();
+            let mut fragments =
+                Budget::new(MAX_CONTENT_FRAGMENTS, "content is cut into too many fragments");
+            self.assemble(&fragment, 0, &mut fragments, &mut content)?;
+            return Ok(content);
         }
         if fragment.payload.len() as u64 != fragment.size_content {
             return Err(unreadable("a fragment has the wrong size"));
         }
-        sink(Piece::Bytes(&fragment.payload))
+        Ok(fragment.payload)
     }
 
     fn assemble(
@@ -257,8 +204,7 @@ impl<'a> Store<'a> {
         list: &Fragment,
         depth: usize,
         fragments: &mut Budget,
-        at: &mut u64,
-        sink: Sink<'_>,
+        content: &mut Vec<u8>,
     ) -> Result<(), Error> {
         let broken = || unreadable("a fragment list is broken");
         if depth > MAX_FRAGMENT_DEPTH
@@ -268,7 +214,7 @@ impl<'a> Store<'a> {
             return Err(broken());
         }
         fragments.take(list.payload.len() / REFERENCE_BYTES)?;
-        let level_end = at.checked_add(list.size_content).ok_or_else(broken)?;
+        let level_end = (content.len() as u64).checked_add(list.size_content).ok_or_else(broken)?;
         let mut references = list.payload.as_chunks::<REFERENCE_BYTES>().0.iter().peekable();
         while let Some(reference) = references.next() {
             let hash: Hash = array(reference, 0)?;
@@ -277,12 +223,11 @@ impl<'a> Store<'a> {
                 Some(next) => u64_at(*next, 32)?,
                 None => level_end,
             };
-            if start != *at || end <= start || end > level_end {
+            if start != content.len() as u64 || end <= start || end > level_end {
                 return Err(broken());
             }
             if hash == Hash::default() {
-                sink(Piece::Zeros(end - start))?;
-                *at = end;
+                content.resize(usize::try_from(end).map_err(|_| broken())?, 0);
                 continue;
             }
             let part = self.fragment(&hash)?;
@@ -290,10 +235,9 @@ impl<'a> Store<'a> {
                 return Err(broken());
             }
             if part.flags & FRAGMENTED != 0 {
-                self.assemble(&part, depth + 1, fragments, at, sink)?;
+                self.assemble(&part, depth + 1, fragments, content)?;
             } else if part.payload.len() as u64 == part.size_content {
-                sink(Piece::Bytes(&part.payload))?;
-                *at = end;
+                content.extend_from_slice(&part.payload);
             } else {
                 return Err(broken());
             }

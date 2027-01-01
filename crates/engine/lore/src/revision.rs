@@ -160,6 +160,14 @@ impl FileNode {
         self.marks & marks == marks
     }
 
+    pub(crate) fn is_staged(&self) -> bool {
+        self.has(STAGED)
+    }
+
+    pub(crate) fn leaves_with_its_file(&self) -> bool {
+        self.is_staged() && !self.has(ADDED)
+    }
+
     fn is_deleted(&self) -> bool {
         self.has(STAGED | DELETED)
     }
@@ -181,7 +189,7 @@ pub(crate) fn index(head: &Files, staged: Files) -> Files {
         if node.is_deleted() {
             continue;
         }
-        if node.has(STAGED) {
+        if node.is_staged() {
             index.insert(path, node);
             continue;
         }

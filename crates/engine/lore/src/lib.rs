@@ -360,7 +360,7 @@ fn changes_of(
         LoreComparison::Revision(revision) => revision,
         LoreComparison::Staged => {
             let (head, index) = staged_files(repository)?;
-            return Ok(compare(head, index));
+            return working::staged(root, head, index);
         }
         LoreComparison::Working(paths) => {
             return working::changes(root, staged_files(repository)?.1, paths);
@@ -394,7 +394,8 @@ fn compare(mut before: Files, after: Files) -> BTreeMap<String, Change> {
     let mut added = Vec::new();
     for (path, node) in after {
         match before.remove(&path) {
-            Some(old) if old.content == node.content && old.mode == node.mode => {}
+            Some(old)
+                if !node.is_staged() && old.content == node.content && old.mode == node.mode => {}
             Some(old) => {
                 let action = LoreFileAction::Modified;
                 changes.insert(path.clone(), Change::new(path, action, Some(old), Some(node)));

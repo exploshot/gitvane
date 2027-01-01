@@ -6,6 +6,7 @@ mod cpp;
 mod go;
 mod input;
 pub mod inventory;
+pub mod license;
 pub mod locate;
 pub mod matcher;
 mod maven;

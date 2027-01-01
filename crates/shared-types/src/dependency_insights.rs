@@ -717,6 +717,8 @@ pub struct DependencyDelta {
     pub to: Option<String>,
     pub introduced: Vec<AdvisoryIdentifier>,
     pub fixed: Vec<AdvisoryIdentifier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<crate::DependencyLicense>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -724,6 +726,8 @@ pub struct DependencyDelta {
 pub struct DependencyInventoryDiff {
     pub comparison: DependencyComparison,
     pub changed: Vec<DependencyDelta>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub licenses_not_judged: Vec<DependencyIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

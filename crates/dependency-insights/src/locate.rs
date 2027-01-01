@@ -186,6 +186,27 @@ pub fn lockfile_licenses(
     Ok(licences)
 }
 
+pub fn apply_lockfile_licenses(
+    inventory: &mut DependencyInventory,
+    documents: &BTreeMap<String, Vec<u8>>,
+) -> Option<DependencyNotice> {
+    let licences = match lockfile_licenses(documents) {
+        Ok(licences) => licences,
+        Err(error) => {
+            return Some(DependencyNotice::UnreadableLicenses {
+                packages: inventory.nodes.len(),
+                detail: error.to_string(),
+            });
+        }
+    };
+    for node in inventory.nodes.iter_mut().filter(|node| node.license.is_none()) {
+        let Some(lockfile) = &node.lockfile else { continue };
+        let key = (lockfile.clone(), node.identity.name.clone(), node.resolved_version.clone());
+        node.license = licences.get(&key).cloned();
+    }
+    None
+}
+
 pub fn span_location(path: &str, span: &SourceSpan) -> DependencyLocation {
     DependencyLocation { path: path.to_owned(), line: span.line, column: span.column }
 }

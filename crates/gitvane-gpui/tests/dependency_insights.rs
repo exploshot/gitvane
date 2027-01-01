@@ -1256,6 +1256,7 @@ fn compare(model: &mut DependencyInsightsModel, changed: Vec<DependencyDelta>) {
     model.apply_compare(
         load.generation,
         DependencyCompareOutcome::Ready(Box::new(DependencyInventoryDiff {
+            licenses_not_judged: Vec::new(),
             comparison: DependencyComparison {
                 base_provenance: Vec::new(),
                 head_provenance: Vec::new(),
@@ -1294,6 +1295,7 @@ fn compared_over_releases(from: &str) -> DependencyInsightsModel {
             to: Some("2.0.0".to_owned()),
             introduced: Vec::new(),
             fixed: Vec::new(),
+            license: None,
         }],
     );
     model
@@ -1333,6 +1335,7 @@ fn each_locked_version_of_a_package_has_its_own_compare_row() {
         to: Some(to.to_owned()),
         introduced: Vec::new(),
         fixed: Vec::new(),
+        license: None,
     };
     let mut model = compared(vec![delta("0.8.5", "0.8.6"), delta("0.9.9", "0.10.0")]);
     let view = model.inventory_view(|total| 0..total);
@@ -1412,6 +1415,7 @@ fn compare_draws_each_risk_group_once_before_releases_arrive() {
         to: Some("2.0.0".to_owned()),
         introduced: Vec::new(),
         fixed: Vec::new(),
+        license: None,
     };
     let changed = vec![delta("a-gone"), delta(&root_identity().name), delta("z-gone")];
     let mut model = compared(changed);
@@ -1446,6 +1450,7 @@ fn compare_rows_follow_the_chosen_column() {
         to: Some(to.to_owned()),
         introduced: Vec::new(),
         fixed: Vec::new(),
+        license: None,
     };
     let mut model = compared(vec![delta("a", "3.0.0"), delta("b", "2.0.0")]);
     let names = |model: &DependencyInsightsModel| {

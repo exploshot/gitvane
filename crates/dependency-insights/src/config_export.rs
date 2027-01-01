@@ -17,7 +17,7 @@ const NPMRC_PATH: &str = ".npmrc";
 const YARN_CONFIG_PATH: &str = ".yarnrc.yml";
 const DEPENDABOT_PATH: &str = ".github/dependabot.yml";
 const OSV_CONFIG_PATH: &str = "osv-scanner.toml";
-const DENY_CONFIG_PATH: &str = "deny.toml";
+pub(crate) const DENY_CONFIG_PATH: &str = "deny.toml";
 pub const CONFIG_PATHS: [&str; 7] = [
     CARGO_CONFIG_PATH,
     PNPM_CONFIG_PATH,

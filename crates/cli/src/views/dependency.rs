@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use shared_errors::Error;
 use shared_types::{
-    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyLocation,
-    DependencyLocations, DependencyNode, DependencyNotice, DependencyPath, DependencyTreeView,
-    DependencyUsageReport, Ecosystem, UsageKind,
+    DependencyComparison, DependencyDelta, DependencyIdentity, DependencyInsight,
+    DependencyLocation, DependencyLocations, DependencyNode, DependencyNotice, DependencyPath,
+    DependencyTreeView, DependencyUsageReport, Ecosystem, LicenseChange, LicenseConcern, UsageKind,
 };
 
 use super::{render_table, sanitize};
@@ -140,6 +140,100 @@ pub fn comparison(comparison: &DependencyComparison, skipped: &[DependencyNotice
     if comparison.incomplete.is_some() {
         text.push_str(&format!("{}\n", copy::DEPENDENCY_COMPARED_CUT));
     }
+    text
+}
+
+fn license_change(change: Option<LicenseChange>) -> &'static str {
+    match change {
+        None => copy::DEPENDENCY_LICENSE_NEW.as_str(),
+        Some(LicenseChange::Unchanged) => copy::DEPENDENCY_LICENSE_UNCHANGED.as_str(),
+        Some(LicenseChange::Changed) => copy::DEPENDENCY_LICENSE_CHANGED.as_str(),
+        Some(LicenseChange::Stricter) => copy::DEPENDENCY_LICENSE_STRICTER.as_str(),
+        Some(LicenseChange::UnknownSide) => copy::DEPENDENCY_LICENSE_UNKNOWN_SIDE.as_str(),
+    }
+}
+
+fn license_reason(concern: &LicenseConcern) -> String {
+    match concern {
+        LicenseConcern::RefusedByDenyToml => copy::DEPENDENCY_LICENSE_REFUSED.to_string(),
+        LicenseConcern::NotOpenSource => copy::DEPENDENCY_LICENSE_NOT_OPEN.to_string(),
+        LicenseConcern::StrongerThanRepository { repository } => {
+            copy::dependency_license_stronger(sanitize(repository))
+        }
+        LicenseConcern::RepositoryUnknown => {
+            copy::DEPENDENCY_LICENSE_REPOSITORY_UNKNOWN.to_string()
+        }
+        LicenseConcern::Unknown => copy::DEPENDENCY_LICENSE_UNKNOWN.to_string(),
+    }
+}
+
+fn license_name(license: Option<&str>) -> String {
+    match license {
+        Some(license) => sanitize(license),
+        None => copy::DEPENDENCY_LICENSE_NOT_KNOWN.to_string(),
+    }
+}
+
+pub fn licenses(
+    changes: &[DependencyDelta],
+    not_judged: &[DependencyIdentity],
+    truncated: bool,
+) -> String {
+    let mut rows = Vec::new();
+    let mut reasons = String::new();
+    for delta in changes {
+        let Some(license) = &delta.license else { continue };
+        let name = sanitize(&delta.identity.name);
+        let after = license_name(license.after.as_deref());
+        let shown = match license.change {
+            None => after,
+            Some(_) => {
+                format!("{} -> {after}", license_name(license.before.as_deref()))
+            }
+        };
+        if let Some(concern) = &license.concern {
+            reasons.push_str(&format!("{name}: {}\n", license_reason(concern)));
+        }
+        if !license.through.is_empty() {
+            let hops: Vec<String> = license.through.iter().map(|hop| sanitize(&hop.name)).collect();
+            reasons.push_str(&format!(
+                "{name}: {} {}\n",
+                copy::DEPENDENCY_REQUIRED_THROUGH,
+                hops.join(PATH_SEPARATOR)
+            ));
+        }
+        rows.push([
+            name,
+            delta.to.as_deref().map(sanitize).into_iter().collect(),
+            shown,
+            license_change(license.change).to_owned(),
+            sanitize(&delta.identity.manifest_path),
+        ]);
+    }
+    let unjudged = named_line(
+        &copy::DEPENDENCY_LICENSE_NOT_JUDGED,
+        not_judged.iter().map(|identity| identity.name.clone()),
+    );
+    if rows.is_empty() {
+        return unjudged;
+    }
+    let [name, version, _, file] = headers();
+    let mut text = render_table(
+        &copy::DEPENDENCY_LICENSE_TITLE,
+        [
+            name,
+            version,
+            copy::DEPENDENCY_HEADER_LICENSE.as_str(),
+            copy::DEPENDENCY_HEADER_CHANGE.as_str(),
+            file,
+        ],
+        rows,
+    );
+    text.push_str(&reasons);
+    if truncated {
+        text.push_str(&format!("{}\n", copy::DEPENDENCY_LIST_CUT));
+    }
+    text.push_str(&unjudged);
     text
 }
 

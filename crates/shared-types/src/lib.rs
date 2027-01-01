@@ -260,6 +260,7 @@ pub use recovery::{
 
 pub mod dependency_actions;
 pub mod dependency_insights;
+pub mod dependency_licenses;
 pub mod dependency_policy;
 pub use dependency_actions::{
     BumpTarget, DependencyBumpPlan, DependencyLocation, DependencyLocations, DependencyPath,
@@ -267,6 +268,7 @@ pub use dependency_actions::{
     DependencyUsageReport, LockRewriteBlocker, MAX_DEPENDENCY_LICENSE_BYTES, UsageKind,
     license_within_cap,
 };
+pub use dependency_licenses::{DependencyLicense, LicenseChange, LicenseConcern, LicenseKind};
 pub use dependency_policy::{
     COOLDOWN_DEFAULT_DAYS, COOLDOWN_MAX_DAYS, DependencyCooldown, DependencyPolicy,
     DependencyPolicyDraft, DependencyPolicyState, DependencyWaiverDraft, EXTEND_DAYS,

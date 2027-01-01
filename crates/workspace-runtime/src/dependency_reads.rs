@@ -6,7 +6,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dependency_insights::bump::{plan_bump, transitive_refusal};
 use dependency_insights::inventory::{LockInventory, inventory_with_direct};
-use dependency_insights::locate::{local_cargo_licenses, lockfile_location, span_location};
+use dependency_insights::locate::{
+    apply_lockfile_licenses, local_cargo_licenses, lockfile_location, span_location,
+};
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
     document_limit, included_documents, is_document_of,
@@ -289,6 +291,16 @@ pub fn read_inventory(
         let full = index.full(path, &entry, cache)?;
         let mut read = scoped(&full, ecosystems);
         read.notices.extend(local_licenses(&mut read.inventory, checkpoint)?);
+        let lockfiles = index.documents(
+            path,
+            &entry,
+            read.inventory
+                .nodes
+                .iter()
+                .filter(|node| node.identity.ecosystem == Ecosystem::Npm)
+                .filter_map(|node| node.lockfile.clone()),
+        )?;
+        read.notices.extend(apply_lockfile_licenses(&mut read.inventory, &lockfiles));
         Ok(DependencyInventoryOutcome::Ready(read))
     })();
     settle(read, |reason| DependencyInventoryOutcome::Unavailable { reason })

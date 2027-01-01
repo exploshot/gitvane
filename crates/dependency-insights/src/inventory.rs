@@ -257,10 +257,11 @@ pub fn diff_inventories(
                 to: version(after),
                 introduced: introduced.clone(),
                 fixed: fixed.clone(),
+                license: None,
             })
         }));
     }
-    Ok(DependencyInventoryDiff { comparison, changed })
+    Ok(DependencyInventoryDiff { comparison, changed, licenses_not_judged: Vec::new() })
 }
 
 fn advisories(rows: &[DependencyInsight]) -> BTreeMap<IdentityKey, Vec<&str>> {

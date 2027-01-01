@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dependency_insights::compare::withhold_unread;
 use dependency_insights::inventory::diff_inventories;
+use dependency_insights::license::{annotate_licenses, is_license_source};
 use dependency_insights::policy::{
     RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, parse_version, risk_group,
     update_kind,
@@ -43,6 +44,7 @@ use crate::dependency_requests::{begin_request, requests};
 
 const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
 const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
+const REGULAR_FILE_MODE: &str = "100";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
 const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest or --resolved";
@@ -521,6 +523,7 @@ where
 
 pub struct RoutedRead {
     pub base: Vec<DependencyInsight>,
+    pub base_inventory: Option<DependencyInventory>,
     pub head: Vec<DependencyInsight>,
     pub inventory: DependencyInventory,
     pub incomplete: Option<DependencyReadLimit>,
@@ -601,9 +604,9 @@ where
     .await;
     let (head, base) = (head?, base?);
     requests().checkpoint(&generation)?;
-    let (base_rows, base_incomplete, base_notices) = match base {
-        Some(read) => (read.direct, read.incomplete, read.notices),
-        None => (Vec::new(), None, Vec::new()),
+    let (base_inventory, base_rows, base_incomplete, base_notices) = match base {
+        Some(read) => (Some(read.inventory), read.direct, read.incomplete, read.notices),
+        None => (None, Vec::new(), None, Vec::new()),
     };
     let incomplete = head.incomplete.max(base_incomplete);
     let (directory, settings) = (directory.to_path_buf(), settings.clone());
@@ -615,7 +618,7 @@ where
     .await
     .map_err(|error| invalid(&format!("{MATCH_WORKER}: {error}")))??;
     requests().checkpoint(&generation)?;
-    Ok(RoutedRead { base, head, inventory, incomplete, notices })
+    Ok(RoutedRead { base, base_inventory, head, inventory, incomplete, notices })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -701,6 +704,30 @@ pub async fn matched_inventory(
 async fn settings_blocking(state: &Arc<store::SqlStore>) -> Result<DependencyInsightSettings> {
     let state = Arc::clone(state);
     run_blocking(INVENTORY_OPERATION, move || configured_settings(&state)).await
+}
+
+async fn judge_licenses<R, F>(
+    read: &R,
+    base: &DependencyInventory,
+    head: &DependencyInventory,
+    diff: &mut DependencyInventoryDiff,
+) -> Result<()>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let revision = head.revision_oid.clone();
+    let root = ReadOperation::ListTree { revision, path: None, recursive: false };
+    let mut documents = BTreeMap::new();
+    for entry in read(root).await?.into_list_tree()? {
+        if !entry.mode.starts_with(REGULAR_FILE_MODE) || !is_license_source(&entry.path) {
+            continue;
+        }
+        let revision = head.revision_oid.clone();
+        let file = ReadOperation::FileAtRevision { path: entry.path.clone(), revision };
+        documents.insert(entry.path, read(file).await?.into_file_at_revision()?);
+    }
+    annotate_licenses(diff, base, head, &documents)
 }
 
 async fn matched_with<R, F>(
@@ -897,11 +924,12 @@ where
             let nodes = &mut base.inventory.nodes;
             withhold_unread(nodes, |node| &node.identity, &head.direct, &head.notices);
             let incomplete = base.incomplete.or(head.incomplete);
-            let diff = diff_inventories(
+            let mut diff = diff_inventories(
                 (&base.inventory, &base.direct),
                 (&head.inventory, &head.direct),
                 incomplete,
             )?;
+            judge_licenses(read, &base.inventory, &head.inventory, &mut diff).await?;
             Ok(DependencyCompareOutcome::Ready(Box::new(diff)))
         }
         (DependencyInventoryOutcome::Unavailable { reason }, _)
@@ -1038,7 +1066,7 @@ pub async fn compare<R, F>(
     scope: &DependencyAnalysisScope,
     directory: &Path,
     settings: &DependencyInsightSettings,
-) -> Result<(DependencyComparison, Vec<DependencyNotice>)>
+) -> Result<(DependencyInventoryDiff, Vec<DependencyNotice>)>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
@@ -1049,9 +1077,19 @@ where
     let mut routed = routed_read(read, repository, scope, directory, settings).await?;
     require_readable(&routed.notices)?;
     withhold_unread(&mut routed.base, |row| &row.identity, &routed.head, &routed.notices);
-    let comparison = compare_pair(&routed.base, &routed.head, routed.incomplete)?;
+    let Some(mut base_inventory) = routed.base_inventory else {
+        return Err(invalid(BASE_REQUIRED));
+    };
+    let nodes = &mut base_inventory.nodes;
+    withhold_unread(nodes, |node| &node.identity, &routed.head, &routed.notices);
+    let mut diff = diff_inventories(
+        (&base_inventory, &routed.base),
+        (&routed.inventory, &routed.head),
+        routed.incomplete,
+    )?;
+    judge_licenses(read, &base_inventory, &routed.inventory, &mut diff).await?;
     routed.notices.retain(|notice| notice.skipped_file().is_some());
-    Ok((comparison, routed.notices))
+    Ok((diff, routed.notices))
 }
 
 pub fn compare_pair(

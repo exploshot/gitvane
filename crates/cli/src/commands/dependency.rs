@@ -12,10 +12,11 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{
-    BumpTarget, DependencyComparison, DependencyIdentity, DependencyInsight,
-    DependencyInsightSettings, DependencyLocations, DependencyNode, DependencyNotice,
-    DependencyOriginOutcome, DependencyPath, DependencyRevision, DependencyUsageQuery, Ecosystem,
-    LockRewriteBlocker, ProjectFileWrite, SyncAdvisoryCorpusRequest,
+    BumpTarget, DependencyComparison, DependencyDelta, DependencyIdentity, DependencyInsight,
+    DependencyInsightSettings, DependencyLicense, DependencyLocations, DependencyNode,
+    DependencyNotice, DependencyOriginOutcome, DependencyPath, DependencyRevision,
+    DependencyUsageQuery, Ecosystem, LockRewriteBlocker, ProjectFileWrite,
+    SyncAdvisoryCorpusRequest,
 };
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
@@ -227,6 +228,8 @@ fn read_revision(operation: &ReadOperation) -> Result<String, Error> {
         | ReadOperation::DependencyPaths { revision, .. }
         | ReadOperation::DependencyLocations { revision, .. }
         | ReadOperation::DependencyBumpPlan { revision, .. } => Ok(revision.as_str().to_owned()),
+        ReadOperation::ListTree { revision, .. }
+        | ReadOperation::FileAtRevision { revision, .. } => Ok(revision.clone()),
         ReadOperation::DependencyUsages {
             query: DependencyUsageQuery { revision: Some(revision), .. },
         } => Ok(revision.clone()),
@@ -260,6 +263,12 @@ struct Listing {
 struct Compared {
     #[serde(flatten)]
     comparison: DependencyComparison,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    licenses: Vec<DependencyDelta>,
+    #[serde(rename = "licensesTruncated", skip_serializing_if = "std::ops::Not::not")]
+    licenses_truncated: bool,
+    #[serde(rename = "licensesNotJudged", skip_serializing_if = "Vec::is_empty")]
+    licenses_not_judged: Vec<DependencyIdentity>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<DependencyNotice>,
 }
@@ -405,7 +414,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
         }
         DependencyCommand::Diff { base, head } => {
             let scope = gitvane_core::dependency_local::diff_scope(&head, Some(&base), &configured);
-            let (result, skipped) = gitvane_core::dependency_local::compare(
+            let (diff, skipped) = gitvane_core::dependency_local::compare(
                 &read,
                 root,
                 &scope,
@@ -415,6 +424,15 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             .await
             .map_err(|error| settled(&failed, &head, error))?;
             recheck()?;
+            let result = diff.comparison;
+            let mut licenses: Vec<DependencyDelta> = diff
+                .changed
+                .into_iter()
+                .filter(|it| it.license.as_ref().is_some_and(DependencyLicense::is_noteworthy))
+                .collect();
+            licenses.sort_by_key(|it| it.license.as_ref().is_none_or(|it| it.concern.is_none()));
+            let licenses_truncated = licenses.len() > FINDINGS_LIMIT;
+            licenses.truncate(FINDINGS_LIMIT);
             let count = result.introduced.len()
                 + result.fixed.len()
                 + result.unchanged.len()
@@ -424,8 +442,21 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             if count > FINDINGS_LIMIT {
                 return Err(Error::Validation { reason: TOO_MANY_FINDINGS.to_owned() }.into());
             }
-            let text = views::dependency::comparison(&result, &skipped);
-            report(DIFF_COMMAND, "diff", &Compared { comparison: result, skipped }, text)
+            let mut text = views::dependency::comparison(&result, &skipped);
+            let licenses_not_judged = diff.licenses_not_judged;
+            text.push_str(&views::dependency::licenses(
+                &licenses,
+                &licenses_not_judged,
+                licenses_truncated,
+            ));
+            let compared = Compared {
+                comparison: result,
+                licenses,
+                licenses_truncated,
+                licenses_not_judged,
+                skipped,
+            };
+            report(DIFF_COMMAND, "diff", &compared, text)
         }
         DependencyCommand::Origin(package) => {
             let (identity, revision, rev) = resolve(package).await?;

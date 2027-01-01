@@ -105,19 +105,20 @@ fn a_branch_listing_opens_no_ref_outside_branches_and_tags()
     let raw = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(fifo.as_os_str()))?;
     assert_eq!(unsafe { libc::mkfifo(raw.as_ptr(), 0o600) }, 0);
     std::os::unix::fs::symlink(&fifo, namespace.join("probe"))?;
-    let (opened, opens) = std::sync::mpsc::channel();
-    let watched = fifo.clone();
-    let writer = std::thread::spawn(move || {
-        let end = std::fs::OpenOptions::new().write(true).open(watched);
-        let _ = opened.send(end.is_ok());
+    let opens = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = std::sync::Arc::clone(&opens);
+    std::thread::spawn(move || {
+        while std::fs::OpenOptions::new().write(true).open(&fifo).is_ok() {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
     });
+    let path = directory.path().to_str().ok_or("path")?.to_owned();
+    let (done, listing) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(git_engine::list_branch_refs(&path)));
 
-    let listed = git_engine::list_branch_refs(directory.path().to_str().ok_or("path")?)?;
+    let listed = listing.recv_timeout(std::time::Duration::from_secs(30))??;
 
     assert!(!listed.is_empty());
-    assert!(opens.recv_timeout(std::time::Duration::from_millis(500)).is_err());
-    let _reader = std::fs::File::open(&fifo)?;
-    assert!(opens.recv()?);
-    writer.join().map_err(|_| "writer")?;
+    assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 0);
     Ok(())
 }

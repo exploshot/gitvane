@@ -2212,7 +2212,10 @@ fn report_slow_job(
 ) {
     let total = record.submitted_at.elapsed();
     if record.lane != JobLane::Interactive
-        || !matches!(record.kind, GitOperationKind::Read | GitOperationKind::Refresh)
+        || !matches!(
+            record.kind,
+            GitOperationKind::Read | GitOperationKind::HeavyRead | GitOperationKind::Refresh
+        )
         || total <= INTERACTIVE_READ_BUDGET
     {
         return;

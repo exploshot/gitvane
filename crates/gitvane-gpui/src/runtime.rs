@@ -1434,17 +1434,6 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move { convert(session.load(path, operation).await?) })
     }
 
-    pub(crate) fn background_read_operation<T: Send + 'static>(
-        &self,
-        path: PathBuf,
-        operation: ReadOperation,
-        convert: fn(ReadResult) -> Result<T>,
-    ) -> RuntimeFuture<T> {
-        self.on_session(move |session| async move {
-            convert(in_background_lane(session.load(path, operation)).await?)
-        })
-    }
-
     pub(crate) fn expire_discards(&self, path: PathBuf) -> RuntimeFuture<usize> {
         self.on_session(move |session| async move { session.expire_discards(path).await })
     }

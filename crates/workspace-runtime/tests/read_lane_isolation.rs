@@ -336,7 +336,11 @@ async fn long_listings_take_none_of_the_general_read_slots_of_a_repository() {
     }
     assert!(!held.is_empty());
 
-    for operation in [ReadOperation::Worktrees {}, ReadOperation::IssuePrefixSources {}] {
+    for operation in [
+        ReadOperation::Worktrees {},
+        ReadOperation::IssuePrefixSources {},
+        ReadOperation::ListUndoSteps {},
+    ] {
         tokio::time::timeout(
             DEADLINE,
             execute_read(

@@ -26,17 +26,19 @@ impl RepositoryView {
 
     fn read_undo_steps(&mut self, cx: &mut Context<Self>) {
         self.undo.read.start();
-        let reading = self.runtime.background_read_operation(
+        let reading = self.runtime.read_operation(
             self.path.clone(),
             ReadOperation::ListUndoSteps {},
             ReadResult::into_list_undo_steps,
         );
         self.spawn_restore(reading, cx, move |view, result, cx| {
-            if view.undo.read.finish() {
-                view.load_undo_steps(cx);
-            } else if !view.undo.busy {
+            let overtaken = view.undo.read.finish();
+            if !view.undo.busy && !(overtaken && result.is_err()) {
                 view.undo.listing = Some(result);
                 cx.notify();
+            }
+            if overtaken {
+                view.load_undo_steps(cx);
             }
         });
     }

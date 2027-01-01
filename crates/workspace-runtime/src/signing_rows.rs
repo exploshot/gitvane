@@ -160,7 +160,8 @@ fn readable(path: &Path) -> Result<&str> {
 
 pub fn current_identity(repository: Option<&Path>) -> Result<IdentityValues> {
     let path = repository.map(readable).transpose()?;
-    let settings = git_engine::get_signing_settings(path, GitEnvironmentPolicy::ScrubInherited)?;
+    let settings =
+        git_engine::get_signing_settings(path, git_engine::GitEnvironmentPolicy::ScrubInherited)?;
     Ok(match settings.effective {
         Some(effective) => {
             IdentityValues { name: effective.name.value, email: effective.email.value }

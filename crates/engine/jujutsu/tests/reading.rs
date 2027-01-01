@@ -4,7 +4,11 @@ use std::path::Path;
 
 use engine_jujutsu::{JujutsuRepository, WORKING_COPY_REVISION};
 use fixture::Fixture;
+use jj_lib::commit::Commit;
 use jj_lib::object_id::ObjectId as _;
+use jj_lib::repo::Repo as _;
+use jj_lib::rewrite::merge_commit_trees;
+use pollster::block_on;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{DiffFileStatus, DiffTarget, WorkingTreeStatus};
 
@@ -24,6 +28,18 @@ const PROGRAM_STARTERS: [&str; 7] = [
 fn open(fixture: &Fixture) -> JujutsuRepository {
     let index = tempfile::tempdir().unwrap();
     JujutsuRepository::open(fixture.root(), index.path()).unwrap()
+}
+
+fn commit_on(fixture: &mut Fixture, parents: &[&Commit], tree_of: &[&Commit]) -> Commit {
+    block_on(async {
+        let trees = tree_of.iter().map(|commit| (*commit).clone()).collect::<Vec<_>>();
+        let tree = merge_commit_trees(fixture.repo.as_ref(), &trees).await.unwrap();
+        let parents = parents.iter().map(|commit| commit.id().clone()).collect();
+        let mut change = fixture.repo.start_transaction();
+        let commit = change.repo_mut().new_commit(parents, tree).write().await.unwrap();
+        fixture.repo = change.commit("put a commit on others").await.unwrap();
+        commit
+    })
 }
 
 fn operation_heads(root: &Path) -> Vec<std::ffi::OsString> {
@@ -152,8 +168,8 @@ fn a_conflict_inside_a_commit_is_marked_and_readable() {
     let right = fixture.commit("Right");
     fixture.write("note", "left\n");
     let left = fixture.commit("Left");
-    let left = fixture.commit_on(&[&start], &[&left]);
-    let merged = fixture.commit_on(&[&left, &right], &[&left, &right]);
+    let left = commit_on(&mut fixture, &[&start], &[&left]);
+    let merged = commit_on(&mut fixture, &[&left, &right], &[&left, &right]);
 
     let repository = open(&fixture);
     let sha = merged.id().hex();

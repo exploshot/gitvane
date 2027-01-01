@@ -315,6 +315,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
             })
         }
         MutationOperation::CreateSplitCommits { .. }
+        | MutationOperation::EditCommit { .. }
         | MutationOperation::StoreLfsObject { .. }
         | MutationOperation::FillLfsPointers {}
         | MutationOperation::Undo { .. }

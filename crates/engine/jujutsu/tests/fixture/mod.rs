@@ -8,7 +8,6 @@ use jj_lib::matchers::{EverythingMatcher, NothingMatcher};
 use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::{RefName, WorkspaceName};
 use jj_lib::repo::{ReadonlyRepo, Repo as _};
-use jj_lib::rewrite::merge_commit_trees;
 use jj_lib::settings::UserSettings;
 use jj_lib::working_copy::SnapshotOptions;
 use jj_lib::workspace::Workspace;
@@ -20,7 +19,7 @@ const MAX_NEW_FILE_BYTES: u64 = 1024 * 1024;
 pub struct Fixture {
     directory: tempfile::TempDir,
     workspace: Workspace,
-    repo: Arc<ReadonlyRepo>,
+    pub repo: Arc<ReadonlyRepo>,
 }
 
 impl Fixture {
@@ -86,18 +85,6 @@ impl Fixture {
             change.repo_mut().rebase_descendants().await.unwrap();
             self.repo = change.commit(description).await.unwrap();
             locked.finish(self.repo.op_id().clone()).await.unwrap();
-            commit
-        })
-    }
-
-    pub fn commit_on(&mut self, parents: &[&Commit], tree_of: &[&Commit]) -> Commit {
-        block_on(async {
-            let trees = tree_of.iter().map(|commit| (*commit).clone()).collect::<Vec<_>>();
-            let tree = merge_commit_trees(self.repo.as_ref(), &trees).await.unwrap();
-            let parents = parents.iter().map(|commit| commit.id().clone()).collect();
-            let mut change = self.repo.start_transaction();
-            let commit = change.repo_mut().new_commit(parents, tree).write().await.unwrap();
-            self.repo = change.commit("put a commit on others").await.unwrap();
             commit
         })
     }

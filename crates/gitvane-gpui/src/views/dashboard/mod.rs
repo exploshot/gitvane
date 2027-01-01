@@ -16,7 +16,7 @@ use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, MouseDownEvent, Render, SharedString, Subscription, WeakEntity, Window, div, px,
+    MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::AgentRunId;
@@ -307,46 +307,50 @@ impl DashboardView {
     }
 
     fn report_row_failures(&mut self, cx: &mut Context<Self>) {
-        let failed: Vec<(::texts::Text, String)> = self
+        let failed: Vec<(::texts::Text, String, Label)> = self
             .snapshot
             .rows
             .iter()
             .flat_map(|row| {
                 let restore = match row.state.unavailable_reason() {
                     Some(UnavailableReason::RestoreFailed(failure)) => {
-                        Some((copy::RESTORE_REPORTED, failure.detail.clone()))
+                        Some((copy::RESTORE_REPORTED, Label::from(failure.detail.clone())))
                     }
                     Some(UnavailableReason::RestoreTimedOut) => {
-                        Some((copy::RESTORE_REPORTED, copy::RESTORE_TIMED_OUT.to_owned()))
+                        Some((copy::RESTORE_REPORTED, Label::from(copy::RESTORE_TIMED_OUT)))
                     }
                     Some(UnavailableReason::StatusUnavailable(failure)) => {
-                        Some((copy::STATUS_READ_FAILED, failure_detail(failure)))
+                        Some((copy::STATUS_READ_FAILED, failure_detail(failure).into()))
                     }
                     _ => None,
                 };
                 let refresh = match &row.state {
                     RowState::Stale { cause: StaleCause::Failed(failure), .. } => {
-                        Some((copy::STATUS_READ_FAILED, failure_detail(failure)))
+                        Some((copy::STATUS_READ_FAILED, failure_detail(failure).into()))
                     }
                     _ => None,
                 };
                 let operations = row.state.report().and_then(|report| {
                     let failure = report.operations_failure.as_ref()?;
-                    Some((copy::OPERATION_READ_FAILED, failure_detail(failure)))
+                    Some((copy::OPERATION_READ_FAILED, failure_detail(failure).into()))
                 });
-                restore
-                    .into_iter()
-                    .chain(refresh)
-                    .chain(operations)
-                    .map(|(summary, detail)| (summary, format!("{}: {detail}", row.path())))
+                restore.into_iter().chain(refresh).chain(operations).map(|(summary, detail)| {
+                    let key = match &detail {
+                        Label::Key(text) => text.english(),
+                        other => other.as_str(),
+                    };
+                    let (key, path) = (format!("{}: {key}", row.path()), row.path().to_string());
+                    let line = Label::sentence(move || format!("{path}: {detail}"));
+                    (summary, key, line)
+                })
             })
             .collect();
-        for (summary, detail) in &failed {
-            if !self.reported_failures.contains(detail) {
-                self.report(*summary, Some(detail.clone()), cx);
+        for (summary, key, line) in &failed {
+            if !self.reported_failures.contains(key) {
+                push_note(&self.messages, *summary, line.clone(), cx);
             }
         }
-        self.reported_failures = failed.into_iter().map(|(_, detail)| detail).collect();
+        self.reported_failures = failed.into_iter().map(|(_, key, _)| key).collect();
     }
 
     pub(crate) fn rebuild_texts(&mut self, cx: &mut Context<Self>) {
@@ -563,8 +567,11 @@ impl DashboardView {
             }
             Err(error) if is_outcome_unknown(&error) => {
                 settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, None, cx);
-                Notice::reopen(copy::outcome_unknown(copy::JOB_CLONING.as_str()), None)
-                    .deliver(&messages, cx);
+                Notice::reopen(
+                    Label::sentence(|| copy::outcome_unknown(copy::JOB_CLONING.as_str())),
+                    None,
+                )
+                .deliver(&messages, cx);
             }
             Err(error) => {
                 settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, None, cx);
@@ -884,7 +891,7 @@ impl DashboardView {
 }
 
 struct Notice {
-    summary: SharedString,
+    summary: Label,
     detail: Option<Label>,
     next_step: bool,
     note: Option<Label>,
@@ -906,7 +913,7 @@ impl Notice {
         Self::reopen(copy::REMOVED_WITHOUT_UNDO, Some(entry.path))
     }
 
-    fn reopen(summary: impl Into<SharedString>, detail: Option<String>) -> Self {
+    fn reopen(summary: impl Into<Label>, detail: Option<String>) -> Self {
         let detail = detail.map(Label::from);
         Self { summary: summary.into(), detail, next_step: false, note: None, action: None }
     }
@@ -1151,7 +1158,8 @@ fn deliver_unsuccessful_clone(
             let next_step = failure == CloneFailure::HostKeyUntrusted
                 || (failure == CloneFailure::AuthenticationRejected
                     && transport == CloneTransport::Ssh);
-            let summary = copy::clone_failure(failure, transport);
+            let summary =
+                Label::sentence(move || copy::clone_failure(failure, transport).to_owned());
             let notice = Notice { next_step, ..Notice::reopen(summary, detail) };
             match accounts {
                 Some(accounts) if clone_offers_accounts(failure, transport) => {

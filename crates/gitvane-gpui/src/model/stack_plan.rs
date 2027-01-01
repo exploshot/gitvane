@@ -93,7 +93,7 @@ pub enum PlanEffect {
     ResolveTrunk,
     Discard,
     Create,
-    Refused(&'static str),
+    Refused(::texts::Text),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -445,7 +445,7 @@ impl StackPlanModel {
                 true
             }
             StackPlanAction::RemoveLayer(_) if count == 1 => {
-                return PlanEffect::Refused(copy::STACK_PLAN_LAST_LAYER.as_str());
+                return PlanEffect::Refused(copy::STACK_PLAN_LAST_LAYER);
             }
             StackPlanAction::RemoveLayer(index) if index < count => {
                 let removed = draft.layers.remove(index);

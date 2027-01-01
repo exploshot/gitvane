@@ -68,7 +68,7 @@ fn revoke_action(
         copy::ACTION_REVOKE.as_str(),
         action_press_if(!held, on_action, revoke),
     )
-    .when(held, |action| action.hint(RevokeRefusal::OpenRepository.line()))
+    .when(held, |action| action.hint(RevokeRefusal::OpenRepository.line().as_str()))
     .into_any_element()
 }
 

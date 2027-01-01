@@ -2,6 +2,7 @@ use shared_errors::{HostFailureCause, HostProblem, ReleaseRejection};
 use shared_types::account_registry::{ConfiguredModel, ModelKeyCheck};
 use shared_types::bisect::BisectRunStop;
 use shared_types::history_purge::{KeptContent, KeptPlace};
+use shared_types::review_order::ReviewRelationKind;
 use shared_types::subtree::SubtreeProvenanceSkips;
 use shared_types::text_safety::sanitize;
 use shared_types::{PullRequestBranch, PullRequestHeadSource, UndoRefEffect};
@@ -10,6 +11,17 @@ use crate::sentences::{german, machine_refusal};
 use crate::{Language, copy, language};
 
 const LIST_SEPARATOR: &str = ", ";
+
+pub fn relation_label(kind: ReviewRelationKind) -> crate::Text {
+    match kind {
+        ReviewRelationKind::SymbolDefUse => copy::RELATION_USES,
+        ReviewRelationKind::ModuleImport => copy::RELATION_IMPORTS,
+        ReviewRelationKind::TestSubject => copy::RELATION_TESTS,
+        ReviewRelationKind::GeneratedFrom => copy::RELATION_GENERATED,
+        ReviewRelationKind::ConfigConsumer => copy::RELATION_CONFIGURES,
+        ReviewRelationKind::SiblingPath => copy::RELATION_SIBLING,
+    }
+}
 
 pub fn bisect_stop(stop: &BisectRunStop) -> String {
     match stop {

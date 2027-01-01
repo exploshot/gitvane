@@ -15,6 +15,7 @@ use crate::model::{
 use crate::organisms::{WorktreesContent, WorktreesHandler, WorktreesModal, worktrees_page};
 use crate::theme;
 use crate::views::bind;
+use texts::Label;
 
 pub(super) struct WorktreesModalState {
     model: WorktreeModalModel,
@@ -26,7 +27,7 @@ impl WorktreesModalState {
         Self { model: WorktreeModalModel::default(), modal: ModalFocus::new(cx) }
     }
 
-    pub(super) fn finish_add(&mut self, refusal: Option<String>) {
+    pub(super) fn finish_add(&mut self, refusal: Option<Label>) {
         self.model.finish_add(refusal);
     }
 
@@ -105,12 +106,12 @@ impl RepositoryView {
 
     fn reveal_worktree(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.remote_host.is_some() {
-            self.refuse_management(copy::WORKTREES_REVEAL_REMOTE.as_str(), cx);
+            self.refuse_management(copy::WORKTREES_REVEAL_REMOTE, cx);
             return;
         }
         match self.management.worktree_path(index) {
             Some(path) => cx.reveal_path(Path::new(path)),
-            None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING.as_str(), cx),
+            None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING, cx),
         }
     }
 

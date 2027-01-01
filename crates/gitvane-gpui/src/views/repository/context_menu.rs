@@ -723,7 +723,7 @@ impl RepositoryView {
     ) {
         match self.issues.position_of(target) {
             Some(index) => self.issues_action(action(index), cx),
-            None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED.as_str(), cx),
+            None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
         }
     }
 
@@ -995,7 +995,7 @@ impl RepositoryView {
             ContextEffect::SelectWorkingFile { path, group } => {
                 match self.shown().index_of(&path, group) {
                     Some(index) => self.select_working(index, cx),
-                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED.as_str(), cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
                 }
             }
             ContextEffect::OpenWorkingFile(path) => {
@@ -1045,7 +1045,7 @@ impl RepositoryView {
             ContextEffect::ToggleWorkingFile { path, group } => {
                 match self.shown().index_of(&path, group) {
                     Some(index) => self.toggle_working(index, cx),
-                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED.as_str(), cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
                 }
             }
             ContextEffect::IgnoreWorkingFile { path, group } => {
@@ -1055,7 +1055,7 @@ impl RepositoryView {
                             self.run_mutation(plan, None, cx);
                         }
                     }
-                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED.as_str(), cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
                 }
             }
         }

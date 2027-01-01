@@ -30,14 +30,14 @@ impl SessionKey {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum WorkerRefusal {
-        NotReady => (copy::WORKER_LOADING.as_str(),),
-        Pending => (copy::WORKER_LOADING.as_str(),),
-        ProfilesUnavailable => (copy::WORKER_LOADING.as_str(),),
-        UnknownProfile => (copy::WORKER_INVALID.as_str(),),
-        InputInvalid => (copy::WORKER_INPUT_INVALID.as_str(),),
-        Capacity => (copy::WORKER_CAPACITY.as_str(),),
+        NotReady => (copy::WORKER_LOADING,),
+        Pending => (copy::WORKER_LOADING,),
+        ProfilesUnavailable => (copy::WORKER_LOADING,),
+        UnknownProfile => (copy::WORKER_INVALID,),
+        InputInvalid => (copy::WORKER_INPUT_INVALID,),
+        Capacity => (copy::WORKER_CAPACITY,),
     }
-    line: &'static str = 0;
+    line: ::texts::Text = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

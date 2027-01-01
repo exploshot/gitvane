@@ -1,4 +1,4 @@
-use crate::messages::{MessageKind, MessageSeverity, failure_detail, push_severity};
+use crate::messages::{MessageKind, MessageSeverity, live_detail, push_severity};
 use crate::views::bind;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -35,7 +35,7 @@ use texts::Label;
 impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
         if let Some(reason) = self.kind().refusal_for(action.write_action()) {
-            return self.refuse_management(reason.as_str(), cx);
+            return self.refuse_management(reason, cx);
         }
         match action {
             ManagementAction::Open(tab) => {
@@ -58,7 +58,7 @@ impl RepositoryView {
             }
             ManagementAction::CreateBranch => match self.management.branch_form_sha() {
                 Some(sha) => self.spawn_or_refuse(self.management.create_branch(sha), cx),
-                None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE.as_str(), cx),
+                None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx),
             },
             ManagementAction::OpenRemoteAdd => self.management.open_remote_add(),
             ManagementAction::SubmitRemote => match self.management.submit_remote() {
@@ -110,7 +110,7 @@ impl RepositoryView {
                         self.load_consequence(request, cx);
                     }
                 }
-                _ => self.refuse_management(copy::COMMON_REPOSITORY_UNAVAILABLE.as_str(), cx),
+                _ => self.refuse_management(copy::COMMON_REPOSITORY_UNAVAILABLE, cx),
             },
             ManagementAction::RemoveBranch(index) => {
                 if let Some(request) = self.management.request_branch_removal(index) {
@@ -130,11 +130,11 @@ impl RepositoryView {
             }
             ManagementAction::OpenHealthGraph(index) => match self.management.health_tip(index) {
                 Some(oid) => self.reveal_commit(&oid, cx),
-                None => self.refuse_management(copy::HEALTH_NO_TIP.as_str(), cx),
+                None => self.refuse_management(copy::HEALTH_NO_TIP, cx),
             },
             ManagementAction::SetHealthBaseMenu(true) => match &self.state {
                 RepositoryState::Ready(data) => self.management.open_base_menu(&data.branches),
-                _ => self.refuse_management(copy::COMMON_REPOSITORY_UNAVAILABLE.as_str(), cx),
+                _ => self.refuse_management(copy::COMMON_REPOSITORY_UNAVAILABLE, cx),
             },
             ManagementAction::SetHealthBaseMenu(false) => self.management.close_base_menu(),
             ManagementAction::PickHealthBase(index) => {
@@ -142,7 +142,7 @@ impl RepositoryView {
                     self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx)
                 } else {
                     self.management.close_base_menu();
-                    self.refuse_management(copy::HEALTH_BASE_UNKNOWN.as_str(), cx);
+                    self.refuse_management(copy::HEALTH_BASE_UNKNOWN, cx);
                 }
             }
             ManagementAction::SetStaleDays => match self.management.apply_stale_days() {
@@ -215,7 +215,7 @@ impl RepositoryView {
                 if self.management.pending_blocked() {
                     let refusal = self.management.pending_refusal();
                     self.management.cancel();
-                    self.refuse_management(refusal.as_str(), cx);
+                    self.refuse_management(refusal, cx);
                     cx.notify();
                     return;
                 }
@@ -257,7 +257,7 @@ impl RepositoryView {
             ManagementAction::OpenWorktree(index) => {
                 match self.management.worktree_path(index).map(PathBuf::from) {
                     Some(path) => cx.emit(RepositoryEvent::Open(path)),
-                    None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING.as_str(), cx),
+                    None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING, cx),
                 }
             }
             ManagementAction::WorktreeMenu(index, position) => {
@@ -323,7 +323,7 @@ impl RepositoryView {
                     }
                     None => {
                         self.management.close();
-                        self.refuse_management(copy::HEALTH_NO_BASE.as_str(), cx);
+                        self.refuse_management(copy::HEALTH_NO_BASE, cx);
                     }
                 }
             }
@@ -343,7 +343,7 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn refuse_management(&mut self, line: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn refuse_management(&mut self, line: impl Into<Label>, cx: &mut Context<Self>) {
         self.warn(line, None, cx);
     }
 
@@ -724,7 +724,7 @@ impl RepositoryView {
                     None => {
                         failed = true;
                         if adds_worktree {
-                            view.worktrees_modal.finish_add(Some(failure_detail(error)));
+                            view.worktrees_modal.finish_add(Some(live_detail(error)));
                         }
                         let prompt = retry_operations.get(index).and_then(|operation| {
                             crate::model::save_required_plan(

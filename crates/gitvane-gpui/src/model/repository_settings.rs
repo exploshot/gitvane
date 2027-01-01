@@ -115,10 +115,10 @@ pub enum RepositorySettingsAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RevokeRefusal {
-        OpenRepository => (copy::REPO_SETTINGS_REVOKE_OPEN_REPOSITORY.as_str(),),
-        Stale => (copy::REPO_SETTINGS_REVOKE_STALE.as_str(),),
+        OpenRepository => (copy::REPO_SETTINGS_REVOKE_OPEN_REPOSITORY,),
+        Stale => (copy::REPO_SETTINGS_REVOKE_STALE,),
     }
-    line: &'static str = 0;
+    line: ::texts::Text = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

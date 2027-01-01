@@ -32,16 +32,7 @@ pub fn constellation_more_lines(count: usize) -> String {
     super::constellation_show_lines(count)
 }
 
-pub fn relation_label(kind: ReviewRelationKind) -> ::texts::Text {
-    match kind {
-        ReviewRelationKind::SymbolDefUse => super::RELATION_USES,
-        ReviewRelationKind::ModuleImport => super::RELATION_IMPORTS,
-        ReviewRelationKind::TestSubject => super::RELATION_TESTS,
-        ReviewRelationKind::GeneratedFrom => super::RELATION_GENERATED,
-        ReviewRelationKind::ConfigConsumer => super::RELATION_CONFIGURES,
-        ReviewRelationKind::SiblingPath => super::RELATION_SIBLING,
-    }
-}
+pub use texts::outcomes::relation_label;
 
 pub fn relation_fanout(kind: ReviewRelationKind, count: usize) -> String {
     if count > 1 {

@@ -311,23 +311,23 @@ pub enum SubtreeDraft {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ManagementRefusal {
-        EmptyName => (copy::COMMON_ENTER_A_NAME_FIRST.as_str(),),
-        InvalidName => (copy::REFUSAL_NAME_INVALID.as_str(),),
-        NoParent => (copy::REFUSAL_NO_PARENT.as_str(),),
-        NoSubtreeRemote => (copy::REFUSAL_NO_SUBTREE_REMOTE.as_str(),),
-        SubtreeIndex => (copy::REFUSAL_SUBTREE_INDEX.as_str(),),
-        NoSplitCommit => (copy::REFUSAL_NO_SPLIT_COMMIT.as_str(),),
-        SubtreeSpec => (copy::REFUSAL_SUBTREE_SPEC.as_str(),),
-        SubmoduleSpec => (copy::REFUSAL_SUBMODULE_SPEC.as_str(),),
-        SubmoduleAddress => (copy::REFUSAL_SUBMODULE_ADDRESS.as_str(),),
-        TeamDocumentSpec => (copy::REFUSAL_TEAM_DOCUMENT_SPEC.as_str(),),
-        PushBranchRequired => (copy::REFUSAL_SUBTREE_PUSH_BRANCH.as_str(),),
-        RemoteSpec => (copy::REFUSAL_REMOTE_SPEC.as_str(),),
-        RemoteName => (copy::REFUSAL_REMOTE_NAME.as_str(),),
-        StaleDays => (copy::REFUSAL_STALE_DAYS.as_str(),),
-        NoRemovableSelection => (copy::REFUSAL_NO_REMOVABLE_SELECTION.as_str(),),
+        EmptyName => (copy::COMMON_ENTER_A_NAME_FIRST,),
+        InvalidName => (copy::REFUSAL_NAME_INVALID,),
+        NoParent => (copy::REFUSAL_NO_PARENT,),
+        NoSubtreeRemote => (copy::REFUSAL_NO_SUBTREE_REMOTE,),
+        SubtreeIndex => (copy::REFUSAL_SUBTREE_INDEX,),
+        NoSplitCommit => (copy::REFUSAL_NO_SPLIT_COMMIT,),
+        SubtreeSpec => (copy::REFUSAL_SUBTREE_SPEC,),
+        SubmoduleSpec => (copy::REFUSAL_SUBMODULE_SPEC,),
+        SubmoduleAddress => (copy::REFUSAL_SUBMODULE_ADDRESS,),
+        TeamDocumentSpec => (copy::REFUSAL_TEAM_DOCUMENT_SPEC,),
+        PushBranchRequired => (copy::REFUSAL_SUBTREE_PUSH_BRANCH,),
+        RemoteSpec => (copy::REFUSAL_REMOTE_SPEC,),
+        RemoteName => (copy::REFUSAL_REMOTE_NAME,),
+        StaleDays => (copy::REFUSAL_STALE_DAYS,),
+        NoRemovableSelection => (copy::REFUSAL_NO_REMOVABLE_SELECTION,),
     }
-    line: &'static str = 0;
+    line: ::texts::Text = 0;
 }
 
 #[derive(Debug, Clone)]

@@ -42,7 +42,7 @@ impl AgentsView {
             work,
             |view, approval, cx| {
                 if !view.environment.ask_for_run(RunEnvironment { path, commit, approval }) {
-                    view.warn(copy::AGENT_ENV_ALREADY_APPROVED.to_owned(), cx);
+                    view.warn(copy::AGENT_ENV_ALREADY_APPROVED, cx);
                 }
             },
             cx,

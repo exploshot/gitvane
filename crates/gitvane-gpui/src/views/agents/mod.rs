@@ -975,7 +975,7 @@ impl AgentsView {
     fn open_changes(&mut self, cx: &mut Context<Self>) {
         let (Some(repository), Some(target)) = (self.selected_folder(), self.runs.changes_target())
         else {
-            return self.warn(copy::AGENT_CHANGES_CANNOT_OPEN.to_owned(), cx);
+            return self.warn(copy::AGENT_CHANGES_CANNOT_OPEN, cx);
         };
         self.runs.close_window();
         cx.emit(AgentChangesRequested { repository, target });
@@ -1157,7 +1157,7 @@ impl AgentsView {
             RunControl::Resume | RunControl::CheckInbox | RunControl::Finish | RunControl::Cancel
         ) && self.person_writes_in_run(run_id)
         {
-            return self.warn(copy::TERMINAL_CLOSE_BEFORE_GIVING_BACK.to_owned(), cx);
+            return self.warn(copy::TERMINAL_CLOSE_BEFORE_GIVING_BACK, cx);
         }
         self.channels.model.drop_grant(run_id);
         let work = match control {
@@ -1191,7 +1191,7 @@ impl AgentsView {
     fn pass_decision(&mut self, gate: DecisionGate, cx: &mut Context<Self>) {
         match gate {
             DecisionGate::Send(request) => self.decide(request, cx),
-            DecisionGate::Stale => self.warn(copy::FLOW_DECISION_STALE.to_owned(), cx),
+            DecisionGate::Stale => self.warn(copy::FLOW_DECISION_STALE, cx),
             DecisionGate::Ignored => {}
         }
     }
@@ -1565,7 +1565,7 @@ impl AgentsView {
                     view.model.clear_sent(sent);
                 }
                 if listing.opened.is_some() && view.model.holds_edits() {
-                    view.warn(copy::FLOW_CREATED_NOT_OPENED.to_owned(), cx);
+                    view.warn(copy::FLOW_CREATED_NOT_OPENED, cx);
                 }
                 if let Some(id) = view.model.apply(listing) {
                     view.open_flow(id, cx);
@@ -1689,7 +1689,7 @@ impl AgentsView {
         );
     }
 
-    fn warn(&self, summary: String, cx: &mut Context<Self>) {
+    fn warn(&self, summary: impl Into<Label>, cx: &mut Context<Self>) {
         push_severity(&self.messages, MessageSeverity::Warning, summary, None, None, cx);
     }
 
@@ -1965,14 +1965,15 @@ impl AgentsView {
             self.edit(cx, FlowLibraryModel::blur_step_text);
         }
         if self.model.holds_yaml(&action) {
-            self.warn(copy::FLOW_YAML_UNAPPLIED.to_owned(), cx);
+            self.warn(copy::FLOW_YAML_UNAPPLIED, cx);
             cx.notify();
             return;
         }
         if action.needs_saved_draft()
             && let Some(name) = self.model.unsaved_name()
         {
-            let summary = copy::flow_unsaved_blocks(name);
+            let name = name.to_owned();
+            let summary = Label::sentence(move || copy::flow_unsaved_blocks(&name));
             self.warn(summary, cx);
             cx.notify();
             return;

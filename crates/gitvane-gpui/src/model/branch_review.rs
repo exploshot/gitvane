@@ -38,12 +38,12 @@ pub enum BranchReviewWrite {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum BranchReviewRefusal {
-        BranchRequired => (copy::BRANCH_REVIEW_BRANCH_REQUIRED.as_str(),),
-        BodyRequired => (copy::BRANCH_REVIEW_BODY_REQUIRED.as_str(),),
-        ThreadRequired => (copy::BRANCH_REVIEW_THREAD_REQUIRED.as_str(),),
-        LineInvalid => (copy::BRANCH_REVIEW_LINE_INVALID.as_str(),),
+        BranchRequired => (copy::BRANCH_REVIEW_BRANCH_REQUIRED,),
+        BodyRequired => (copy::BRANCH_REVIEW_BODY_REQUIRED,),
+        ThreadRequired => (copy::BRANCH_REVIEW_THREAD_REQUIRED,),
+        LineInvalid => (copy::BRANCH_REVIEW_LINE_INVALID,),
     }
-    line: &'static str = 0;
+    line: ::texts::Text = 0;
 }
 
 #[derive(Debug, Default)]

@@ -1599,7 +1599,7 @@ impl RepositoryView {
             let row = self.graph.display_index(&sha)?;
             Some((sha, row))
         }) else {
-            self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE.as_str(), cx);
+            self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx);
             return;
         };
         if !self.close_panels(cx) {
@@ -1718,7 +1718,7 @@ impl RepositoryView {
             return;
         }
         if let Some(reason) = self.kind().refusal_for(shortcut.write_action()) {
-            return self.warn(reason.as_str(), None, cx);
+            return self.warn(reason, None, cx);
         }
         match shortcut {
             RepositoryShortcut::FocusSearch => self.focus_surface_search(cx),
@@ -1750,7 +1750,7 @@ impl RepositoryView {
         }
         let action = matches!(surface, RepositorySurface::Stack).then_some(WriteAction::Stack);
         if let Some(reason) = self.kind().refusal_for(action) {
-            return self.warn(reason.as_str(), None, cx);
+            return self.warn(reason, None, cx);
         }
         match surface {
             RepositorySurface::PullRequests => {

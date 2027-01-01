@@ -58,12 +58,6 @@ constellation-show-lines = { $count ->
     [one] ▾ { $count } weitere Zeile anzeigen
    *[other] ▾ { $count } weitere Zeilen anzeigen
 }
-relation-uses = nutzt
-relation-imports = importiert
-relation-tests = testet
-relation-generated = erzeugt
-relation-configures = konfiguriert
-relation-sibling = Nachbar
 fit-part-count = { $count ->
     [one] { $count } Teil
    *[other] { $count } Teile

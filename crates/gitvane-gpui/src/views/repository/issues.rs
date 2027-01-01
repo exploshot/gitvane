@@ -101,7 +101,7 @@ impl RepositoryView {
             return;
         }
         if let Some(reason) = self.kind().refusal_for(action.write_action()) {
-            return self.warn(reason.as_str(), None, cx);
+            return self.warn(reason, None, cx);
         }
         self.sync_issue_branches();
         match action {

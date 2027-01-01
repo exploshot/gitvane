@@ -66,17 +66,17 @@ pub enum PurgeAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum PurgeRefusal {
-        NoName => (copy::REFUSAL_PURGE_NO_NAME.as_str(),),
-        NoInput => (copy::REFUSAL_PURGE_NO_INPUT.as_str(),),
-        NoRefs => (copy::REFUSAL_PURGE_NO_REFS.as_str(),),
-        Busy => (copy::REFUSAL_PURGE_BUSY.as_str(),),
-        NotPreviewed => (copy::REFUSAL_PURGE_NOT_PREVIEWED.as_str(),),
-        NameMismatch => (copy::REFUSAL_PURGE_NAME_MISMATCH.as_str(),),
-        NotConfirmed => (copy::REFUSAL_PURGE_NOT_CONFIRMED.as_str(),),
-        NoPurge => (copy::REFUSAL_PURGE_NO_PURGE.as_str(),),
-        PathNotLiteral => (copy::REFUSAL_PURGE_PATH_NOT_LITERAL.as_str(),),
+        NoName => (copy::REFUSAL_PURGE_NO_NAME,),
+        NoInput => (copy::REFUSAL_PURGE_NO_INPUT,),
+        NoRefs => (copy::REFUSAL_PURGE_NO_REFS,),
+        Busy => (copy::REFUSAL_PURGE_BUSY,),
+        NotPreviewed => (copy::REFUSAL_PURGE_NOT_PREVIEWED,),
+        NameMismatch => (copy::REFUSAL_PURGE_NAME_MISMATCH,),
+        NotConfirmed => (copy::REFUSAL_PURGE_NOT_CONFIRMED,),
+        NoPurge => (copy::REFUSAL_PURGE_NO_PURGE,),
+        PathNotLiteral => (copy::REFUSAL_PURGE_PATH_NOT_LITERAL,),
     }
-    line: &'static str = 0;
+    line: ::texts::Text = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

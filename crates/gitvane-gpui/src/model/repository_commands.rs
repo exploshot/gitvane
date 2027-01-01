@@ -350,15 +350,15 @@ pub enum CommandAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum CommandRefusal {
-        Busy => (copy::COMMAND_BUSY.as_str(),),
-        OptionsUnavailable => (copy::COMMAND_OPTIONS_UNAVAILABLE.as_str(),),
+        Busy => (copy::COMMAND_BUSY,),
+        OptionsUnavailable => (copy::COMMAND_OPTIONS_UNAVAILABLE,),
         NoBranch(kind: CommandKind) => (match kind {
-            CommandKind::Pull => copy::COMMAND_NO_BRANCH_PULL.as_str(),
-            _ => copy::COMMAND_NO_BRANCH_PUSH.as_str(),
+            CommandKind::Pull => copy::COMMAND_NO_BRANCH_PULL,
+            _ => copy::COMMAND_NO_BRANCH_PUSH,
         },),
-        NoRemote => (copy::COMMAND_NO_REMOTE.as_str(),),
+        NoRemote => (copy::COMMAND_NO_REMOTE,),
     }
-    line: &'static str = 0;
+    line: ::texts::Text = 0;
 }
 
 pub const PULL_POLICIES: [PullPolicy; 3] =

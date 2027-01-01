@@ -58,7 +58,7 @@ impl RepositoryView {
 
     pub(crate) fn start_stack(&mut self, seed: PlanSeed, cx: &mut Context<Self>) {
         if !matches!(self.state, RepositoryState::Ready(_)) {
-            return self.refuse_management(copy::STACK_PLAN_LOAD_FAILED.as_str(), cx);
+            return self.refuse_management(copy::STACK_PLAN_LOAD_FAILED, cx);
         }
         self.stack_plan.seed(seed);
         self.open_stack_plan(cx);
@@ -90,7 +90,7 @@ impl RepositoryView {
                     }
                     _ => {
                         self.stack_plan.drop_seed();
-                        self.refuse_management(copy::STACK_PLAN_LOAD_FAILED.as_str(), cx)
+                        self.refuse_management(copy::STACK_PLAN_LOAD_FAILED, cx)
                     }
                 }
             }

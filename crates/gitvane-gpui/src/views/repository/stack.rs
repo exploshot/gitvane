@@ -366,11 +366,7 @@ impl RepositoryView {
             reading,
             cx,
             move |view, outcome, cx| {
-                view.warn_stack(
-                    copy::STACK_CREDENTIAL_WARNING.as_str(),
-                    drain_warnings(warnings),
-                    cx,
-                );
+                view.warn_stack(copy::STACK_CREDENTIAL_WARNING, drain_warnings(warnings), cx);
                 match outcome {
                     Ok(landings) => {
                         for landing in view.stack.set_recalled(landings) {
@@ -668,7 +664,7 @@ impl RepositoryView {
         let path = self.path.clone();
         let working = self.runtime.run_stack_plan(self.path.clone(), plan, sink);
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
-            view.warn_stack(warning_title.as_str(), drain_warnings(warnings), cx);
+            view.warn_stack(warning_title, drain_warnings(warnings), cx);
             match outcome {
                 Ok(StackOutcome::Previewed(preview)) => {
                     if view.stack.admits(generation) {
@@ -831,7 +827,7 @@ impl RepositoryView {
         }
     }
 
-    fn warn_stack(&mut self, title: &'static str, warnings: Vec<String>, cx: &mut Context<Self>) {
+    fn warn_stack(&mut self, title: ::texts::Text, warnings: Vec<String>, cx: &mut Context<Self>) {
         for warning in warnings {
             self.warn(title, Some(warning), cx);
         }

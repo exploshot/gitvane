@@ -77,7 +77,7 @@ fn fit_text(report: &FitReport<'_>, read: &HeadText<'_>) -> String {
                 lines.push(format!(
                     "    {direction} {} {} {}{here} ({})",
                     place(link.unit, name),
-                    link.kind.name(),
+                    texts::outcomes::relation_label(link.kind),
                     via.iter().map(String::as_str).collect::<String>(),
                     copy::COMMON_FOUND_IN_THE_CODE,
                 ));

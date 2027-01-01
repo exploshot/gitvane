@@ -13,6 +13,7 @@ use super::{
 };
 use crate::copy;
 use crate::theme;
+use texts::Label;
 
 const WORKTREE_START_DEFAULT: &str = "HEAD";
 const PARENT_REPOSITORY: &str = "{repo}";
@@ -190,7 +191,7 @@ pub struct WorktreeModalModel {
     filter: Option<WorktreeGroup>,
     create: Option<WorktreeCreateDraft>,
     dismissed: Option<WorktreeCreateDraft>,
-    refusal: Option<String>,
+    refusal: Option<Label>,
     adding: bool,
     pub branch_menu: bool,
     selected: Option<String>,
@@ -311,7 +312,7 @@ impl WorktreeModalModel {
         self.adding = true;
     }
 
-    pub fn finish_add(&mut self, refusal: Option<String>) {
+    pub fn finish_add(&mut self, refusal: Option<Label>) {
         if !std::mem::take(&mut self.adding) {
             return;
         }

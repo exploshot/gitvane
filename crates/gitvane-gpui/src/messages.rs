@@ -1136,7 +1136,8 @@ impl MessageCentre {
         let note = origin.note.clone();
         let listed = match (&note, &detail) {
             (Some(note), Some(detail)) if note.as_str() != detail.as_str() => {
-                Some(Label::from(format!("{note}\n{detail}")))
+                let (note, detail) = (note.clone(), detail.clone());
+                Some(Label::sentence(move || format!("{note}\n{detail}")))
             }
             _ => detail.clone(),
         };

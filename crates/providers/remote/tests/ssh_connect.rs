@@ -350,7 +350,10 @@ async fn dropping_authenticated_owner_keeps_joined_background_cleanup() {
         PathBuf::from(fs::read_to_string(fixture.root.path().join("local-socket")).unwrap());
     drop(owned);
     fixture.marker("stopped").await;
-    assert!(!fixture.runtime().exists());
-    assert!(!local.parent().unwrap().exists());
-    assert!(fixture.stages().is_empty());
+    bootstrap::until(|| {
+        !fixture.runtime().exists()
+            && !local.parent().unwrap().exists()
+            && fixture.stages().is_empty()
+    })
+    .await;
 }

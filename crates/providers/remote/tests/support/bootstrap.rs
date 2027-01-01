@@ -30,6 +30,15 @@ pub struct Fixture {
     pub config: SshStagingConfig,
     artifact: Arc<VerifiedDaemonArtifact>,
 }
+pub async fn until(done: impl Fn() -> bool) {
+    tokio::time::timeout(WAIT, async {
+        while !done() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+}
 fn quote(path: &Path) -> String {
     format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
 }
@@ -133,22 +142,10 @@ impl Fixture {
             .collect()
     }
     pub async fn marker(&self, name: &str) {
-        tokio::time::timeout(WAIT, async {
-            while !self.root.path().join(name).exists() {
-                tokio::time::sleep(POLL).await;
-            }
-        })
-        .await
-        .unwrap();
+        until(|| self.root.path().join(name).exists()).await;
     }
     pub async fn no_stage(&self) {
-        tokio::time::timeout(WAIT, async {
-            while !self.stages().is_empty() {
-                tokio::time::sleep(POLL).await;
-            }
-        })
-        .await
-        .unwrap();
+        until(|| self.stages().is_empty()).await;
     }
     pub fn runtime(&self) -> PathBuf {
         PathBuf::from(fs::read_to_string(self.root.path().join("runtime-path")).unwrap())

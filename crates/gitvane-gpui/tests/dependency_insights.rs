@@ -1373,7 +1373,8 @@ fn the_package_detail_draws_the_why_and_update_policy_sections() {
     let mut cx = TestAppContext::single();
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
-    let facts = minimal_package_facts(vec![copy::dependency_why_direct(MANIFEST)]);
+    let mut facts = minimal_package_facts(vec![copy::dependency_why_direct(MANIFEST)]);
+    facts.actions = vec![(PolicyKind::Skip, "Skip 2.0.0".to_owned())];
     let view = detail_view_with_facts(facts);
     let (_, window) =
         cx.add_window_view(move |_, _| PackageFactsHost { view, focus: FocusRing::default() });

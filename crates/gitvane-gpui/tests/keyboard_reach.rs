@@ -6,8 +6,10 @@ use gitvane_gpui::atoms::{control, press};
 use gitvane_gpui::theme::{self, AppearanceDraft};
 use gpui::prelude::*;
 use gpui::{
-    Context, KeyUpEvent, Keystroke, Role, TestAppContext, VisualTestContext, Window, div, px,
+    Context, Entity, KeyUpEvent, Keystroke, Role, TestAppContext, VisualTestContext, Window, div,
+    px,
 };
+use gpui_component::input::{Input, InputState, Undo};
 
 const SIZES: [(u8, f32); 3] = [(12, 24.0), (13, 26.0), (18, 36.0)];
 const STANDARD_PX: f32 = 26.0;
@@ -60,4 +62,42 @@ fn shared_sizes_follow_the_text_size(cx: &mut TestAppContext) {
     }
     cx.update(theme::revert_preview);
     assert_eq!(theme::sized(theme::COMMIT_ROW_HEIGHT_PX), theme::COMMIT_ROW_HEIGHT_PX);
+}
+
+struct DictationHost(Entity<InputState>);
+
+impl Render for DictationHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().child(Input::new(&self.0))
+    }
+}
+
+#[gpui::test]
+fn dictated_text_replaces_the_selection_in_one_undo_step(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, window) = cx.add_window_view(|window, cx| {
+        DictationHost(cx.new(|cx| InputState::new(window, cx).default_value("ab")))
+    });
+    let input = host.read_with(window, |host, _| host.0.clone());
+    let read = |window: &mut VisualTestContext| input.read_with(window, |state, _| state.value());
+    let dictate = |window: &mut VisualTestContext, text: &str| {
+        window.update(|window, cx| {
+            input.update(cx, |state, cx| state.replace_selected_text(text, window, cx));
+        });
+    };
+    window.update(|window, cx| input.update(cx, |state, cx| state.focus(window, cx)));
+    support::redraw(window);
+
+    input.update(window, |state, cx| state.set_selected_range(1..1, cx));
+    dictate(window, "one\ntwo");
+    assert_eq!(read(window), "aonetwob");
+    input.update(window, |state, cx| state.set_selected_range(1..7, cx));
+    dictate(window, "-");
+    assert_eq!(read(window), "a-b");
+    window.dispatch_action(Undo);
+    assert_eq!(read(window), "aonetwob");
+
+    input.update(window, |state, cx| state.set_readonly(true, cx));
+    dictate(window, "refused");
+    assert_eq!(read(window), "aonetwob");
 }

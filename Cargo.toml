@@ -205,6 +205,7 @@ lto = "thin"
 codegen-units = 16
 
 [patch.crates-io]
+accesskit_macos = { path = "vendor/accesskit_macos" }
 git2 = { path = "vendor/git2" }
 libgit2-sys = { path = "vendor/libgit2-sys" }
 gpui-base = { path = "vendor/gpui-base" }

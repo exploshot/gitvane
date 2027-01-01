@@ -8,10 +8,12 @@ use gitvane_terminal::{
     FindHit, GridSize, MAX_COLUMNS, MAX_ROWS, MIN_COLUMNS, MIN_ROWS, ScrollBy, Session,
     TerminalLink, TerminalLinkKind,
 };
+use gpui::accesskit::ActionData;
 use gpui::prelude::*;
 use gpui::{
-    Bounds, Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    FontFeatures, Hsla, MouseButton, Pixels, Render, Role, Size, Window, canvas, div, px, rgb,
+    AccessibleAction, Bounds, Context, ElementInputHandler, Entity, EventEmitter, FocusHandle,
+    Focusable, Font, FontFeatures, Hsla, MouseButton, Pixels, Render, Role, Size, Window, canvas,
+    div, px, rgb,
 };
 use shared_errors::Error;
 
@@ -405,6 +407,14 @@ impl Render for TerminalView {
             .debug_selector(move || terminal_surface_id(selector_id).to_string())
             .role(Role::Terminal)
             .aria_label(copy::TERMINAL_UNNAMED_TAB.as_str())
+            .on_a11y_action(AccessibleAction::ReplaceSelectedText, {
+                let entity = entity.clone();
+                move |data, _, cx| {
+                    if let Some(ActionData::Value(text)) = data {
+                        entity.update(cx, |view, cx| view.replace_selected_text(text, cx));
+                    }
+                }
+            })
             .size_full()
             .overflow_hidden()
             .key_context(TERMINAL_KEY_CONTEXT)

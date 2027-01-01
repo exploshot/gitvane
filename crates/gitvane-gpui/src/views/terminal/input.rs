@@ -255,6 +255,10 @@ impl TerminalView {
         }
     }
 
+    pub fn replace_selected_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.request_paste(text.to_owned(), cx);
+    }
+
     fn commit_typed_text(&mut self, text: String, cx: &mut Context<Self>) {
         match self.session().send_text(&text, self.ask_before_multiline_paste) {
             Ok(()) => {}

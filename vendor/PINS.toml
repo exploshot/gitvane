@@ -1,4 +1,16 @@
 [[crate]]
+name = "accesskit_macos"
+version = "0.26.3"
+repository = "https://github.com/AccessKit/accesskit"
+rev = "c88605b96d04431f9c3c792464a0f2f253480e94"
+licence = "MIT OR Apache-2.0"
+registry_sha256 = "ce02dc63b43f0c9296af9ac946312a2dc8814427d7a64d2d600971dac55b6076"
+local_patch = "setAccessibilitySelectedText: sends the ReplaceSelectedText action and is allowed on nodes that support it and are not read-only, so dictation and Voice Control text arrives"
+
+[crate.patched_files]
+"src/node.rs" = "050982c6188f42cd49af123c0276d4f3bda53d8643970e9cd6814913ee7b5a64"
+
+[[crate]]
 name = "gpui-base"
 version = "0.9.0"
 repository = "https://github.com/longbridge/gpui-component"
@@ -6,12 +18,13 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "cff6377e30f0c857681662e7edc7286bf30f5606033390401b0706d7bd930833"
 removed_dirs = ["benches/", "tests/"]
-local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills. Markdown supports image click handlers and responsive screenshot columns. MarkdownExtensions gains preserve_hard_wraps, off by default, keeping a soft line break as a rendered break instead of collapsing it to a space. A task list item draws a check or dash text mark instead of a bordered checkbox square; node.rs drops its unused img/ImageFormat production imports, kept only inside its own test module (NGG-4283). README links without a target here are plain text."
+local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills. Markdown supports image click handlers and responsive screenshot columns. MarkdownExtensions gains preserve_hard_wraps, off by default, keeping a soft line break as a rendered break instead of collapsing it to a space. A task list item draws a check or dash text mark instead of a bordered checkbox square; node.rs drops its unused img/ImageFormat production imports, kept only inside its own test module (NGG-4283). README links without a target here are plain text. Editable inputs take the ReplaceSelectedText accessibility action as a paste (InputBaseState::replace_selected_text)."
 
 [crate.patched_files]
 "README.md" = "7c5aab6371bdce96ba69011d70bf9724d35902bf199a727d36b1e1f621e40475"
 "Cargo.toml" = "185320fbe4eeaf2a4deac6cbcd4c957ccac2b498019018a8799bf89821009ddc"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
+"src/input/base/state.rs" = "b6f94c5675eb340b77158861c055fe7f5ef91ce0e62b55d65882a5233a30c5c0"
 "src/input/base/element.rs" = "e32231bef9621751ee6677ee78dc8f7001fe5e1f8f50a7fb5b67419c0f77d46d"
 "src/input/editor/highlighting.rs" = "f20e41738b704487de3f8e695bddf2e3a16bf17f262f35b86c7b90b3050a36c4"
 "src/scroll_bounce.rs" = "03ad8bbf788818550036591c0f2ae2d6dc2e3bbafea1e5edc6e1c99672080ed5"

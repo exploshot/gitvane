@@ -1164,6 +1164,31 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
+    fn handle_accessibility_replace_selected_text(
+        &mut self,
+        data: Option<&gpui::accesskit::ActionData>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(gpui::accesskit::ActionData::Value(value)) = data {
+            self.replace_selected_text(value, window, cx);
+        }
+    }
+
+    pub fn replace_selected_text(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_editable() {
+            return;
+        }
+        self.undo_manager.set_pending_intent(EditIntent::Atomic);
+        self.replace_text_in_range_silent(None, text, window, cx);
+        self.scroll_to(self.cursor(), None, cx);
+    }
+
     /// Set presentation padding for multi-line text and its scrollbar layout.
     #[doc(hidden)]
     pub fn set_editor_paddings(&mut self, paddings: Edges<Pixels>) {
@@ -5163,6 +5188,19 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
                                 });
                             }
                         })
+                        .on_a11y_action(
+                            gpui::AccessibleAction::ReplaceSelectedText,
+                            {
+                                let entity = entity.clone();
+                                move |data, window, cx| {
+                                    entity.update(cx, |state, cx| {
+                                        state.handle_accessibility_replace_selected_text(
+                                            data, window, cx,
+                                        )
+                                    });
+                                }
+                            },
+                        )
                     })
             })
             .when(self.is_editable(), |this| {

@@ -146,7 +146,7 @@ CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 63),
     'git-engine': ('git_engine_integration', 1757),
     'agents': ('agents_integration', 230),
-    'gitvane-core': ('gitvane_core_integration', 579),
+    'gitvane-core': ('gitvane_core_integration', 580),
     'providers-remote': ('providers_remote_integration', 75),
     'store': ('store_integration', 488),
     'providers': ('providers_integration', 558),
@@ -160,7 +160,7 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None): 230,
 }
-MACOS_CONSOLIDATED_TESTS = {'gitvane-core': 577, 'providers-remote': 76, 'agents': 223, 'git-engine': 1754, 'shared-types': 247, 'workspace-runtime': 969, 'gitvane-cli': 713, 'providers': 557, 'gitvane-gpui': 939}
+MACOS_CONSOLIDATED_TESTS = {'gitvane-core': 578, 'providers-remote': 76, 'agents': 223, 'git-engine': 1754, 'shared-types': 247, 'workspace-runtime': 969, 'gitvane-cli': 713, 'providers': 557, 'gitvane-gpui': 939}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'issue_tracker_origin', 12),
     ('agents', 'process', 3),
@@ -195,7 +195,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '1a2a141f08de14c69d0b91258f9938c5cfb98619f59ab3d2a553c9ff747e5497',
     'git-engine': 'd6b9adb6566f3e657c647aab2ff34ee61e40c5c88d6250f8a507f798888b6fd0',
     'agents': '548ee3ae6ed4e225181c4eaba1bca039c1a982b175a48d91607ead33c278c271',
-    'gitvane-core': 'd05caad42b7080e8cd8b8d42d3ad1dce9b25c7405562a847a3ff1a516a94a36f',
+    'gitvane-core': '80db0474799c59fe4b111c96758c10c54e4b7f2b46a64a52dfc9307ac2e004b6',
     'agents/process': 'a8c906f36c825054f9c28a4fc4e24746df14e20a41483e14a129225d2762b01e',
     'agents/cli_driver': '28ce253c5e0af79959f822e7f3c0f8a5397777a6299ce308979dc5003e64f68f',
     'agents/run_lifecycle': '028b5fb498b960981565fe95dd013c775081d1e90aae7eb94627e7697e032b5b',
@@ -220,7 +220,7 @@ AARCH64_LINUX_NAME_DIGESTS = {
     'agents': '548ee3ae6ed4e225181c4eaba1bca039c1a982b175a48d91607ead33c278c271',
 }
 MACOS_NAME_DIGESTS = {
-    'gitvane-core': 'fe0debca2fec10717aca130dbfa9c8179019f46f143b36a3b9d5ef521d4aac33',
+    'gitvane-core': '92e6e5011a8dbee6ad0ebf9bde0cc206c322bfa6c47bf3cfd7f604c690135afd',
     'providers-remote': '8e0337e3c64d7c548ae87599289863a773e9b4763bc7a8ee31ff791507a29d45',
     'providers': 'e5033111eb214894d9d4fb38286f4451417caa15218d0691971fd81ec5293744',
     'git-engine': '4b582247bcfb060184fffc9de2d0dbd17e2b841388bc3262bc4cf499a9e2686f',

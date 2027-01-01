@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use providers::contract::{
     auth::{ApiCredentialStore, OsApiCredentialStore},
@@ -276,6 +276,21 @@ pub struct ProviderConnections {
     restore_mutations: Option<BTreeSet<String>>,
 }
 
+struct RestoreRunning<'a>(&'a AtomicBool);
+
+impl<'a> RestoreRunning<'a> {
+    fn begin(running: &'a AtomicBool) -> Self {
+        running.store(true, Ordering::Release);
+        Self(running)
+    }
+}
+
+impl Drop for RestoreRunning<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 fn emit_sync_failed(emit: &FactRefreshEmitter, account: &str, code: &str) {
     let outcome = PrFactRefreshOutcome::SyncFailed {
         repository: None,
@@ -436,6 +451,7 @@ pub struct ProviderService {
     restore_lock: tokio::sync::Mutex<()>,
     reread_lock: tokio::sync::Mutex<()>,
     rereads: AtomicU64,
+    restoring: AtomicBool,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     restore_gate: ProviderRestoreGate,
     caller: SpendCaller,
@@ -488,6 +504,7 @@ impl ProviderService {
             restore_lock: tokio::sync::Mutex::new(()),
             reread_lock: tokio::sync::Mutex::new(()),
             rereads: AtomicU64::new(0),
+            restoring: AtomicBool::new(false),
             fact_refresh,
             restore_gate: ProviderRestoreGate::default(),
             caller,
@@ -673,6 +690,7 @@ impl ProviderService {
     ) -> Result<ProviderAccountListing, Error> {
         {
             let _restore = self.restore_lock.lock().await;
+            let _running = RestoreRunning::begin(&self.restoring);
             let existing = {
                 let mut state = self.state.lock().await;
                 state.restore_mutations = Some(BTreeSet::new());
@@ -938,7 +956,7 @@ impl ProviderService {
         let state = self.state.lock().await;
         match state.credential_unavailable.get(connection_id) {
             Some(reason) => Some(*reason),
-            None => (state.restore_mutations.is_some()
+            None => (self.restoring.load(Ordering::Acquire)
                 && !state.connections.contains_key(connection_id))
             .then_some(CredentialStoreUnavailableReason::Slow),
         }

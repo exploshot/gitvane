@@ -406,3 +406,32 @@ async fn a_caller_after_the_answer_does_not_take_the_result_of_an_older_read() {
     assert!(older.await.expect("older caller").is_err());
     assert!(later.await.expect("later caller").is_ok());
 }
+
+#[tokio::test]
+async fn a_restore_dropped_half_way_is_no_keychain_wait() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
+    store::put_provider_profile(&sql, &profile()).expect("provider profile");
+    let reader = ProviderService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::clone(&sql),
+        Arc::new(CountingCredentials::default()),
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(AccountTransports),
+        SpendCaller::ManualRefresh,
+    )
+    .expect("provider service");
+    assert_eq!(reader.accounts().await.expect("accounts").accounts.len(), 1);
+    let (started_tx, _started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let credentials =
+        Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
+    let service = deferred_service(&sql, credentials).expect("deferred provider service");
+
+    let dropped = tokio::time::timeout(SETTLE, service.restore()).await;
+    release_tx.send(()).expect("release credential access");
+    let stored = service.stored_account_id(CONNECTION_ID).await;
+
+    assert!(dropped.is_err());
+    assert!(matches!(stored, Err(Error::ProviderAccountNotConnected)));
+}

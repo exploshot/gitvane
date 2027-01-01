@@ -69,9 +69,11 @@ pub const DEPENDENCY_AGE_MONTHS_FROM_DAYS: i64 = 60;
 
 pub fn dependency_age(days: i64) -> String {
     if days < DEPENDENCY_AGE_MONTHS_FROM_DAYS {
-        format!("{days} d")
+        super::dependency_age_days(days)
     } else {
-        format!("{} mo", (days + DEPENDENCY_AGE_MONTH_DAYS / 2) / DEPENDENCY_AGE_MONTH_DAYS)
+        super::dependency_age_months(
+            (days + DEPENDENCY_AGE_MONTH_DAYS / 2) / DEPENDENCY_AGE_MONTH_DAYS,
+        )
     }
 }
 

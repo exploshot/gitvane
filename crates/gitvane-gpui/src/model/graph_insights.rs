@@ -1,8 +1,9 @@
 use shared_errors::{Error, Result};
 use shared_types::repository_insights::GraphDateMap;
 
+use crate::copy;
+
 pub const GRAPH_INSIGHTS_BAR_MIN_FRACTION: f32 = 0.05;
-const INVALID_BIN_RANGE: &str = "the date range does not match the loaded commit date map";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BinRange {
@@ -35,7 +36,7 @@ pub fn bar_fraction(count: u64, peak: u64) -> f32 {
 }
 
 pub fn bin_bounds(map: &GraphDateMap, range: BinRange) -> Result<(i64, i64)> {
-    let invalid = || Error::Validation { reason: INVALID_BIN_RANGE.to_owned() };
+    let invalid = || Error::Validation { reason: copy::INSIGHTS_DATE_RANGE_CHANGED.to_owned() };
     let count = map.bins.len() as u128;
     let earliest = i128::from(map.earliest_timestamp);
     let span =
@@ -103,10 +104,9 @@ impl GraphInsights {
     }
 
     pub fn bounds(&self, range: BinRange) -> Result<(i64, i64)> {
-        let map = self
-            .map
-            .as_ref()
-            .ok_or_else(|| Error::Validation { reason: INVALID_BIN_RANGE.to_owned() })?;
+        let map = self.map.as_ref().ok_or_else(|| Error::Validation {
+            reason: copy::INSIGHTS_DATE_RANGE_CHANGED.to_owned(),
+        })?;
         bin_bounds(map, range)
     }
 

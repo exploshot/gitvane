@@ -272,3 +272,4 @@ triage-limited-count = { $count ->
     [one] Das erste { $count } Issue wird angezeigt. Weitere passen zu diesem Filter.
    *[other] Die ersten { $count } Issues werden angezeigt. Weitere passen zu diesem Filter.
 }
+issue-sources-empty = kein Tracker hat zu diesem Issue geantwortet

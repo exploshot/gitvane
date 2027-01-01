@@ -272,3 +272,5 @@ dependency-manifest-skipped = { $manifest } was skipped: { $detail }
 dependency-registry-licenses = { $packages } packages in the local Cargo registry: { $detail }
 dependency-cooldown-inherit = default
 dependency-fix-apply = Apply update
+dependency-age-days = { $days } d
+dependency-age-months = { $months } mo

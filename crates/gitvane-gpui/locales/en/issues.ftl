@@ -272,3 +272,4 @@ triage-limited-count = { $count ->
     [one] Showing the first { $count } issue. More match this filter.
    *[other] Showing the first { $count } issues. More match this filter.
 }
+issue-sources-empty = no tracker returned an outcome for this issue

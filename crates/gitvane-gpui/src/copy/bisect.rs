@@ -27,8 +27,9 @@ pub fn bisect_report(
     first_bad: &str,
     tested: &[(String, &'static str)],
 ) -> String {
-    let mut report = format!("Bisect: good {good}, bad {bad}\nFirst bad commit: {first_bad}\n");
-    report.push_str("Tested commits:\n");
+    let found = super::bisect_report_first_bad(first_bad);
+    let tested_title = super::BISECT_REPORT_TESTED;
+    let mut report = format!("Bisect: good {good}, bad {bad}\n{found}\n{tested_title}\n");
     for (sha, verdict) in tested {
         report.push_str(&format!("  {sha} {verdict}\n"));
     }

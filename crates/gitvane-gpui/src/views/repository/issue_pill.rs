@@ -18,8 +18,6 @@ use crate::molecules::{
 use crate::theme;
 use crate::views::CardOpened;
 
-const ISSUE_SOURCES_EMPTY: &str = "no tracker returned an outcome for this issue";
-
 #[derive(Clone, Copy)]
 enum IssueCardOrigin {
     Click,
@@ -335,7 +333,7 @@ impl RepositoryView {
                             Some(first) => view.warn(refusal_line(first), None, cx),
                             None => view.report_operation_error(
                                 copy::ISSUE_PILL_FAILURE,
-                                &Error::Validation { reason: ISSUE_SOURCES_EMPTY.to_owned() },
+                                &Error::Validation { reason: copy::ISSUE_SOURCES_EMPTY.to_owned() },
                                 cx,
                             ),
                         }

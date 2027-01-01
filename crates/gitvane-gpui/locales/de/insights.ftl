@@ -77,3 +77,4 @@ insights-commits-at = { $count ->
 }
 insights-axis-day-format = %d.%m.
 insights-axis-month-format = %m.%y
+insights-date-range-changed = der Zeitraum passt nicht mehr zu den geladenen Commits

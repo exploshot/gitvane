@@ -49,8 +49,6 @@ pub fn unborn_branch_label(branch: &str) -> String {
     format!("{branch} ({HISTORY_EMPTY})")
 }
 
-pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory name";
-
 pub fn compare_subject(old: &str, new: &str, path: Option<&str>) -> String {
     match path {
         Some(path) => format!("{old}..{new} -- {path}"),

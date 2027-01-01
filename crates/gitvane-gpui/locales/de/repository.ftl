@@ -224,3 +224,7 @@ branch-behind-of = { $local } ist { $behind } hinter { $upstream }
 branch-diverged-from = { $local } ist { $ahead } vor und { $behind } hinter { $upstream }
 trust-folder-owned = { $folder } gehört { $owner }.
 trust-folder-allows = { $folder } gehört { $owner }. Vertrauen erlaubt { $allowed }.
+repository-path-unnamed = Der Pfad des Repositorys hat keinen Ordnernamen
+history-invalid-commit-date = der Verlauf enthält einen Commit mit ungültigem Datum
+history-page-too-large = so viele Commits lassen sich nicht auf einmal laden
+history-not-loaded = der Verlauf ist noch nicht geladen

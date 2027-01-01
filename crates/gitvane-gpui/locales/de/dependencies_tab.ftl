@@ -272,3 +272,5 @@ dependency-manifest-skipped = { $manifest } wurde übersprungen: { $detail }
 dependency-registry-licenses = { $packages } Pakete in der lokalen Cargo-Registry: { $detail }
 dependency-cooldown-inherit = Standard
 dependency-fix-apply = Update anwenden
+dependency-age-days = { $days } T.
+dependency-age-months = { $months } Mon.

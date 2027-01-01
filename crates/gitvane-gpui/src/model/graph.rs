@@ -30,11 +30,8 @@ use super::person_picture::email_picture;
 use providers::avatar::AvatarOrigin;
 
 const SECONDS_PER_MINUTE: i32 = 60;
-const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
 const FIRST_PAGE_ROWS: u32 = 500;
-const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size range";
 const BACKWARD_SHRINK_LIMIT: u32 = 12;
-const SNAPSHOT_NOT_LOADED: &str = "history has no loaded snapshot to page backwards from";
 
 pub fn row_scroll_offset_px(row: usize) -> f32 {
     row as f32 * theme::sized(theme::COMMIT_ROW_HEIGHT_PX)
@@ -226,7 +223,7 @@ pub struct GraphModel {
 }
 
 pub(super) fn timestamp_label(timestamp: i64, offset_minutes: i32) -> Result<String> {
-    let invalid = || Error::Validation { reason: INVALID_COMMIT_DATE.to_owned() };
+    let invalid = || Error::Validation { reason: copy::HISTORY_INVALID_COMMIT_DATE.to_owned() };
     let seconds = offset_minutes.checked_mul(SECONDS_PER_MINUTE).ok_or_else(invalid)?;
     let offset = FixedOffset::east_opt(seconds).ok_or_else(invalid)?;
     let time = DateTime::from_timestamp(timestamp, 0).ok_or_else(invalid)?;
@@ -332,7 +329,7 @@ impl GraphModel {
 
     pub fn loaded_count(&self) -> Result<u32> {
         u32::try_from(self.len())
-            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::HISTORY_PAGE_TOO_LARGE.to_owned() })
     }
 
     pub fn history_job_outcome(&self, query: &str) -> Option<JobOutcome> {
@@ -527,7 +524,7 @@ impl GraphModel {
 
     pub fn show_window(&mut self, range: CommitRange) -> PageEffect {
         let validated = usize::try_from(range.start)
-            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::HISTORY_PAGE_TOO_LARGE.to_owned() })
             .and_then(|origin| {
                 let page = page_from_range(range)?;
                 page.nodes.iter().try_for_each(|node| commit_date(&node.author).map(drop))?;
@@ -597,7 +594,7 @@ impl GraphModel {
             None => (self.len(), self.rows.cursor().cloned()),
         };
         let remaining = u32::try_from(Self::node_limit().saturating_sub(loaded))
-            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::HISTORY_PAGE_TOO_LARGE.to_owned() })?;
         let page_size = if loaded == 0 && self.staged.is_none() {
             FIRST_PAGE_ROWS
         } else {
@@ -631,9 +628,9 @@ impl GraphModel {
         let snapshot = self
             .rows
             .snapshot()
-            .ok_or_else(|| Error::Validation { reason: SNAPSHOT_NOT_LOADED.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::HISTORY_NOT_LOADED.to_owned() })?;
         let limit = u32::try_from(count)
-            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::HISTORY_PAGE_TOO_LARGE.to_owned() })?;
         let cursor = GraphCursor {
             snapshot_id: snapshot.to_owned(),
             position: (self.rows.origin() - count).to_string(),

@@ -224,3 +224,7 @@ branch-behind-of = { $local } is { $behind } behind { $upstream }
 branch-diverged-from = { $local } is { $ahead } ahead and { $behind } behind { $upstream }
 trust-folder-owned = { $folder } belongs to { $owner }.
 trust-folder-allows = { $folder } belongs to { $owner }. Trusting allows { $allowed }.
+repository-path-unnamed = The repository path has no directory name
+history-invalid-commit-date = history page carries an invalid commit timestamp
+history-page-too-large = history page request exceeds the page size range
+history-not-loaded = history has no loaded snapshot to page backwards from

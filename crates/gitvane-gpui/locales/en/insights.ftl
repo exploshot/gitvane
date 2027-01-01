@@ -77,3 +77,4 @@ insights-commits-at = { $count ->
 }
 insights-axis-day-format = %b %-d
 insights-axis-month-format = %b %y
+insights-date-range-changed = the date range does not match the loaded commit date map

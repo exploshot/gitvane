@@ -348,7 +348,7 @@ fn repository_status_in(
         None => untracked_files_mode(repo)?,
     };
     let outside = walk_record::outside_files(repo)?;
-    let entries = status_entries(repo, &untracked_mode, checkpoint)?;
+    let entries = status_entries(repo, &untracked_mode, true, checkpoint)?;
     walk_record::remember(repo, outside, &entries)?;
     let jujutsu = match repo.workdir() {
         Some(workdir) => crate::jujutsu_manages(workdir, repo.commondir())?,
@@ -542,12 +542,18 @@ pub(crate) fn dirty_workdir_paths_until(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<Vec<u8>>, Error> {
     let mode = if include_untracked { UntrackedFilesMode::All } else { UntrackedFilesMode::No };
-    changed_paths(status_entries(repo, &mode, checkpoint)?, include_staged)
+    changed_paths(status_entries(repo, &mode, include_staged, checkpoint)?, include_staged)
 }
 
 pub(crate) fn edited_paths(repo: &Repository, include_staged: bool) -> Result<Vec<Vec<u8>>, Error> {
     let conventions = Conventions::read(repo)?.checking_every_file();
-    let entries = compared_entries(repo, conventions, &UntrackedFilesMode::No, &cancellation)?;
+    let entries = compared_entries(
+        repo,
+        conventions,
+        &UntrackedFilesMode::No,
+        include_staged,
+        &cancellation,
+    )?;
     changed_paths(entries, include_staged)
 }
 
@@ -567,7 +573,7 @@ fn changed_paths(entries: Vec<StatusEntry>, include_staged: bool) -> Result<Vec<
 }
 
 pub(crate) fn worktree_status_entries(repo: &Repository) -> Result<Vec<StatusEntry>, Error> {
-    status_entries(repo, &UntrackedFilesMode::Normal, &|| Ok(()))
+    status_entries(repo, &UntrackedFilesMode::Normal, true, &|| Ok(()))
 }
 
 #[derive(Clone, Copy)]
@@ -628,15 +634,17 @@ type Records = BTreeMap<Vec<u8>, Record>;
 fn status_entries(
     repo: &Repository,
     untracked_mode: &UntrackedFilesMode,
+    include_staged: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
-    compared_entries(repo, Conventions::read(repo)?, untracked_mode, checkpoint)
+    compared_entries(repo, Conventions::read(repo)?, untracked_mode, include_staged, checkpoint)
 }
 
 fn compared_entries(
     repo: &Repository,
     conventions: Conventions,
     untracked_mode: &UntrackedFilesMode,
+    include_staged: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
     checkpoint()?;
@@ -646,8 +654,10 @@ fn compared_entries(
     let limit = rename_limit(repo)?;
     let index = IndexFile::read(repo)?;
     let mut records = Records::new();
-    let staged = head_changes(repo, &index, checkpoint)?;
-    record_staged(repo, staged, limit, checkpoint, &mut records)?;
+    if include_staged {
+        let staged = head_changes(repo, &index, checkpoint)?;
+        record_staged(repo, staged, limit, checkpoint, &mut records)?;
+    }
     let changed =
         worktree_changes(repo, workdir, &index, conventions, untracked_mode, None, checkpoint)?;
     record_worktree(repo, &index, changed, limit, checkpoint, &mut records)?;

@@ -544,7 +544,7 @@ fn submodule_changed(
         } else {
             super::untracked_files_mode(&module)?
         };
-    Ok(!status_entries(&module, &mode, checkpoint)?.is_empty())
+    Ok(!status_entries(&module, &mode, true, checkpoint)?.is_empty())
 }
 
 pub(crate) fn repository_head(path: &Path) -> Result<Option<(Repository, Oid)>, Error> {

@@ -111,6 +111,8 @@ fn view_state(path: &Path) -> WorktreeViewState {
             explorer_collapsed: false,
             inspector_collapsed: false,
             diff_closed: false,
+            commit_height: Some(320),
+            commit_folded: true,
         },
     }
 }

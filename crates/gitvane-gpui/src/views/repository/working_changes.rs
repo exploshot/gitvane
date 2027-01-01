@@ -3,7 +3,6 @@ use crate::jobs::{JobTracking, is_user_cancelled, spawn_tracked_with};
 use crate::views::bind;
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::App;
-use shared_types::commit_suggestion::CommitSuggestionHintKind;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use texts::Caption;
@@ -111,14 +110,6 @@ impl RepositoryView {
             }
         }
         cx.notify();
-    }
-
-    fn apply_suggestion(&mut self, cx: &mut Context<Self>) {
-        if let Some(prefix) = &self.commit_prefix {
-            self.composer.apply_prefix(prefix);
-            self.composer_focus = Some(ComposerField::Summary);
-            cx.notify();
-        }
     }
 
     pub(super) fn select_working(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -387,6 +378,12 @@ impl RepositoryView {
                                 view.report_split(&path, outcome, cx);
                                 view.reload(cx);
                             }
+                            if matches!(result, MutationResult::SaveStash(_))
+                                && view.shown_path() == path
+                            {
+                                view.composer.clear_stash_message();
+                                view.reload(cx);
+                            }
                         }
                         if let Some(capture) = discard_capture(&results) {
                             view.announce_discard(
@@ -603,37 +600,6 @@ impl RepositoryView {
         })
     }
 
-    fn toggle_amend(&mut self, cx: &mut Context<Self>) {
-        let head = self.shown().head_sha().map(str::to_owned);
-        self.composer.toggle_amend(head.as_deref());
-        self.refresh_amend_notices(cx);
-        cx.notify();
-    }
-
-    fn retarget_amend(&mut self, cx: &mut Context<Self>) {
-        let head = self.shown().head_sha().map(str::to_owned);
-        self.composer.retarget_amend(head.as_deref());
-        self.refresh_amend_notices(cx);
-        cx.notify();
-    }
-
-    fn toggle_author(&mut self, cx: &mut Context<Self>) {
-        self.composer.toggle_author(self.identity.as_ref());
-        if self.composer.author_editing() {
-            self.composer_focus = Some(ComposerField::AuthorName);
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn use_commit_author(&mut self, identity: CommitIdentity, cx: &mut Context<Self>) {
-        self.edit_composer(cx, |composer| composer.use_author(identity));
-    }
-
-    fn edit_composer(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut ComposerModel)) {
-        edit(&mut self.composer);
-        cx.notify();
-    }
-
     pub(super) fn unfinished_operation(&self) -> Option<OperationKind> {
         match (self.working_target(), &self.state) {
             (WorkingTarget::Current, RepositoryState::Ready(data))
@@ -806,87 +772,6 @@ impl RepositoryView {
         }))
     }
 
-    fn composer_field(&self, field: ComposerField, cx: &mut Context<Self>) -> TextInput {
-        let (id, text, placeholder, lines, multiline) = match field {
-            ComposerField::Summary => (
-                COMPOSER_SUMMARY_ID,
-                self.composer.summary(),
-                copy::COMMON_SUMMARY,
-                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
-                false,
-            ),
-            ComposerField::Description => (
-                COMPOSER_DESCRIPTION_ID,
-                self.composer.description(),
-                copy::COMMON_DESCRIPTION,
-                theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
-                true,
-            ),
-            ComposerField::AuthorName => (
-                COMPOSER_AUTHOR_NAME_ID,
-                self.composer.author_name(),
-                copy::COMPOSER_AUTHOR_NAME_PLACEHOLDER,
-                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
-                false,
-            ),
-            ComposerField::AuthorEmail => (
-                COMPOSER_AUTHOR_EMAIL_ID,
-                self.composer.author_email(),
-                copy::COMPOSER_AUTHOR_EMAIL_PLACEHOLDER,
-                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
-                false,
-            ),
-        };
-        let entity = cx.entity();
-        let on_focus: ActionHandler<ComposerField> = {
-            let entity = entity.clone();
-            Rc::new(move |field, cx: &mut App| {
-                entity.update(cx, |this, cx| {
-                    this.composer.focus(field);
-                    cx.notify();
-                })
-            })
-        };
-        let input = text_input(id, text, placeholder, move |text, _, cx| {
-            entity.update(cx, |this, cx| {
-                this.composer.focus(field);
-                this.composer.set_active_text(text);
-                if field == ComposerField::Summary {
-                    this.load_commit_prefix(cx);
-                }
-                cx.notify();
-            })
-        })
-        .multiline_when(multiline, lines)
-        .focus_now(self.composer_focus == Some(field))
-        .on_focus_action(&on_focus, field)
-        .tab_navigates()
-        .selector(id);
-        match field {
-            ComposerField::Summary => input.embedded(),
-            _ => input,
-        }
-    }
-
-    fn step_field(&self, step: RebaseStepMessage, cx: &mut Context<Self>) -> TextInput {
-        let entity = cx.entity();
-        let RebaseStepMessage { commit, message } = step;
-        text_input(
-            COMPOSER_STEP_MESSAGE_ID,
-            &message,
-            copy::COMMON_DESCRIPTION,
-            move |text, _, cx| {
-                let commit = commit.clone();
-                entity.update(cx, |this, cx| {
-                    this.step_edit = Some(RebaseStepMessage { commit, message: text });
-                    cx.notify();
-                })
-            },
-        )
-        .multiline_when(true, theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX)
-        .selector(COMPOSER_STEP_MESSAGE_ID)
-    }
-
     pub(super) fn status_column(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_select: WorkingRowAction = bind(&entity, Self::select_working);
@@ -949,6 +834,7 @@ impl RepositoryView {
         };
         let filter =
             layout::inline(px(theme::SPACE_8_PX)).child(filter.flex_1()).child(open_discards);
+        let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
         let tree = working_tree(
             &WorkingTree {
                 model: self.shown(),
@@ -970,173 +856,12 @@ impl RepositoryView {
                 bulk: on_bulk,
             },
         );
-        let summary = self.composer_field(ComposerField::Summary, cx);
-        let description = self.composer_field(ComposerField::Description, cx);
-        let author = AuthorFields {
-            name: self.composer_field(ComposerField::AuthorName, cx),
-            email: self.composer_field(ComposerField::AuthorEmail, cx),
-        };
-        let identity = self.identity.as_ref().map(|identity| {
-            SharedString::from(copy::identity_line(&identity.name, &identity.email))
-        });
-        let options = entity.clone();
-        let push_after = entity.clone();
-        let skip_hooks = entity.clone();
-        let toggle_author = entity.clone();
-        let amend = entity.clone();
-        let retarget = entity.clone();
-        let suggest = entity.clone();
-        let suggest_ai = entity.clone();
-        let suggest_ai_again = entity.clone();
-        let suggest_ai_shorter = entity.clone();
-        let suggest_ai_more_detail = entity.clone();
-        let suggest_ai_cancel = entity.clone();
-        let suggest_ai_bring_back = entity.clone();
-        let suggest_ai_offer_use = entity.clone();
-        let suggest_ai_offer_dismiss = entity.clone();
-        let suggest_ai_off_settings = entity.clone();
-        let split = entity.clone();
-        let commit = entity;
-        let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
-        let head = self.shown().head_sha();
-        let staged = self.shown().staged_count();
-        let committing = self.shown().committing();
-        let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
-        let step = self.step_message().map(|step| self.step_field(step, cx));
-        let unfinished = self.unfinished_operation().map(|kind| {
-            SharedString::from(copy::composer_unfinished_line(
-                kind.job_label(),
-                kind == OperationKind::Merge || step.is_some(),
-            ))
-        });
-        let refused = self.kind().refusal(WriteAction::Commit);
-        let commit_blocked = refused.is_some()
-            || self.shown().mutating()
-            || self.shown().stored_at().is_some()
-            || (unfinished.is_none() && refusal.is_some());
-        let remote_warning =
-            self.noticed.remote_rewrite.as_ref().and_then(crate::model::RemoteRewriteNote::of);
-        let splittable = unfinished.is_none()
-            && self.shown().has_changes()
-            && self.shown().stored_at().is_none()
-            && !self.shown().mutating();
-        let split_available = splittable && !self.composer.amend();
-        let split_blocked =
-            (splittable && self.composer.amend()).then_some(copy::SPLIT_NOT_WHILE_AMENDING);
-        let docked = commit_composer(
-            summary,
-            description,
-            step,
-            author,
-            &CommitComposer {
-                options_open: self.composer.options_open(),
-                push_after: self.composer.push_after(),
-                skip_hooks: self.composer.skip_hooks(),
-                remaining: self.composer.summary_remaining(),
-                amend: self.composer.amend(),
-                remote_warning,
-                amend_state: self.composer.amend_state(head),
-                staged,
-                committing,
-                commit_blocked,
-                refusal: refused.map(|text| text.as_str()),
-                unfinished,
-                identity_absent: self.identity_absent,
-                split_available,
-                split_blocked: split_blocked.map(|text| text.as_str()),
-                amend_available: head.is_some(),
-                author_editing: self.composer.author_editing(),
-                identity,
-                suggestion: self
-                    .commit_prefix
-                    .as_deref()
-                    .filter(|prefix| !self.composer.commit_summary().starts_with(prefix))
-                    .map(|prefix| SharedString::from(copy::composer_suggestion_line(prefix))),
-                ai_suggestion: self.commit_suggestion_ui(),
-            },
-            ComposerHandlers {
-                on_split: Box::new(move |_, _, cx| {
-                    split.update(cx, |view, cx| view.open_split(cx))
-                }),
-                on_options: Box::new(move |_, _, cx| {
-                    options.update(cx, |view, cx| {
-                        view.edit_composer(cx, ComposerModel::toggle_options)
-                    })
-                }),
-                on_push_after: Box::new(move |_, _, cx| {
-                    push_after.update(cx, |view, cx| {
-                        view.edit_composer(cx, ComposerModel::toggle_push_after)
-                    })
-                }),
-                on_skip_hooks: Box::new(move |_, _, cx| {
-                    skip_hooks.update(cx, |view, cx| {
-                        view.edit_composer(cx, ComposerModel::toggle_skip_hooks)
-                    })
-                }),
-                on_author: Box::new(move |_, _, cx| {
-                    toggle_author.update(cx, |view, cx| view.toggle_author(cx))
-                }),
-                on_amend: Box::new(move |_, _, cx| {
-                    amend.update(cx, |view, cx| view.toggle_amend(cx))
-                }),
-                on_retarget: Box::new(move |_, _, cx| {
-                    retarget.update(cx, |view, cx| view.retarget_amend(cx))
-                }),
-                on_suggestion: Box::new(move |_, _, cx| {
-                    suggest.update(cx, |view, cx| view.apply_suggestion(cx))
-                }),
-                ai_suggestion: CommitSuggestionHandlers {
-                    on_suggest: Box::new(move |_, _, cx| {
-                        suggest_ai.update(cx, |view, cx| {
-                            view.start_commit_suggestion(CommitSuggestionHintKind::New, cx)
-                        })
-                    }),
-                    on_cancel: Box::new(move |_, _, cx| {
-                        suggest_ai_cancel.update(cx, |view, cx| view.cancel_commit_suggestion(cx))
-                    }),
-                    on_again: Box::new(move |_, _, cx| {
-                        suggest_ai_again.update(cx, |view, cx| {
-                            view.start_commit_suggestion(CommitSuggestionHintKind::Again, cx)
-                        })
-                    }),
-                    on_shorter: Box::new(move |_, _, cx| {
-                        suggest_ai_shorter.update(cx, |view, cx| {
-                            view.start_commit_suggestion(CommitSuggestionHintKind::Shorter, cx)
-                        })
-                    }),
-                    on_more_detail: Box::new(move |_, _, cx| {
-                        suggest_ai_more_detail.update(cx, |view, cx| {
-                            view.start_commit_suggestion(CommitSuggestionHintKind::MoreDetail, cx)
-                        })
-                    }),
-                    on_bring_back: Box::new(move |_, _, cx| {
-                        suggest_ai_bring_back
-                            .update(cx, |view, cx| view.bring_back_commit_suggestion_text(cx))
-                    }),
-                    on_offer_use: Box::new(move |_, _, cx| {
-                        suggest_ai_offer_use
-                            .update(cx, |view, cx| view.accept_commit_suggestion_offer(cx))
-                    }),
-                    on_offer_dismiss: Box::new(move |_, _, cx| {
-                        suggest_ai_offer_dismiss
-                            .update(cx, |view, cx| view.dismiss_commit_suggestion_offer(cx))
-                    }),
-                    on_off_settings: Box::new(move |_, _, cx| {
-                        suggest_ai_off_settings
-                            .update(cx, |view, cx| view.open_ai_help_settings(cx))
-                    }),
-                },
-                on_commit: Box::new(move |_, _, cx| {
-                    commit.update(cx, |view, cx| view.submit_commit(cx))
-                }),
-            },
-        );
         v_flex()
             .debug_selector(|| WORKING_PANEL_SELECTOR.to_owned())
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(tree)
-            .children(composer_available.then_some(docked))
+            .child(tree.min_h(px(theme::COMMIT_DOCK_FILES_MIN_PX)))
+            .children(composer_available.then(|| self.commit_section(cx)))
     }
 }

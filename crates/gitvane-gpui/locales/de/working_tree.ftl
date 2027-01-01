@@ -46,15 +46,11 @@ composer-amend = Amend: letzten Commit ändern
 composer-options = Commit-Optionen
 composer-push-after = Nach dem Commit pushen
 composer-skip-hooks = Git-Hooks überspringen
-composer-stage-to-commit = Stage zuerst Änderungen
 composer-committing = Commit läuft…
 composer-empty-message = Gib eine Zusammenfassung für den Commit ein
 composer-nothing-staged = Stage zuerst Änderungen für den Commit
 composer-identity-missing = Git hat noch keinen Namen und keine E-Mail-Adresse für deine Commits. Trage sie hier für diesen Commit ein oder speichere sie in den Einstellungen.
 composer-author-incomplete = Gib Name und E-Mail-Adresse des Autors ein
-composer-author-name-placeholder = Name des Autors
-composer-author-email-placeholder = E-Mail
-composer-author-edit = Autor bearbeiten
 composer-author-reset = Autor aus Git verwenden
 identity-load-failed = Name und E-Mail für Commits konnten nicht gelesen werden
 job-loading-identity = Name und E-Mail für Commits werden geladen
@@ -67,12 +63,22 @@ message-expected-ticket-prefix = In diesem Repository beginnen Zusammenfassungen
 message-expected-ticket-suffix = In diesem Repository enden Zusammenfassungen meist mit einer Ticketnummer.
 message-subject-too-long = Die Zusammenfassung ist länger als die { $limit } Zeichen, die in diesem Repository üblich sind.
 composer-suggestion-line = Vorgeschlagenes Präfix: { $prefix }
-identity-line = Commit als {$name} <{$email}>
 composer-unfinished-message = { $operation } läuft. „Continue“ schließt den Vorgang mit der hier gezeigten Nachricht ab, sonst mit der von Git.
 composer-unfinished-keeps = { $operation } läuft. „Continue“ schließt den Vorgang ab und behält seine eigene Nachricht.
+composer-nothing-staged-label = Nichts gestaged
+composer-tab-stash = Stash
+composer-fold = Commit-Bereich einklappen
+composer-unfold = Commit-Bereich ausklappen
+composer-amend-toggle = Amend
+composer-identity-absent = Name und E-Mail fehlen
+composer-identity-enter = Eintragen
+composer-commit-push-files = { $count ->
+    [one] { $count } Datei committen und pushen
+   *[other] { $count } Dateien committen und pushen
+}
 composer-commit-files = { $count ->
-    [one] Änderungen an { $count } Datei committen
-   *[other] Änderungen an { $count } Dateien committen
+    [one] { $count } Datei committen
+   *[other] { $count } Dateien committen
 }
 discard-selected-lines = { $count ->
     [one] { $count } Zeile ausgewählt

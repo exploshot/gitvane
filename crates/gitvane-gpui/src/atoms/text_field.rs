@@ -221,6 +221,7 @@ pub struct TextInput {
     placeholder: SharedString,
     height_px: Option<f32>,
     fill_height: bool,
+    stretch: bool,
     autofocus: bool,
     focus_now: bool,
     invalid: bool,
@@ -247,6 +248,7 @@ pub fn text_input(
         placeholder: placeholder.into(),
         height_px: None,
         fill_height: false,
+        stretch: false,
         autofocus: false,
         focus_now: false,
         invalid: false,
@@ -274,6 +276,11 @@ impl TextInput {
 
     pub fn fill_height(mut self) -> Self {
         self.fill_height = true;
+        self
+    }
+
+    pub fn stretch(mut self) -> Self {
+        self.stretch = true;
         self
     }
 
@@ -353,6 +360,7 @@ impl RenderOnce for TextInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let placeholder = self.placeholder;
         let fill_height = self.fill_height;
+        let stretch = self.stretch;
         let multiline = self.height_px.is_some() || fill_height;
         let autofocus = self.autofocus;
         let masked = self.masked;
@@ -441,12 +449,13 @@ impl RenderOnce for TextInput {
                 .appearance(!self.embedded)
                 .bg(surface_bg)
                 .when_some(self.height_px, |area, height_px| area.h(px(height_px)))
+                .when(stretch, |area| area.h_full())
                 .w_full()
                 .type_primary()
                 .into_any_element(),
         };
         field_frame(control)
-            .when(fill_height, |frame| frame.h_full())
+            .when(fill_height || stretch, |frame| frame.h_full())
             .when_some(self.selector, |frame, selector| {
                 frame.debug_selector(move || selector.to_owned())
             })

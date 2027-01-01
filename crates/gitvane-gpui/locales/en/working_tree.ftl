@@ -46,15 +46,11 @@ composer-amend = Amend previous commit
 composer-options = Commit options
 composer-push-after = Push after committing
 composer-skip-hooks = Skip Git hooks
-composer-stage-to-commit = Stage changes to commit
 composer-committing = Committing…
 composer-empty-message = Enter a commit summary
 composer-nothing-staged = Stage changes before committing
 composer-identity-missing = Git has no name and email for your commits yet. Enter them here for this commit, or save them in Settings.
 composer-author-incomplete = Enter the author name and email
-composer-author-name-placeholder = Author name
-composer-author-email-placeholder = Author email
-composer-author-edit = Edit author
 composer-author-reset = Use configured author
 identity-load-failed = Could not read the commit identity
 job-loading-identity = Loading commit identity
@@ -67,12 +63,22 @@ message-expected-ticket-prefix = This repository usually starts subjects with a 
 message-expected-ticket-suffix = This repository usually ends subjects with a ticket key.
 message-subject-too-long = Subject exceeds this repository’s {$limit}-character guideline.
 composer-suggestion-line = Suggested prefix: {$prefix}
-identity-line = Committing as {$name} <{$email}>
 composer-unfinished-message = { $operation } in progress. Continue finishes it with the message shown here, or Git's own when there is none.
 composer-unfinished-keeps = { $operation } in progress. Continue finishes it and keeps its own message.
+composer-nothing-staged-label = Nothing staged
+composer-tab-stash = Stash
+composer-fold = Fold the commit section
+composer-unfold = Unfold the commit section
+composer-amend-toggle = Amend
+composer-identity-absent = Name and email are missing
+composer-identity-enter = Enter
+composer-commit-push-files = { $count ->
+    [one] Commit { $count } file and push
+   *[other] Commit { $count } files and push
+}
 composer-commit-files = { $count ->
-    [one] Commit changes to { $count } file
-   *[other] Commit changes to { $count } files
+    [one] Commit { $count } file
+   *[other] Commit { $count } files
 }
 discard-selected-lines = { $count ->
     [one] { $count } line selected

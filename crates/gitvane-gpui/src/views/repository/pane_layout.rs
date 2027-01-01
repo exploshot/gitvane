@@ -118,6 +118,11 @@ impl RepositoryView {
             SplitSide::ReviewTree | SplitSide::ReviewSide | SplitSide::ReviewPreview => {
                 self.review_panes.reset(side)
             }
+            SplitSide::CommitDock => {
+                self.commit_dock = default;
+                self.diff_pane_touched = true;
+                self.persist_pane_layout(cx);
+            }
             SplitSide::Terminal => {}
         }
         cx.notify();
@@ -135,6 +140,7 @@ impl RepositoryView {
             SplitSide::Inspector => self.inspector.width,
             SplitSide::PullRequest => self.pull_request_detail.width,
             SplitSide::Diff => self.diff_height,
+            SplitSide::CommitDock => self.commit_dock.width,
             SplitSide::ReviewSide => {
                 self.review_panes.side_width(crate::views::stage_width(window))
             }
@@ -174,7 +180,9 @@ impl RepositoryView {
             return;
         };
         if event.pressed_button == Some(MouseButton::Left) {
-            let size = drag.size_at(drag.side().pointer(event.position));
+            let pointer = drag.side().pointer(event.position);
+            let size = drag.size_at(pointer);
+            let mut held = true;
             match drag.side() {
                 SplitSide::Sidebar => self.sidebar.width = size,
                 SplitSide::Inspector => self.inspector.width = size,
@@ -183,9 +191,13 @@ impl RepositoryView {
                 side @ (SplitSide::ReviewTree
                 | SplitSide::ReviewSide
                 | SplitSide::ReviewPreview) => self.review_panes.layout_mut(side).width = size,
+                SplitSide::CommitDock => held = self.commit_dock.follow_folding(drag, pointer),
                 SplitSide::Terminal => {}
             }
             self.diff_pane_touched = true;
+            if !held {
+                self.end_drag(cx);
+            }
         } else {
             self.drag = None;
         }
@@ -559,7 +571,7 @@ impl RepositoryView {
         segments
     }
 
-    fn toggle_row_menu(&mut self, id: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_row_menu(&mut self, id: &'static str, cx: &mut Context<Self>) {
         self.switcher_menu = None;
         self.toolbar_menu = None;
         self.commands.close();

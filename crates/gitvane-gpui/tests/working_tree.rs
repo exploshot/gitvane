@@ -146,10 +146,7 @@ fn composer_refuses_when_nothing_is_staged() {
 fn composer_commits_with_the_typed_author_when_git_has_none() {
     let mut composer = ComposerModel::default();
     composer.set_active_text("subject".to_owned());
-    composer.focus(ComposerField::AuthorName);
-    composer.set_active_text("Ada".to_owned());
-    composer.focus(ComposerField::AuthorEmail);
-    composer.set_active_text("ada@example.test".to_owned());
+    composer.use_author(identity());
     assert!(composer.submit(1, None, Some(HEAD), MOMENT).is_ok());
 }
 
@@ -326,12 +323,6 @@ fn drafts_survive_a_reopen_and_blank_drafts_are_dropped() {
     assert!(drafts.take(&path).is_none());
 }
 
-fn author_composer() -> ComposerModel {
-    let mut composer = composer_with_summary();
-    composer.toggle_author(Some(&identity()));
-    composer
-}
-
 fn author_of(operation: MutationOperation) -> (String, String) {
     match operation {
         MutationOperation::CreateCommit { request } => (request.author.name, request.author.email),
@@ -340,17 +331,16 @@ fn author_of(operation: MutationOperation) -> (String, String) {
 }
 
 #[test]
-fn author_override_prefills_from_the_identity_and_commits_the_edited_author() {
-    let mut composer = author_composer();
-    assert!(composer.author_editing());
-    assert_eq!(composer.author_name(), "Ada");
-    assert_eq!(composer.author_email(), "ada@example.com");
-    composer.focus(ComposerField::AuthorName);
-    composer.set_active_text(" Grace ".to_owned());
-    composer.focus(ComposerField::AuthorEmail);
-    composer.set_active_text("grace@example.com".to_owned());
+fn an_author_chosen_for_one_commit_is_committed_until_the_configured_one_is_taken_back() {
+    let mut composer = composer_with_summary();
+    composer.use_author(CommitIdentity {
+        name: " Grace ".to_owned(),
+        email: "grace@example.com".to_owned(),
+    });
     let operation = composer.submit(1, Some(&identity()), Some(HEAD), MOMENT).expect("operation");
     assert_eq!(author_of(operation), ("Grace".to_owned(), "grace@example.com".to_owned()));
+    composer.use_configured_author();
+    assert!(!composer.author_editing());
 }
 
 #[test]
@@ -487,10 +477,9 @@ fn a_closed_agent_task_text_comes_back_for_its_repository_only() {
 
 #[test]
 fn a_kept_author_and_an_unedited_suggestion_are_not_unsaved_text() {
-    use gitvane_gpui::model::{ComposerField, ComposerModel, ComposerSnapshot};
+    use gitvane_gpui::model::{ComposerModel, ComposerSnapshot};
     let mut composer = ComposerModel::default();
-    composer.focus(ComposerField::AuthorName);
-    composer.set_active_text("Ada".into());
+    composer.use_author(identity());
     assert!(composer.holds_text());
     composer.reset_commit();
     assert_eq!(composer.author_name(), "Ada");

@@ -26,6 +26,7 @@ pub enum DropdownAlign {
     Start,
     End,
     StartAbove,
+    EndAbove,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -160,6 +161,9 @@ pub fn dropdown_host(
         DropdownAlign::End => (Anchor::TopRight, div().right_0().bottom_0(), theme::SPACE_4_PX),
         DropdownAlign::StartAbove => {
             (Anchor::BottomLeft, div().left_0().top_0(), -theme::SPACE_4_PX)
+        }
+        DropdownAlign::EndAbove => {
+            (Anchor::BottomRight, div().right_0().top_0(), -theme::SPACE_4_PX)
         }
     };
     let sized = Rc::clone(&focus);

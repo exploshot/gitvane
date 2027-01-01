@@ -2,9 +2,11 @@ use std::collections::BTreeSet;
 
 use gitvane_gpui::copy::GROUP_UNTRACKED;
 use gitvane_gpui::element_ids::{
-    COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR, WORKING_LIST_ID,
-    WORKING_PANEL_SELECTOR, working_group_selector, working_row_selector,
+    COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, COMPOSER_FOLD_ID, COMPOSER_FOLDED_ID, COMPOSER_SELECTOR,
+    COMPOSER_SUMMARY_ID, WORKING_LIST_ID, WORKING_PANEL_SELECTOR, working_group_selector,
+    working_row_selector,
 };
+use gitvane_gpui::model::RepositoryShortcut;
 use gpui::{
     Bounds, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     point, px, size,
@@ -12,6 +14,7 @@ use gpui::{
 use tokio::runtime::Runtime;
 
 use crate::click_support;
+use crate::git_fixture::git;
 use crate::repository_mount;
 use crate::support;
 
@@ -200,4 +203,39 @@ fn a_long_list_stays_inside_the_panel_and_draws_only_its_window() {
     assert!(list.bottom() <= composer.top(), "list {list:?} under the form {composer:?}");
     assert!(composer.bottom() <= panel.bottom(), "form {composer:?} outside {panel:?}");
     assert!(support::bounds(window, working_row_selector(LONG_LIST_FILES - 1)).is_none());
+}
+
+#[test]
+fn folding_keeps_the_typed_message_and_the_commit_shortcut_only_opens_the_section() {
+    let (root, repository) = fixture();
+    git(&repository, &["config", "user.name", "Ada"]);
+    git(&repository, &["config", "user.email", "ada@example.com"]);
+    std::fs::write(repository.join("staged.txt"), "new\n").expect("new file");
+    git(&repository, &["add", "staged.txt"]);
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    window.simulate_resize(size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)));
+    repository_mount::wait_until(window, "the staged file", |window| {
+        support::bounds(window, working_row_selector(0)).is_some()
+    });
+    click_support::click(window, COMPOSER_SUMMARY_ID.to_owned());
+    window.simulate_input("kept while folded");
+
+    click_support::click(window, COMPOSER_FOLD_ID.to_owned());
+    support::redraw(window);
+    assert!(support::bounds(window, COMPOSER_FOLDED_ID.to_owned()).is_some());
+    assert!(support::bounds(window, COMPOSER_COMMIT_ID.to_owned()).is_none());
+
+    let view =
+        shell.read_with(&*window, |shell, _| shell.repository_view().cloned()).expect("repository");
+    view.update(window, |view, cx| view.shortcut(RepositoryShortcut::Commit, cx));
+    support::redraw(window);
+    assert!(support::bounds(window, COMPOSER_COMMIT_ID.to_owned()).is_some());
+    assert_eq!(git(&repository, &["log", "-1", "--format=%s"]), "root");
+
+    view.update(window, |view, cx| view.shortcut(RepositoryShortcut::Commit, cx));
+    repository_mount::wait_until(window, "the commit", |_| {
+        git(&repository, &["log", "-1", "--format=%s"]) == "kept while folded"
+    });
 }

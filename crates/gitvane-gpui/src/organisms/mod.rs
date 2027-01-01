@@ -27,8 +27,8 @@ mod ci_start_dialog;
 mod code_notes_modal;
 mod code_search;
 mod command_palette;
-mod commit_composer;
 mod commit_detail;
+mod commit_dock;
 mod commit_graph;
 mod commit_identity_modal;
 mod companion_modal;
@@ -176,14 +176,11 @@ pub use ci_runs::{CiPanel, ci_check_state, ci_panel, ci_state_tone};
 pub use ci_start_dialog::ci_start_dialog;
 pub use code_search::{CodeSearchOpen, CodeSearchReveal, code_search_panel};
 pub use command_palette::{PickHandler, command_palette, palette_child_index};
-pub use commit_composer::{
-    AuthorFields, CommitComposer, CommitSuggestionHandlers, CommitSuggestionState,
-    ComposerHandlers, commit_composer,
-};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
     inspector_panel, side_panel,
 };
+pub use commit_dock::{CommitDock, CommitSuggestionState, DockAction, DockFields, commit_dock};
 pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
     CommitSelect, RefAct, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,

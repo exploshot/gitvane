@@ -60,10 +60,9 @@ use crate::element_ids::{
     AGENTS_OPEN_ID, BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CI_OPEN_ID, CODE_SEARCH_FILES_SCOPE_ID,
     CODE_SEARCH_OVERLAY_ID, CODE_SEARCH_SCOPE_ID, COMMIT_FILTER_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID,
     COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID,
-    COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
-    COMPOSER_STEP_MESSAGE_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
-    DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
-    HISTORY_BISECT_MENU_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
+    COMPOSER_DESCRIPTION_ID, COMPOSER_STEP_MESSAGE_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID,
+    DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID,
+    HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
     HISTORY_PURGE_MENU_ID, HISTORY_ROWS_SCOPE_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
     ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, PANEL_MODAL_SCROLL_ID,
     PANEL_MODAL_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID,
@@ -142,21 +141,19 @@ use crate::molecules::{
 };
 use crate::organisms::unsent_confirmation;
 use crate::organisms::{
-    AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchOpen,
-    CodeSearchReveal, CommandHandler, CommandPanelState, CommitAction, CommitComposer, CommitFocus,
-    CommitGraph, CommitGraphHandlers, CommitReorder, CommitSelect, CommitSuggestionHandlers,
-    CommitSuggestionState as CommitSuggestionUi, CompareRun, ComposerHandlers, ConflictScrolls,
-    ContextHost, DependencyLens, DetailIntent, DiffTools, DiffViewer, ExplainModalAction,
-    ExplainNavigate, FileText, FocusAction, GraphInsightsProps, HunkAction, HunkStepAction,
-    InsightsClear, LayoutAction, LfsDownloadAction, LineAction, MenuHandler, ModeAction,
-    RecoveryHandlers, RecoveryNotice, RefAct, Relation, SourceActions, SourceEditor, StashPage,
-    ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
+    AgentMarkers, BinPick, BlameTools, CardHover, CloseAction, CodeSearchOpen, CodeSearchReveal,
+    CommandHandler, CommandPanelState, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers,
+    CommitReorder, CommitSelect, CommitSuggestionState as CommitSuggestionUi, CompareRun,
+    ConflictScrolls, ContextHost, DependencyLens, DetailIntent, DiffTools, DiffViewer,
+    ExplainModalAction, ExplainNavigate, FileText, FocusAction, GraphInsightsProps, HunkAction,
+    HunkStepAction, InsightsClear, LayoutAction, LfsDownloadAction, LineAction, MenuHandler,
+    ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, Relation, SourceActions, SourceEditor,
+    StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
     WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
     WorktreeOpen, ai_help_consent_dialog, code_meaning_consent_dialog, code_search_panel,
-    commit_composer, commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation,
-    diff_viewer, explain_answer_modal, repository_loading_body, repository_recovery,
-    repository_toolbar_actions, revert_hunk_action, source_editor, stash_page, step_hunk,
-    working_tree,
+    commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer,
+    explain_answer_modal, repository_loading_body, repository_recovery, repository_toolbar_actions,
+    revert_hunk_action, source_editor, stash_page, step_hunk, working_tree,
 };
 use crate::runtime::{
     DeferredListings, RepositoryRuntime, RuntimeFuture, SavedGraphView, StatusRequest, both_started,
@@ -195,6 +192,7 @@ mod code_index;
 mod code_notes;
 mod commands;
 mod commit_card;
+mod commit_dock;
 mod commit_drafts;
 mod commit_suggestion;
 mod comparison;
@@ -606,6 +604,8 @@ pub struct RepositoryView {
     diff_height_saved: f32,
     sidebar_width_saved: f32,
     inspector_width_saved: f32,
+    commit_dock: SplitLayout,
+    commit_dock_saved: SplitLayout,
     diff_pane_touched: bool,
     diff_pane_save: Rc<RefCell<WriteQueue<shared_types::RepositoryPaneLayout>>>,
     pin_save: Rc<RefCell<WriteQueue<Option<String>>>>,
@@ -961,6 +961,8 @@ impl RepositoryView {
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
             sidebar_width_saved: theme::PANE_NAV_DEFAULT_PX,
             inspector_width_saved: theme::PANE_ASIDE_DEFAULT_PX,
+            commit_dock: SplitLayout::new(SplitSide::CommitDock),
+            commit_dock_saved: SplitLayout::new(SplitSide::CommitDock),
             diff_pane_touched: false,
             diff_pane_save: Rc::default(),
             pin_save: Rc::default(),
@@ -1625,7 +1627,7 @@ impl RepositoryView {
         self.show_subview(RepositorySubview::History, cx);
         self.clear_selection();
         self.close_inspection();
-        self.composer_focus = Some(ComposerField::Summary);
+        self.open_commit_section(cx);
     }
 
     fn menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
@@ -1718,7 +1720,7 @@ impl RepositoryView {
             RepositoryShortcut::FocusSearch => self.focus_surface_search(cx),
             RepositoryShortcut::ToggleBlame => self.toggle_blame(cx),
             RepositoryShortcut::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
-            RepositoryShortcut::Commit => self.submit_commit(cx),
+            RepositoryShortcut::Commit => self.commit_shortcut(cx),
             RepositoryShortcut::Stage => self.move_selected(WorkingGroup::Unstaged, cx),
             RepositoryShortcut::Unstage => self.move_selected(WorkingGroup::Staged, cx),
             RepositoryShortcut::MoveCommit(direction) => self.move_selected_commit(direction, cx),

@@ -28,8 +28,14 @@ pub enum ComposerField {
     #[default]
     Summary,
     Description,
-    AuthorName,
-    AuthorEmail,
+    StashMessage,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DockTab {
+    #[default]
+    Commit,
+    Stash,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,7 +115,9 @@ pub struct ComposerModel {
     author_name: String,
     author_email: String,
     field: ComposerField,
-    options_open: bool,
+    tab: DockTab,
+    stash_message: String,
+    stash_untracked: bool,
     push_after: bool,
     skip_hooks: bool,
     message_typed: bool,
@@ -125,12 +133,28 @@ impl ComposerModel {
         &self.description
     }
 
-    pub fn options_open(&self) -> bool {
-        self.options_open
+    pub fn tab(&self) -> DockTab {
+        self.tab
     }
 
-    pub fn toggle_options(&mut self) {
-        self.options_open = !self.options_open;
+    pub fn show_tab(&mut self, tab: DockTab) {
+        self.tab = tab;
+    }
+
+    pub fn stash_message(&self) -> &str {
+        &self.stash_message
+    }
+
+    pub fn stash_untracked(&self) -> bool {
+        self.stash_untracked
+    }
+
+    pub fn toggle_stash_untracked(&mut self) {
+        self.stash_untracked = !self.stash_untracked;
+    }
+
+    pub fn clear_stash_message(&mut self) {
+        self.stash_message.clear();
     }
 
     pub fn push_after(&self) -> bool {
@@ -168,13 +192,12 @@ impl ComposerModel {
     pub fn set_active_text(&mut self, text: String) {
         match self.field {
             ComposerField::Summary | ComposerField::Description => self.message_typed = true,
-            ComposerField::AuthorName | ComposerField::AuthorEmail => self.author_typed = true,
+            ComposerField::StashMessage => {}
         }
         match self.field {
             ComposerField::Summary => self.summary = text,
             ComposerField::Description => self.description = text,
-            ComposerField::AuthorName => self.author_name = text,
-            ComposerField::AuthorEmail => self.author_email = text,
+            ComposerField::StashMessage => self.stash_message = text,
         }
     }
 
@@ -190,18 +213,16 @@ impl ComposerModel {
         &self.author_email
     }
 
-    pub fn toggle_author(&mut self, identity: Option<&CommitIdentity>) {
-        self.author_editing = !self.author_editing;
+    pub fn use_configured_author(&mut self) {
+        self.author_editing = false;
         self.clear_author();
-        if self.author_editing {
-            if let Some(identity) = identity {
-                self.author_name = identity.name.clone();
-                self.author_email = identity.email.clone();
-            }
-            self.field = ComposerField::AuthorName;
-        } else if self.field != ComposerField::Description {
-            self.field = ComposerField::Summary;
-        }
+    }
+
+    pub fn use_author(&mut self, identity: CommitIdentity) {
+        self.author_editing = true;
+        self.author_typed = true;
+        self.author_name = identity.name;
+        self.author_email = identity.email;
     }
 
     pub fn use_author(&mut self, identity: CommitIdentity) {
@@ -375,6 +396,7 @@ impl ComposerModel {
             && !self.author_editing
             && self.author_name.is_empty()
             && self.author_email.is_empty()
+            && self.stash_message.is_empty()
     }
 
     pub fn holds_text(&self) -> bool {

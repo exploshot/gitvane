@@ -53,6 +53,12 @@ super::enum_metadata! {
             Axis::Vertical,
             -1.0,
         ),
+        CommitDock => (
+            (theme::COMMIT_DOCK_MIN_PX, theme::COMMIT_DOCK_MAX_PX),
+            theme::COMMIT_DOCK_DEFAULT_PX,
+            Axis::Vertical,
+            -1.0,
+        ),
     }
     bounds: (f32, f32) = 0;
     default_size: f32 = 1;
@@ -87,7 +93,11 @@ impl SplitDrag {
 
     pub fn size_at(self, pointer: f32) -> f32 {
         let (min, max) = self.side.bounds();
-        (self.origin_size + self.side.direction() * (pointer - self.origin_pointer)).clamp(min, max)
+        (self.origin_size + self.grown_by(pointer)).clamp(min, max)
+    }
+
+    fn grown_by(self, pointer: f32) -> f32 {
+        self.side.direction() * (pointer - self.origin_pointer)
     }
 }
 
@@ -123,5 +133,25 @@ impl SplitLayout {
 
     pub fn toggle(&mut self) {
         self.collapsed = !self.collapsed;
+    }
+
+    pub fn unfold(&mut self) {
+        self.collapsed = false;
+    }
+
+    pub fn nudge(&mut self, side: SplitSide, grow_by: f32) {
+        *self = Self::restored(side, self.width + grow_by);
+    }
+
+    pub fn follow_folding(&mut self, drag: SplitDrag, pointer: f32) -> bool {
+        let grown = drag.grown_by(pointer);
+        if self.collapsed {
+            self.collapsed = grown < theme::SPLIT_UNFOLD_DRAG_PX;
+            return self.collapsed;
+        }
+        let folds_below = drag.side.bounds().0 - theme::SPLIT_FOLD_SLACK_PX;
+        self.collapsed = drag.origin_size + grown < folds_below;
+        self.width = if self.collapsed { drag.origin_size } else { drag.size_at(pointer) };
+        !self.collapsed
     }
 }

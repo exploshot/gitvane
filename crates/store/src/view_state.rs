@@ -131,6 +131,8 @@ fn empty_view_state(worktree_path: String) -> WorktreeViewState {
             explorer_collapsed: false,
             inspector_collapsed: false,
             diff_closed: false,
+            commit_height: None,
+            commit_folded: false,
         },
     }
 }
@@ -163,6 +165,8 @@ fn merge_view_patch(
         "explorerCollapsed",
         "inspectorCollapsed",
         "diffClosed",
+        "commitHeight",
+        "commitFolded",
     ];
     let mut value = serde_json::to_value(state)
         .map_err(store_err(PATCH_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;

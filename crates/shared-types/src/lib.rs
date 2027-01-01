@@ -1699,6 +1699,10 @@ pub struct RepositoryPaneLayout {
     pub explorer_collapsed: bool,
     pub inspector_collapsed: bool,
     pub diff_closed: bool,
+    #[serde(default)]
+    pub commit_height: Option<u32>,
+    #[serde(default)]
+    pub commit_folded: bool,
 }
 
 const EXPLORER_SECTIONS_MAX_ENTRIES: usize = 4096;
@@ -1828,6 +1832,8 @@ struct PaneLayoutPatch {
     inspector_width: u32,
     diff_height: u32,
     diff_closed: bool,
+    commit_height: Option<u32>,
+    commit_folded: bool,
 }
 
 impl WorktreeViewPatch {
@@ -1836,13 +1842,21 @@ impl WorktreeViewPatch {
         layout: &RepositoryPaneLayout,
     ) -> Result<Self, shared_errors::Error> {
         let RepositoryPaneLayout {
-            explorer_width, inspector_width, diff_height, diff_closed, ..
+            explorer_width,
+            inspector_width,
+            diff_height,
+            diff_closed,
+            commit_height,
+            commit_folded,
+            ..
         } = *layout;
         let layout = serde_json::to_value(PaneLayoutPatch {
             explorer_width,
             inspector_width,
             diff_height,
             diff_closed,
+            commit_height,
+            commit_folded,
         })
         .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
         Ok(Self {

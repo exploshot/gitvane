@@ -359,7 +359,7 @@ pub use compare_files::{CompareBasis, CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerAction, ComposerField, ComposerModel,
-    ComposerRefusal, ComposerSnapshot, commit_prefix, message_notices,
+    ComposerRefusal, ComposerSnapshot, DockTab, commit_prefix, message_notices,
 };
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, HunkPick,
@@ -550,7 +550,7 @@ pub use management::{
     PRIMARY_FIELD, RequestPlan, SubmoduleForm, SubmoduleInspectorView, SubmoduleSubmission,
     SubtreeDraft, SubtreeFetchPlan, SubtreeMode, SubtreePushPlan, SubtreeSubmission,
     TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker, remove_worktree_plan,
-    stash_label, worktree_unavailable_line,
+    stash_label, stash_plan, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use mermaid_class::parse_class_diagram;

@@ -11,10 +11,6 @@ pub fn composer_unfinished_line(operation: &str, takes_message: bool) -> String 
     }
 }
 
-pub fn composer_commit_label(count: usize) -> String {
-    super::composer_commit_files(count)
-}
-
 pub fn discard_lines_selected(count: usize) -> String {
     super::discard_selected_lines(count)
 }

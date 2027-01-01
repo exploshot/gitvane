@@ -105,7 +105,7 @@ impl Packages {
     }
 
     pub(super) fn of(&self, key: usize) -> usize {
-        self.of.get(key).copied().map_or(key, |package| package)
+        self.of.get(key).map_or(key, |package| *package)
     }
 
     pub(super) fn places(&self, key: usize) -> &[String] {

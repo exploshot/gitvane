@@ -1367,7 +1367,7 @@ impl NodeFacts {
         let through = chain
             .get(1)
             .filter(|_| !direct && need.is_problem())
-            .map(|parent| copy::dependency_help_through(parent));
+            .map(copy::dependency_help_through);
         fix.into_iter().chain(licence).chain(through).collect()
     }
 
@@ -2191,7 +2191,7 @@ fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) ->
                 .data()
                 .and_then(|data| data.unchecked_reason(state))
                 .filter(|_| facts.status == NOT_CHECKED_STATUS);
-            Some(reason.map_or(facts.status.text, |reason| reason).to_string())
+            reason.or(Some(facts.status.text)).map(ToString::to_string)
         }
     }
 }

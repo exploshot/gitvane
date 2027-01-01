@@ -2,7 +2,7 @@ use crate::commit_suggest::{configure_local_service, stand_in_answering};
 use crate::common;
 
 use common::{GITVANE_DATA_DIR, gv_command, isolated_data_dir};
-use std::process::Stdio;
+use std::{net::TcpListener, process::Stdio};
 
 fn explain_command(
     repository: &std::path::Path,

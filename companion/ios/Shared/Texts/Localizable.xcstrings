@@ -6373,13 +6373,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das darf dieses Telefon nicht. Erlaube es in GitVane am Computer: Einstellungen > Companion. Zum Senden wartender Kommentare braucht es auch die Berechtigung für Review-Kommentare."
+            "value" : "Auf diesem Telefon nicht erlaubt. Ändern am Computer: Einstellungen > Companion."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This phone may not do that. Allow it in GitVane on the computer: Settings, Phone companion. Sending waiting comments also needs the right for review comments."
+            "value" : "Not allowed on this phone. Change it on the computer: Settings, Phone companion."
           }
         }
       }

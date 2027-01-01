@@ -123,10 +123,11 @@ fn remove_with(
 }
 
 fn unrecorded(removed: Result<(), Error>, named: &str) {
-    assert!(matches!(
-        removed,
-        Err(Error::Jujutsu { refusal: JujutsuRefusal::Unrecorded, detail }) if detail.contains(named)
-    ));
+    match removed {
+        Err(Error::Jujutsu { refusal: JujutsuRefusal::Unrecorded, detail })
+            if detail.contains(named) => {}
+        answer => panic!("{named} should stay unrecorded, got {answer:?}"),
+    }
 }
 
 #[test]

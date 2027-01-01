@@ -140,15 +140,16 @@ impl JujutsuRepository {
             self.workspace.working_copy().start_mutation().await.map_err(unreadable)?;
         self.repo = at_latest_operation(&self.workspace).await?;
         self.require_current(locked.as_ref()).await?;
+        let gitlink = match std::fs::symlink_metadata(root.join(VISIBLE_GIT)) {
+            Ok(found) if found.is_file() => true,
+            Ok(_) => return Err(unrecorded(root.join(VISIBLE_GIT).display())),
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => return Err(unreadable(error)),
+        };
         let git = self.visible_git()?;
         let beside_git = git.is_some();
-        match std::fs::symlink_metadata(root.join(VISIBLE_GIT)) {
-            Ok(found) if !found.is_file() || !beside_git => {
-                return Err(unrecorded(root.join(VISIBLE_GIT).display()));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(unreadable(error)),
+        if gitlink && !beside_git {
+            return Err(unrecorded(root.join(VISIBLE_GIT).display()));
         }
         if let Some(git) = git {
             git.require_idle()?;

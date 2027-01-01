@@ -116,9 +116,11 @@ fn inventory_specs(versions: bool) -> impl Iterator<Item = ColumnSpec> {
 fn delta_spec(column: DependencyColumn) -> ColumnSpec {
     let spec = inventory_spec(column);
     match column {
-        DependencyColumn::Update => {
-            ColumnSpec { label: copy::DEPENDENCY_COLUMN_CHANGE.into(), ..spec }
-        }
+        DependencyColumn::Update => ColumnSpec {
+            label: copy::DEPENDENCY_COLUMN_CHANGE.into(),
+            width: Some(theme::DEPENDENCY_COLUMN_CHANGE_PX),
+            ..spec
+        },
         DependencyColumn::Current => ColumnSpec {
             label: copy::DEPENDENCY_COLUMN_VERSIONS.into(),
             width: Some(theme::DEPENDENCY_COLUMN_VERSIONS_PX),

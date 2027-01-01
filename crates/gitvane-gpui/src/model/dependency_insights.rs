@@ -14,9 +14,8 @@ use std::time::SystemTime;
 use gitvane_core::dependency_config;
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
-    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
-    InstalledLicense, LoadedRows, MatchedInventory, ReleaseFetch, ReleaseStatus,
-    is_dependency_source, summarize_file,
+    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, InstalledLicense, LoadedRows,
+    MatchedInventory, ReleaseFetch, ReleaseStatus, is_dependency_source, summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{
@@ -52,7 +51,9 @@ use super::dependency_policy_form::{
     AdvisoryCardView, AdvisoryLink, ChangelogLineView, POLICY_KINDS, PackageFactsView, PolicyDraft,
     PolicyField, PolicyTarget, TimelineEntryView, VersionRowView, policy_card,
 };
-use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
+use super::dependency_tokens::{
+    DependencyCardView, DependencyTokens, LineToken, TokenPointer, TokenReleases,
+};
 use super::{CommandPalette, HighlightStep, LoadGate, Notice, invalid};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
@@ -448,7 +449,7 @@ pub struct DependencyInsightsModel {
     detail_for: Option<(String, String)>,
     slots: HashMap<String, DetailSlot>,
     tokens: DependencyTokens,
-    released: Vec<DependencyReleaseRow>,
+    released: TokenReleases,
     token_releases: LoadGate,
     inventory: InventoryState,
 }
@@ -848,7 +849,7 @@ impl DependencyInsightsModel {
         self.detail_for = None;
         self.slots.clear();
         self.tokens = DependencyTokens::default();
-        self.released.clear();
+        self.released = TokenReleases::default();
         self.token_releases.begin();
     }
 
@@ -914,7 +915,8 @@ impl DependencyInsightsModel {
             return None;
         };
         let incident = fetched.incident();
-        self.released = fetched.rows;
+        self.released =
+            TokenReleases { rows: fetched.rows, license_concerns: fetched.license_concerns };
         let path = self.tokens.path().to_owned();
         self.focus_tokens(&path);
         incident
@@ -1374,6 +1376,7 @@ impl NodeFacts {
             }),
             _ => None,
         };
+        let stays = self.fixed_from.is_some().then(|| self.unfixable()).flatten();
         let licence = self
             .licence
             .as_ref()
@@ -1383,7 +1386,25 @@ impl NodeFacts {
             .get(1)
             .filter(|_| !direct && need.is_problem())
             .map(copy::dependency_help_through);
-        fix.into_iter().chain(licence).chain(through).collect()
+        fix.into_iter().chain(stays).chain(licence).chain(through).collect()
+    }
+
+    fn unfixable(&self) -> Option<String> {
+        let mut open = self
+            .findings
+            .iter()
+            .map(|card| &card.record)
+            .filter(|record| record.fixed_versions.is_empty())
+            .peekable();
+        open.peek()?;
+        let unmaintained = open.all(|record| record.notice == Some(AdvisoryNotice::Unmaintained));
+        Some(
+            match unmaintained {
+                true => copy::DEPENDENCY_HELP_STAYS_UNMAINTAINED,
+                false => copy::DEPENDENCY_HELP_STAYS_UNFIXED,
+            }
+            .to_string(),
+        )
     }
 
     fn forget_release_status(&mut self) {
@@ -2071,7 +2092,8 @@ fn node_facts(
     };
     let findings = insight.map_or_else(Vec::new, advisory_cards);
     let (facet, risk, shown) = matched;
-    let records = findings.iter().map(|card| &card.record);
+    let records =
+        findings.iter().map(|card| &card.record).filter(|record| !record.fixed_versions.is_empty());
     let fixed_from = first_clear_version(node.identity.ecosystem, records, &node.resolved_version)
         .map(str::to_owned);
     NodeFacts {
@@ -2278,7 +2300,11 @@ fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) ->
         return (!card.summary.is_empty()).then(|| card.summary.clone());
     }
     match facts.need() {
-        NeedGroup::Problem | NeedGroup::Licence | NeedGroup::Unmaintained | NeedGroup::Fine => None,
+        NeedGroup::Problem
+        | NeedGroup::Licence
+        | NeedGroup::Unmaintained
+        | NeedGroup::Fine
+        | NeedGroup::Added => None,
         NeedGroup::Update => facts.latest().map(copy::dependency_why_newer),
         NeedGroup::NotChecked => {
             let reason = state
@@ -2349,6 +2375,7 @@ fn risk_label(group: NeedGroup, syncing: bool) -> ::texts::Text {
         NeedGroup::NotChecked if syncing => copy::COMMON_CHECKING,
         NeedGroup::NotChecked => copy::COMMON_NOT_CHECKED,
         NeedGroup::Fine => copy::DEPENDENCY_GROUP_FINE,
+        NeedGroup::Added => copy::COMMON_ADDED,
     }
 }
 
@@ -2359,7 +2386,7 @@ fn risk_tone(group: NeedGroup) -> BadgeTone {
         NeedGroup::Unmaintained => BadgeTone::Info,
         NeedGroup::Update => BadgeTone::Accent,
         NeedGroup::NotChecked => BadgeTone::Quiet,
-        NeedGroup::Fine => BadgeTone::Success,
+        NeedGroup::Fine | NeedGroup::Added => BadgeTone::Success,
     }
 }
 

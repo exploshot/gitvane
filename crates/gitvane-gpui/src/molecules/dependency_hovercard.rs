@@ -259,6 +259,7 @@ pub fn dependency_hovercard(
     );
     let header = hovercard_header()
         .border_b_0()
+        .pb_0()
         .flex()
         .items_center()
         .justify_between()

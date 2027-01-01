@@ -16,7 +16,7 @@ use super::dependency_facets::{
 use super::dependency_insights::{
     DependencyColumn, DependencyGroupView, DependencyInventoryBody, DependencyLineView,
     DependencyStatus, Line, NOT_CHECKED_STATUS, compare_optional_versions, ecosystem_tag,
-    ecosystem_tone, package_state,
+    ecosystem_tone, licence_label, package_state,
 };
 use super::dependency_policy_form::PackageFactsView;
 use crate::atoms::BadgeTone;
@@ -176,7 +176,11 @@ fn rank_of(profile: Option<DeltaProfile>, delta: &DependencyDelta) -> (NeedGroup
         .map_or((NeedGroup::NotChecked, RiskGroup::Unassessed, NOT_CHECKED_STATUS), |profile| {
             (profile.need, profile.risk, profile.cell.status)
         });
-    (delta_state(need, status, delta).0, risk)
+    let need = match delta_state(need, status, delta).0 {
+        NeedGroup::NotChecked | NeedGroup::Fine if delta.from.is_none() => NeedGroup::Added,
+        need => need,
+    };
+    (need, risk)
 }
 
 fn licence_change(delta: &DependencyDelta) -> Option<String> {
@@ -313,10 +317,14 @@ fn version_lines(version: Option<&str>) -> Vec<String> {
 
 pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
     let delta = &entry.delta;
-    let mut blocks = vec![
-        (copy::COMMON_BASE.as_str(), version_lines(delta.from.as_deref())),
-        (copy::COMMON_HEAD.as_str(), version_lines(delta.to.as_deref())),
-    ];
+    let mut blocks = if entry.kind == DeltaKind::Added {
+        arrival_blocks(delta)
+    } else {
+        vec![
+            (copy::COMMON_BASE.as_str(), version_lines(delta.from.as_deref())),
+            (copy::COMMON_HEAD.as_str(), version_lines(delta.to.as_deref())),
+        ]
+    };
     if !delta.introduced.is_empty() {
         blocks.push((
             copy::DEPENDENCY_DELTA_INTRODUCED_TITLE.as_str(),
@@ -326,12 +334,13 @@ pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
     if !delta.fixed.is_empty() {
         blocks.push((copy::DEPENDENCY_DELTA_FIXED_TITLE.as_str(), advisory_lines(&delta.fixed)));
     }
-    let changelog = match (entry.kind, delta.from.as_deref()) {
-        (DeltaKind::Added, _) => copy::DEPENDENCY_DELTA_NO_BASE.to_owned(),
-        (DeltaKind::Removed, Some(from)) => copy::dependency_delta_base_had(from),
-        _ => copy::DEPENDENCY_CHANGELOG_UNAVAILABLE.to_owned(),
-    };
-    blocks.push((copy::DEPENDENCY_DELTA_CHANGELOG_TITLE.as_str(), vec![changelog]));
+    if entry.kind != DeltaKind::Added {
+        let changelog = match (entry.kind, delta.from.as_deref()) {
+            (DeltaKind::Removed, Some(from)) => copy::dependency_delta_base_had(from),
+            _ => copy::DEPENDENCY_CHANGELOG_UNAVAILABLE.to_owned(),
+        };
+        blocks.push((copy::DEPENDENCY_DELTA_CHANGELOG_TITLE.as_str(), vec![changelog]));
+    }
     let version = delta.to.clone().or_else(|| delta.from.clone());
     DependencyDeltaDetailView {
         name: delta.identity.name.clone(),
@@ -340,6 +349,25 @@ pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
         blocks,
         facts: None,
     }
+}
+
+fn arrival_blocks(delta: &DependencyDelta) -> Vec<(&'static str, Vec<String>)> {
+    let license = delta.license.as_ref();
+    let after = license.and_then(|license| license.after.as_deref());
+    let named = licence_label(after, None).or_else(|| after.map(str::to_owned));
+    let manifest = &delta.identity.manifest_path;
+    let hops: Vec<&str> =
+        license.into_iter().flat_map(|license| &license.through).map(|hop| &*hop.name).collect();
+    let way = if hops.is_empty() {
+        copy::dependency_why_direct(manifest)
+    } else {
+        let arrow = format!(" {} ", symbols::ARROW);
+        format!("{manifest}{arrow}{}", hops.join(&arrow))
+    };
+    vec![
+        (copy::COMMON_LICENCE.as_str(), named.into_iter().collect()),
+        (copy::DEPENDENCY_WHY_TITLE.as_str(), vec![way]),
+    ]
 }
 
 fn declared_in(delta: &DependencyDelta) -> String {

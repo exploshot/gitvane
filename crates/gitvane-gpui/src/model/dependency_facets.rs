@@ -54,6 +54,7 @@ pub enum NeedGroup {
     Update,
     NotChecked,
     Fine,
+    Added,
 }
 
 impl NeedGroup {

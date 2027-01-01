@@ -2,10 +2,6 @@ use super::{DEPENDENCY_RELEASES_FAILED, DEPENDENCY_TAG_OTHER, DEPENDENCY_USAGES_
 
 use crate::symbols::{DEPENDENCY_CELL_EMPTY, DEPENDENCY_PURL_AT};
 pub const DEPENDENCY_REVISION_HEAD: &str = "HEAD";
-pub fn dependency_cooldown_days(days: u32) -> String {
-    format!("{days} d")
-}
-
 pub fn dependency_introduced_chip(label: impl std::fmt::Display) -> String {
     format!("+{label}")
 }

@@ -14,10 +14,10 @@ use gitvane_gpui::element_ids::{
     DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR, LABELLED_ROW_LABEL_SELECTOR,
 };
 use gitvane_gpui::model::{
-    AdvisoryVerdict, DependencyAction, DependencyCardView, DependencyColumn, DependencyDetailView,
-    DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryRowView,
-    DependencyLineView, DependencyStatus, ExploreData, ExploreView, FacetGroup, NodeState,
-    PackageFactsView, PackageId, PolicyField, RefSide, StatusNote,
+    AdvisoryVerdict, CardMisfit, DependencyAction, DependencyCardView, DependencyColumn,
+    DependencyDetailView, DependencyInsightsModel, DependencyInventoryBody,
+    DependencyInventoryRowView, DependencyLineView, DependencyStatus, ExploreData, ExploreView,
+    FacetGroup, NodeState, PackageFactsView, PackageId, PolicyField, RefSide, StatusNote,
 };
 use gitvane_gpui::molecules::{dependency_hovercard, inventory_row, labelled_row};
 use gitvane_gpui::organisms::{PolicyHost, PolicyTyped, dependency_detail_pane};
@@ -30,7 +30,7 @@ use crate::support;
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus};
 use gitvane_gpui::model::{FacetValue, NeedGroup, RiskGroup, StatusFacet};
 use shared_types::{
-    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
+    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier, AdvisoryNotice,
     AdvisoryProvenance, AdvisoryRangeKind, AdvisorySeverity, AdvisoryVersionRange, ConstraintKind,
     DeclaredConstraint, DependencyComparison, DependencyDelta, DependencyIdentity,
     DependencyInsight, DependencyInsightStatus, DependencyInventory, DependencyInventoryDiff,
@@ -159,7 +159,10 @@ fn versioned_insight(version: &str) -> DependencyInsight {
     insight
 }
 
-fn card_for(head: DependencyInsight, base: Vec<DependencyInsight>) -> DependencyCardView {
+fn model_for(
+    head: DependencyInsight,
+    base: Vec<DependencyInsight>,
+) -> (DependencyInsightsModel, String) {
     let mut model = scoped();
     let load = model.begin(&[MANIFEST.to_owned()]).expect("a manifest was changed");
     let mut loaded = summary(None);
@@ -168,9 +171,56 @@ fn card_for(head: DependencyInsight, base: Vec<DependencyInsight>) -> Dependency
     let loaded = loaded.compare_with(base).expect("compared");
     assert!(model.apply(load.generation, loaded));
     model.focus_tokens(MANIFEST);
-    let tokens = model.line_tokens(MANIFEST, Some(3), &text);
+    (model, text)
+}
+
+fn shown_card(model: &DependencyInsightsModel, text: &str) -> DependencyCardView {
+    let tokens = model.line_tokens(MANIFEST, Some(3), text);
     assert_eq!(tokens.len(), 1);
     model.token_card(&tokens[0].key).expect("card").clone()
+}
+
+fn card_for(head: DependencyInsight, base: Vec<DependencyInsight>) -> DependencyCardView {
+    let (model, text) = model_for(head, base);
+    shown_card(&model, &text)
+}
+
+#[test]
+fn a_changed_line_keeps_the_known_licence_and_warns_when_the_new_one_does_not_fit() {
+    let mut base = versioned_insight("5.19.2");
+    base.releases.license = Some("MIT".to_owned());
+    let head = versioned_insight("5.19.3");
+    let identity = head.identity.clone();
+    let (mut model, text) = model_for(head, vec![base]);
+    assert_eq!(
+        shown_card(&model, &text).licence,
+        Some(copy::dependency_card_licence_earlier("MIT".to_owned(), "5.19.2"))
+    );
+    let releases = model.begin_token_releases().expect("a resolved row needs releases");
+    let ReleaseFetch::Fetched(mut answer) =
+        evaluated(UpdateStatus::UpToDate, RiskGroup::NoKnownProblem)
+    else {
+        panic!("releases were fetched");
+    };
+    answer.rows[0].identity = identity.clone();
+    answer.rows[0].resolved_version = "5.19.3".to_owned();
+    answer.rows[0].license = Some("Proprietary".to_owned());
+    answer.license_concerns = vec![PackageLicenseConcern {
+        identity,
+        version: "5.19.3".to_owned(),
+        concern: LicenseConcern::NotOpenSource,
+    }];
+    assert!(
+        model.apply_token_releases(releases.generation, ReleaseFetch::Fetched(answer)).is_none()
+    );
+    assert_eq!(
+        shown_card(&model, &text).misfit,
+        Some(CardMisfit {
+            before: Some("MIT".to_owned()),
+            after: "Proprietary".to_owned(),
+            concern: LicenseConcern::NotOpenSource,
+        })
+    );
 }
 
 #[test]
@@ -889,6 +939,11 @@ fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
         advisory("RUSTSEC-1", [("0", "5.19.3"), ("6.0.0", "6.12.0")]),
         advisory("RUSTSEC-2", [("0", "5.19.1"), ("6.0.0", "6.9.0")]),
         advisory("RUSTSEC-3", [("0", "5.19.2"), ("6.0.0", "6.10.0")]),
+        AdvisoryFinding {
+            fixed_versions: Vec::new(),
+            notice: Some(AdvisoryNotice::Unmaintained),
+            ..advisory("RUSTSEC-4", [("0", "9.0.0"), ("10.0.0", "10.1.0")])
+        },
     ];
     let node = DependencyNode {
         identity: identity.clone(),

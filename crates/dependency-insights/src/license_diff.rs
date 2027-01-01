@@ -76,7 +76,7 @@ fn judge(
             through: Vec::new(),
         };
         let indirect = node.is_some_and(|node| node.relation != DependencyRelation::Direct);
-        if indirect && license.is_noteworthy() {
+        if indirect && (delta.from.is_none() || license.is_noteworthy()) {
             let identity =
                 DependencyIdentity { version: Some(to.to_owned()), ..delta.identity.clone() };
             let shortest =

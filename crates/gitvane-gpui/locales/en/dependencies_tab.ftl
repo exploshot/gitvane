@@ -35,6 +35,10 @@ job-loading-dependency-policies = Loading dependency policies
 dependency-section-data = Data
 dependency-section-cooldown = Cooldown
 dependency-cooldown-hold = Hold new releases
+dependency-cooldown-days = { $count ->
+    [one] { $count } day
+   *[other] { $count } days
+}
 dependency-cooldown-bypass = Security fixes bypass
 dependency-group-by-risk = Group by risk
 dependency-compare-refs = Compare refs
@@ -54,7 +58,6 @@ dependency-delta-upgraded = Upgraded
 dependency-delta-downgraded = Downgraded
 dependency-delta-introduced-title = Introduced at head
 dependency-delta-fixed-title = Fixed at head
-dependency-delta-no-base = Not present in the base ref
 dependency-compare-same-ref = Base and head are the same ref
 dependency-compare-same-ref-detail = Pick two different refs to see a diff.
 dependency-compare-pick-base = Choose a base ref
@@ -192,6 +195,8 @@ dependency-help-through = {$direct} brings this package in: update {$direct}
 dependency-help-fixed = Fixed from {$version}
 dependency-help-no-fix = No fixed version is known: look for another package
 dependency-help-unmaintained = Not maintained: look for a replacement
+dependency-help-stays-unmaintained = The “not maintained” notice stays: look for a replacement
+dependency-help-stays-unfixed = Notices without a fixed version stay
 dependency-help-licence = Use another package, or a version with a licence that fits
 dependency-help-update = Update to {$version} or later
 dependency-tree-truncated = The tree was cut at its size limit

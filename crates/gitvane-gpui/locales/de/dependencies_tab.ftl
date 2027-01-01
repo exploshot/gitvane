@@ -34,7 +34,11 @@ dependency-policies-failed = Die Richtlinien für Abhängigkeiten konnten nicht 
 job-loading-dependency-policies = Richtlinien für Abhängigkeiten werden geladen
 dependency-section-data = Daten
 dependency-section-cooldown = Cooldown
-dependency-cooldown-hold = Neue Releases zurückhalten
+dependency-cooldown-hold = Zurückhalten
+dependency-cooldown-days = { $count ->
+    [one] { $count } Tag
+   *[other] { $count } Tage
+}
 dependency-cooldown-bypass = Sicherheitskorrekturen ausgenommen
 dependency-group-by-risk = Nach Risiko gruppieren
 dependency-compare-refs = Refs vergleichen
@@ -54,7 +58,6 @@ dependency-delta-upgraded = Aktualisiert
 dependency-delta-downgraded = Herabgestuft
 dependency-delta-introduced-title = Neu im Head
 dependency-delta-fixed-title = Im Head behoben
-dependency-delta-no-base = Im Basis-Ref nicht vorhanden
 dependency-compare-same-ref = Basis und Head sind derselbe Ref
 dependency-compare-same-ref-detail = Wähle zwei verschiedene Refs, um Unterschiede zu sehen.
 dependency-compare-pick-base = Basis-Ref wählen
@@ -192,6 +195,8 @@ dependency-help-through = {$direct} bringt dieses Paket mit: Aktualisiere {$dire
 dependency-help-fixed = Behoben ab {$version}
 dependency-help-no-fix = Keine behobene Version bekannt: Suche ein anderes Paket
 dependency-help-unmaintained = Nicht gepflegt: Suche einen Ersatz
+dependency-help-stays-unmaintained = Der Hinweis „nicht mehr gepflegt“ bleibt: Ersatz suchen
+dependency-help-stays-unfixed = Hinweise ohne korrigierte Version bleiben
 dependency-help-licence = Nimm ein anderes Paket oder eine Version mit passender Lizenz
 dependency-help-update = Aktualisiere auf {$version} oder neuer
 dependency-tree-truncated = Der Baum wurde an seiner Obergrenze gekürzt

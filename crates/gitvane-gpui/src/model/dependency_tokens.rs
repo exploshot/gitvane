@@ -47,6 +47,12 @@ pub struct CardMisfit {
     pub concern: LicenseConcern,
 }
 
+#[derive(Debug, Default)]
+pub struct TokenReleases {
+    pub rows: Vec<DependencyReleaseRow>,
+    pub license_concerns: Vec<PackageLicenseConcern>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyCardView {
     pub name: String,
@@ -136,7 +142,7 @@ fn advisory_verdict(insight: &DependencyInsight, offline: bool) -> AdvisoryVerdi
 
 struct CardContext<'a> {
     path: &'a str,
-    released: &'a [DependencyReleaseRow],
+    released: &'a TokenReleases,
     offline: bool,
     today: i64,
     concerns: &'a [PackageLicenseConcern],
@@ -162,7 +168,7 @@ impl CardContext<'_> {
             }
             None => (None, Vec::new(), None),
         };
-        let fetched = self.released.iter().find(|fetched| {
+        let fetched = self.released.rows.iter().find(|fetched| {
             fetched.identity == current.identity
                 && Some(fetched.resolved_version.as_str()) == resolved
         });
@@ -175,27 +181,35 @@ impl CardContext<'_> {
         let known = resolved.and_then(|version| {
             self.concerns
                 .iter()
+                .chain(&self.released.license_concerns)
                 .find(|known| known.identity == current.identity && known.version == version)
         });
-        let misfit = current
+        let license = current
             .releases
             .license
-            .clone()
-            .zip(known.filter(|known| known.concern.does_not_fit()))
-            .map(|(after, known)| {
-                let before = before.filter(|before| **before != after).cloned();
-                CardMisfit { before, after, concern: known.concern.clone() }
-            });
-        let license = current.releases.license.as_deref();
-        let licence = licence_label(license, known.map(|known| &known.concern)).or_else(|| {
-            current.releases.license.clone().map(|licence| {
-                if before == Some(&licence) {
-                    copy::dependency_card_licence_unchanged(licence)
-                } else {
-                    licence
-                }
-            })
-        });
+            .as_ref()
+            .or_else(|| fetched.and_then(|fetched| fetched.license.as_ref()));
+        let misfit = license.zip(known.filter(|known| known.concern.does_not_fit())).map(
+            |(after, known)| {
+                let before = before.filter(|before| *before != after).cloned();
+                CardMisfit { before, after: after.clone(), concern: known.concern.clone() }
+            },
+        );
+        let licence = match (license, before.zip(from.as_deref())) {
+            (None, Some((before, from))) => {
+                Some(copy::dependency_card_licence_earlier(before.clone(), from))
+            }
+            _ => licence_label(license.map(String::as_str), known.map(|known| &known.concern))
+                .or_else(|| {
+                    license.map(|licence| {
+                        if before == Some(licence) {
+                            copy::dependency_card_licence_unchanged(licence.clone())
+                        } else {
+                            licence.clone()
+                        }
+                    })
+                }),
+        };
         Some(DependencyCardView {
             misfit,
             name: current.identity.name.clone(),
@@ -256,7 +270,7 @@ impl DependencyTokens {
     pub fn build(
         path: &str,
         insights: &[DependencyInsight],
-        released: &[DependencyReleaseRow],
+        released: &TokenReleases,
         summary: Option<&DependencyDiffSummary>,
         concerns: Option<&Vec<PackageLicenseConcern>>,
     ) -> Self {

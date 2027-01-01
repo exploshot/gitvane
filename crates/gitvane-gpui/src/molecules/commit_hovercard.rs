@@ -35,7 +35,17 @@ fn person(name: &SharedString, email: &SharedString) -> Div {
     div()
         .min_w_0()
         .child(div().child(name.clone()))
-        .child(div().text_color(rgb(palette.text_muted)).child(email.clone()))
+        .child(address(email).text_color(rgb(palette.text_muted)))
+}
+
+fn address(email: &SharedString) -> Div {
+    let line = div().flex().flex_wrap();
+    match email.find('@') {
+        Some(at) => line
+            .child(SharedString::from(email[..at].to_owned()))
+            .child(SharedString::from(email[at..].to_owned())),
+        None => line.child(email.clone()),
+    }
 }
 
 pub fn identity(
@@ -163,9 +173,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
     ));
     let committer = hovercard_field(copy::COMMIT_CARD_COMMITTER)
         .child(person(&card.committer, &card.committer_email));
-    let identities = layout::row(px(theme::SPACE_8_PX))
-        .child(layout::flexible().child(author))
-        .child(layout::flexible().child(committer));
+    let identities = layout::column(px(theme::SPACE_8_PX)).child(author).child(committer);
     let content =
         v_flex().text_size(px(theme::sized(theme::TYPE_CAPTION_PX))).children(body).child(
             layout::column(px(theme::SPACE_8_PX))

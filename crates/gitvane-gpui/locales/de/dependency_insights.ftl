@@ -161,6 +161,7 @@ dependency-card-clean-date = · Stand { $date }
 dependency-card-reason-offline = Offline, keine Daten auf diesem Computer
 dependency-card-reason-version = Die Version ist nicht lesbar
 dependency-card-reason-package = Keine Daten zu diesem Paket
+dependency-card-licence-earlier = { $licence } (in { $version })
 dependency-card-licence-unchanged = { $licence }, unverändert
 dependency-card-released = Erschienen { $age }
 dependency-card-locked = festgelegt: { $version }

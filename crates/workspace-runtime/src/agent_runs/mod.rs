@@ -669,8 +669,17 @@ async fn transition_record_async(
     record: &AgentRunRecord,
     transition: RunTransition,
 ) -> Result<AgentRun> {
-    let now = now_ms()?.max(record.run.updated_at_ms);
-    let (next, step) = apply_run_transition(record, &transition, now)?;
+    transition_record_at(store, record, transition, now_ms()?).await
+}
+
+async fn transition_record_at(
+    store: &SqlStore,
+    record: &AgentRunRecord,
+    transition: RunTransition,
+    at_ms: i64,
+) -> Result<AgentRun> {
+    let at_ms = at_ms.max(record.run.updated_at_ms);
+    let (next, step) = apply_run_transition(record, &transition, at_ms)?;
     store.transition_agent_run(record.run.run_id, record.run.revision, next, step).await
 }
 

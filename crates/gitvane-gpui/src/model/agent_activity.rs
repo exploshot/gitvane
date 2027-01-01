@@ -6,7 +6,7 @@ use shared_types::agent_tooling::{ToolCallRecord, ToolDecision};
 use shared_types::{RunState, RunStepKind, RunStepState};
 use workspace_runtime::{ReadableKind, ReadableLine};
 
-use super::agent_runs::{internal_phase, step_kind_label, stop_unseen};
+use super::agent_runs::{internal_phase, step_kind_label};
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
 use crate::copy;
 use crate::messages::escape_control;
@@ -188,7 +188,7 @@ fn end_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
         RunState::Cancelled => (ActivityKind::Stopped, copy::AGENT_RUN_TAIL_STOPPED.to_owned()),
         _ => return None,
     };
-    Some(ActivityRow { kind, at_ms: (!stop_unseen(run)).then_some(run.updated_at_ms), text })
+    Some(ActivityRow { kind, at_ms: Some(run.updated_at_ms), text })
 }
 
 pub fn activity_rows<'a>(

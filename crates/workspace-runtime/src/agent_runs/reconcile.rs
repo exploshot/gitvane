@@ -88,6 +88,19 @@ impl RunServices {
                         Err(error) => return Err(error),
                     }
                 };
+                let lost_since = if !owner_live
+                    && matches!(
+                        record.run.state,
+                        RunState::Preparing
+                            | RunState::Running
+                            | RunState::Pausing
+                            | RunState::Cancelling
+                            | RunState::RecoveryBlocked
+                    ) {
+                    Some(self.last_sign_of_life(&record).await?)
+                } else {
+                    None
+                };
                 let mut unavailable = self.record_refusal(&record);
                 if owner_live {
                     live_agents.insert(record.run.run_id);
@@ -107,7 +120,7 @@ impl RunServices {
                     && matches!(record.run.state, RunState::Preparing | RunState::RecoveryBlocked)
                     && record.run.worktree_id.is_none()
                 {
-                    match self.recover_orphan(&record).await {
+                    match self.recover_orphan(&record, lost_since).await {
                         Ok(Some(recovered)) => {
                             record = recovered;
                             report.settled =
@@ -277,7 +290,12 @@ impl RunServices {
                 };
                 let mut settled = match transition {
                     Some(transition) => {
-                        let next = self.terminal_transition(&record, transition).await?;
+                        let next = match lost_since {
+                            Some(at_ms) => {
+                                self.terminal_transition_at(&record, transition, at_ms).await?
+                            }
+                            None => self.terminal_transition(&record, transition).await?,
+                        };
                         report.settled = report.settled.checked_add(1).ok_or_else(persistence)?;
                         next
                     }
@@ -805,7 +823,11 @@ impl RunServices {
                 record.run.run_id,
                 record.run.revision,
                 RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
-                now_ms()?.max(record.run.updated_at_ms),
+                match lost_since {
+                    Some(at_ms) => at_ms,
+                    None => now_ms()?,
+                }
+                .max(record.run.updated_at_ms),
             )
             .await?;
         Ok(Some(recovered))

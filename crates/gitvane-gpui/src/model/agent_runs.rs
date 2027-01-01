@@ -366,7 +366,7 @@ fn built_in_tool_refused(cause: &AgentRunOutputInvalidCause) -> bool {
     )
 }
 
-pub(super) fn stop_unseen(run: &AgentRun) -> bool {
+fn stop_unseen(run: &AgentRun) -> bool {
     matches!(run.failure, Some(RunFailure::AppClosed | RunFailure::AppClosedLeftoversEnded))
 }
 
@@ -2120,7 +2120,7 @@ impl AgentRunsModel {
     }
 
     pub fn duration_label(&self, now_seconds: i64) -> Option<String> {
-        let run = self.selected_run().filter(|run| !stop_unseen(run))?;
+        let run = self.selected_run()?;
         let end = match RunGroup::of(run.state) {
             RunGroup::Finished | RunGroup::NeedsYou => run.updated_at_ms / MILLIS_PER_SECOND,
             RunGroup::Active | RunGroup::Queued => now_seconds,

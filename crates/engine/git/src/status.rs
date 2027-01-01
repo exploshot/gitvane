@@ -579,7 +579,14 @@ fn changed_paths(entries: Vec<StatusEntry>, include_staged: bool) -> Result<Vec<
 }
 
 pub(crate) fn worktree_status_entries(repo: &Repository) -> Result<Vec<StatusEntry>, Error> {
-    status_entries(repo, &UntrackedFilesMode::Normal, true, &|| Ok(()))
+    checked_worktree_status_entries(repo, &|| Ok(()))
+}
+
+pub(crate) fn checked_worktree_status_entries(
+    repo: &Repository,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<StatusEntry>, Error> {
+    status_entries(repo, &UntrackedFilesMode::Normal, true, checkpoint)
 }
 
 #[derive(Clone, Copy)]

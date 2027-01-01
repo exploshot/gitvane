@@ -78,7 +78,8 @@ pub fn agent_worktree_changes(
         .map_err(|error| git_err(OPERATION, error))?
         .id();
     let mut dirty = Vec::new();
-    for entry in crate::status::worktree_status_entries(&repo)? {
+    let entries = crate::status::checked_worktree_status_entries(&repo, checkpoint)?;
+    for entry in entries {
         checkpoint()?;
         for path in [Some(entry.path), entry.orig_path].into_iter().flatten() {
             let mut path = crate::path_identity::decode(&path)?;

@@ -974,7 +974,9 @@ pub fn apply_run_transition(
     let mut next = current.clone();
     next.run.state = to;
     next.run.revision = current.run.revision.checked_add(1).ok_or_else(persistence)?;
-    next.run.updated_at_ms = now_ms;
+    if !matches!((transition, from), (RunTransition::Cleanup(_), Completed | Failed | Cancelled)) {
+        next.run.updated_at_ms = now_ms;
+    }
     match transition {
         RunTransition::Prepare { lease_id, fence, owner_instance_id } => {
             if lease_id.is_empty() || owner_instance_id.is_empty() {

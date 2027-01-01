@@ -42,6 +42,7 @@ const LEASE_CHILD_RUN: &str = "GITVANE_GUARD_LEASE_RUN";
 const LEASE_CHILD_OWNER: &str = "GITVANE_GUARD_LEASE_OWNER";
 const LEASE_CHILD_MARKER: &str = "guard-lease-held ";
 const WAITING_RESET_MS: i64 = i64::MAX;
+const RESTART_GAP: Duration = Duration::from_millis(20);
 const UNREAD_RESULT: &str = "result nobody opened";
 const ADMISSION_LIMIT: usize = 1;
 const ADMISSION_POLLS: usize = 200;
@@ -533,9 +534,12 @@ async fn a_run_whose_lease_holder_was_killed_settles_after_restart() {
     let (holder, lease) = spawn_lease_holder(&fixture, run_id);
     let ActiveWorktreeRun { checkout, .. } = start(&fixture, &queued, &lease).await;
     kill(holder);
+    let last_sign = stored(&fixture, run_id).await.run.updated_at_ms;
+    std::thread::sleep(RESTART_GAP);
     let report = with_guest_runner(&fixture).reconcile().await.expect("restart reconciliation");
     assert_eq!((report.examined, report.settled), (1, 2));
-    assert_ended(&fixture, run_id, RunFailure::AppClosed).await;
+    let ended = assert_ended(&fixture, run_id, RunFailure::AppClosed).await;
+    assert_eq!((ended.run.updated_at_ms, ended.ended_at_ms), (last_sign, Some(last_sign)));
     assert!(checkout.join(CLEANUP_DIRTY_FILE).exists());
 }
 

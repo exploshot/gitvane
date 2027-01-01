@@ -9,6 +9,29 @@ impl RunServices {
         self.terminal_transition_with_artifacts(current, transition, None).await
     }
 
+    pub(super) async fn terminal_transition_at(
+        &self,
+        current: &AgentRunRecord,
+        transition: RunTransition,
+        at_ms: i64,
+    ) -> Result<AgentRun> {
+        let run = transition_record_at(self.store.as_ref(), current, transition, at_ms).await?;
+        self.settlement_notify.notify_waiters();
+        Ok(run)
+    }
+
+    pub(super) async fn last_sign_of_life(&self, record: &AgentRunRecord) -> Result<i64> {
+        let detail = self
+            .store
+            .get_agent_run_detail(record.run.run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+            .await?;
+        Ok(detail
+            .egress_allowed
+            .iter()
+            .map(|allowed| allowed.observed_at_ms)
+            .fold(record.run.updated_at_ms, i64::max))
+    }
+
     pub(super) async fn terminal_transition_with_artifacts(
         &self,
         current: &AgentRunRecord,

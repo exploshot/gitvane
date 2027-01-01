@@ -127,12 +127,6 @@ impl Render for RepositoryView {
                 }
             }
         }
-        self.ref_blur.get_or_insert_with(|| {
-            cx.on_focus_out(&self.ref_focus, window, |this, _, _, cx| {
-                this.history_deps_mut().set_ref_menu(None);
-                cx.notify();
-            })
-        });
         let entity = cx.entity();
         let (on_issue, _) = self.card_actions(&entity);
         let issue_card = self.issue_card_host(&entity, &on_issue);

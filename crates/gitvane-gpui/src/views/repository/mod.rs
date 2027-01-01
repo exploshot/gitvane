@@ -505,7 +505,6 @@ pub struct RepositoryView {
     surface_was_open: bool,
     branch_blur: Option<Subscription>,
     ref_focus: FocusHandle,
-    ref_blur: Option<Subscription>,
     context_return: ContextReturn,
     diff: DiffModel,
     review_diff: DiffModel,
@@ -863,7 +862,6 @@ impl RepositoryView {
             surface_was_open: false,
             branch_blur: None,
             ref_focus: cx.focus_handle(),
-            ref_blur: None,
             context_return: ContextReturn::default(),
             diff: DiffModel::default(),
             review_diff: DiffModel::default(),
@@ -1205,6 +1203,7 @@ impl RepositoryView {
         self.dismiss_issue_card();
         self.toolbar_menu = None;
         self.open_row_menu = None;
+        self.history_deps_mut().set_ref_menu(None);
         RepositorySurfaces {
             commands: &mut self.commands,
             operations: &mut self.operations,

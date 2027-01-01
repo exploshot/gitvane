@@ -42,7 +42,7 @@ fn open_base_panel(mounted: &mut Mounted<'_>) {
 }
 
 #[test]
-fn the_ref_panel_picks_by_keyboard_and_closes_when_the_focus_leaves() {
+fn the_ref_panel_survives_an_inactive_window_and_closes_with_its_view() {
     let root = tempfile::tempdir().expect("directory");
     let repository = root.path().join("repository");
     git(root.path(), &["init", "--quiet", "--initial-branch", MAIN_BRANCH, "repository"]);
@@ -81,6 +81,19 @@ fn the_ref_panel_picks_by_keyboard_and_closes_when_the_focus_leaves() {
         move |mounted| mounted.present(listed.clone()),
         "the focus did not return to the trigger",
     );
+    mounted.cx.deactivate_window();
+    mounted.redraw();
+    mounted.cx.update(|window, _| window.activate_window());
+    mounted.redraw();
+    assert!(mounted.present(choice.clone()), "losing the window focus closed the ref panel");
+    click_support::click(mounted.cx, choice.clone());
+    mounted.redraw();
+    assert!(!mounted.present(choice.clone()), "the clicked ref was not picked");
+    mounted.wait_until(
+        |mounted| mounted.present(DEPENDENCIES_DELTA_SUMMARY_SELECTOR.to_owned()),
+        "no comparison after the clicked ref",
+    );
+    open_base_panel(&mut mounted);
     view.update(mounted.cx, |view, cx| view.show_subview(RepositorySubview::History, cx));
     mounted.redraw();
     view.update(mounted.cx, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));

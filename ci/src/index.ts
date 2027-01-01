@@ -198,6 +198,7 @@ const SIDE_BY_SIDE_LINTS = 2
 const SIDE_BY_SIDE_CARGO_PROCESSES = 3
 const EXECUTED_DIRECTORY = '/tmp/executed'
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
+const RUSTC_TOKENS_YIELD_VARIABLE = 'NGG_RUSTC_TOKENS_YIELD'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const PACKAGE_TEST_BUILD = '--build'
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
@@ -278,16 +279,17 @@ const DAEMON_ARTIFACT_TEST = 'daemon_artifact'
 const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
+const DAEMON_ARTIFACT_SHARED_TYPES_TARGET = 'shared_types_integration'
 // One package set, so cargo unifies features once for all musl tests.
 const MUSL_TEST_PACKAGES = [DAEMON_PACKAGE, DAEMON_ARTIFACT_SHARED_TYPES, DAEMON_ARTIFACT_REMOTE].flatMap(name => ['-p', name])
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
+const yieldingRustc = (container: Container): Container => container.withEnvVariable(RUSTC_TOKENS_YIELD_VARIABLE, '1')
 const clippyProduction = (container: Container): Container => container.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_CHECKS.flat(), '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS])
 const clippyPackages = (container: Container, packages: string[]): Container => {
   const linted = container.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...packages.flatMap(name => ['-p', name]), '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS])
   const production = PRODUCTION_CHECKS.filter(([, name]) => packages.includes(name)).flat()
   return production.length === 0 ? linted : linted.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...production, '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS])
 }
-const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
@@ -811,6 +813,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const jobs = await this.probedCargoJobs(source, cargoJobs)
     const lint = this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_CHECK_CACHE}`, jobs)
     return this.withRustcTokens(this.withLaneRunId(lint, runId), rustcTokens, MUSL_SHARD_RUSTC_TOKENS_VOLUME)
+      .with(yieldingRustc)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--keep-going', '--target', MUSL_LINT_TARGET, ...CLIPPY_DENY_WARNINGS])
       .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--message-format=json', '--', '-D', 'warnings'])
       .stdout()
@@ -824,7 +827,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private daemonArtifactTestArguments(name: string, target: string): string[] {
     const testArgs = name === DAEMON_ARTIFACT_SHARED_TYPES
-      ? ['--test', 'shared_types_integration', '--no-fail-fast', '--', `${DAEMON_ARTIFACT_TEST}::`]
+      ? ['--test', DAEMON_ARTIFACT_SHARED_TYPES_TARGET, '--no-fail-fast', '--', `${DAEMON_ARTIFACT_TEST}::`]
       : ['--test', DAEMON_ARTIFACT_TEST, '--no-fail-fast']
     return [...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', ...MUSL_TEST_PACKAGES, '--target', target, ...testArgs]
   }
@@ -844,6 +847,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withEnvVariable('CARGO_PROFILE_TEST_OPT_LEVEL', MUSL_DAEMON_TEST_OPT_LEVEL)
       .withEnvVariable('CARGO_PROFILE_TEST_DEBUG', MUSL_DAEMON_TEST_DEBUG)
       .withEnvVariable('CARGO_PROFILE_TEST_STRIP', MUSL_DAEMON_TEST_STRIP)
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', ...MUSL_TEST_PACKAGES, '--target', target, ...[...MUSL_DAEMON_TESTS, DAEMON_ARTIFACT_SHARED_TYPES_TARGET, DAEMON_ARTIFACT_TEST].flatMap(name => ['--test', name]), '--no-run'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', ...MUSL_TEST_PACKAGES, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_SHARED_TYPES, target))
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_REMOTE, target))
@@ -1049,6 +1053,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     ].join('; ')
     const rust = this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs), CARGO_GIT_CREDENTIAL_VOLUME)
     return this.withRustcTokens(this.withLaneRunId(this.withGnuGateLinker(rust), runId), rustcTokens, MUSL_SHARD_RUSTC_TOKENS_VOLUME)
+      .with(yieldingRustc)
       .withDirectory(GIT_CREDENTIAL_PREFIX, this.gitCredentialBinary())
       .withExec(['sh', '-ec', command])
       .stdout()
@@ -1626,7 +1631,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const runShards = sharesTokens ? limitConcurrency(shardConcurrency) : runCargo
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} lease_slots=${capacity.lease_slots} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency} cargo_concurrency=${sizing.cargoConcurrency} shared_rustc_tokens=${rustcTokens ?? 0}`
     const gateRust = (volume: string): Container => this.withRustcTokens(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, volume)), runId), rustcTokens)
-    const lint = gateRust(CARGO_CLIPPY_VOLUME)
+    const yieldingGateRust = (volume: string): Container => gateRust(volume).with(yieldingRustc)
+    const lint = (tests ? yieldingGateRust : gateRust)(CARGO_CLIPPY_VOLUME)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
     const formatted = lint.withExec(['cargo', 'fmt', '--all', '--', '--check'])
     const rust = gateRust(CARGO_SHARDED_TEST_VOLUME)
@@ -1639,7 +1645,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const clippyLane = (): Promise<string> => runLint(clippy)
     const workspaceRust = (): Promise<string> => prepared.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
       .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
-      .withExec(PRODUCTION_BINARIES_BUILD)
       .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
       .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${DAEMON_PACKAGE}`, '/e2e-output/gitvane-daemon'])
       .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
@@ -1666,12 +1671,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, `/src/crates/workspace-runtime/tests/fixtures/${pins}`)
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', ...profile, '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', `guest_layers::${name}`, '--exact', '--ignored'])
       .stdout()
-    const guestPinsRelease = (): Promise<string> => guestPinsTest(gateRust(CARGO_TARGET_VOLUME)
+    const guestPinsRelease = (): Promise<string> => guestPinsTest(yieldingGateRust(CARGO_TARGET_VOLUME)
       .withEnvVariable(GUEST_PINS_RELEASE_LTO_VARIABLE, GUEST_PINS_RELEASE_LTO)
       .withEnvVariable(GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE, GUEST_PINS_RELEASE_OPT_LEVEL)
       .withEnvVariable(GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE, GUEST_PINS_RELEASE_CODEGEN_UNITS), 'missing-dev-pins.txt', 'release_build_ignores_invalid_dev_override', ['--release'])
     const guestPinsBoth = (): Promise<string> => verifyLanes(timedTasks([
-      { name: 'guestPins', run: () => guestPinsTest(gateRust(CARGO_GUEST_PINS_VOLUME), 'dev_guest_image_pins.txt', 'debug_override_embeds_and_fetches_dev_pins') },
+      { name: 'guestPins', run: () => guestPinsTest(yieldingGateRust(CARGO_GUEST_PINS_VOLUME), 'dev_guest_image_pins.txt', 'debug_override_embeds_and_fetches_dev_pins') },
       { name: 'guestPinsRelease', run: guestPinsRelease },
     ]), { maxConcurrent: sharesTokens && sideBySideTokens === undefined ? GUEST_PINS_CONCURRENT_BUILDS : 1, reportAll: true, timeoutMs })
     const runRust = async (): Promise<string> => {
@@ -1684,11 +1689,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         { name: 'acceptance', run: () => rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() },
       ]
       const besideLanes = sideBySideTokens === undefined ? [] : volumeLanes.filter(({ name }) => name !== 'clippy')
+      const ownVolumeLanes = besideLanes.filter(({ name }) => name === 'guestPinsBoth')
       const inTurn = (lanes: typeof volumeLanes) => () => verifyLanes(timedTasks(lanes.map(({ name, run }) => ({ name, run: () => runLint(run) }))), { maxConcurrent: 1, reportAll: true, timeoutMs })
       const rustTasks = [
         { name: 'shards', run: () => this.runPreparedTestShards(prepared, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs, runShards, shardConcurrency) },
         { name: 'volume', run: inTurn(volumeLanes.filter(lane => !besideLanes.includes(lane))) },
-        ...(besideLanes.length > 0 ? [{ name: 'besideVolume', run: inTurn(besideLanes) }] : []),
+        ...(besideLanes.length > 0 ? [{ name: 'besideVolume', run: inTurn(besideLanes.filter(lane => !ownVolumeLanes.includes(lane))) }] : []),
+        ...ownVolumeLanes.map(lane => ({ name: lane.name, run: () => verifyLanes(timedTasks([lane]), { maxConcurrent: 1, reportAll: true, timeoutMs }) })),
         ...nixTasks,
       ]
       return verifyLanes(rustTasks, { maxConcurrent: rustTasks.length, reportAll: true, timeoutMs })

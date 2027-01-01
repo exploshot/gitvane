@@ -128,7 +128,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertNotIn('gates.reduce(', run)
         self.assertIn('maxConcurrent: concurrentGates, reportAll: true, timeoutMs', run)
         self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
-        self.assertIn('const lint = gateRust(CARGO_CLIPPY_VOLUME)', verify_body)
+        self.assertIn('const lint = (tests ? yieldingGateRust : gateRust)(CARGO_CLIPPY_VOLUME)', verify_body)
         self.assertIn("concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || cargoLaneGates.length > 0)]])", verify_body)
         self.assertNotIn('laneGateSteps', source)
         self.assertNotIn('laneOnlyBody', source)

@@ -26,8 +26,8 @@ class RustcTokenTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
 
-    def start(self, package, count, code=RECORDER, arguments=('--crate-name', 'sample')):
-        environment = {**os.environ, 'CARGO_PKG_NAME': package,
+    def start(self, package, count, code=RECORDER, arguments=('--crate-name', 'sample'), extra=()):
+        environment = {**os.environ, **dict(extra), 'CARGO_PKG_NAME': package,
                        rustc_tokens.DIRECTORY_VARIABLE: str(self.directory),
                        rustc_tokens.COUNT_VARIABLE: str(count)}
         process = subprocess.Popen([WRAPPER, sys.executable, '-c', code, *arguments], env=environment,
@@ -63,6 +63,26 @@ class RustcTokenTests(unittest.TestCase):
         first.kill()
         self.assertEqual(json.loads(second.communicate(timeout=60)[0])[0], HEAVY)
 
+    def test_a_yielding_compiler_lets_a_later_one_take_the_next_free_token(self):
+        holding = 'import time; print("on", flush=True); time.sleep(60)'
+        first = self.start('store', 1, holding)
+        self.assertEqual(first.stdout.readline(), 'on\n')
+        yielding = self.start('store', 1, extra={rustc_tokens.YIELD_VARIABLE: '1'})
+        time.sleep(0.5)
+        later = self.start('store', 1)
+        time.sleep(0.5)
+        first.kill()
+        first_class = json.loads(later.communicate(timeout=60)[0])
+        yielded = json.loads(yielding.communicate(timeout=60)[0])
+        self.assertLess(first_class[1], yielded[1])
+
+    def test_yielding_compilers_run_when_nobody_else_waits(self):
+        yields = {rustc_tokens.YIELD_VARIABLE: '1'}
+        started = [self.start(package, 3, extra=yields) for package in [WIDE, HEAVY, 'store']]
+        for process in started:
+            process.communicate(timeout=60)
+        self.assertEqual([process.returncode for process in started], [0, 0, 0])
+
     def test_version_and_target_probes_take_no_token(self):
         for arguments in (['-vV'], ['-', '--crate-name', rustc_tokens.CARGO_PROBE_CRATE, '--print=cfg']):
             self.assertFalse(rustc_tokens.compiles(['rustc', *arguments]))
@@ -86,8 +106,9 @@ class RustcTokenTests(unittest.TestCase):
         body = body[:body.index('\n  }\n')]
         for variable in (rustc_tokens.DIRECTORY_VARIABLE, rustc_tokens.COUNT_VARIABLE, 'RUSTC_WRAPPER'):
             self.assertIn(f"'{variable}'", body)
+        self.assertIn(f"RUSTC_TOKENS_YIELD_VARIABLE = '{rustc_tokens.YIELD_VARIABLE}'", source)
         self.assertGreaterEqual(len(re.findall(r'this\.withRustcTokens\(', source)), 2)
-        self.assertGreaterEqual(source.count('gateRust('), 4)
+        self.assertGreaterEqual(len(re.findall(r'[gG]ateRust\(', source)), 4)
 
 
 if __name__ == '__main__':

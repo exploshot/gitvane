@@ -308,6 +308,7 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIn('sharesTokens && sideBySideTokens === undefined ? GUEST_PINS_CONCURRENT_BUILDS : 1', body)
         self.assertIn("volumeLanes.filter(({ name }) => name !== 'clippy')", body)
         self.assertIn('maxConcurrent: rustTasks.length', body)
+        self.assertIn("besideLanes.filter(({ name }) => name === 'guestPinsBoth')", body)
 
     def test_musl_shard_lanes_share_their_own_rustc_tokens(self):
         source = (ROOT / 'ci/src/index.ts').read_text()

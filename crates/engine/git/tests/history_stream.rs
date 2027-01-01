@@ -1,5 +1,6 @@
 use engine_git::{
-    capture_commit_history_snapshot, get_commit_graph_from_snapshot, stream_commit_history,
+    capture_commit_history_snapshot, capture_first_window_preview, get_commit_graph_from_snapshot,
+    stream_commit_history,
 };
 use git2::{Oid, Repository, Signature, Time};
 use shared_errors::Error;
@@ -239,4 +240,32 @@ fn a_move_of_more_files_than_are_compared_still_finds_the_exact_renames() {
     assert_eq!(nodes.len(), 1);
     let churn = engine_git::commit_churn(&snapshot, &nodes, || Ok(())).unwrap();
     assert_eq!(churn, vec![(0, 0)]);
+}
+
+#[test]
+fn the_preview_orders_a_stack_of_one_second_child_before_parent() {
+    let (directory, repo) = test_support::repository();
+    let mut stack: Vec<Oid> = Vec::new();
+    for branch in ["bottom", "middle", "top"] {
+        let parents = stack.last().copied().into_iter().collect::<Vec<_>>();
+        let oid = (0..)
+            .map(|attempt| {
+                let signature =
+                    Signature::new("Author", "author@example.test", &Time::new(500, 0)).unwrap();
+                let message = format!("{branch} {attempt}");
+                commit_blob_tree(&repo, None, &parents, &[], &message, &signature)
+            })
+            .find(|oid| parents.iter().all(|parent| oid < parent))
+            .unwrap();
+        repo.reference(&format!("refs/heads/{branch}"), oid, false, "stack").unwrap();
+        stack.push(oid);
+    }
+    repo.set_head("refs/heads/top").unwrap();
+
+    let (nodes, _) =
+        capture_first_window_preview(directory.path().to_str().unwrap(), None, &[]).unwrap();
+
+    let shown = nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
+    let expected = stack.iter().rev().map(Oid::to_string).collect::<Vec<_>>();
+    assert_eq!(shown, expected);
 }

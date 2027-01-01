@@ -5,7 +5,7 @@ use shared_errors::{Error, HistoryIndexRetry};
 use shared_types::{CommitNode, GraphSeedFilter};
 
 use crate::commit_graph::{capture_refs_with_unnamed_heads, capture_unfiltered_and_selected_refs};
-use crate::commit_graph::{commit_node, commit_node_from};
+use crate::commit_graph::{commit_node, commit_node_from, order_commit_window};
 use crate::history_topology::CommitGraphFile;
 use crate::log_walk::{LogOrder, LogRange, LogWalker};
 use crate::repository::{git_err, open_captured_repository};
@@ -620,22 +620,23 @@ pub fn capture_first_window_preview(
     for tip in &tips {
         enqueue_preview_commit(&repository, *tip, &mut queued, &mut frontier, &mut pending)?;
     }
-    let mut emitted = HashSet::with_capacity(PREVIEW_WINDOW_ROWS);
+    let mut emitted = HashMap::with_capacity(PREVIEW_WINDOW_ROWS);
     let mut nodes = Vec::with_capacity(PREVIEW_WINDOW_ROWS);
     while nodes.len() < PREVIEW_WINDOW_ROWS {
         let Some((_, oid)) = frontier.pop() else { break };
         let commit = pending.remove(&oid).ok_or_else(|| invalid(INVALID_ORDER))?;
         let parent_ids = commit.parent_ids().collect::<Vec<_>>();
-        if parent_ids.iter().any(|parent| emitted.contains(parent)) {
+        let second = commit.time().seconds();
+        if parent_ids.iter().any(|parent| emitted.get(parent).is_some_and(|time| *time > second)) {
             return Ok((Vec::new(), snapshot.graph_refs()));
         }
         nodes.push(commit_node_from(&commit)?);
-        emitted.insert(oid);
+        emitted.insert(oid, second);
         for parent in parent_ids {
             enqueue_preview_commit(&repository, parent, &mut queued, &mut frontier, &mut pending)?;
         }
     }
-    Ok((nodes, snapshot.graph_refs()))
+    Ok((order_commit_window(nodes)?, snapshot.graph_refs()))
 }
 
 fn enqueue_preview_commit<'repo>(

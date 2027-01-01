@@ -68,20 +68,24 @@ pub(super) async fn mcp_host_resolution(
         }
     }
     let liveness = handle.inspect_micro_vm().await?;
-    if matches!(
-        &liveness,
-        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-            GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
-                | GuestExit::SubscriptionRefreshFailed
-                | GuestExit::ModelKeyRefused { .. }
-        ))
-    ) {
+    if ended_run(&liveness) {
         return Ok(Some(DoorbellOutcome::RunEnded));
     }
     if let Some(failure) = guest_exit_failure(handle, signal, &liveness).await? {
         return Ok(Some(DoorbellOutcome::Failed(failure)));
     }
     Ok(Some(DoorbellOutcome::Failed(relay_failure_for_liveness(signal, &liveness))))
+}
+
+fn ended_run(liveness: &RunnerLiveness) -> bool {
+    matches!(
+        liveness,
+        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+            GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
+                | GuestExit::SubscriptionRefreshFailed
+                | GuestExit::ModelKeyRefused { .. }
+        ))
+    )
 }
 
 pub(super) async fn expired_doorbell_outcome(
@@ -353,14 +357,7 @@ pub(super) async fn terminal_doorbell_outcome(
     signal: &McpHostExitSignal,
 ) -> Result<DoorbellOutcome> {
     let liveness = handle.inspect_micro_vm().await?;
-    if matches!(
-        &liveness,
-        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-            GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
-                | GuestExit::SubscriptionRefreshFailed
-                | GuestExit::ModelKeyRefused { .. }
-        ))
-    ) {
+    if ended_run(&liveness) {
         return Ok(DoorbellOutcome::RunEnded);
     }
     if let Some(failure) = guest_exit_failure(handle, signal, &liveness).await? {

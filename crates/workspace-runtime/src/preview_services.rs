@@ -486,26 +486,32 @@ struct Planned {
     build: Option<PreviewPlanBuild>,
 }
 
+fn written_entries(value: &Value) -> Option<Vec<(String, Option<String>)>> {
+    match value {
+        Value::Object(map) => {
+            Some(map.iter().map(|(name, value)| (name.clone(), scalar(value))).collect())
+        }
+        Value::Array(list) => Some(
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(|entry| match entry.split_once('=') {
+                    Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
+                    None => (entry.to_owned(), None),
+                })
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 fn build_arguments(
     source: &Source<'_, '_>,
     value: Option<&Value>,
 ) -> Vec<(String, PreviewPlanValue)> {
-    let entries: Vec<(String, Option<String>)> = match value {
-        Some(Value::Object(map)) => {
-            map.iter().map(|(name, value)| (name.clone(), scalar(value))).collect()
-        }
-        Some(Value::Array(list)) => list
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|entry| match entry.split_once('=') {
-                Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
-                None => (entry.to_owned(), None),
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    entries
+    value
+        .and_then(written_entries)
         .into_iter()
+        .flatten()
         .take(MAX_PREVIEW_PLAN_ENTRIES)
         .filter_map(|(name, value)| {
             let value = value.or_else(|| source.variables.get(&name).cloned())?;
@@ -651,21 +657,13 @@ fn environment(
     }
     let entries: Vec<(String, Option<String>)> = match body.get("environment") {
         None | Some(Value::Null) => Vec::new(),
-        Some(Value::Object(map)) => {
-            map.iter().map(|(name, value)| (name.clone(), scalar(value))).collect()
-        }
-        Some(Value::Array(list)) => list
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|entry| match entry.split_once('=') {
-                Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
-                None => (entry.to_owned(), None),
-            })
-            .collect(),
-        Some(_) => {
-            refusals.add(Refusal::Unreadable);
-            Vec::new()
-        }
+        Some(value) => match written_entries(value) {
+            Some(entries) => entries,
+            None => {
+                refusals.add(Refusal::Unreadable);
+                Vec::new()
+            }
+        },
     };
     for (name, value) in entries {
         let value = value.or_else(|| source.filled.get(&name).cloned()).or_else(|| {

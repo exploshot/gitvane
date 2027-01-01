@@ -21,7 +21,6 @@ pub mod bisect_run;
 pub mod blocking;
 mod bounded_yaml;
 pub mod branch_hygiene;
-pub mod branch_integration;
 pub mod branch_review;
 pub mod build_window;
 pub mod changelog;

@@ -1930,19 +1930,15 @@ fn dispatch_read(
             git_engine::waiting_rebase_step(path).map(ReadResult::WaitingRebaseStep)
         }
         ReadOperation::PreviewBranchIntegration { source_ref, target_ref } => {
-            crate::branch_integration::preview_branch_integration_scoped_impl(
-                path,
-                &source_ref,
-                target_ref.as_deref(),
-            )
-            .map(ReadResult::PreviewBranchIntegration)
+            git_engine::preview_branch_integration_scoped(path, &source_ref, target_ref.as_deref())
+                .map(ReadResult::PreviewBranchIntegration)
         }
         ReadOperation::BranchIntegrationSessions {} => {
-            crate::branch_integration::list_branch_integration_sessions_impl(path)
+            git_engine::list_branch_integration_sessions(path)
                 .map(ReadResult::BranchIntegrationSessions)
         }
         ReadOperation::BranchIntegrationMovedCommits { source_oid, target_oid, offset, limit } => {
-            crate::branch_integration::list_branch_integration_moved_commits_impl(
+            git_engine::list_branch_integration_moved_commits(
                 path,
                 &source_oid,
                 &target_oid,
@@ -1956,7 +1952,7 @@ fn dispatch_read(
             worktree_path,
             request,
             pause,
-        } => crate::branch_integration::get_branch_integration_conflicts_impl(
+        } => git_engine::get_branch_integration_conflicts(
             path,
             source_worktree_path.as_deref(),
             &worktree_path,

@@ -3,11 +3,36 @@ use shared_types::{
     BranchLandedEvidence, BranchWorktreeBinding, BranchWorktreeCleanliness,
 };
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use workspace_runtime::branch_hygiene::{
-    BranchCleanupDecision, BranchCleanupSkipReason, classify, cleanup_plan_guarded,
+    BranchCleanupDecision, BranchCleanupPreparation, BranchCleanupSkipReason, classify,
+    cleanup_plan,
 };
+
+fn cleanup_plan_guarded(
+    report: &BranchHygieneReport,
+    include_ignored: bool,
+    fresh_grace: Duration,
+    leased_paths: Option<&HashSet<String>>,
+) -> Vec<BranchCleanupDecision> {
+    cleanup_plan(report, include_ignored, fresh_grace, leased_paths, &HashSet::new())
+}
+
+fn cleanup_failure() -> shared_errors::Error {
+    shared_errors::Error::Validation { reason: "hard failure".to_owned() }
+}
+
+fn prepared(report: &BranchHygieneReport) -> BranchCleanupPreparation {
+    BranchCleanupPreparation {
+        report: report.clone(),
+        decisions: cleanup_plan_guarded(report, false, Duration::ZERO, Some(&HashSet::new())),
+        preflight_failures: Vec::new(),
+        worktree_logical_bytes: HashMap::new(),
+        measurement_errors: HashMap::new(),
+        cleanup_recovery: Vec::new(),
+    }
+}
 
 #[test]
 fn cleanup_plan_skips_a_worktree_with_a_repository_lease() {
@@ -111,36 +136,24 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
             .count(),
         2
     );
-    let dry = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
-        &report,
+    let dry = workspace_runtime::branch_hygiene::execute_prepared_cleanup(
+        &prepared(&report),
         true,
         false,
-        workspace_runtime::branch_hygiene::CleanupGuard {
-            fresh_grace: Duration::ZERO,
-            leased_paths: Some(&HashSet::new()),
-            protected_branches: &HashSet::new(),
-        },
-        |_| Ok(0),
-        |_| async { Err::<shared_types::MergeCleanup, ()>(()) },
+        |_| async { Err::<shared_types::MergeCleanup, shared_errors::Error>(cleanup_failure()) },
     )
     .await;
     assert!(dry.failures.is_empty());
     assert!(dry.actions.len() >= 8);
     let mut mutations = Vec::new();
-    let run = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
-        &report,
+    let run = workspace_runtime::branch_hygiene::execute_prepared_cleanup(
+        &prepared(&report),
         false,
         false,
-        workspace_runtime::branch_hygiene::CleanupGuard {
-            fresh_grace: Duration::ZERO,
-            leased_paths: Some(&HashSet::new()),
-            protected_branches: &HashSet::new(),
-        },
-        |_| Ok(0),
         |operation| {
             mutations.push(operation);
             async {
-                Ok::<_, ()>(shared_types::MergeCleanup {
+                Ok::<_, shared_errors::Error>(shared_types::MergeCleanup {
                     branch_deleted: true,
                     worktree_removed: None,
                     skipped_reason: None,
@@ -211,16 +224,10 @@ async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
     };
     assert!(report.entries.len() >= 2);
     let mut calls = 0;
-    let run = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
-        &report,
+    let run = workspace_runtime::branch_hygiene::execute_prepared_cleanup(
+        &prepared(&report),
         false,
         false,
-        workspace_runtime::branch_hygiene::CleanupGuard {
-            fresh_grace: Duration::ZERO,
-            leased_paths: Some(&HashSet::new()),
-            protected_branches: &HashSet::new(),
-        },
-        |_| Ok(0),
         |_| {
             calls += 1;
             let index = calls;
@@ -233,7 +240,7 @@ async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
                         cleanup_recovery: Vec::new(),
                     })
                 } else {
-                    Err("hard failure")
+                    Err(cleanup_failure())
                 }
             }
         },
@@ -242,7 +249,7 @@ async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
     assert_eq!(calls, 3);
     assert_eq!(run.failures.len(), 1);
     assert_eq!(run.failures[0].branch_name, "second");
-    assert_eq!(run.failures[0].error, "hard failure");
+    assert_eq!(run.failures[0].error.to_string(), cleanup_failure().to_string());
     assert!(run.actions.len() >= 2);
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "first")));
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "third")));
@@ -383,17 +390,11 @@ async fn ignored_only_landed_worktree_needs_opt_in_and_previews_secret_path() {
         branch_name: "topic".to_owned(),
         reason: BranchCleanupSkipReason::Ignored(vec![".env".to_owned()]),
     }));
-    let dry = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
-        &report,
+    let dry = workspace_runtime::branch_hygiene::execute_prepared_cleanup(
+        &prepared(&report),
         true,
         false,
-        workspace_runtime::branch_hygiene::CleanupGuard {
-            fresh_grace: Duration::ZERO,
-            leased_paths: Some(&HashSet::new()),
-            protected_branches: &HashSet::new(),
-        },
-        |_| Ok(0),
-        |_| async { Err::<shared_types::MergeCleanup, ()>(()) },
+        |_| async { Err::<shared_types::MergeCleanup, shared_errors::Error>(cleanup_failure()) },
     )
     .await;
     assert!(dry.failures.is_empty());
@@ -599,12 +600,7 @@ async fn cleanup_preflight_separates_refusals_and_faults_and_continues() {
                 if detail.contains(admin.to_str().expect("admin path"))
         ));
         let report = workspace_runtime::branch_hygiene::classify(repo_path, &base).expect("report");
-        let decisions = workspace_runtime::branch_hygiene::cleanup_plan_guarded(
-            &report,
-            false,
-            Duration::ZERO,
-            Some(&HashSet::new()),
-        );
+        let decisions = cleanup_plan_guarded(&report, false, Duration::ZERO, Some(&HashSet::new()));
         assert_eq!(decisions.len(), 4);
         assert!(decisions.iter().any(|decision| matches!(
             decision, BranchCleanupDecision::Remove { branch_name, .. } if branch_name == "topic"

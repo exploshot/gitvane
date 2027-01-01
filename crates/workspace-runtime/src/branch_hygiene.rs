@@ -423,7 +423,7 @@ pub fn prepare_cleanup(
 ) -> SharedResult<BranchCleanupPreparation> {
     let mut report = classify_with_threshold(repo_path, base_ref, stale_after_days)?;
     let protected_branches = protected_worktree_bases(repo_path)?;
-    let planned = cleanup_plan_with_protected(
+    let planned = cleanup_plan(
         &report,
         include_ignored,
         fresh_grace,
@@ -531,49 +531,7 @@ fn preflight_refused(error: &Error) -> bool {
     }
 }
 
-pub async fn execute_prepared_cleanup<F, Fut, E>(
-    preparation: &BranchCleanupPreparation,
-    dry_run: bool,
-    include_ignored: bool,
-    mutate: F,
-) -> BranchCleanupRun<E>
-where
-    E: From<Error>,
-    F: FnMut(MutationOperation) -> Fut,
-    Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
-{
-    let mut run = execute_cleanup_decisions(
-        &preparation.report,
-        preparation.decisions.clone(),
-        preparation.cleanup_recovery.clone(),
-        dry_run,
-        include_ignored,
-        |path| preparation.worktree_logical_bytes.get(path.to_str()?).copied(),
-        mutate,
-    )
-    .await;
-    run.failures.extend(preparation.preflight_failures.iter().map(|failure| {
-        BranchCleanupFailure {
-            branch_name: failure.branch_name.clone(),
-            worktree_path: failure.worktree_path.clone(),
-            error: Error::Git { operation: PREFLIGHT_OPERATION, detail: failure.error.clone() }
-                .into(),
-        }
-    }));
-    run
-}
-
-pub fn cleanup_plan_guarded(
-    report: &BranchHygieneReport,
-    include_ignored: bool,
-    fresh_grace: Duration,
-    leased_paths: Option<&HashSet<String>>,
-) -> Vec<BranchCleanupDecision> {
-    let no_protected = HashSet::new();
-    cleanup_plan_with_protected(report, include_ignored, fresh_grace, leased_paths, &no_protected)
-}
-
-fn cleanup_plan_with_protected(
+pub fn cleanup_plan(
     report: &BranchHygieneReport,
     include_ignored: bool,
     fresh_grace: Duration,
@@ -605,67 +563,28 @@ fn cleanup_plan_with_protected(
     decisions
 }
 
-#[derive(Clone, Copy)]
-pub struct CleanupGuard<'a> {
-    pub fresh_grace: Duration,
-    pub leased_paths: Option<&'a HashSet<String>>,
-    pub protected_branches: &'a HashSet<String>,
-}
-
-pub async fn execute_cleanup_guarded<F, Fut, E, M>(
-    report: &BranchHygieneReport,
+pub async fn execute_prepared_cleanup<F, Fut, E>(
+    preparation: &BranchCleanupPreparation,
     dry_run: bool,
     include_ignored: bool,
-    guard: CleanupGuard<'_>,
-    mut measure: M,
-    mutate: F,
-) -> BranchCleanupRun<E>
-where
-    F: FnMut(MutationOperation) -> Fut,
-    Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
-    M: FnMut(&Path) -> SharedResult<u64>,
-{
-    let decisions = cleanup_plan_with_protected(
-        report,
-        include_ignored,
-        guard.fresh_grace,
-        guard.leased_paths,
-        guard.protected_branches,
-    );
-    execute_cleanup_decisions(
-        report,
-        decisions,
-        Vec::new(),
-        dry_run,
-        include_ignored,
-        |path| measure(path).ok(),
-        mutate,
-    )
-    .await
-}
-
-async fn execute_cleanup_decisions<F, Fut, E, M>(
-    report: &BranchHygieneReport,
-    decisions: Vec<BranchCleanupDecision>,
-    cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
-    dry_run: bool,
-    include_ignored: bool,
-    mut measure: M,
     mut mutate: F,
 ) -> BranchCleanupRun<E>
 where
+    E: From<Error>,
     F: FnMut(MutationOperation) -> Fut,
     Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
-    M: FnMut(&Path) -> Option<u64>,
 {
+    let report = &preparation.report;
     let mut actions = Vec::new();
     let mut worktree_logical_bytes = HashMap::new();
-    let mut cleanup_recovery = cleanup_recovery
+    let mut cleanup_recovery = preparation
+        .cleanup_recovery
+        .clone()
         .into_iter()
         .map(|outcome| (outcome.path.clone(), outcome))
         .collect::<BTreeMap<_, _>>();
     let mut failures = Vec::new();
-    for decision in decisions {
+    for decision in preparation.decisions.clone() {
         match decision {
             BranchCleanupDecision::Skip { branch_name, reason } => {
                 actions.push(BranchCleanupAction::Skip { branch_name, reason });
@@ -679,8 +598,9 @@ where
                     actions.push(BranchCleanupAction::WouldRemoveBranch { branch_name });
                     continue;
                 }
-                let measured_bytes =
-                    worktree_path.as_deref().and_then(|path| measure(Path::new(path)));
+                let measured_bytes = worktree_path
+                    .as_deref()
+                    .and_then(|path| preparation.worktree_logical_bytes.get(path).copied());
                 let operation = MutationOperation::CleanupBranch {
                     candidate: MergeCleanupCandidate { branch_name: branch_name.clone(), tip_oid },
                     condition: BranchCleanupCondition::Hygiene {
@@ -721,6 +641,11 @@ where
             }
         }
     }
+    failures.extend(preparation.preflight_failures.iter().map(|failure| BranchCleanupFailure {
+        branch_name: failure.branch_name.clone(),
+        worktree_path: failure.worktree_path.clone(),
+        error: Error::Git { operation: PREFLIGHT_OPERATION, detail: failure.error.clone() }.into(),
+    }));
     BranchCleanupRun {
         actions,
         worktree_logical_bytes,

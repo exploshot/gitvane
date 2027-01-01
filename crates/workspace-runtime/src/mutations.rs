@@ -1748,17 +1748,20 @@ fn dispatch_mutation(
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))
         }
-        MutationOperation::IntegrateBranches { request } => {
-            crate::branch_integration::integrate_branches_impl(data_dir, path, &request)
-                .map(MutationResult::IntegrateBranches)
-        }
+        MutationOperation::IntegrateBranches { request } => git_engine::integrate_branches(
+            path,
+            &request,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            crate::repository_settings::policy_at(data_dir, path)?,
+        )
+        .map(MutationResult::IntegrateBranches),
         MutationOperation::ResolveBranchIntegrationConflicts {
             source_worktree_path,
             worktree_path,
             request,
             pause,
             resolutions,
-        } => crate::branch_integration::resolve_branch_integration_conflicts_impl(
+        } => git_engine::resolve_branch_integration_conflicts(
             path,
             source_worktree_path.as_deref(),
             &worktree_path,
@@ -1768,39 +1771,36 @@ fn dispatch_mutation(
         )
         .map(MutationResult::ResolveBranchIntegrationConflicts),
         MutationOperation::ContinueBranchIntegrationMerge { worktree_path, request } => {
-            crate::branch_integration::continue_branch_integration_merge_impl(
-                data_dir,
+            git_engine::continue_branch_integration_merge(
                 path,
                 &worktree_path,
                 &request,
+                crate::repository_settings::policy_at(data_dir, path)?,
             )
             .map(MutationResult::ContinueBranchIntegrationMerge)
         }
         MutationOperation::AbortBranchIntegrationMerge { worktree_path, request } => {
-            crate::branch_integration::abort_branch_integration_merge_impl(
-                path,
-                &worktree_path,
-                &request,
-            )
-            .map(MutationResult::AbortBranchIntegrationMerge)
+            git_engine::abort_branch_integration_merge(path, &worktree_path, &request)
+                .map(MutationResult::AbortBranchIntegrationMerge)
         }
         MutationOperation::ContinueBranchIntegrationRebase {
             source_worktree_path,
             request,
             pause,
-        } => crate::branch_integration::continue_branch_integration_rebase_impl(
-            data_dir,
+        } => git_engine::continue_branch_integration_rebase(
             path,
             &source_worktree_path,
             &request,
             pause,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::ContinueBranchIntegrationRebase),
         MutationOperation::AbortBranchIntegrationRebase {
             source_worktree_path,
             request,
             pause,
-        } => crate::branch_integration::abort_branch_integration_rebase_impl(
+        } => git_engine::abort_branch_integration_rebase(
             path,
             &source_worktree_path,
             &request,

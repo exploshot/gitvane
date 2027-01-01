@@ -57,9 +57,9 @@ pub struct TreeRowView {
 
 #[derive(Debug, Clone, Copy)]
 pub struct NodeState {
-    pub(super) status: DependencyStatus,
-    pub(super) advisories: u32,
-    pub(super) troubled: bool,
+    pub status: DependencyStatus,
+    pub advisories: u32,
+    pub troubled: bool,
 }
 
 #[derive(Debug)]

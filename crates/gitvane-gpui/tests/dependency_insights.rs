@@ -15,8 +15,8 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::model::{
     AdvisoryVerdict, DependencyAction, DependencyCardView, DependencyColumn, DependencyDetailView,
     DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryRowView,
-    DependencyLineView, DependencyStatus, ExploreData, ExploreView, FacetGroup, PackageFactsView,
-    PackageId, PolicyField, RefSide, StatusNote,
+    DependencyLineView, DependencyStatus, ExploreData, ExploreView, FacetGroup, NodeState,
+    PackageFactsView, PackageId, PolicyField, RefSide, StatusNote,
 };
 use gitvane_gpui::molecules::inventory_row;
 use gitvane_gpui::organisms::{PolicyHost, PolicyTyped, dependency_detail_pane};
@@ -878,7 +878,9 @@ fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
         roots: vec![0],
         truncated: false,
     };
-    let resolved = vec![(status, 0), (status, 1), (status, 2), (status, 3)];
+    let resolved: Vec<_> = (0..4)
+        .map(|advisories| NodeState { status, advisories, troubled: advisories > 0 })
+        .collect();
     assert!(
         state.apply(generation, ExploreData::Tree(tree.clone().into()), resolved.clone()).is_none()
     );

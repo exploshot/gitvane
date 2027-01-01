@@ -1207,18 +1207,15 @@ impl RunServices {
                 Ok(running.run)
             }
             Err(error) => {
-                if matches!(
+                let machine_may_run = matches!(
                     &error,
                     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
-                ) && let Some(mut lease) = account_lease
-                {
-                    lease.preserve_for_recovery()?;
-                }
-                if !matches!(
-                    &error,
-                    Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
-                ) {
+                ) || (stop_unproven(&error)
+                    && self.store.get_agent_run(run_id).await?.run.state == RunState::Cancelling);
+                if !machine_may_run {
                     self.store.release_agent_run_pending_output(run_id).await?;
+                } else if let Some(mut lease) = account_lease {
+                    lease.preserve_for_recovery()?;
                 }
                 let current = self.store.get_agent_run(run_id).await?;
                 let transition = launch_error_transition(&error);
@@ -1596,12 +1593,7 @@ impl RunServices {
         if current.run.state != RunState::Cancelling {
             return result;
         }
-        let settled = if matches!(
-            result,
-            Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
-                | Error::MicroVmTeardown { .. }
-                | Error::PrimaryCleanup { .. })
-        ) {
+        let settled = if result.as_ref().is_err_and(stop_unproven) {
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
         } else {
             RunTransition::confirmed_cancellation(&current.run)
@@ -1625,6 +1617,15 @@ impl RunServices {
             }
         }
     }
+}
+
+fn stop_unproven(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
+            | Error::MicroVmTeardown { .. }
+            | Error::PrimaryCleanup { .. }
+    )
 }
 
 fn unreadable_directory(path: &Path, error: std::io::Error) -> Error {

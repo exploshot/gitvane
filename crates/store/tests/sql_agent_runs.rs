@@ -664,6 +664,36 @@ fn agent_run_failure_site_and_legacy_code_round_trip() {
 }
 
 #[test]
+fn a_pausing_run_can_be_cancelled() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut current = record(11, REPOSITORY, 110);
+    AgentRunRepository::insert(&mut connection, &current).expect("run inserted");
+    let steps = [
+        (RunState::Preparing, RunStepKind::Admission),
+        (RunState::Running, RunStepKind::RunnerStart),
+        (RunState::Pausing, RunStepKind::Pause),
+        (RunState::Cancelling, RunStepKind::Stop),
+    ];
+    for (sequence, (state, kind)) in (2..).zip(steps) {
+        let (mut next, mut step) = advance(&current, state, kind, sequence);
+        if state == RunState::Preparing {
+            next.run.attempt = RunAttempt::new(1);
+            step.attempt = next.run.attempt;
+        }
+        AgentRunRepository::transition(
+            &mut connection,
+            current.run.run_id,
+            current.run.revision,
+            &next,
+            &step,
+        )
+        .expect("legal step");
+        current = next;
+    }
+}
+
+#[test]
 fn agent_run_rejects_illegal_state_and_terminal_mutation() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

@@ -921,61 +921,53 @@ pub fn apply_run_transition(
 ) -> Result<(AgentRunRecord, AgentRunStep)> {
     use RunState::*;
     let from = current.run.state;
-    let (to, kind) = match (from, transition) {
-        (Queued, RunTransition::Prepare { .. }) => (Preparing, RunStepKind::Admission),
-        (Preparing, RunTransition::WorktreeCreated(_)) => (Preparing, RunStepKind::WorktreeCreate),
-        (Preparing | RecoveryBlocked, RunTransition::WorktreeRecovered { .. }) => {
+    let (to, kind) = match transition {
+        RunTransition::Prepare { .. } => (Preparing, RunStepKind::Admission),
+        RunTransition::WorktreeCreated(_) if from == Preparing => {
             (Preparing, RunStepKind::WorktreeCreate)
         }
-        (Preparing, RunTransition::Started(_)) => (Running, RunStepKind::RunnerStart),
-        (Running, RunTransition::EgressDenied) => (Running, RunStepKind::EgressDenied),
-        (Running, RunTransition::PauseRequested) => (Pausing, RunStepKind::Pause),
-        (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
-        (Paused | Idle, RunTransition::ResumeQueued) => (Queued, RunStepKind::Reconcile),
-        (
-            Queued | Preparing | Running | Pausing | Idle | Paused | RecoveryBlocked
-            | WaitingForAccount,
-            RunTransition::CancelRequested,
-        ) => (Cancelling, RunStepKind::Stop),
-        (Cancelling | Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
-        (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
-        (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
-        (Idle, RunTransition::Completed) => (Completed, RunStepKind::Reconcile),
-        (Idle, RunTransition::ParentFlowEnded) => (Failed, RunStepKind::Reconcile),
-        (
-            Running,
-            RunTransition::Failed(
-                RunFailure::RunnerExitCode { .. }
-                | RunFailure::AgentCliExited { .. }
-                | RunFailure::ModelAccountRefused { .. },
-            ),
-        ) => (Failed, RunStepKind::GuestExit),
-        (Running, RunTransition::RecoveryBlocked(RunFailure::AgentCliExited { .. })) => {
+        RunTransition::WorktreeRecovered { .. } => (Preparing, RunStepKind::WorktreeCreate),
+        RunTransition::Started(_) => (Running, RunStepKind::RunnerStart),
+        RunTransition::EgressDenied => (Running, RunStepKind::EgressDenied),
+        RunTransition::PauseRequested if from == Running => (Pausing, RunStepKind::Pause),
+        RunTransition::Paused => (Paused, RunStepKind::Stop),
+        RunTransition::ResumeQueued if matches!(from, Paused | Idle) => {
+            (Queued, RunStepKind::Reconcile)
+        }
+        RunTransition::CancelRequested if from != Cancelling => (Cancelling, RunStepKind::Stop),
+        RunTransition::Cancelled => (Cancelled, RunStepKind::Stop),
+        RunTransition::Completed if from == Idle => (Completed, RunStepKind::Reconcile),
+        RunTransition::Completed => (Completed, RunStepKind::GuestExit),
+        RunTransition::Idle { .. } => (Idle, RunStepKind::GuestExit),
+        RunTransition::ParentFlowEnded if from == Idle => (Failed, RunStepKind::Reconcile),
+        RunTransition::Failed(
+            RunFailure::RunnerExitCode { .. }
+            | RunFailure::AgentCliExited { .. }
+            | RunFailure::ModelAccountRefused { .. },
+        ) if from == Running => (Failed, RunStepKind::GuestExit),
+        RunTransition::Failed(_) => (Failed, RunStepKind::Reconcile),
+        RunTransition::RecoveryBlocked(RunFailure::AgentCliExited { .. }) if from == Running => {
             (RecoveryBlocked, RunStepKind::GuestExit)
         }
-        (
-            Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked
-            | WaitingForAccount,
-            RunTransition::Failed(_),
-        ) => (Failed, RunStepKind::Reconcile),
-        (
-            Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling,
-            RunTransition::RecoveryBlocked(_),
-        ) => (RecoveryBlocked, RunStepKind::Reconcile),
-        (RecoveryBlocked, RunTransition::RecoveryBlocked(_)) => {
-            (RecoveryBlocked, RunStepKind::Reconcile)
+        RunTransition::RecoveryBlocked(_) => (RecoveryBlocked, RunStepKind::Reconcile),
+        RunTransition::Requeued if matches!(from, Queued | RecoveryBlocked) => {
+            (Queued, RunStepKind::Reconcile)
         }
-        (Queued | RecoveryBlocked, RunTransition::Requeued) => (Queued, RunStepKind::Reconcile),
-        (Running, RunTransition::RetryAfterLimit { .. }) => (Queued, RunStepKind::Reconcile),
-        (Running, RunTransition::WaitForAccount { .. }) => {
+        RunTransition::RetryAfterLimit { .. } if from == Running => {
+            (Queued, RunStepKind::Reconcile)
+        }
+        RunTransition::WaitForAccount { .. } if from == Running => {
             (WaitingForAccount, RunStepKind::Reconcile)
         }
-        (WaitingForAccount, RunTransition::CooldownElapsed) => (Queued, RunStepKind::Reconcile),
-        (Completed | Failed | Cancelled, RunTransition::Cleanup(_)) => {
-            (from, RunStepKind::WorktreeCleanup)
+        RunTransition::CooldownElapsed if from == WaitingForAccount => {
+            (Queued, RunStepKind::Reconcile)
         }
+        RunTransition::Cleanup(_) => (from, RunStepKind::WorktreeCleanup),
         _ => return Err(invalid_transition(from, transition)),
     };
+    if !from.permits(kind, to) {
+        return Err(invalid_transition(from, transition));
+    }
     if now_ms < current.run.updated_at_ms {
         return Err(Error::invalid_agent_run(InvalidRequestSite::TransitionClockRegressed));
     }

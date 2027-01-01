@@ -250,6 +250,58 @@ pub enum RunState {
     RecoveryBlocked,
 }
 
+impl RunState {
+    pub fn permits(self, step: RunStepKind, next: Self) -> bool {
+        use RunState::*;
+        use RunStepKind::*;
+        if matches!(self, Completed | Failed | Cancelled) {
+            return self == next && step == WorktreeCleanup;
+        }
+        if step == WorktreeCleanup {
+            return false;
+        }
+        match (self, next) {
+            (Queued, Queued) => matches!(step, Admission | Reconcile),
+            (Preparing, Preparing) => matches!(step, WorktreeCreate | RunnerStart | Reconcile),
+            (Running, Running) => {
+                matches!(step, Execution | EgressDenied | GuestExit | OutputArtifact | Reconcile)
+            }
+            (Pausing, Pausing) => matches!(step, Pause | Stop | Reconcile),
+            (Paused, Paused) => matches!(step, Pause | Reconcile),
+            (Cancelling, Cancelling | Cancelled) => matches!(step, Stop | Reconcile),
+            (Idle, Idle)
+            | (WaitingForAccount, WaitingForAccount)
+            | (RecoveryBlocked, RecoveryBlocked)
+            | (Running | WaitingForAccount, Queued)
+            | (Running, WaitingForAccount)
+            | (Idle, Completed) => step == Reconcile,
+            (Queued, Preparing) => step == Admission,
+            (RecoveryBlocked, Preparing) => step == WorktreeCreate,
+            (Preparing, Running) => step == RunnerStart,
+            (Running, Pausing) => step == Pause,
+            (Pausing, Paused) => matches!(step, Pause | Stop),
+            (Running, Idle | Completed) => step == GuestExit,
+            (Idle | Paused | RecoveryBlocked, Queued) => matches!(step, Admission | Reconcile),
+            (
+                Queued | Preparing | Running | Idle | Pausing | Paused | RecoveryBlocked
+                | WaitingForAccount,
+                Cancelling,
+            )
+            | (Queued, Cancelled) => step == Stop,
+            (
+                Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling
+                | RecoveryBlocked | WaitingForAccount,
+                Failed,
+            )
+            | (
+                Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling,
+                RecoveryBlocked,
+            ) => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunStepKind {

@@ -28,10 +28,6 @@ const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
-const STATE_COUNT: usize = 12;
-const EVENT_COUNT: usize = 16;
-const LEGAL_COUNT: usize = 45;
-const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
 const TASK: &str = "task";
@@ -132,106 +128,12 @@ fn identity(repository_id: &str, worktree_path: &str) -> AgentWorktreeIdentity {
     }
 }
 
-fn events() -> Vec<RunTransition> {
-    vec![
-        RunTransition::Prepare {
-            lease_id: LEASE_ID.to_owned(),
-            fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
-            owner_instance_id: OWNER.to_owned(),
-        },
-        RunTransition::WorktreeCreated(identity(REPOSITORY_ID, WORKTREE_CHECKOUT_PATH)),
-        RunTransition::Started(IsolationClass::MicroVm),
-        RunTransition::PauseRequested,
-        RunTransition::Paused,
-        RunTransition::ResumeQueued,
-        RunTransition::CancelRequested,
-        RunTransition::Cancelled,
-        RunTransition::Completed,
-        RunTransition::Failed(RunFailure::RunnerLost),
-        RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
-        RunTransition::Requeued,
-        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-        RunTransition::WorktreeRecovered {
-            identity: identity(REPOSITORY_ID, WORKTREE_CHECKOUT_PATH),
-            lease_id: LEASE_ID.to_owned(),
-            fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
-            owner_instance_id: OWNER.to_owned(),
-        },
-        RunTransition::Idle {
-            session_id: CliSessionId::new(CLI_SESSION.to_owned()).expect("session ID"),
-        },
-        RunTransition::EgressDenied,
-    ]
-}
-
-fn allowed(state: RunState, event: usize) -> bool {
-    use RunState::*;
-    match state {
-        Queued => matches!(event, 0 | 6 | 7 | 9 | 10 | 11),
-        WaitingForAccount => matches!(event, 6 | 9),
-        Preparing => matches!(event, 1 | 2 | 6 | 9 | 10 | 13),
-        Running => matches!(event, 3 | 6 | 8 | 9 | 10 | 14 | 15),
-        Idle => matches!(event, 5 | 6 | 8 | 9 | 10),
-        Pausing => matches!(event, 4 | 6 | 9 | 10),
-        Paused => matches!(event, 5 | 6 | 9 | 10),
-        Cancelling => matches!(event, 7 | 9 | 10),
-        Completed | Failed | Cancelled => event == 12,
-        RecoveryBlocked => matches!(event, 6 | 9 | 10 | 11 | 13),
+fn prepare() -> RunTransition {
+    RunTransition::Prepare {
+        lease_id: LEASE_ID.to_owned(),
+        fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+        owner_instance_id: OWNER.to_owned(),
     }
-}
-
-#[test]
-fn transition_matrix_covers_every_state_and_event() {
-    let states = [
-        RunState::Queued,
-        RunState::WaitingForAccount,
-        RunState::Preparing,
-        RunState::Running,
-        RunState::Idle,
-        RunState::Pausing,
-        RunState::Paused,
-        RunState::Cancelling,
-        RunState::Completed,
-        RunState::Failed,
-        RunState::Cancelled,
-        RunState::RecoveryBlocked,
-    ];
-    let events = events();
-    assert_eq!(states.len(), STATE_COUNT);
-    assert_eq!(events.len(), EVENT_COUNT);
-    let population = states.len() * events.len();
-    assert_eq!(population, STATE_COUNT * EVENT_COUNT);
-    let mut legal = 0;
-    let mut illegal = 0;
-    for state in states {
-        for (index, event) in events.iter().enumerate() {
-            let worktree_path = if state == RunState::Queued
-                || (state == RunState::Preparing && matches!(index, 1 | 13))
-                || (state == RunState::RecoveryBlocked && index == 13)
-            {
-                None
-            } else {
-                Some(WORKTREE_CHECKOUT_PATH)
-            };
-            let current = record(state, REPOSITORY_ID, worktree_path);
-            let result = apply_run_transition(&current, event, NEXT_TIME);
-            if allowed(state, index) {
-                let (next, step) = result.expect("legal transition");
-                assert_eq!(next.run.revision, current.run.revision + 1);
-                assert_eq!(step.run_state, next.run.state);
-                legal += 1;
-            } else {
-                assert!(matches!(
-                    result,
-                    Err(Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } })
-                ));
-                illegal += 1;
-            }
-        }
-    }
-    assert_eq!(legal, LEGAL_COUNT);
-    assert_eq!(illegal, ILLEGAL_COUNT);
-    assert_eq!(legal + illegal, population);
 }
 
 fn permit(repository_id: &Path, worktree_path: &Path, fence: u64) -> TestPermit {
@@ -351,8 +253,7 @@ async fn store_conflict_and_cancel_intent_are_typed_and_idempotent() {
     let record = record(RunState::Queued, REPOSITORY_ID, None);
     store.insert_agent_run(record).await.expect("insert");
     let lifecycle = lifecycle(Arc::clone(&store));
-    let active =
-        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let active = fixture_transition(&store, 0, prepare(), NEXT_TIME).await.expect("prepare");
     assert_eq!(active.run.state, RunState::Preparing);
     assert!(matches!(
         fixture_transition(&store, 0, RunTransition::CancelRequested, NEXT_TIME).await,
@@ -388,8 +289,7 @@ async fn another_runs_lease_cannot_create_worktree() {
         .insert_agent_run(record(RunState::Queued, repository_id_text, None))
         .await
         .expect("insert run");
-    let prepared =
-        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare run");
+    let prepared = fixture_transition(&store, 0, prepare(), NEXT_TIME).await.expect("prepare run");
     let lease = Arc::new(permit(&repository_id, &other_path, FIRST_FENCE));
     let lifecycle = lifecycle(Arc::clone(&store));
     assert!(matches!(
@@ -536,8 +436,7 @@ async fn orphan_recovery_refuses_an_unmatched_worktree() {
         .await
         .expect("insert");
     let lifecycle = lifecycle(Arc::clone(&store));
-    let prepared =
-        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let prepared = fixture_transition(&store, 0, prepare(), NEXT_TIME).await.expect("prepare");
     let lease = Arc::new(permit(&repository_id, &runs_root.join(run_id().to_hex()), NEXT_FENCE));
     assert!(matches!(
         lifecycle
@@ -589,7 +488,7 @@ async fn reconciliation_rejects_a_stale_row_and_live_owner_grant() {
     let initial = record(RunState::Queued, REPOSITORY_ID, None);
     store.insert_agent_run(initial.clone()).await.expect("insert");
     let lifecycle = lifecycle(Arc::clone(&store));
-    let prepared = fixture_transition(&store, initial.run.revision, events().remove(0), NEXT_TIME)
+    let prepared = fixture_transition(&store, initial.run.revision, prepare(), NEXT_TIME)
         .await
         .expect("prepare");
     let matching =

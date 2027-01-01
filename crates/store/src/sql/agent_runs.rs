@@ -332,75 +332,6 @@ pub(crate) fn run_step(stored: StoredAgentRunStep) -> Result<AgentRunStep> {
     })
 }
 
-fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
-    use RunState::*;
-    if matches!(from, Completed | Failed | Cancelled) {
-        return from == to && step == RunStepKind::WorktreeCleanup;
-    }
-    if step == RunStepKind::WorktreeCleanup {
-        return false;
-    }
-    if from == to {
-        return match from {
-            Queued => matches!(step, RunStepKind::Admission | RunStepKind::Reconcile),
-            Preparing => matches!(
-                step,
-                RunStepKind::WorktreeCreate | RunStepKind::RunnerStart | RunStepKind::Reconcile
-            ),
-            Running => matches!(
-                step,
-                RunStepKind::Execution
-                    | RunStepKind::EgressDenied
-                    | RunStepKind::GuestExit
-                    | RunStepKind::OutputArtifact
-                    | RunStepKind::Reconcile
-            ),
-            Pausing => {
-                matches!(step, RunStepKind::Pause | RunStepKind::Stop | RunStepKind::Reconcile)
-            }
-            Paused => matches!(step, RunStepKind::Pause | RunStepKind::Reconcile),
-            Idle => step == RunStepKind::Reconcile,
-            WaitingForAccount => step == RunStepKind::Reconcile,
-            Cancelling => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
-            RecoveryBlocked => step == RunStepKind::Reconcile,
-            Completed | Failed | Cancelled => false,
-        };
-    }
-    match (from, to) {
-        (Queued, Preparing) => step == RunStepKind::Admission,
-        (RecoveryBlocked, Preparing) => step == RunStepKind::WorktreeCreate,
-        (Preparing, Running) => step == RunStepKind::RunnerStart,
-        (Running, Pausing) => step == RunStepKind::Pause,
-        (Pausing, Paused) => matches!(step, RunStepKind::Pause | RunStepKind::Stop),
-        (Running, Idle) => step == RunStepKind::GuestExit,
-        (Idle | Paused | RecoveryBlocked, Queued) => {
-            matches!(step, RunStepKind::Admission | RunStepKind::Reconcile)
-        }
-        (Running, Queued) => step == RunStepKind::Reconcile,
-        (Running, WaitingForAccount) | (WaitingForAccount, Queued) => {
-            step == RunStepKind::Reconcile
-        }
-        (
-            Queued | Preparing | Running | Pausing | Idle | Paused | RecoveryBlocked
-            | WaitingForAccount,
-            Cancelling,
-        ) => step == RunStepKind::Stop,
-        (Cancelling, Cancelled) => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
-        (Queued, Cancelled) => step == RunStepKind::Stop,
-        (Running, Completed) => step == RunStepKind::GuestExit,
-        (Idle, Completed) => step == RunStepKind::Reconcile,
-        (
-            Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked
-            | WaitingForAccount,
-            Failed,
-        )
-        | (Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling, RecoveryBlocked) => {
-            true
-        }
-        _ => false,
-    }
-}
-
 fn parse_cursor(cursor: Option<&str>) -> Result<Option<(i64, String)>> {
     cursor
         .map(|value| {
@@ -729,7 +660,7 @@ pub(crate) fn stage_transition(
     {
         return Err(invalid_request());
     }
-    if !valid_transition(current.run.state, next.run.state, step.kind) {
+    if !current.run.state.permits(step.kind, next.run.state) {
         return Err(run_error(AgentRunError::InvalidTransition {
             from: encode(&current.run.state)?,
             to: encode(&next.run.state)?,

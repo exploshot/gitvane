@@ -62,11 +62,13 @@ pub async fn load<T: DeserializeOwned + Send + 'static>(
     repository: &ProviderRepository,
     item: &StoredItem,
 ) -> Result<Option<Stored<T>>> {
-    let Some(account) = service.connected_account_id(&repository.connection_id).await else {
-        return Ok(None);
+    let account = match service.stored_account_id(&repository.connection_id).await {
+        Ok(account) => account,
+        Err(Error::ProviderAccountNotConnected) => return Ok(None),
+        Err(error) => return Err(error),
     };
     let name = item.name()?;
-    let found = issue_cache::load_read(sql, &account, &repository.remote_id, &name).await;
+    let found = issue_cache::load_read(sql, account.as_str(), &repository.remote_id, &name).await;
     without_cache(found, None)
 }
 

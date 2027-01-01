@@ -3,11 +3,17 @@ use crate::provider_service_support;
 use std::sync::Arc;
 
 use gitvane_core::issue_intake::refresh_provider_issue_page;
+use gitvane_core::provider_adapter::SystemProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::stored_reads::{self, StoredItem};
+use providers::contract::auth::{ApiCredentialStore, ApiToken};
+use providers::contract::identity::AccountScope;
+use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
+use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderIssuePage, ProviderIssueState, ProviderKind,
     ProviderProfile, ProviderRepository, ProviderTokenKind,
@@ -17,6 +23,22 @@ use store::issue_cache::{self, CacheKey, Stored};
 const CONNECTION: &str = "github|https://api.github.com:443|1";
 
 struct SignInExpired;
+
+struct LockedCredentials;
+
+impl ApiCredentialStore for LockedCredentials {
+    fn load(&self, _: &AccountScope) -> Result<ApiToken> {
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Denied })
+    }
+
+    fn save(&self, _: &AccountScope, _: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
 
 fn answered(status: StatusCode, value: &Value) -> HttpResponse {
     let body = serde_json::to_vec(value).unwrap();
@@ -50,6 +72,16 @@ fn profile() -> ProviderProfile {
         proxy: None,
         trusted_root_pem: None,
         oauth: None,
+    }
+}
+
+fn repository() -> ProviderRepository {
+    ProviderRepository {
+        connection_id: CONNECTION.to_owned(),
+        remote_id: "42".to_owned(),
+        full_path: "group/project".to_owned(),
+        web_url: "https://github.com/group/project".to_owned(),
+        can_write: false,
     }
 }
 
@@ -102,18 +134,35 @@ async fn an_expired_sign_in_keeps_the_stored_issue_list() {
     let page = ProviderIssuePage { items: Vec::new(), records: Vec::new(), next_cursor: None };
     issue_cache::save(&sql, &key, &page).await.expect("stored page");
     let environment = ProviderEnvironment::with_provider(Arc::clone(&sql), Arc::new(service));
-    let repository = ProviderRepository {
-        connection_id: CONNECTION.to_owned(),
-        remote_id: "42".to_owned(),
-        full_path: "group/project".to_owned(),
-        web_url: "https://github.com/group/project".to_owned(),
-        can_write: false,
-    };
 
-    refresh_provider_issue_page(&environment, repository, None, ProviderIssueState::Open)
+    refresh_provider_issue_page(&environment, repository(), None, ProviderIssueState::Open)
         .await
         .expect_err("an expired sign-in");
 
     let kept = issue_cache::load::<ProviderIssuePage>(&sql, &key).await.expect("cache read");
     assert!(kept.is_some());
+}
+
+#[tokio::test]
+async fn a_locked_keychain_reads_the_stored_copy_until_the_account_is_removed() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let (sql, service) = restored_with_cache(&directory).await;
+    let item = StoredItem::Issue(7);
+    stored_reads::keep(&sql, &service, &repository(), &item, 7_u64).await.expect("stored copy");
+    let locked = ProviderService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::clone(&sql),
+        Arc::new(LockedCredentials),
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemProviderTransportFactory),
+        SpendCaller::ManualRefresh,
+    )
+    .expect("locked service");
+
+    let shown = stored_reads::load::<u64>(&sql, &locked, &repository(), &item).await.expect("read");
+    assert_eq!(shown.map(|copy| copy.value), Some(7));
+
+    store::remove_provider_profile(&sql, CONNECTION).expect("account removed");
+    let gone = stored_reads::load::<u64>(&sql, &locked, &repository(), &item).await.expect("read");
+    assert!(gone.is_none());
 }

@@ -918,8 +918,14 @@ impl ProviderService {
     }
 
     pub async fn stored_account_id(&self, connection_id: &str) -> Result<store::RecordId, Error> {
-        if let Some(stored) = self.connected_account_id(connection_id).await {
-            return store::RecordId::parse(&stored);
+        {
+            let state = self.state.lock().await;
+            if let Some(stored) = state.account_ids.get(connection_id) {
+                return store::RecordId::parse(stored);
+            }
+            if !state.credential_unavailable.contains_key(connection_id) {
+                return Err(Error::ProviderAccountNotConnected);
+            }
         }
         let loaded = self.profile_load().await?;
         let profile = loaded

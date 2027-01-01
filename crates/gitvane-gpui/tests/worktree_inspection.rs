@@ -391,6 +391,8 @@ fn commit_after_switch(push: bool, fail: bool) {
     let committed = git(&fixture.linked, &["rev-parse", "HEAD"]);
     assert_ne!(committed, before);
     if push {
+        let pushed = remote.join("refs/heads/linked");
+        crate::repository_mount::wait_until(mounted.cx, "push never arrived", |_| pushed.exists());
         assert!(!mounted.job_failed(copy::JOB_PUSHING.as_str()));
         assert_eq!(git(&remote, &["rev-parse", "refs/heads/linked"]), committed);
         assert_eq!(git(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/linked");

@@ -4,7 +4,7 @@ use shared_errors::Result;
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, failure_detail, push_failure};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, live_detail, push_failure};
 use crate::model::ConversationComment;
 use crate::runtime::ConversationReads;
 
@@ -31,7 +31,7 @@ pub fn spawn_conversation<V: 'static>(
                             element_ids::PR_CONVERSATION_GROUP,
                             MessageKind::PullRequestNotice,
                         );
-                        let detail = Some(failure_detail(&error));
+                        let detail = live_detail(&error);
                         messages.push_keyed(key, copy::REPO_PR_CONVERSATION_FAILED, detail, cx)
                     }),
                 }

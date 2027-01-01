@@ -1,6 +1,6 @@
 use crate::messages::{
-    MessageCentre, MessageSeverity, ToastAction, command_failure, deliver_from_task, push_note,
-    push_severity,
+    CommandFailure, MessageCentre, MessageSeverity, ToastAction, command_failure,
+    deliver_from_task, push_note, push_severity,
 };
 use crate::model::{FetchHistory, Listing, times::epoch_seconds};
 use std::path::{Path, PathBuf};
@@ -358,8 +358,8 @@ impl RepositoryView {
                 });
             } else {
                 self.messages.update(cx, |messages, cx| {
-                    let (note, detail) = (&failure.note, &failure.detail);
-                    messages.push_noted(failure.summary, note, detail, reconnect, cx)
+                    let CommandFailure { summary, note, detail, .. } = failure;
+                    messages.push_noted(summary, note, detail, reconnect, cx)
                 });
             }
         }

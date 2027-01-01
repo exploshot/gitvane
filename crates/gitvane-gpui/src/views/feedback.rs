@@ -1,5 +1,5 @@
 use crate::messages::{
-    MessageCentre, MessageSeverity, deliver_from_task, failure_detail, push_severity,
+    IntoDetail, MessageCentre, MessageSeverity, deliver_from_task, live_detail, push_severity,
 };
 use crate::organisms::modal_around;
 use crate::views::bind;
@@ -145,7 +145,7 @@ impl FeedbackView {
             return self.push(
                 MessageSeverity::Error,
                 failure,
-                Some(copy::FEEDBACK_STORE_UNAVAILABLE.to_owned()),
+                ::texts::Label::from(copy::FEEDBACK_STORE_UNAVAILABLE),
                 cx,
             );
         };
@@ -153,7 +153,7 @@ impl FeedbackView {
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             let saved = cx.background_spawn(async move { write(&store) });
             if let Err(error) = track(&jobs, &messages, copy::JOB_SAVING_SETTING, saved, cx).await {
-                deliver_from_task(&messages, failure, Some(failure_detail(&error)), cx);
+                deliver_from_task(&messages, failure, live_detail(&error), cx);
             }
         })
         .detach();
@@ -229,12 +229,7 @@ impl FeedbackView {
                 Err(error) => Err(error),
             };
             if let Err(error) = &loaded {
-                deliver_from_task(
-                    &messages,
-                    copy::FEEDBACK_VIEW_FAILED,
-                    Some(failure_detail(error)),
-                    cx,
-                );
+                deliver_from_task(&messages, copy::FEEDBACK_VIEW_FAILED, live_detail(error), cx);
             }
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| view.view_attached(loaded, cx));
@@ -291,27 +286,27 @@ impl FeedbackView {
                 self.push(MessageSeverity::Info, summary, None, cx);
             }
             Err(error) => {
-                let detail = failure_detail(&error);
+                let detail = live_detail(&error);
                 let (severity, summary) = if self.form.mark_uncertain(&error) {
                     (MessageSeverity::Warning, copy::FEEDBACK_UNCERTAIN)
                 } else {
                     (MessageSeverity::Error, copy::FEEDBACK_SUBMIT_FAILED)
                 };
-                self.push(severity, summary, Some(detail), cx);
+                self.push(severity, summary, detail, cx);
             }
         }
         cx.notify();
     }
 
     fn push_failed(&self, summary: impl Into<Label>, error: &Error, cx: &mut Context<Self>) {
-        self.push(MessageSeverity::Error, summary, Some(failure_detail(error)), cx);
+        self.push(MessageSeverity::Error, summary, live_detail(error), cx);
     }
 
     fn push(
         &self,
         severity: MessageSeverity,
         summary: impl Into<Label>,
-        detail: Option<String>,
+        detail: impl IntoDetail,
         cx: &mut Context<Self>,
     ) {
         push_severity(&self.messages, severity, summary, detail, None, cx);
@@ -344,12 +339,7 @@ impl FeedbackView {
                 track(&jobs, &messages, copy::FEEDBACK_JOB_IMAGES, work, cx).await
             };
             if let Err(error) = &loaded {
-                deliver_from_task(
-                    &messages,
-                    copy::FEEDBACK_IMAGES_FAILED,
-                    Some(failure_detail(error)),
-                    cx,
-                );
+                deliver_from_task(&messages, copy::FEEDBACK_IMAGES_FAILED, live_detail(error), cx);
             }
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| view.images_loaded(loaded, cx));

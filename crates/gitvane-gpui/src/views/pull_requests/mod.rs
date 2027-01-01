@@ -41,7 +41,7 @@ use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
-    failure_detail, push_failure, push_note,
+    live_detail, push_failure, push_note,
 };
 use crate::model::TextTarget;
 use crate::model::{
@@ -378,7 +378,7 @@ impl PullRequestPanel {
                 Err(error) => deliver_from_task(
                     &initial_messages,
                     copy::PR_RESTORE_FAILED,
-                    Some(failure_detail(&error)),
+                    live_detail(&error),
                     cx,
                 ),
             }
@@ -427,7 +427,7 @@ impl PullRequestPanel {
                     PollHealth::Failed(error) => messages.push_keyed(
                         key.clone(),
                         copy::PR_POLL_FAILED,
-                        Some(failure_detail(&error)),
+                        live_detail(&error),
                         cx,
                     ),
                     PollHealth::Recovered => messages.dismiss_key(&key, cx),
@@ -490,8 +490,8 @@ impl PullRequestPanel {
 
     fn report_error(&self, summary: impl Into<Caption>, error: &Error, cx: &mut Context<Self>) {
         let summary: Caption = summary.into();
-        let detail = failure_detail(error);
-        push_note(&self.messages, summary, Some(detail), cx);
+        let detail = live_detail(error);
+        push_note(&self.messages, summary, detail, cx);
     }
 
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
@@ -686,7 +686,7 @@ impl PullRequestPanel {
             Err(error) => {
                 let key = load_failure_key();
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_keyed(key, copy::PR_LOAD_FAILED, Some(failure_detail(&error)), cx)
+                    messages.push_keyed(key, copy::PR_LOAD_FAILED, live_detail(&error), cx)
                 });
                 self.mark_unavailable(cx);
                 false
@@ -711,7 +711,7 @@ impl PullRequestPanel {
             MessageKind::PullRequestHiddenCountFailed,
         );
         let hidden_failure = match &loaded.hidden_by_filter {
-            HiddenByFilter::Unavailable(error) => Some(failure_detail(error)),
+            HiddenByFilter::Unavailable(error) => Some(live_detail(error)),
             HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
         };
         let current: Vec<(MessageKey, PullRequestNotice)> =
@@ -745,7 +745,7 @@ impl PullRequestPanel {
             }
             match hidden_failure {
                 Some(reason) => {
-                    messages.push_keyed(hidden_key, copy::PR_HIDDEN_COUNT_FAILED, Some(reason), cx)
+                    messages.push_keyed(hidden_key, copy::PR_HIDDEN_COUNT_FAILED, reason, cx)
                 }
                 None => messages.dismiss_key(&hidden_key, cx),
             }
@@ -822,7 +822,7 @@ impl PullRequestPanel {
                 Ok(_) => messages.dismiss_group(PR_SWEEP_GROUP, cx),
                 Err(error) => {
                     let key = MessageKey::bare(PR_SWEEP_GROUP, MessageKind::SyncFailed);
-                    messages.push_keyed(key, copy::PR_SYNC_FAILED, Some(failure_detail(error)), cx)
+                    messages.push_keyed(key, copy::PR_SYNC_FAILED, live_detail(error), cx)
                 }
             });
             panel.syncing = false;
@@ -1115,7 +1115,7 @@ impl PullRequestPanel {
     fn report_ci_failure(&self, error: &Error, cx: &mut Context<Self>) {
         let key = MessageKey::bare(element_ids::PR_CI_GROUP, MessageKind::PullRequestNotice);
         self.messages.update(cx, |messages, cx| {
-            messages.push_keyed(key, copy::REPO_PR_CI_FAILED, Some(failure_detail(error)), cx)
+            messages.push_keyed(key, copy::REPO_PR_CI_FAILED, live_detail(error), cx)
         });
     }
 
@@ -1156,12 +1156,7 @@ impl PullRequestPanel {
     fn report_linked_issues_failure(&self, error: &Error, cx: &mut Context<Self>) {
         let key = MessageKey::bare(element_ids::PR_ISSUES_GROUP, MessageKind::PullRequestNotice);
         self.messages.update(cx, |messages, cx| {
-            messages.push_keyed(
-                key,
-                copy::REVIEW_ISSUES_LOAD_FAILED,
-                Some(failure_detail(error)),
-                cx,
-            )
+            messages.push_keyed(key, copy::REVIEW_ISSUES_LOAD_FAILED, live_detail(error), cx)
         });
     }
 

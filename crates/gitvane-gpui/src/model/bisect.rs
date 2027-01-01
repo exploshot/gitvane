@@ -8,6 +8,7 @@ use shared_types::RepositoryAgentChoice;
 use shared_types::bisect::{
     BisectOrigin, BisectPhase, BisectPreview, BisectRequest, BisectState, BisectVerdict,
 };
+use texts::Label;
 
 use workspace_runtime::mutations::HeadState;
 
@@ -566,7 +567,7 @@ pub enum BisectRunStage {
     Paused { commit_oid: String },
     Running,
     Stopping,
-    Stopped { reason: String },
+    Stopped { reason: Label },
 }
 
 #[derive(Debug, Clone)]
@@ -767,7 +768,7 @@ impl BisectRunModel {
         self.stage = Some(BisectRunStage::Paused { commit_oid });
     }
 
-    pub fn stopped(&mut self, state: BisectState, reason: String, output: String) {
+    pub fn stopped(&mut self, state: BisectState, reason: Label, output: String) {
         self.returned_state = Some(state);
         self.cancel = None;
         self.progress.output_tail = output;

@@ -165,3 +165,5 @@ dependency-card-licence-earlier = { $licence } (in { $version })
 dependency-card-licence-unchanged = { $licence }, unchanged
 dependency-card-released = Released { $age }
 dependency-card-locked = locked: { $version }
+dependency-source-registry = Registry
+dependency-source-private-registry = Private registry

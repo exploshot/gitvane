@@ -43,7 +43,7 @@ fn rule_row(
     let rule = &rules[index];
     rule_columns(
         [
-            rule.kind.name().into(),
+            copy::relation_label(rule.kind).into(),
             rule.source_glob.clone().into(),
             rule.derived_glob.clone().into(),
         ],

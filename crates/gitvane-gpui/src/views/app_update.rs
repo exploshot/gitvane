@@ -1,4 +1,4 @@
-use crate::messages::{MessageCentre, MessageSeverity, failure_detail, push_note};
+use crate::messages::{MessageCentre, MessageSeverity, live_detail, push_note};
 use crate::views::bind;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -300,8 +300,8 @@ impl AppUpdates {
             Ok(None) => {}
             Err(error) => {
                 self.outcome = Some(copy::COMMON_CHECK_FAILED);
-                let detail = failure_detail(&error);
-                push_note(&self.messages, copy::UPDATE_CHECK_FAILED, Some(detail), cx);
+                let detail = live_detail(&error);
+                push_note(&self.messages, copy::UPDATE_CHECK_FAILED, detail, cx);
             }
         }
         cx.notify();
@@ -387,8 +387,8 @@ impl AppUpdates {
     }
 
     fn report_install(&mut self, error: &Error, cx: &mut Context<Self>) {
-        let detail = failure_detail(error);
-        push_note(&self.messages, copy::UPDATE_INSTALL_FAILED, Some(detail), cx);
+        let detail = live_detail(error);
+        push_note(&self.messages, copy::UPDATE_INSTALL_FAILED, detail, cx);
     }
 
     fn save(&mut self, change: impl FnOnce(&mut AppUpdatePreferences), cx: &mut Context<Self>) {

@@ -1,11 +1,13 @@
 use super::{
-    COMMON_DEFER, COMMON_SKIP, COMMON_UNKNOWN_2, DEPENDENCY_NO_ADVISORIES,
-    DEPENDENCY_POLICY_ACCEPT_RISK, DEPENDENCY_POLICY_HINT_READY, DEPENDENCY_POLICY_KIND_STAY,
-    DEPENDENCY_POLICY_KIND_WAIVER, DEPENDENCY_RANGE_FIXED, DEPENDENCY_RANGE_LAST_AFFECTED,
-    DEPENDENCY_RANGE_LIMIT,
+    COMMON_DEFER, COMMON_PATH, COMMON_SKIP, COMMON_UNKNOWN_2, DEPENDENCY_LABEL_UNSUPPORTED,
+    DEPENDENCY_NO_ADVISORIES, DEPENDENCY_POLICY_ACCEPT_RISK, DEPENDENCY_POLICY_HINT_READY,
+    DEPENDENCY_POLICY_KIND_STAY, DEPENDENCY_POLICY_KIND_WAIVER, DEPENDENCY_RANGE_FIXED,
+    DEPENDENCY_RANGE_LAST_AFFECTED, DEPENDENCY_RANGE_LIMIT, DEPENDENCY_SOURCE_PRIVATE_REGISTRY,
+    DEPENDENCY_SOURCE_REGISTRY, SUBMODULE_SCHEME_GIT,
 };
 
 use crate::symbols::{ARROW, DOT_SEPARATOR};
+use shared_types::PackageSource;
 
 pub const DEPENDENCY_DETAILS: &str = "Details";
 
@@ -61,6 +63,16 @@ pub fn dependency_named_line(
     let joined: Vec<String> = names.into_iter().map(|name| name.as_ref().to_owned()).collect();
     let value = if joined.is_empty() { COMMON_UNKNOWN_2.to_owned() } else { joined.join(", ") };
     format!("{label}: {value}")
+}
+
+pub fn package_source_label(source: PackageSource) -> ::texts::Text {
+    match source {
+        PackageSource::Registry => DEPENDENCY_SOURCE_REGISTRY,
+        PackageSource::Git => SUBMODULE_SCHEME_GIT,
+        PackageSource::Path => COMMON_PATH,
+        PackageSource::PrivateRegistry => DEPENDENCY_SOURCE_PRIVATE_REGISTRY,
+        PackageSource::Unsupported => DEPENDENCY_LABEL_UNSUPPORTED,
+    }
 }
 
 pub fn dependency_identity(name: &str, manifest_path: &str, source: &str) -> String {

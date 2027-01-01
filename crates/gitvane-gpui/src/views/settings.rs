@@ -1,12 +1,13 @@
 use crate::element_ids;
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, dismiss_group,
-    failure_detail, guest_image_refused, push_failure, push_note, push_severity,
+    guest_image_refused, live_detail, push_failure, push_note, push_severity,
 };
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
 use crate::views::bind;
 use texts::Caption;
+use texts::Label;
 mod accounts;
 mod ai_help;
 mod automatic_reviews;
@@ -88,12 +89,12 @@ pub(super) fn report_to(
     kind: MessageKind,
     code: Option<String>,
     summary: impl Into<Caption>,
-    detail: String,
+    detail: impl Into<Label>,
     cx: &mut App,
 ) {
     let summary: Caption = summary.into();
     let key = MessageKey { group: group.to_owned(), kind, code };
-    messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
+    messages.update(cx, |messages, cx| messages.push_keyed(key, summary, detail.into(), cx));
 }
 
 pub(super) fn report_settings_failure(
@@ -101,7 +102,7 @@ pub(super) fn report_settings_failure(
     group: &'static str,
     code: Option<String>,
     summary: impl Into<Caption>,
-    detail: String,
+    detail: impl Into<Label>,
     cx: &mut App,
 ) {
     let summary: Caption = summary.into();
@@ -560,7 +561,7 @@ impl SettingsView {
         let settings = match document.app_settings() {
             Ok(settings) => settings,
             Err(error) => {
-                let detail = Some(failure_detail(&error));
+                let detail = live_detail(&error);
                 push_note(&self.messages, copy::NOTIFICATION_SOURCE_FAILED, detail, cx);
                 return;
             }

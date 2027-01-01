@@ -1,6 +1,6 @@
 use crate::element_ids;
 use crate::messages::{
-    MessageKey, MessageKind, MessageSeverity, failure_detail, push_failure, push_note,
+    MessageKey, MessageKind, MessageSeverity, live_detail, push_failure, push_note,
 };
 use crate::views::bind;
 use std::ops::Range;
@@ -622,12 +622,9 @@ impl RepositoryView {
             ..MessageKey::bare(element_ids::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
         };
         self.messages.update(cx, |messages, cx| match failure {
-            Some(error) => messages.push_keyed(
-                key,
-                copy::PR_LOCAL_LOAD_FAILED,
-                Some(failure_detail(error)),
-                cx,
-            ),
+            Some(error) => {
+                messages.push_keyed(key, copy::PR_LOCAL_LOAD_FAILED, live_detail(error), cx)
+            }
             None => messages.dismiss_key(&key, cx),
         });
     }

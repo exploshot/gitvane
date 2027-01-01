@@ -185,13 +185,13 @@ fn a_failed_command_shows_the_next_step_and_keeps_git_output_in_the_details() {
         detail: "Connect once in a terminal.".to_owned(),
     };
     let failure = command_failure("Fetch failed", Some("origin"), &advised);
-    assert_eq!(failure.summary, "Fetch failed: the host key is not trusted");
-    assert_eq!(failure.detail, "origin: Connect once in a terminal.");
+    assert_eq!(failure.summary.as_str(), "Fetch failed: the host key is not trusted");
+    assert_eq!(failure.detail.as_str(), "origin: Connect once in a terminal.");
     assert!(failure.next_step);
     let raw = Error::Git { operation: "fetch", detail: "fatal: bad object".to_owned() };
     let failure = command_failure("Fetch failed", None, &raw);
-    assert_eq!(failure.summary, "Fetch failed");
-    assert_eq!(failure.detail, "fatal: bad object");
+    assert_eq!(failure.summary.as_str(), "Fetch failed");
+    assert_eq!(failure.detail.as_str(), "fatal: bad object");
     assert!(!failure.next_step);
 }
 

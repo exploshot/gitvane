@@ -844,7 +844,9 @@ impl RepositoryView {
                 self.announce(copy::BISECT_RUN_CANCELLED, cx);
             }
             Ok(BisectRunEnd::Stopped { state, reason, output_excerpt }) => {
-                let line = copy::bisect_run_stopped_line(texts::outcomes::bisect_stop(&reason));
+                let line = ::texts::Label::sentence(move || {
+                    copy::bisect_run_stopped_line(texts::outcomes::bisect_stop(&reason))
+                });
                 self.bisect.run.stopped(state, line, output_excerpt);
             }
             Err(error) => {

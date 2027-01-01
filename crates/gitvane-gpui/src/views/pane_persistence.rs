@@ -5,7 +5,7 @@ use gpui::{AsyncApp, Context, Entity, Task, WeakEntity};
 use store::SavedPaneWidths;
 
 use super::repository::WriteQueue;
-use crate::messages::{MessageCentre, deliver_from_task, failure_detail};
+use crate::messages::{MessageCentre, deliver_from_task, live_detail};
 use crate::runtime::RuntimeFuture;
 
 pub(super) struct PanePersistence {
@@ -38,7 +38,7 @@ impl PanePersistence {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    deliver_from_task(&errors, failures[0], Some(failure_detail(&error)), cx);
+                    deliver_from_task(&errors, failures[0], live_detail(&error), cx);
                 }
             });
         Self {

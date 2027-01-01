@@ -1,4 +1,4 @@
-use crate::messages::{MessageKey, MessageKind, failure_detail, push_note};
+use crate::messages::{MessageKey, MessageKind, live_detail, push_note};
 use crate::views::bind;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -492,12 +492,7 @@ impl RepositoryView {
             Err(error) => {
                 let key = MessageKey::bare(INTEGRATIONS_MESSAGE_GROUP, MessageKind::SettingsFailed);
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_keyed(
-                        key,
-                        copy::ACCOUNTS_LOAD_FAILED,
-                        Some(failure_detail(&error)),
-                        cx,
-                    )
+                    messages.push_keyed(key, copy::ACCOUNTS_LOAD_FAILED, live_detail(&error), cx)
                 });
                 None
             }

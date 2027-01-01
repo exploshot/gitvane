@@ -1,7 +1,7 @@
 use crate::element_ids;
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, dismiss_group,
-    escape_control, failure_detail, failure_note, guest_image_refused, push_severity,
+    escape_control, guest_image_refused, live_detail, live_note, push_severity,
 };
 use crate::views::bind;
 use std::cell::Cell;
@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
+use texts::Label;
 
 use gitvane_terminal::{GridSize, Session};
 use gpui::prelude::*;
@@ -450,7 +451,7 @@ impl AgentsView {
                                 MessageKind::AgentRunFailed,
                                 None,
                                 copy::AGENT_RUNS_WATCH_FAILED,
-                                failure_detail(&error),
+                                live_detail(&error),
                                 cx,
                             );
                         });
@@ -590,14 +591,14 @@ impl AgentsView {
                             return;
                         }
                         let (kind, detail) = if job.flow {
-                            (MessageKind::FlowLibraryFailed, error.to_string())
+                            (MessageKind::FlowLibraryFailed, Label::from(error.to_string()))
                         } else {
-                            (MessageKind::AgentRunFailed, failure_detail(&error))
+                            (MessageKind::AgentRunFailed, live_detail(&error))
                         };
                         let key = MessageKey { group: job.group.to_owned(), kind, code: None };
-                        let note = failure_note(&error);
+                        let note = live_note(&error);
                         view.messages.update(cx, |messages, cx| {
-                            messages.push_keyed_noted(key, job.failure, &note, &detail, None, cx)
+                            messages.push_keyed_noted(key, job.failure, note, detail, None, cx)
                         });
                     }
                 }

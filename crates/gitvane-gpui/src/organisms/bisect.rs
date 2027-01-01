@@ -505,7 +505,7 @@ fn bisect_run_body(
             .min_w_0()
             .overflow_hidden()
             .child(section_title(copy::COMMON_STOPPED))
-            .child(muted_text(SharedString::from(reason.clone())))
+            .child(muted_text(reason.clone().into()))
             .child(bisect_run_output(model)),
     }
 }

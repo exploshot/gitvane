@@ -780,7 +780,10 @@ impl RepositoryView {
                     {
                         view.recall_landings(cx);
                     }
-                    let title = copy::stack_failure(failure, &error);
+                    let title = {
+                        let cause = error.clone();
+                        ::texts::Label::sentence(move || copy::stack_failure(failure, &cause))
+                    };
                     match merged_layer_behind(&error) {
                         Some(branch_name) => {
                             let action = view.retry_action(

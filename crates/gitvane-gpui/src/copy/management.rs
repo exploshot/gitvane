@@ -136,13 +136,19 @@ pub fn consequence_commit(oid: &str, summary: &str) -> String {
     format!("{oid} {summary}")
 }
 
-pub fn submodules_left(behind: &[String], alone: &[String]) -> Option<String> {
-    let parts: Vec<String> = [
-        (!behind.is_empty()).then(|| super::submodules_behind(behind.join(", "))),
-        (!alone.is_empty()).then(|| super::submodules_alone(alone.join(", "))),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!parts.is_empty()).then(|| parts.join(". "))
+pub fn submodules_left(behind: &[String], alone: &[String]) -> Option<::texts::Label> {
+    if behind.is_empty() && alone.is_empty() {
+        return None;
+    }
+    let (behind, alone) = (behind.join(", "), alone.join(", "));
+    Some(::texts::Label::sentence(move || {
+        let parts: Vec<String> = [
+            (!behind.is_empty()).then(|| super::submodules_behind(behind.as_str())),
+            (!alone.is_empty()).then(|| super::submodules_alone(alone.as_str())),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        parts.join(". ")
+    }))
 }

@@ -46,6 +46,7 @@ use crate::messages::{
 };
 use crate::molecules::DialogFocus;
 use shared_types::endpoint::is_remote_endpoint;
+use texts::Label;
 use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
 };
@@ -884,9 +885,9 @@ impl DashboardView {
 
 struct Notice {
     summary: SharedString,
-    detail: Option<String>,
+    detail: Option<Label>,
     next_step: bool,
-    note: Option<String>,
+    note: Option<Label>,
     action: Option<ToastAction>,
 }
 
@@ -896,8 +897,8 @@ impl Notice {
             Error::Ipc { .. } => copy::RUNTIME_STOPPED,
             _ => summary,
         };
-        let detail = Some(crate::messages::failure_detail(error));
-        let note = Some(crate::messages::failure_note(error));
+        let detail = Some(crate::messages::live_detail(error));
+        let note = Some(crate::messages::live_note(error));
         Self { summary: summary.into(), detail, next_step: false, note, action: None }
     }
 
@@ -906,6 +907,7 @@ impl Notice {
     }
 
     fn reopen(summary: impl Into<SharedString>, detail: Option<String>) -> Self {
+        let detail = detail.map(Label::from);
         Self { summary: summary.into(), detail, next_step: false, note: None, action: None }
     }
 
@@ -919,7 +921,7 @@ impl Notice {
                 messages.push_next_step(self.summary, step, self.action, cx)
             });
         }
-        if let (Some(note), Some(detail)) = (&self.note, &self.detail) {
+        if let (Some(note), Some(detail)) = (self.note.clone(), self.detail.clone()) {
             return messages.update(cx, |messages, cx| {
                 messages.push_noted(self.summary, note, detail, self.action, cx)
             });
@@ -929,11 +931,14 @@ impl Notice {
                 messages,
                 MessageSeverity::Error,
                 self.summary,
-                self.detail,
+                self.detail.map(|detail| detail.to_string()),
                 Some(action),
                 cx,
             ),
-            None => deliver_from_task(messages, self.summary, self.detail, cx),
+            None => {
+                let detail = self.detail.map(|detail| detail.to_string());
+                deliver_from_task(messages, self.summary, detail, cx)
+            }
         }
     }
 }

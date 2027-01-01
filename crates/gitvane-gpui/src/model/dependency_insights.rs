@@ -687,7 +687,7 @@ fn identity_items(identities: &[DependencyIdentity]) -> Vec<String> {
             copy::dependency_identity(
                 &identity.name,
                 &identity.manifest_path,
-                identity.source.name(),
+                copy::package_source_label(identity.source).as_str(),
             )
         })
         .collect()

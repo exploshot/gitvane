@@ -408,7 +408,9 @@ impl CompanionHost {
                 check_count: seen.checks.count,
                 checks: shown_checks(&seen.checks.runs)?,
                 reviewers: shown_names(&seen.standing.reviewers),
+                reviewer_count: seen.standing.reviewers.len(),
                 labels: shown_names(&seen.standing.labels),
+                label_count: seen.standing.labels.len(),
                 merge_methods: seen.methods,
                 merge_blocker: seen.blocker,
                 text: (change.state == ChangeRequestState::Open

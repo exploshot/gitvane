@@ -145,7 +145,7 @@ struct PullRequestView: View {
 
     private func reviewers(_ pull: CompanionPullRequest) -> some View {
         NameSection(
-            title: .pullReviewers, empty: .pullNoReviewers, names: pull.reviewers,
+            title: .pullReviewers, empty: .pullNoReviewers, names: pull.reviewers, count: pull.reviewerCount,
             add: .pullAddReviewer, mayChange: pull.state == .open && pull.mayManage && !pull.autoMerge,
             isIdle: isIdle,
             onAdd: { addsReviewer = true }, onRemove: { send(.removeReviewer(login: $0)) })
@@ -153,7 +153,7 @@ struct PullRequestView: View {
 
     private func labels(_ pull: CompanionPullRequest) -> some View {
         NameSection(
-            title: .pullLabels, empty: .pullNoLabels, names: pull.labels,
+            title: .pullLabels, empty: .pullNoLabels, names: pull.labels, count: pull.labelCount,
             add: .pullAddLabel, mayChange: pull.state == .open && pull.mayManage && !pull.autoMerge,
             isIdle: isIdle,
             onAdd: { addsLabel = true }, onRemove: { send(.removeLabel(label: $0)) })
@@ -231,6 +231,7 @@ private struct NameSection: View {
     let title: LocalizedStringResource
     let empty: LocalizedStringResource
     let names: [String]
+    let count: UInt64
     let add: LocalizedStringResource
     let mayChange: Bool
     let isIdle: Bool
@@ -258,6 +259,8 @@ private struct NameSection: View {
             }
         } header: {
             Text(title)
+        } footer: {
+            if UInt64(names.count) < count { Text(.listShortened(names.count, Int(clamping: count))) }
         }
         .surfaceRow()
     }

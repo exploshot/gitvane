@@ -988,11 +988,30 @@ impl From<CoreBranch> for CompanionBranch {
 }
 
 #[derive(uniffi::Record)]
+pub struct CompanionWorktreeList {
+    pub worktrees: Vec<CompanionWorktree>,
+    pub count: u64,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionApprovalList {
+    pub approvals: Vec<CompanionApproval>,
+    pub count: u64,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionReviewList {
+    pub reviews: Vec<CompanionReview>,
+    pub count: u64,
+}
+
+#[derive(uniffi::Record)]
 pub struct CompanionRefs {
     pub branches: Vec<CompanionBranch>,
     pub branch_count: u64,
     pub tags: Vec<String>,
     pub tag_count: u64,
+    pub tags_more: bool,
 }
 
 impl From<CoreRefs> for CompanionRefs {
@@ -1002,6 +1021,7 @@ impl From<CoreRefs> for CompanionRefs {
             branch_count: refs.branch_count as u64,
             tags: refs.tags,
             tag_count: refs.tag_count as u64,
+            tags_more: refs.tags_more,
         }
     }
 }
@@ -1269,7 +1289,9 @@ pub struct CompanionPullRequest {
     pub check_count: u64,
     pub checks: Vec<CompanionCheck>,
     pub reviewers: Vec<String>,
+    pub reviewer_count: u64,
     pub labels: Vec<String>,
+    pub label_count: u64,
     pub merge_methods: Vec<MergeMethod>,
     pub merge_blocker: Option<MergeBlocker>,
     pub text: Option<CompanionPullText>,
@@ -1330,7 +1352,9 @@ impl From<CorePullRequest> for CompanionPullRequest {
                 })
                 .collect(),
             reviewers: pull_request.reviewers,
+            reviewer_count: pull_request.reviewer_count as u64,
             labels: pull_request.labels,
+            label_count: pull_request.label_count as u64,
             merge_methods: pull_request.merge_methods.into_iter().map(MergeMethod::from).collect(),
             merge_blocker: pull_request.merge_blocker.map(MergeBlocker::from),
             text: pull_request.text.map(CompanionPullText::from),
@@ -1691,6 +1715,7 @@ pub struct CompanionAgentOptions {
     pub accounts: Vec<CompanionAgentAccount>,
     pub automatic_paid_by_key: bool,
     pub branches: Vec<CompanionAgentBranch>,
+    pub branch_count: u64,
     pub flows: Vec<CompanionAgentFlow>,
     pub executions: Vec<CompanionFlowExecution>,
     pub stamp: String,
@@ -1757,6 +1782,7 @@ impl From<CoreAgentOptions> for CompanionAgentOptions {
                     current: branch.current,
                 })
                 .collect(),
+            branch_count: options.branch_count as u64,
             flows: options
                 .flows
                 .into_iter()
@@ -2164,9 +2190,10 @@ impl CompanionClient {
     pub async fn worktrees(
         &self,
         repository: String,
-    ) -> Result<Vec<CompanionWorktree>, CompanionError> {
-        let worktrees = self.core.worktrees(repository).await.map_err(map_error)?;
-        Ok(worktrees.into_iter().map(CompanionWorktree::from).collect())
+    ) -> Result<CompanionWorktreeList, CompanionError> {
+        let (worktrees, count) = self.core.worktrees(repository).await.map_err(map_error)?;
+        let worktrees = worktrees.into_iter().map(CompanionWorktree::from).collect();
+        Ok(CompanionWorktreeList { worktrees, count: count as u64 })
     }
 
     pub async fn runs(&self, repository: String) -> Result<CompanionRunList, CompanionError> {
@@ -2175,9 +2202,11 @@ impl CompanionClient {
         Ok(CompanionRunList { runs, unknown: listed.unknown })
     }
 
-    pub async fn approvals(&self) -> Result<Vec<CompanionApproval>, CompanionError> {
-        let approvals = self.core.approvals().await.map_err(map_error)?;
-        approvals.into_iter().map(to_companion_approval).collect()
+    pub async fn approvals(&self) -> Result<CompanionApprovalList, CompanionError> {
+        let (approvals, count) = self.core.approvals().await.map_err(map_error)?;
+        let approvals =
+            approvals.into_iter().map(to_companion_approval).collect::<Result<_, _>>()?;
+        Ok(CompanionApprovalList { approvals, count: count as u64 })
     }
 
     pub async fn pending_tool_calls(&self) -> Result<Vec<CompanionToolCall>, CompanionError> {
@@ -2185,12 +2214,10 @@ impl CompanionClient {
         Ok(calls.into_iter().map(CompanionToolCall::from).collect())
     }
 
-    pub async fn reviews(
-        &self,
-        repository: String,
-    ) -> Result<Vec<CompanionReview>, CompanionError> {
-        let reviews = self.core.reviews(repository).await.map_err(map_error)?;
-        Ok(reviews.into_iter().map(CompanionReview::from).collect())
+    pub async fn reviews(&self, repository: String) -> Result<CompanionReviewList, CompanionError> {
+        let (reviews, count) = self.core.reviews(repository).await.map_err(map_error)?;
+        let reviews = reviews.into_iter().map(CompanionReview::from).collect();
+        Ok(CompanionReviewList { reviews, count: count as u64 })
     }
 
     pub async fn review_summary(

@@ -514,6 +514,8 @@ pub struct CompanionAgentOptions {
     pub accounts: Vec<CompanionAgentAccount>,
     pub automatic_paid_by_key: bool,
     pub branches: Vec<CompanionAgentBranch>,
+    #[serde(default)]
+    pub branch_count: usize,
     pub flows: Vec<CompanionAgentFlow>,
     pub executions: Vec<CompanionFlowExecution>,
     pub stamp: String,
@@ -772,7 +774,11 @@ pub struct CompanionPullRequest {
     pub check_count: usize,
     pub checks: Vec<CompanionCheck>,
     pub reviewers: Vec<String>,
+    #[serde(default)]
+    pub reviewer_count: usize,
     pub labels: Vec<String>,
+    #[serde(default)]
+    pub label_count: usize,
     pub merge_methods: Vec<ProviderMergeMethod>,
     pub merge_blocker: Option<CompanionMergeBlocker>,
     #[serde(default)]
@@ -957,6 +963,8 @@ pub enum CompanionReply {
     },
     Worktrees {
         worktrees: Vec<CompanionWorktree>,
+        #[serde(default)]
+        count: usize,
     },
     Runs {
         #[serde(deserialize_with = "known_runs")]
@@ -964,6 +972,8 @@ pub enum CompanionReply {
     },
     Reviews {
         reviews: Vec<CompanionReview>,
+        #[serde(default)]
+        count: usize,
     },
     ReviewSummary {
         summary: CompanionReviewSummary,
@@ -1012,6 +1022,8 @@ pub enum CompanionReply {
     },
     Approvals {
         approvals: Vec<CompanionApproval>,
+        #[serde(default)]
+        count: usize,
     },
     PendingToolCalls {
         calls: Vec<CompanionToolCall>,
@@ -1103,6 +1115,8 @@ pub struct CompanionRefs {
     pub branch_count: usize,
     pub tags: Vec<String>,
     pub tag_count: usize,
+    #[serde(default)]
+    pub tags_more: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

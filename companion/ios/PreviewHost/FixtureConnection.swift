@@ -81,11 +81,16 @@ actor FixtureConnection: CompanionConnection {
 
     func repositories() async throws -> [CompanionRepository] { world.repositories }
     func status(repository: String) async throws -> CompanionStatus { world.status(repository) }
-    func worktrees(repository: String) async throws -> [CompanionWorktree] { world.worktrees(repository) }
+    func worktrees(repository: String) async throws -> CompanionWorktreeList {
+        let listed = world.worktrees(repository)
+        return CompanionWorktreeList(worktrees: listed, count: UInt64(listed.count))
+    }
     func runs(repository: String) async throws -> CompanionRunList {
         CompanionRunList(runs: world.runs[repository] ?? [], unknown: 0)
     }
-    func approvals() async throws -> [CompanionApproval] { world.approvals }
+    func approvals() async throws -> CompanionApprovalList {
+        CompanionApprovalList(approvals: world.approvals, count: UInt64(world.approvals.count))
+    }
 
     func inbox(from: UInt32, refresh: Bool) async throws -> CompanionInbox {
         let items = world.isBusy ? FixtureWorld.inbox : []
@@ -117,7 +122,10 @@ actor FixtureConnection: CompanionConnection {
         return FixtureWorld.issue(row)
     }
     func pendingToolCalls() async throws -> [CompanionToolCall] { world.toolCalls }
-    func reviews(repository: String) async throws -> [CompanionReview] { world.reviews[repository] ?? [] }
+    func reviews(repository: String) async throws -> CompanionReviewList {
+        let listed = world.reviews[repository] ?? []
+        return CompanionReviewList(reviews: listed, count: UInt64(listed.count))
+    }
     func actions() async throws -> [CompanionActionRecord] {
         if losesNextRead {
             losesNextRead = false
@@ -184,7 +192,7 @@ actor FixtureConnection: CompanionConnection {
     func refs(repository: String) async throws -> CompanionRefs {
         CompanionRefs(
             branches: FixtureWorld.branches, branchCount: UInt64(FixtureWorld.branches.count),
-            tags: FixtureWorld.tags, tagCount: UInt64(FixtureWorld.tags.count))
+            tags: FixtureWorld.tags, tagCount: UInt64(FixtureWorld.tags.count), tagsMore: false)
     }
 
     func stashes(repository: String) async throws -> CompanionStashes {

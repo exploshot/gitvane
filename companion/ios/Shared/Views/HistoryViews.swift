@@ -210,7 +210,7 @@ struct BranchesView: View {
         } header: {
             Text(.tagsTitle)
         } footer: {
-            if UInt64(refs.tags.count) < refs.tagCount {
+            if UInt64(refs.tags.count) < refs.tagCount || refs.tagsMore {
                 Text(.listShortened(refs.tags.count, Int(clamping: refs.tagCount)))
             }
         }

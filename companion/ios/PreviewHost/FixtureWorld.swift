@@ -24,7 +24,7 @@ struct FixtureWorld: Sendable {
             place: agentPlace, ready: agentPlace == .computer,
             accounts: [CompanionAgentAccount(key: "one", name: "Work plan", paidByKey: false)],
             automaticPaidByKey: true,
-            branches: [CompanionAgentBranch(name: "main", head: "8c41f0be2277", current: true)],
+            branches: [CompanionAgentBranch(name: "main", head: "8c41f0be2277", current: true)], branchCount: 1,
             flows: [
                 CompanionAgentFlow(id: "review", name: "Implement and review", version: 1, onComputer: false, paidByKey: false),
                 CompanionAgentFlow(id: "release", name: "Release train", version: 2, onComputer: true, paidByKey: false),
@@ -465,7 +465,7 @@ extension FixtureWorld {
             CompanionCheck(name: "test", state: .passed, seconds: 512, log: "12"),
             CompanionCheck(name: "docs", state: .neutral, seconds: nil, log: nil),
         ],
-        reviewers: ["mira"], labels: ["performance"], mergeMethods: [.merge, .squash],
+        reviewers: ["mira"], reviewerCount: 1, labels: ["performance"], labelCount: 1, mergeMethods: [.merge, .squash],
         mergeBlocker: nil,
         text: .whole(
             title: "Page the commit graph", body: "Loads the graph in pages of 500 commits.",

@@ -31,6 +31,10 @@ struct OverviewView: View {
                     .surfaceRow()
                 } header: {
                     Text(.overviewApprovals)
+                } footer: {
+                    if let count = snapshot.approvalCount, UInt64(snapshot.approvals.count) < count {
+                        Text(.listShortened(snapshot.approvals.count, Int(clamping: count)))
+                    }
                 }
             }
             runs(.overviewWaiting, snapshot.waitingRuns)

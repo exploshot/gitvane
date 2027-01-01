@@ -2185,6 +2185,33 @@ async fn a_phone_sees_the_checked_out_branch_first_and_remote_branches_beside_ma
     assert!(refs.branches.first().is_some_and(|branch| branch.current));
     assert!(refs.branches.iter().any(|branch| branch.remote));
     assert_eq!(refs.tags, ["v1"]);
+    assert!(!refs.tags_more);
+}
+
+#[tokio::test]
+async fn a_phone_is_told_that_the_computer_left_tags_out_of_its_own_list() {
+    let browsed = browsed().await;
+    let repository = git2::Repository::open(browsed.directory.path()).unwrap();
+    let head = committed(&repository, "one\n");
+    let folder = "t".repeat(200);
+    let mut packed = String::from("# pack-refs with: sorted\n");
+    let mut bytes = 0;
+    for index in 0.. {
+        if bytes > git_engine::MAX_LIST_TAG_BYTES {
+            break;
+        }
+        let name = format!("{folder}/{folder}/{index:06}");
+        bytes += name.len();
+        packed.push_str(&format!("{head} refs/tags/{name}\n"));
+    }
+    std::fs::write(repository.path().join("packed-refs"), packed).unwrap();
+
+    let request = CompanionRequest::Refs { repository: browsed.repository.clone() };
+    let reply = browsed.ask(request).await.unwrap();
+
+    let CompanionReply::Refs { refs } = reply else { panic!("no references: {reply:?}") };
+    assert!(refs.tags_more);
+    assert!(!refs.tags.is_empty() && refs.tags.len() <= refs.tag_count);
 }
 
 fn answer_hanging_read(fifo: &Path) -> bool {
@@ -3002,7 +3029,7 @@ async fn linked(worked: &Worked) -> Linked {
     worked.repository.worktree("tree", &tree, None).unwrap();
     let listed = CompanionRequest::Worktrees { repository: worked.browsed.repository.clone() };
     let worktree = match worked.browsed.ask(listed).await {
-        Ok(CompanionReply::Worktrees { worktrees }) => {
+        Ok(CompanionReply::Worktrees { worktrees, .. }) => {
             worktrees.into_iter().find(|held| held.name == "tree").unwrap().key
         }
         reply => panic!("no worktrees: {reply:?}"),

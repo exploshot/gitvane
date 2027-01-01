@@ -121,6 +121,10 @@ fn tracker_row(issue: &TrackerIssuePreview) -> CompanionIssueRow {
             .iter()
             .take(MAX_ASSIGNEES)
             .map(|assignee| text(assignee.name.as_ref().map_or(&assignee.login, |name| name)))
+            .chain(
+                (issue.more_assignees || issue.assignees.len() > MAX_ASSIGNEES)
+                    .then(|| MORE_ASSIGNEES.to_owned()),
+            )
             .collect(),
         updated_at_seconds: issue.updated_at_millis.map(seconds),
     }

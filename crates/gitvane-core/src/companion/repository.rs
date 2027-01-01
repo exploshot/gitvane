@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use git_engine::{GitEnvironmentPolicy, GraphPageLimits, GraphPageStore};
+use git_engine::{GitEnvironmentPolicy, GraphPageLimits, GraphPageStore, TagList};
 use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::companion::{
     CompanionBranch, CompanionChanges, CompanionCommit, CompanionDiffContent, CompanionFileDiff,
@@ -632,7 +632,8 @@ impl RepositoryReader {
         })
         .await?;
         shown.extend(remotes.into_iter().take(MAX_LISTED_BRANCHES));
-        let tags = self.read_repository(ReadOperation::Tags {}).await?.into_tags()?.names;
+        let TagList { names: tags, more: tags_more } =
+            self.read_repository(ReadOperation::Tags {}).await?.into_tags()?;
         let worktrees =
             self.read_repository(ReadOperation::Worktrees {}).await?.into_list_worktrees()?;
         let worktrees = worktrees
@@ -660,6 +661,7 @@ impl RepositoryReader {
             branches: within_budget(listed, MAX_BRANCH_BYTES)?,
             branch_count,
             tag_count: tags.len(),
+            tags_more,
             tags: within_budget(
                 tags.into_iter()
                     .filter(|tag| tag.len() <= MAX_REFERENCE_BYTES)

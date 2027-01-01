@@ -22,10 +22,12 @@ struct HostSnapshot: Codable {
     var takenAt: Date?
     var repositories: [CompanionRepository] = []
     var approvals: [CompanionApproval] = []
+    var approvalCount: UInt64?
     var runs: [String: [CompanionRun]] = [:]
     var unknownRuns: [String: UInt32]?
     var statuses: [String: CompanionStatus] = [:]
     var reviews: [String: [CompanionReview]] = [:]
+    var reviewCounts: [String: UInt64]?
     var inbox: CompanionInbox?
     var dashboard: [CompanionDashboardRow]?
 
@@ -56,6 +58,17 @@ struct HostSnapshot: Codable {
         runs[repository] = listed.runs
         if unknownRuns == nil { unknownRuns = [:] }
         unknownRuns?[repository] = listed.unknown
+    }
+
+    mutating func keep(_ listed: CompanionApprovalList) {
+        approvals = listed.approvals
+        approvalCount = listed.count
+    }
+
+    mutating func keep(_ listed: CompanionReviewList, of repository: String) {
+        reviews[repository] = listed.reviews
+        if reviewCounts == nil { reviewCounts = [:] }
+        reviewCounts?[repository] = listed.count
     }
 
     func repositoryName(_ id: String) -> String {

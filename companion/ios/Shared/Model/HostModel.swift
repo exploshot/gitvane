@@ -61,7 +61,7 @@ final class HostModel {
     private(set) var snapshot: HostSnapshot
     private(set) var summaries: [ReviewReference: CompanionReviewSummary] = [:]
     private(set) var pulls: [ReviewReference: CompanionPullRequest] = [:]
-    private(set) var worktrees: [String: [CompanionWorktree]] = [:]
+    private(set) var worktrees: [String: CompanionWorktreeList] = [:]
     private(set) var issues: [IssueReference: CompanionIssue] = [:]
     private(set) var workspaces: [String: CompanionWorkspace] = [:]
     private(set) var agents: [String: CompanionAgentOptions] = [:]
@@ -270,7 +270,7 @@ final class HostModel {
             async let actions = connection.actions()
             try await readToolCalls(connection)
             snapshot.repositories = try await connection.repositories()
-            snapshot.approvals = try await approvals
+            snapshot.keep(try await approvals)
             self.actions = try await actions
             await readDashboard(connection, asking: false)
             snapshot.keepOnlyKnownRepositories()
@@ -375,7 +375,7 @@ final class HostModel {
         guard isConnected else { return }
         await reading {
             try await readEach { [connection] in try await connection.reviews(repository: $0) } into: {
-                $0.reviews[$1] = $2
+                $0.keep($2, of: $1)
             }
         }
     }

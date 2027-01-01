@@ -29,6 +29,11 @@ struct ReviewsView: View {
                     .surfaceRow()
                 } header: {
                     HostLine(repository.name)
+                } footer: {
+                    let held = host.snapshot.reviews[repository.id]?.count ?? 0
+                    if let count = host.snapshot.reviewCounts?[repository.id], UInt64(held) < count {
+                        Text(.listShortened(held, Int(clamping: count)))
+                    }
                 }
             }
         }

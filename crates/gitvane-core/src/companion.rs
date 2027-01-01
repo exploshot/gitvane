@@ -648,13 +648,14 @@ impl CompanionHost {
     async fn worktrees(&self, repository: &str) -> Result<CompanionReply> {
         let path = self.repository(repository)?.path;
         let listed = self.session.read(path, ReadOperation::Worktrees {}).await?;
+        let listed = listed.into_list_worktrees()?;
+        let count = listed.len();
         let worktrees = listed
-            .into_list_worktrees()?
             .into_iter()
             .take(MAX_WORKTREES)
             .map(|worktree| worktree_summary(&worktree))
             .collect();
-        Ok(CompanionReply::Worktrees { worktrees })
+        Ok(CompanionReply::Worktrees { worktrees, count })
     }
 
     async fn runs(&self, repository: &str) -> Result<CompanionReply> {
@@ -730,15 +731,18 @@ impl CompanionHost {
         let source = RepositorySource::from(self.repository(repository)?.path);
         let store = self.session.store();
         let mut reviews = Vec::new();
+        let mut left_out = 0;
         if let Some(stored) = stored_repository(&store, &source).await? {
             let mut held = store.list_pull_request_snapshots(stored.id.as_str().to_owned()).await?;
             held.sort_by_key(|snapshot| Reverse(snapshot.opened_at));
+            left_out = held.len().saturating_sub(MAX_REVIEWS);
             for snapshot in held.into_iter().take(MAX_REVIEWS) {
                 let held = self.review(&stored.id, snapshot.key.number).await?;
                 reviews.extend(held.map(|(review, _)| review));
             }
         }
-        Ok(CompanionReply::Reviews { reviews })
+        let count = reviews.len() + left_out;
+        Ok(CompanionReply::Reviews { reviews, count })
     }
 
     async fn review_summary(
@@ -804,17 +808,18 @@ impl CompanionHost {
 
     async fn approvals(&self) -> Result<CompanionReply> {
         let mut approvals = Vec::new();
+        let mut count = 0;
         for execution in flow_service::list_live_executions(&self.session.store()).await? {
-            if approvals.len() == MAX_APPROVALS {
-                break;
-            }
             if waits_for_decision(execution.state)
                 && let Some(repository) = self.repository_of(&execution)
             {
-                approvals.push(approval_summary(execution, repository));
+                count += 1;
+                if approvals.len() < MAX_APPROVALS {
+                    approvals.push(approval_summary(execution, repository));
+                }
             }
         }
-        Ok(CompanionReply::Approvals { approvals })
+        Ok(CompanionReply::Approvals { approvals, count })
     }
 
     fn repository_of(&self, execution: &FlowExecution) -> Option<String> {

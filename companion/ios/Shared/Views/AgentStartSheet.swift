@@ -132,6 +132,10 @@ struct AgentStartSheet: View {
             if let cost = cost(options) {
                 Text(cost).font(.caption).foregroundStyle(Palette.warning)
             }
+        } footer: {
+            if UInt64(options.branches.count) < options.branchCount {
+                Text(.listShortened(options.branches.count, Int(clamping: options.branchCount)))
+            }
         }
         .surfaceRow()
         Section {

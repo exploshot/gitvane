@@ -512,6 +512,7 @@ async fn options(
                 accounts: Vec::new(),
                 automatic_paid_by_key: false,
                 branches: Vec::new(),
+                branch_count: 0,
                 flows: Vec::new(),
                 executions,
                 stamp: String::new(),
@@ -521,11 +522,12 @@ async fn options(
     let mut held =
         session.read(path.to_path_buf(), ReadOperation::Branches {}).await?.into_branches()?;
     held.sort_by_key(|branch| !branch.is_head);
+    held.retain(|branch| {
+        matches!(branch.kind, RefKind::LocalBranch) && text(&branch.name) == branch.name
+    });
+    let branch_count = held.len();
     let branches = held
         .into_iter()
-        .filter(|branch| {
-            matches!(branch.kind, RefKind::LocalBranch) && text(&branch.name) == branch.name
-        })
         .take(MAX_AGENT_BRANCHES)
         .map(|branch| CompanionAgentBranch {
             name: branch.name,
@@ -547,6 +549,7 @@ async fn options(
         accounts,
         automatic_paid_by_key,
         branches,
+        branch_count,
         flows,
         executions,
         stamp: encode_hex(&digest(stated.as_bytes())),

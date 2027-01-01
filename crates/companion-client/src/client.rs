@@ -601,9 +601,9 @@ impl CompanionClient {
         }
     }
 
-    pub async fn worktrees(&self, repository: String) -> Result<Vec<CompanionWorktree>> {
+    pub async fn worktrees(&self, repository: String) -> Result<(Vec<CompanionWorktree>, usize)> {
         match self.request(CompanionRequest::Worktrees { repository }).await? {
-            CompanionReply::Worktrees { worktrees } => Ok(worktrees),
+            CompanionReply::Worktrees { worktrees, count } => Ok((worktrees, count)),
             _ => self.unexpected(),
         }
     }
@@ -615,9 +615,9 @@ impl CompanionClient {
         }
     }
 
-    pub async fn approvals(&self) -> Result<Vec<CompanionApproval>> {
+    pub async fn approvals(&self) -> Result<(Vec<CompanionApproval>, usize)> {
         match self.request(CompanionRequest::Approvals).await? {
-            CompanionReply::Approvals { approvals } => Ok(approvals),
+            CompanionReply::Approvals { approvals, count } => Ok((approvals, count)),
             _ => self.unexpected(),
         }
     }
@@ -629,9 +629,9 @@ impl CompanionClient {
         }
     }
 
-    pub async fn reviews(&self, repository: String) -> Result<Vec<CompanionReview>> {
+    pub async fn reviews(&self, repository: String) -> Result<(Vec<CompanionReview>, usize)> {
         match self.request(CompanionRequest::Reviews { repository }).await? {
-            CompanionReply::Reviews { reviews } => Ok(reviews),
+            CompanionReply::Reviews { reviews, count } => Ok((reviews, count)),
             _ => self.unexpected(),
         }
     }

@@ -14,11 +14,11 @@ protocol CompanionConnection: AnyObject, Sendable {
 
     func repositories() async throws -> [CompanionRepository]
     func status(repository: String) async throws -> CompanionStatus
-    func worktrees(repository: String) async throws -> [CompanionWorktree]
+    func worktrees(repository: String) async throws -> CompanionWorktreeList
     func runs(repository: String) async throws -> CompanionRunList
-    func approvals() async throws -> [CompanionApproval]
+    func approvals() async throws -> CompanionApprovalList
     func pendingToolCalls() async throws -> [CompanionToolCall]
-    func reviews(repository: String) async throws -> [CompanionReview]
+    func reviews(repository: String) async throws -> CompanionReviewList
     func reviewSummary(repository: String, number: UInt64) async throws -> CompanionReviewSummary
     func reviewFile(repository: String, number: UInt64, head: String, file: String, from: UInt64)
         async throws -> CompanionFileDiff

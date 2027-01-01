@@ -219,9 +219,9 @@ struct RepositoryView: View {
         .surfaceRow()
     }
 
-    private func worktreeSection(_ worktrees: [CompanionWorktree]) -> some View {
+    private func worktreeSection(_ listed: CompanionWorktreeList) -> some View {
         Section {
-            ForEach(Array(worktrees.enumerated()), id: \.offset) { _, worktree in
+            ForEach(Array(listed.worktrees.enumerated()), id: \.offset) { _, worktree in
                 HStack(spacing: Spacing.medium) {
                     VStack(alignment: .leading, spacing: Spacing.hairline) {
                         HostLine(worktree.name).font(.callout.weight(.medium))
@@ -248,6 +248,10 @@ struct RepositoryView: View {
             }
         } header: {
             Text(.worktreesTitle)
+        } footer: {
+            if UInt64(listed.worktrees.count) < listed.count {
+                Text(.listShortened(listed.worktrees.count, Int(clamping: listed.count)))
+            }
         }
         .surfaceRow()
     }

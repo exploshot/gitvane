@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dependency_insights::compare::withhold_unread;
 use dependency_insights::inventory::diff_inventories;
-use dependency_insights::license_diff::annotate_licenses;
-use dependency_insights::license_source::is_license_source;
+use dependency_insights::license_diff::{LicenseDocuments, annotate_licenses};
+use dependency_insights::license_source::{is_license_rule, is_license_source};
 use dependency_insights::policy::{
     RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, parse_version, risk_group,
     update_kind,
@@ -712,23 +712,43 @@ async fn judge_licenses<R, F>(
     base: &DependencyInventory,
     head: &DependencyInventory,
     diff: &mut DependencyInventoryDiff,
-) -> Result<()>
+) where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let documents = async {
+        Ok::<_, Error>(LicenseDocuments {
+            base: license_documents(read, &base.revision_oid, is_license_rule).await?,
+            head: license_documents(read, &head.revision_oid, is_license_source).await?,
+        })
+    }
+    .await;
+    annotate_licenses(diff, base, head, documents);
+}
+
+async fn license_documents<R, F>(
+    read: &R,
+    revision: &str,
+    wanted: fn(&str) -> bool,
+) -> Result<BTreeMap<String, Vec<u8>>>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    let revision = head.revision_oid.clone();
-    let root = ReadOperation::ListTree { revision, path: None, recursive: false };
+    let root =
+        ReadOperation::ListTree { revision: revision.to_owned(), path: None, recursive: false };
     let mut documents = BTreeMap::new();
     for entry in read(root).await?.into_list_tree()? {
-        if !entry.mode.starts_with(REGULAR_FILE_MODE) || !is_license_source(&entry.path) {
+        if !entry.mode.starts_with(REGULAR_FILE_MODE) || !wanted(&entry.path) {
             continue;
         }
-        let revision = head.revision_oid.clone();
-        let file = ReadOperation::FileAtRevision { path: entry.path.clone(), revision };
+        let file = ReadOperation::FileAtRevision {
+            path: entry.path.clone(),
+            revision: revision.to_owned(),
+        };
         documents.insert(entry.path, read(file).await?.into_file_at_revision()?);
     }
-    annotate_licenses(diff, base, head, &documents)
+    Ok(documents)
 }
 
 async fn matched_with<R, F>(
@@ -930,7 +950,7 @@ where
                 (&head.inventory, &head.direct),
                 incomplete,
             )?;
-            judge_licenses(read, &base.inventory, &head.inventory, &mut diff).await?;
+            judge_licenses(read, &base.inventory, &head.inventory, &mut diff).await;
             Ok(DependencyCompareOutcome::Ready(Box::new(diff)))
         }
         (DependencyInventoryOutcome::Unavailable { reason }, _)
@@ -1088,7 +1108,7 @@ where
         (&routed.inventory, &routed.head),
         routed.incomplete,
     )?;
-    judge_licenses(read, &base_inventory, &routed.inventory, &mut diff).await?;
+    judge_licenses(read, &base_inventory, &routed.inventory, &mut diff).await;
     routed.notices.retain(|notice| notice.skipped_file().is_some());
     Ok((diff, routed.notices))
 }

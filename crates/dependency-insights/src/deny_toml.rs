@@ -1,3 +1,4 @@
+use semver::{Version, VersionReq};
 use serde::Deserialize;
 use shared_errors::Result;
 use spdx::{Expression, LicenseReq, Licensee};
@@ -24,6 +25,7 @@ struct LicensesTable {
 struct ExceptionTable {
     #[serde(rename = "crate", alias = "name")]
     package: String,
+    version: Option<String>,
     allow: Vec<String>,
 }
 
@@ -31,7 +33,38 @@ struct ExceptionTable {
 pub struct DenyLicenses {
     allow: Option<Vec<Licensee>>,
     deny: Vec<Licensee>,
-    exceptions: Vec<(String, Vec<Licensee>)>,
+    exceptions: Vec<Exception>,
+}
+
+#[derive(Debug)]
+struct Exception {
+    package: String,
+    versions: Option<VersionReq>,
+    allow: Vec<Licensee>,
+}
+
+impl Exception {
+    fn parse(table: ExceptionTable) -> Result<Self> {
+        let versions = table
+            .version
+            .map(|wanted| {
+                VersionReq::parse(&wanted)
+                    .map_err(|error| parse_failed(DENY_CONFIG_PATH, error.to_string()))
+            })
+            .transpose()?;
+        Ok(Self { package: table.package, versions, allow: licensees(&table.allow)? })
+    }
+
+    fn covers(&self, package: &str, version: &str) -> bool {
+        let named = match self.package.split_once('@') {
+            Some((name, wanted)) => name == package && wanted == version,
+            None => self.package == package,
+        };
+        named
+            && self.versions.as_ref().is_none_or(|wanted| {
+                Version::parse(version).is_ok_and(|held| wanted.matches(&held))
+            })
+    }
 }
 
 fn licensees(entries: &[String]) -> Result<Vec<Licensee>> {
@@ -57,7 +90,7 @@ impl DenyLicenses {
             exceptions: table
                 .exceptions
                 .into_iter()
-                .map(|it| Ok((it.package, licensees(&it.allow)?)))
+                .map(Exception::parse)
                 .collect::<Result<_>>()?,
         })
     }
@@ -78,11 +111,8 @@ impl DenyLicenses {
         let excepted: Vec<&Licensee> = self
             .exceptions
             .iter()
-            .filter(|(spec, _)| match spec.split_once('@') {
-                Some((name, wanted)) => name == package && wanted == version,
-                None => spec == package,
-            })
-            .flat_map(|(_, allowed)| allowed)
+            .filter(|exception| exception.covers(package, version))
+            .flat_map(|exception| &exception.allow)
             .collect();
         Some(!expression.evaluate(|requirement| {
             kept(requirement)

@@ -174,6 +174,17 @@ fn license_name(license: Option<&str>) -> String {
     }
 }
 
+pub fn license_notes(unread: Option<&str>, deny_toml_changed: bool) -> String {
+    let mut text = String::new();
+    if let Some(reason) = unread {
+        text.push_str(&format!("{}\n", copy::dependency_license_unread(sanitize(reason))));
+    }
+    if deny_toml_changed {
+        text.push_str(&format!("{}\n", copy::DEPENDENCY_LICENSE_RULE_CHANGED.as_str()));
+    }
+    text
+}
+
 pub fn licenses(
     changes: &[DependencyDelta],
     not_judged: &[DependencyIdentity],

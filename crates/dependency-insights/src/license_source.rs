@@ -14,10 +14,11 @@ const DUAL_LICENSE_FILES: [&str; 2] = ["LICENSE-APACHE", "LICENSE-MIT"];
 const LICENSE_HEAD_CHARS: usize = 1_000;
 const ANY_SEPARATOR: &str = " OR ";
 
-const LICENSE_TITLES: [(&[&str], &str); 16] = [
+const LICENSE_TITLES: [(&[&str], &str); 17] = [
     (&["AFFERO GENERAL PUBLIC LICENSE", "VERSION 3"], "AGPL-3.0"),
     (&["LESSER GENERAL PUBLIC LICENSE", "VERSION 2.1"], "LGPL-2.1"),
     (&["LESSER GENERAL PUBLIC LICENSE", "VERSION 3"], "LGPL-3.0"),
+    (&["LIBRARY GENERAL PUBLIC LICENSE VERSION 2"], "LGPL-2.0"),
     (&["GNU GENERAL PUBLIC LICENSE", "VERSION 3"], "GPL-3.0"),
     (&["GNU GENERAL PUBLIC LICENSE", "VERSION 2"], "GPL-2.0"),
     (&["MOZILLA PUBLIC LICENSE", "2.0"], "MPL-2.0"),
@@ -32,6 +33,10 @@ const LICENSE_TITLES: [(&[&str], &str); 16] = [
     (&["PERMISSION TO USE, COPY, MODIFY, AND/OR DISTRIBUTE"], "ISC"),
     (&["FREE AND UNENCUMBERED SOFTWARE"], "Unlicense"),
 ];
+
+pub fn is_license_rule(name: &str) -> bool {
+    name == DENY_CONFIG_PATH
+}
 
 pub fn is_license_source(name: &str) -> bool {
     [CARGO_MANIFEST, NPM_MANIFEST, DENY_CONFIG_PATH]

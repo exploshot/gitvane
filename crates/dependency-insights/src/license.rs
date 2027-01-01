@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use shared_types::{LicenseChange, LicenseConcern, LicenseKind, license_within_cap};
 use spdx::expression::{ExprNode, Operator};
-use spdx::{Expression, LicenseReq, ParseMode};
+use spdx::{Expression, LicenseItem, LicenseReq, ParseMode};
 
 use crate::deny_toml::DenyLicenses;
 
@@ -12,8 +12,28 @@ const PROPRIETARY: &str = "UNLICENSED";
 const COMMONS_CLAUSE: &str = "Commons-Clause";
 const NOT_OPEN_SOURCE: [&str; 6] =
     ["BUSL-", "Elastic-", "SSPL-", "CC-BY-NC", "CC-BY-ND", "PolyForm-"];
-const WEAK_COPYLEFT: [&str; 6] = ["LGPL-", "MPL-", "EPL-", "CDDL-", "CPL-", "MS-RL"];
-const PERMISSIVE_UNFLAGGED: [&str; 3] = ["CC-BY-", "CDLA-Permissive-", "curl"];
+const WEAK_COPYLEFT: [&str; 8] =
+    ["LGPL-", "MPL-", "EPL-", "CDDL-", "CPL-", "MS-RL", "MS-PL", "CECILL-C"];
+const PERMISSIVE_FLAGGED_COPYLEFT: &str = "CECILL-B";
+const PERMISSIVE_UNFLAGGED: [&str; 12] = [
+    "CC-BY-",
+    "CDLA-Permissive-",
+    "curl",
+    "bzip2-",
+    "JSON",
+    "blessing",
+    "Beerware",
+    "libpng-2",
+    "MIT-CMU",
+    "Unicode-DFS-",
+    "PSF-2.0",
+    PERMISSIVE_FLAGGED_COPYLEFT,
+];
+const AFFERO_FAMILY: &str = "AGPL";
+const GENERAL_FAMILY: &str = "GPL";
+const AFFERO_COMBINABLE_VERSION: &str = "3.0";
+const ONLY_SUFFIX: &str = "-only";
+const OR_LATER_SUFFIX: &str = "-or-later";
 const LINKING_EXCEPTIONS: [&str; 8] = [
     "Bison-exception-2.2",
     "Classpath-exception-2.0",
@@ -44,7 +64,7 @@ fn requirement_kind(requirement: &LicenseReq) -> LicenseKind {
         LicenseKind::NotOpenSource
     } else if begins(&WEAK_COPYLEFT) || (id.is_copyleft() && linking) {
         LicenseKind::WeakCopyleft
-    } else if id.is_copyleft() {
+    } else if id.is_copyleft() && !id.name.starts_with(PERMISSIVE_FLAGGED_COPYLEFT) {
         LicenseKind::StrongCopyleft
     } else if id.is_osi_approved() || id.is_fsf_free_libre() || begins(&PERMISSIVE_UNFLAGGED) {
         LicenseKind::Permissive
@@ -120,6 +140,47 @@ pub fn license_change(before: Option<&str>, after: Option<&str>) -> LicenseChang
     }
 }
 
+struct Grant<'a> {
+    family: &'a str,
+    version: &'a str,
+    later: bool,
+}
+
+fn grant(requirement: &LicenseReq) -> Option<Grant<'_>> {
+    let name = requirement.license.id()?.name;
+    let later = matches!(requirement.license, LicenseItem::Spdx { or_later: true, .. })
+        || name.ends_with(OR_LATER_SUFFIX);
+    let stem = name.trim_end_matches(ONLY_SUFFIX).trim_end_matches(OR_LATER_SUFFIX);
+    let mut parts = stem.rsplitn(2, '-');
+    let version = parts.next()?;
+    let family = parts.next()?;
+    Some(Grant { family, version, later })
+}
+
+fn accepts(repository: &Grant<'_>, dependency: &Grant<'_>) -> bool {
+    if repository.family == dependency.family {
+        return repository.version == dependency.version
+            || (dependency.later && dependency.version < repository.version)
+            || (repository.later && repository.version < dependency.version);
+    }
+    repository.family == AFFERO_FAMILY
+        && dependency.family == GENERAL_FAMILY
+        && (dependency.version == AFFERO_COMBINABLE_VERSION || dependency.later)
+}
+
+fn fits(dependency: &Expression, repository: &Expression) -> bool {
+    dependency.evaluate(|requirement| match requirement_kind(requirement) {
+        LicenseKind::Permissive | LicenseKind::WeakCopyleft => true,
+        LicenseKind::StrongCopyleft => repository.requirements().any(|held| {
+            held.req.license.id() == requirement.license.id()
+                || grant(&held.req)
+                    .zip(grant(requirement))
+                    .is_some_and(|(held, wanted)| accepts(&held, &wanted))
+        }),
+        LicenseKind::NotOpenSource | LicenseKind::Unknown => false,
+    })
+}
+
 pub fn license_concern(
     license: Option<&str>,
     repository: Option<&str>,
@@ -136,13 +197,18 @@ pub fn license_concern(
     match classify(license) {
         LicenseKind::NotOpenSource => Some(LicenseConcern::NotOpenSource),
         LicenseKind::Unknown => Some(LicenseConcern::Unknown),
-        LicenseKind::StrongCopyleft => match (repository, classify(repository)) {
-            (_, LicenseKind::StrongCopyleft) => None,
-            (Some(repository), kind) if kind != LicenseKind::Unknown => {
-                Some(LicenseConcern::StrongerThanRepository { repository: repository.to_owned() })
+        LicenseKind::StrongCopyleft => {
+            let known = repository
+                .filter(|held| classify(Some(held)) != LicenseKind::Unknown)
+                .and_then(|held| Some((held, parse(held)?)));
+            match known {
+                Some((_, held)) if fits(&expression, &held) => None,
+                Some((repository, _)) => Some(LicenseConcern::StrongerThanRepository {
+                    repository: repository.to_owned(),
+                }),
+                None => Some(LicenseConcern::RepositoryUnknown),
             }
-            _ => Some(LicenseConcern::RepositoryUnknown),
-        },
+        }
         LicenseKind::Permissive | LicenseKind::WeakCopyleft => None,
     }
 }

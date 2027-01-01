@@ -23,15 +23,33 @@ fn locked(inventory: &DependencyInventory) -> Locked<'_> {
         .collect()
 }
 
+pub struct LicenseDocuments {
+    pub base: BTreeMap<String, Vec<u8>>,
+    pub head: BTreeMap<String, Vec<u8>>,
+}
+
 pub fn annotate_licenses(
     diff: &mut DependencyInventoryDiff,
     base: &DependencyInventory,
     head: &DependencyInventory,
-    documents: &BTreeMap<String, Vec<u8>>,
+    documents: Result<LicenseDocuments>,
+) {
+    let judged = documents.and_then(|documents| judge(diff, base, head, &documents));
+    if let Err(error) = judged {
+        diff.licenses_unread = Some(error.to_string());
+    }
+}
+
+fn judge(
+    diff: &mut DependencyInventoryDiff,
+    base: &DependencyInventory,
+    head: &DependencyInventory,
+    documents: &LicenseDocuments,
 ) -> Result<()> {
-    let repository = repository_license(documents)?;
-    let deny =
-        documents.get(DENY_CONFIG_PATH).map(|bytes| DenyLicenses::parse(bytes)).transpose()?;
+    let rule = documents.base.get(DENY_CONFIG_PATH);
+    diff.deny_toml_changed = rule != documents.head.get(DENY_CONFIG_PATH);
+    let repository = repository_license(&documents.head)?;
+    let deny = rule.map(|bytes| DenyLicenses::parse(bytes)).transpose()?;
     let (before_nodes, after_nodes) = (locked(base), locked(head));
     diff.licenses_not_judged = not_judged(diff, &before_nodes, &after_nodes);
     for delta in &mut diff.changed {

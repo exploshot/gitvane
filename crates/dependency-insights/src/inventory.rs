@@ -261,7 +261,13 @@ pub fn diff_inventories(
             })
         }));
     }
-    Ok(DependencyInventoryDiff { comparison, changed, licenses_not_judged: Vec::new() })
+    Ok(DependencyInventoryDiff {
+        comparison,
+        changed,
+        licenses_not_judged: Vec::new(),
+        licenses_unread: None,
+        deny_toml_changed: false,
+    })
 }
 
 fn advisories(rows: &[DependencyInsight]) -> BTreeMap<IdentityKey, Vec<&str>> {

@@ -269,6 +269,10 @@ struct Compared {
     licenses_truncated: bool,
     #[serde(rename = "licensesNotJudged", skip_serializing_if = "Vec::is_empty")]
     licenses_not_judged: Vec<DependencyIdentity>,
+    #[serde(rename = "licensesUnread", skip_serializing_if = "Option::is_none")]
+    licenses_unread: Option<String>,
+    #[serde(rename = "denyTomlChanged", skip_serializing_if = "std::ops::Not::not")]
+    deny_toml_changed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<DependencyNotice>,
 }
@@ -449,11 +453,19 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 &licenses_not_judged,
                 licenses_truncated,
             ));
+            let licenses_unread = diff.licenses_unread;
+            let deny_toml_changed = diff.deny_toml_changed;
+            text.push_str(&views::dependency::license_notes(
+                licenses_unread.as_deref(),
+                deny_toml_changed,
+            ));
             let compared = Compared {
                 comparison: result,
                 licenses,
                 licenses_truncated,
                 licenses_not_judged,
+                licenses_unread,
+                deny_toml_changed,
                 skipped,
             };
             report(DIFF_COMMAND, "diff", &compared, text)

@@ -1257,6 +1257,8 @@ fn compare(model: &mut DependencyInsightsModel, changed: Vec<DependencyDelta>) {
         load.generation,
         DependencyCompareOutcome::Ready(Box::new(DependencyInventoryDiff {
             licenses_not_judged: Vec::new(),
+            licenses_unread: None,
+            deny_toml_changed: false,
             comparison: DependencyComparison {
                 base_provenance: Vec::new(),
                 head_provenance: Vec::new(),

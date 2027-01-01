@@ -728,6 +728,10 @@ pub struct DependencyInventoryDiff {
     pub changed: Vec<DependencyDelta>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub licenses_not_judged: Vec<DependencyIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub licenses_unread: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deny_toml_changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

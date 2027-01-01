@@ -622,10 +622,10 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 revision,
                 &content_hash,
             )?;
-            Output::new(
+            Output::line(
                 APPROVE_COMMAND,
                 &receipt,
-                format!("{}\n", copy::multiplan_approved(&pr_key, receipt.multiplan_revision)),
+                &copy::multiplan_approved(&pr_key, receipt.multiplan_revision),
             )
         }
         MultiplanCommand::Read { multiplan_id, pr_key, revision, content_hash } => {
@@ -638,13 +638,10 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 &content_hash,
             )
             .await?;
-            Output::new(
+            Output::line(
                 READ_COMMAND,
                 &analysis,
-                format!(
-                    "{}\n",
-                    copy::multiplan_read(&pr_key, analysis.snapshot.multiplan.revision)
-                ),
+                &copy::multiplan_read(&pr_key, analysis.snapshot.multiplan.revision),
             )
         }
         MultiplanCommand::Build { multiplan_id, pr_key } => {
@@ -692,11 +689,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             let analysis =
                 multiplan_actions::goal_set(&store, &multiplan_id, &text, revision, now_ms()?)
                     .await?;
-            Output::new(
-                MULTIPLAN_GOAL,
-                &analysis,
-                format!("{}\n", analysis.snapshot.multiplan.revision),
-            )
+            Output::line(MULTIPLAN_GOAL, &analysis, &analysis.snapshot.multiplan.revision)
         }
         MultiplanCommand::Window {
             multiplan_id,
@@ -772,11 +765,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             let analysis =
                 multiplan_actions::window_set(&store, &multiplan_id, window, revision, now_ms()?)
                     .await?;
-            Output::new(
-                MULTIPLAN_WINDOW,
-                &analysis,
-                format!("{}\n", analysis.snapshot.multiplan.revision),
-            )
+            Output::line(MULTIPLAN_WINDOW, &analysis, &analysis.snapshot.multiplan.revision)
         }
         MultiplanCommand::Question(command) => run_question(command, &store),
     }
@@ -829,7 +818,7 @@ fn run_question(
             } else {
                 multiplan_questions::ask_question(store, request, now_ms()?)?
             };
-            Output::new(QUESTION_ASK, &outcome, format!("{}\n", outcome.question.id))
+            Output::line(QUESTION_ASK, &outcome, &outcome.question.id)
         }
         MultiplanQuestionCommand::AgentQuestions { multiplan_id, enable, disable: _, revision } => {
             let listed = multiplan_questions::set_agent_questions_enabled(
@@ -867,7 +856,7 @@ fn run_question(
                 LOCAL_DECISION_ACTOR,
                 now_ms()?,
             )?;
-            Output::new(QUESTION_ANSWER, &outcome, format!("{}\n", outcome.question.id))
+            Output::line(QUESTION_ANSWER, &outcome, &outcome.question.id)
         }
         MultiplanQuestionCommand::Reopen {
             multiplan_id,
@@ -888,7 +877,7 @@ fn run_question(
                 },
                 now_ms()?,
             )?;
-            Output::new(QUESTION_REOPEN, &outcome, format!("{}\n", outcome.question.id))
+            Output::line(QUESTION_REOPEN, &outcome, &outcome.question.id)
         }
         MultiplanQuestionCommand::Suggestion {
             multiplan_id,
@@ -921,7 +910,7 @@ fn run_question(
                 },
                 now_ms()?,
             )?;
-            Output::new(QUESTION_SUGGESTION, &outcome, format!("{}\n", outcome.question.id))
+            Output::line(QUESTION_SUGGESTION, &outcome, &outcome.question.id)
         }
     }
 }

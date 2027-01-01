@@ -284,5 +284,5 @@ async fn tip(
     let response = target.transport(operation, token).await?;
     let result = &response.result;
     expect_variant!(result, TransportResult::RemoteTip(oid), TIP_COMMAND);
-    Ok(Output::new(TIP_COMMAND, result, format!("{oid}\n"))?.with_warning(response.warning))
+    Ok(Output::line(TIP_COMMAND, result, &oid)?.with_warning(response.warning))
 }

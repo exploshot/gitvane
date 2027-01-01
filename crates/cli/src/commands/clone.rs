@@ -145,8 +145,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             )
             .await?;
             expect_variant!(result, LiveResult::CloneCancelled(outcome), CANCEL_COMMAND);
-            Ok(Output::new(CANCEL_COMMAND, &outcome, format!("{}\n", outcome.accepted))?
-                .with_warning(warning))
+            Ok(Output::line(CANCEL_COMMAND, &outcome, &outcome.accepted)?.with_warning(warning))
         }
     }
 }
@@ -253,11 +252,9 @@ fn completion_output(completion: CloneCompletion) -> Result<Output, Failure> {
                 detail: failure.detail.as_ref().map(|value| value.as_str().to_owned()),
             })
         }
-        CloneCompletion::Succeeded { destination, .. } => Output::new(
-            LOCAL_COMMAND,
-            &completion,
-            format!("{}\n", copy::clone_done(destination.as_str())),
-        ),
+        CloneCompletion::Succeeded { destination, .. } => {
+            Output::line(LOCAL_COMMAND, &completion, &copy::clone_done(destination.as_str()))
+        }
         CloneCompletion::Cancelled => Err(Failure::CloneCancelled),
         CloneCompletion::Failed { failure, detail } => Err(Failure::Clone {
             failure: *failure,

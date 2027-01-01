@@ -868,7 +868,7 @@ async fn run_inbox(command: InboxCommand, sql: &Arc<store::SqlStore>) -> Result<
                 &SystemClock,
             )
             .await?;
-            Output::new("pr.inbox.sweep", &summary, format!("{}\n", copy::PR_INBOX_SWEPT))
+            Output::line("pr.inbox.sweep", &summary, &copy::PR_INBOX_SWEPT)
         }
         InboxCommand::Poll { provider_account_id } => {
             let service = provider_service(sql)?;
@@ -882,7 +882,7 @@ async fn run_inbox(command: InboxCommand, sql: &Arc<store::SqlStore>) -> Result<
                 &SystemClock,
             )
             .await?;
-            Output::new("pr.inbox.poll", &outcome, format!("{}\n", copy::PR_INBOX_POLLED))
+            Output::line("pr.inbox.poll", &outcome, &copy::PR_INBOX_POLLED)
         }
         InboxCommand::List { bucket, state, limit, provider_account_id, include_drafts, query } => {
             let service = provider_service(sql)?;
@@ -924,11 +924,7 @@ async fn run_inbox(command: InboxCommand, sql: &Arc<store::SqlStore>) -> Result<
             }
             InboxFilterCommand::Delete { filter_id } => {
                 delete_saved_pr_inbox_filter_impl(sql, filter_id.clone()).await?;
-                Output::new(
-                    "pr.inbox.filter.delete",
-                    &filter_id,
-                    format!("{}\n", copy::PR_FILTER_DELETED),
-                )
+                Output::line("pr.inbox.filter.delete", &filter_id, &copy::PR_FILTER_DELETED)
             }
         },
     }
@@ -964,22 +960,18 @@ async fn run_view(command: ViewCommand, sql: &store::SqlStore) -> Result<Output,
         }
         ViewCommand::Delete { provider_account_id, view_id } => {
             delete_saved_pr_view_impl(sql, provider_account_id, view_id.clone()).await?;
-            Output::new("pr.view.delete", &view_id, format!("{}\n", copy::PR_VIEW_DELETED))
+            Output::line("pr.view.delete", &view_id, &copy::PR_VIEW_DELETED)
         }
         ViewCommand::Reorder { provider_account_id, ordered_id } => {
             reorder_saved_pr_views_impl(sql, provider_account_id, ordered_id.clone(), &SystemClock)
                 .await?;
-            Output::new("pr.view.reorder", &ordered_id, format!("{}\n", copy::PR_VIEWS_REORDERED))
+            Output::line("pr.view.reorder", &ordered_id, &copy::PR_VIEWS_REORDERED)
         }
         ViewCommand::Preview { provider_account_id, query } => {
             let preview =
                 preview_saved_pr_view_matches_impl(sql, provider_account_id, parse_query(&query)?)
                     .await?;
-            Output::new(
-                "pr.view.preview",
-                &preview,
-                format!("{}\n", copy::pr_view_preview(preview.matched)),
-            )
+            Output::line("pr.view.preview", &preview, &copy::pr_view_preview(preview.matched))
         }
         ViewCommand::Matches { provider_account_id, query } => {
             let matches =
@@ -1183,7 +1175,7 @@ pub async fn run(
             let linked = linked_account(&sql, local).await?;
             let key = linked_pull_request_key(&linked, &sql, number).await?;
             undefer_pull_request(&sql, &key).await?;
-            Output::new(UNDEFER_COMMAND, &key, format!("{}\n", copy::PR_UNDEFERRED))
+            Output::line(UNDEFER_COMMAND, &key, &copy::PR_UNDEFERRED)
         }
         PrCommand::Show { id } => {
             let linked = linked_account(&sql, local).await?;
@@ -1287,7 +1279,7 @@ pub async fn run(
                 branch_request(local, remote_ref_name, expected_oid)?,
             )
             .await?;
-            Output::new("pr.start-check", &true, format!("{}\n", copy::PR_CAN_START))
+            Output::line("pr.start-check", &true, &copy::PR_CAN_START)
         }
         start @ PrCommand::Start { .. } => {
             let PrCommand::Start { token, .. } = &start else {
@@ -1390,7 +1382,7 @@ where
     )
     .await?;
     open(&url)?;
-    Output::new(BROWSE_COMMAND, &true, format!("{}\n", copy::PR_BROWSED))
+    Output::line(BROWSE_COMMAND, &true, &copy::PR_BROWSED)
 }
 
 pub async fn start_with_source<S, F>(
@@ -1409,7 +1401,7 @@ where
     )
     .await?;
     open(&url)?;
-    Output::new(START_COMMAND, &true, format!("{}\n", copy::PR_START_OPENED))
+    Output::line(START_COMMAND, &true, &copy::PR_START_OPENED)
 }
 
 fn branch_request(
@@ -1534,7 +1526,7 @@ pub async fn bind_review_tab_repository(
             }
         })
         .await?;
-    Output::new("pr.link.bind", &true, format!("{}\n", copy::PR_REVIEW_TAB_LINKED))
+    Output::line("pr.link.bind", &true, &copy::PR_REVIEW_TAB_LINKED)
 }
 
 struct ReviewTabAdmission {

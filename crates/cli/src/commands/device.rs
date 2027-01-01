@@ -83,12 +83,12 @@ pub fn run_on_target(command: DeviceCommand, target: &Target) -> Result<Output, 
         }
         DeviceCommand::Trust { device } => {
             workspace_runtime::team_identity::trust(&store, &admission, &device)?;
-            Output::new(TRUST_COMMAND, &device, format!("{device}\n"))
+            Output::line(TRUST_COMMAND, &device, &device)
         }
         DeviceCommand::Untrust { device } => {
             let removed =
                 workspace_runtime::team_identity::untrust(&store, &vault, &admission, &device)?;
-            Output::new(UNTRUST_COMMAND, &removed, format!("{removed}\n"))
+            Output::line(UNTRUST_COMMAND, &removed, &removed)
         }
         DeviceCommand::Identity | DeviceCommand::Changes { .. } | DeviceCommand::Revert { .. } => {
             run_unscoped(command)
@@ -102,7 +102,7 @@ fn run_unscoped(command: DeviceCommand) -> Result<Output, Failure> {
     match command {
         DeviceCommand::Identity => {
             let identity = workspace_runtime::team_identity::device_identity(&vault)?;
-            Output::new(IDENTITY_COMMAND, &identity, format!("{}\n", identity.device_id))
+            Output::line(IDENTITY_COMMAND, &identity, &identity.device_id)
         }
         DeviceCommand::Changes { document } => {
             let changes = workspace_runtime::team_identity::list_changes(&store, &document)?;
@@ -124,7 +124,7 @@ fn run_unscoped(command: DeviceCommand) -> Result<Output, Failure> {
             let reverted = workspace_runtime::team_identity::revert_change(
                 &store, &vault, &document, &change, agent,
             )?;
-            Output::new(REVERT_COMMAND, &reverted, format!("{}\n", reverted.id))
+            Output::line(REVERT_COMMAND, &reverted, &reverted.id)
         }
         DeviceCommand::List | DeviceCommand::Trust { .. } | DeviceCommand::Untrust { .. } => {
             Err(shared_errors::Error::Validation { reason: SCOPED_ONLY.to_owned() }.into())

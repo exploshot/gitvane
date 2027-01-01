@@ -233,7 +233,7 @@ pub(super) fn confirmed_receipt_output<T: Serialize>(
     confirmed: bool,
     detail: &str,
 ) -> Result<Output, Failure> {
-    let output = Output::new(command, receipt, format!("{}\n", views::sanitize(shown(detail))))?;
+    let output = Output::line(command, receipt, &views::sanitize(shown(detail)))?;
     if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
 }
 

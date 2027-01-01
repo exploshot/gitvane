@@ -43,7 +43,7 @@ pub async fn run(command: JobCommand, target: &Target) -> Result<Output, Failure
     match command {
         JobCommand::Issue => {
             let sequence = workspace_runtime::jobs::issue_job_sequence()?;
-            Output::new(ISSUE_COMMAND, &sequence, format!("{sequence}\n"))
+            Output::line(ISSUE_COMMAND, &sequence, &sequence)
         }
         JobCommand::Progress { query_key, sequence } => {
             let progress = target.job_progress(&JobId { query_key, sequence }).await?;

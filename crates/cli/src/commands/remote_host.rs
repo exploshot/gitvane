@@ -350,7 +350,7 @@ async fn consent(command: ConsentCommand) -> Result<Output, Failure> {
             let preview = ConsentPreview { target, request };
             let text = serde_json::to_string_pretty(&preview)
                 .map_err(|_| Error::Ipc { detail: CONSENT_TEXT_FAILED.to_owned() })?;
-            Output::new(CONSENT_PREPARE_COMMAND, &preview, format!("{text}\n"))
+            Output::line(CONSENT_PREPARE_COMMAND, &preview, &text)
         }
         ConsentCommand::Grant { request, artifact_dir, resource_dir } => {
             let approved: ConsentPreview = serde_json::from_str(&request)
@@ -367,7 +367,7 @@ async fn consent(command: ConsentCommand) -> Result<Output, Failure> {
                 .map_err(consent_failure)?;
             let text = serde_json::to_string_pretty(&grant)
                 .map_err(|_| Error::Ipc { detail: CONSENT_TEXT_FAILED.to_owned() })?;
-            Output::new(CONSENT_GRANT_COMMAND, &grant, format!("{text}\n"))
+            Output::line(CONSENT_GRANT_COMMAND, &grant, &text)
         }
         ConsentCommand::Revoke { host } => {
             let target = providers_remote::resolve_ssh_deployment_target(

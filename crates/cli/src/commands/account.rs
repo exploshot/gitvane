@@ -757,18 +757,14 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
         ModelAccountCommand::SignOut { account_id } => {
             let account = model_account_id(account_id)?;
             gitvane_core::vm_sign_in::sign_out(store, &root, &account).await?;
-            Output::new(
-                "account.model.sign_out",
-                &account,
-                format!("{}\n", copy::ACCOUNT_SIGNED_OUT),
-            )
+            Output::line("account.model.sign_out", &account, &copy::ACCOUNT_SIGNED_OUT)
         }
         ModelAccountCommand::DownloadAntigravity => {
             gitvane_core::antigravity::download(store, &data_dir::app_data_dir()?).await?;
-            Output::new(
+            Output::line(
                 "account.model.download_antigravity",
                 &(),
-                format!("{}\n", copy::ACCOUNT_ANTIGRAVITY_DOWNLOADED),
+                &copy::ACCOUNT_ANTIGRAVITY_DOWNLOADED,
             )
         }
         ModelAccountCommand::ApiKey { service, label, url, model, key_env, yes } => {
@@ -788,19 +784,11 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
         }
         ModelAccountCommand::ReplaceKey { account_id, key_env } => {
             replace_account_key(store, account_id, read_key(key_env)?).await?;
-            Output::new(
-                "account.model.replace_key",
-                &(),
-                format!("{}\n", copy::ACCOUNT_KEY_REPLACED),
-            )
+            Output::line("account.model.replace_key", &(), &copy::ACCOUNT_KEY_REPLACED)
         }
         ModelAccountCommand::Test { account_id } => {
             let check = check_account_key(store, account_id).await?;
-            Output::new(
-                "account.model.test",
-                &check,
-                format!("{}\n", texts::outcomes::key_check(&check)),
-            )
+            Output::line("account.model.test", &check, &texts::outcomes::key_check(&check))
         }
         action => {
             let (_, revision) = store.load_configured_account_registry_revision()?;
@@ -851,11 +839,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
             let snapshot =
                 gitvane_core::model_providers::mutate_with_probe(store, &root, revision, mutation)
                     .await?;
-            Output::new(
-                "account.model.change",
-                &snapshot,
-                format!("{}\n", copy::ACCOUNT_MODEL_UPDATED),
-            )
+            Output::line("account.model.change", &snapshot, &copy::ACCOUNT_MODEL_UPDATED)
         }
     }
 }
@@ -1063,19 +1047,11 @@ pub async fn run(command: AccountCommand, global: &GlobalArgs) -> Result<Output,
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Verify { attempt_id } } => {
             crate::oauth_session::verify(attempt_id.clone()).await?;
-            Output::new(
-                "account.provider.oauth.verify",
-                &attempt_id,
-                format!("{}\n", copy::ACCOUNT_VERIFY_OPENED),
-            )
+            Output::line("account.provider.oauth.verify", &attempt_id, &copy::ACCOUNT_VERIFY_OPENED)
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Callback } => {
             crate::oauth_session::callback().await?;
-            Output::new(
-                "account.provider.oauth.callback",
-                &(),
-                format!("{}\n", copy::ACCOUNT_CALLBACK_DELIVERED),
-            )
+            Output::line("account.provider.oauth.callback", &(), &copy::ACCOUNT_CALLBACK_DELIVERED)
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Poll { attempt_id } } => {
             let status = crate::oauth_session::poll(attempt_id).await?;
@@ -1151,10 +1127,10 @@ pub async fn run(command: AccountCommand, global: &GlobalArgs) -> Result<Output,
         }
         ProviderAccountCommand::Disconnect { connection_id } => {
             provider_service()?.disconnect(&connection_id).await?;
-            Output::new(
+            Output::line(
                 "account.provider.disconnect",
                 &connection_id,
-                format!("{}\n", copy::ACCOUNT_PROVIDER_DISCONNECTED),
+                &copy::ACCOUNT_PROVIDER_DISCONNECTED,
             )
         }
         ProviderAccountCommand::Map { connection_id, full_path, remote_id, token_env } => {

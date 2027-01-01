@@ -151,7 +151,7 @@ pub async fn run(command: CompanionCommand, global: &GlobalArgs) -> Result<Outpu
             if let Err(error) = unregister_phone(store).await {
                 eprintln!("{}", copy::companion_relay_keeps_phone(error));
             }
-            Output::new(REVOKE_COMMAND, &device, format!("{device}\n"))
+            Output::line(REVOKE_COMMAND, &device, &device)
         }
         CompanionCommand::Serve { pair } => {
             let target = Target::open(global).await?;
@@ -364,7 +364,7 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
     let node = endpoint.id();
     endpoint.close().await;
     served?;
-    Output::new(SERVE_COMMAND, &node, format!("{node}\n"))
+    Output::line(SERVE_COMMAND, &node, &node)
 }
 
 fn pairing_text(link: &PairingLink) -> Result<String, Error> {

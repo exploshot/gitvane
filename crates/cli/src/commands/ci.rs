@@ -313,7 +313,7 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
                 Some(workflow) => {
                     interrupted::reaching(interrupted::PROVIDER);
                     session.start(&workflow, &reference, None, &values).await?;
-                    Output::new(START_COMMAND, &reference, format!("{}\n", copy::CI_STARTED))
+                    Output::line(START_COMMAND, &reference, &copy::CI_STARTED)
                 }
                 None => {
                     let listed = session.workflows(&reference).await?;
@@ -325,13 +325,13 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
         CiCommand::Cancel { run, .. } => {
             interrupted::reaching(interrupted::PROVIDER);
             session(target).await?.act(CiAction::Cancel, &run).await?;
-            Output::new(CANCEL_COMMAND, &run, format!("{}\n", copy::CI_CANCELLED))
+            Output::line(CANCEL_COMMAND, &run, &copy::CI_CANCELLED)
         }
         CiCommand::Rerun { run, failed, .. } => {
             let action = if failed { CiAction::RerunFailed } else { CiAction::RerunAll };
             interrupted::reaching(interrupted::PROVIDER);
             session(target).await?.act(action, &run).await?;
-            Output::new(RERUN_COMMAND, &run, format!("{}\n", copy::CI_RERUN_REQUESTED))
+            Output::line(RERUN_COMMAND, &run, &copy::CI_RERUN_REQUESTED)
         }
     }
 }

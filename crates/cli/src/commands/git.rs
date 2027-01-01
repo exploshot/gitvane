@@ -646,7 +646,7 @@ async fn file(
                 target.mutate(MutationOperation::IgnoreFile { file: path.clone() }).await?;
             expect_mutation!(result, IgnoreFile(()), FILE_IGNORE);
             let line = copy::git_files_ignored(views::sanitize(&path));
-            Output::new(FILE_IGNORE, &(), format!("{line}\n"))
+            Output::line(FILE_IGNORE, &(), &line)
         }
         FileCommand::Open { path } => {
             let local = target.local()?;
@@ -660,7 +660,7 @@ async fn file(
                 )
             })?;
             let line = copy::git_files_opened(views::sanitize(&path));
-            Output::new(FILE_OPEN, &(), format!("{line}\n"))
+            Output::line(FILE_OPEN, &(), &line)
         }
         FileCommand::Reveal { path } => {
             let local = target.local()?;
@@ -674,7 +674,7 @@ async fn file(
                 )
             })?;
             let line = copy::git_files_revealed(views::sanitize(&path));
-            Output::new(FILE_REVEAL, &(), format!("{line}\n"))
+            Output::line(FILE_REVEAL, &(), &line)
         }
     }
 }
@@ -743,7 +743,7 @@ async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> 
             let result =
                 target.read(ReadOperation::ResolveMergeBase { base_sha, head_sha }).await?;
             expect_read!(result, ResolveMergeBase(oid), DIFF_MERGE_BASE);
-            Output::new(DIFF_MERGE_BASE, &oid, format!("{}\n", views::sanitize(&oid)))
+            Output::line(DIFF_MERGE_BASE, &oid, &views::sanitize(&oid))
         }
     }
 }
@@ -779,7 +779,7 @@ async fn revert_hunk(id: &str, range: DiffRange, target: &Target) -> Result<Outp
     let result = target.mutate(operation).await?;
     expect_mutation!(result, ApplyPatch(outcome), HUNK_REVERT);
     let line = copy::git_files_hunk_reverted(views::sanitize(&path));
-    Output::new(HUNK_REVERT, &outcome, format!("{line}\n"))
+    Output::line(HUNK_REVERT, &outcome, &line)
 }
 
 async fn discard_hunk(
@@ -889,9 +889,9 @@ async fn conflicts(
     let paths: Vec<_> = resolutions.iter().map(|resolution| resolution.path.clone()).collect();
     let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;
     expect_mutation!(result, ResolveConflicts(()), CONFLICTS_RESOLVE);
-    Output::new(
+    Output::line(
         CONFLICTS_RESOLVE,
         &(),
-        format!("{}\n", copy::git_files_resolved(views::sanitize(&paths.join(", ")))),
+        &copy::git_files_resolved(views::sanitize(&paths.join(", "))),
     )
 }

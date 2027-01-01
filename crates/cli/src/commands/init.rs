@@ -47,5 +47,5 @@ pub async fn run(args: InitArgs, global: &GlobalArgs) -> Result<Output, Failure>
         bare: args.bare,
     };
     let path = init_repository(args.path, options).await?;
-    Output::new(COMMAND, &path, format!("{}\n", copy::init_done(path.display())))
+    Output::line(COMMAND, &path, &copy::init_done(path.display()))
 }

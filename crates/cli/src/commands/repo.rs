@@ -500,7 +500,7 @@ fn setting_value_output(value: serde_json::Value) -> Result<Output, Failure> {
         serde_json::Value::String(value) => value.clone(),
         _ => value.to_string(),
     };
-    Output::new(SETTINGS_GET_COMMAND, &value, format!("{text}\n"))
+    Output::line(SETTINGS_GET_COMMAND, &value, &text)
 }
 
 fn path_output(path: Result<std::path::PathBuf, Error>) -> Result<Output, Failure> {
@@ -508,7 +508,7 @@ fn path_output(path: Result<std::path::PathBuf, Error>) -> Result<Output, Failur
     let text = path
         .to_str()
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
-    Output::new(SETTINGS_PATH_COMMAND, &text, format!("{text}\n"))
+    Output::line(SETTINGS_PATH_COMMAND, &text, &text)
 }
 
 impl SettingsCommand {
@@ -1040,11 +1040,11 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
         return match command {
             PathCommand::Canonicalize { path } => {
                 let canonical = workspace_runtime::path_probe::canonicalize_repository_path(&path)?;
-                Output::new(PATH_CANONICALIZE_COMMAND, &canonical, format!("{canonical}\n"))
+                Output::line(PATH_CANONICALIZE_COMMAND, &canonical, &canonical)
             }
             PathCommand::Probe { path } => {
                 let exists = workspace_runtime::path_probe::repository_path_exists(&path)?;
-                Output::new(PATH_PROBE_COMMAND, &exists, format!("{exists}\n"))
+                Output::line(PATH_PROBE_COMMAND, &exists, &exists)
             }
         };
     }
@@ -1084,7 +1084,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                     })?;
                 workspace_runtime::recent_repositories::replace(&store, profile.into(), entries)
                     .await?;
-                Output::new(RECENT_SET_COMMAND, &(), format!("{}\n", copy::REPO_RECENT_SAVED))
+                Output::line(RECENT_SET_COMMAND, &(), &copy::REPO_RECENT_SAVED)
             }
             RecentCommand::Remove { entry } => {
                 let forgotten = ForgottenAnswers::Repository(entry.path.clone());
@@ -1121,7 +1121,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
             let scope = RepositoryScope::default();
             let canonical = operational_repository::open_repository(&store, &scope, &path)?;
             let endpoint = RepositoryEndpoint::Local { path: canonical.clone() };
-            Output::new(OPEN_COMMAND, &endpoint, format!("{}\n", canonical.display()))
+            Output::line(OPEN_COMMAND, &endpoint, &canonical.display())
         }
         RepoCommand::Store => {
             let instance = store::CacheInstance::cli()?;
@@ -1139,11 +1139,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 GrantCommand::Regrant { path } => {
                     let canonical = operational_repository::open_repository(&store, &scope, &path)?;
                     let endpoint = RepositoryEndpoint::Local { path: canonical.clone() };
-                    Output::new(
-                        GRANT_REGRANT_COMMAND,
-                        &endpoint,
-                        format!("{}\n", canonical.display()),
-                    )
+                    Output::line(GRANT_REGRANT_COMMAND, &endpoint, &canonical.display())
                 }
                 GrantCommand::List => {
                     let listed = operational_repository::list_repository_grants(&store, &scope)?;
@@ -1176,17 +1172,14 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                         removed_from_store,
                         active_gui_scopes_remain_authorized_until_readmission: true,
                     };
-                    Output::new(
+                    Output::line(
                         GRANT_REVOKE_COMMAND,
                         &result,
-                        format!(
-                            "{}\n",
-                            if removed_from_store {
-                                copy::REPO_GRANT_REVOKED
-                            } else {
-                                copy::REPO_GRANT_ABSENT
-                            }
-                        ),
+                        &if removed_from_store {
+                            copy::REPO_GRANT_REVOKED
+                        } else {
+                            copy::REPO_GRANT_ABSENT
+                        },
                     )
                 }
             }

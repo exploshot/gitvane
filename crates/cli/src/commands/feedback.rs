@@ -95,11 +95,7 @@ pub async fn run(command: FeedbackCommand) -> Result<Output, Failure> {
                 draft.attachments.push(preview.attachment);
             }
             let receipt = gitvane_core::feedback::submit(draft).await?;
-            Output::new(
-                SUBMIT_COMMAND,
-                &receipt,
-                format!("{}\n", copy::feedback_submitted(&receipt.issue_id)),
-            )
+            Output::line(SUBMIT_COMMAND, &receipt, &copy::feedback_submitted(&receipt.issue_id))
         }
     }
 }

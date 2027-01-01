@@ -103,11 +103,11 @@ fn run_on_store(command: StoreCommand) -> Result<Output, Failure> {
         }
         StoreCommand::Export { file } => {
             export(&data_dir, &file)?;
-            Output::new(EXPORT_COMMAND, &file, format!("{}\n", file.display()))
+            Output::line(EXPORT_COMMAND, &file, &file.display())
         }
         StoreCommand::Import { file } => {
             Engine::import(&file, &store::durable_engine_path(&data_dir))?;
-            Output::new(IMPORT_COMMAND, &file, format!("{}\n", file.display()))
+            Output::line(IMPORT_COMMAND, &file, &file.display())
         }
     }
 }

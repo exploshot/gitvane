@@ -51,20 +51,12 @@ pub async fn run_with_context(
         ReviewMarkCommand::Set { payload } => {
             let request: ReviewMarkRequest = parse_payload(&payload, &copy::REVIEW_MARK_INVALID)?;
             let marks = set_review_mark_impl(sql, service, request).await?;
-            Output::new(
-                "review.mark.set",
-                &marks,
-                format!("{}\n", copy::review_mark_count(marks.current.len())),
-            )
+            Output::line("review.mark.set", &marks, &copy::review_mark_count(marks.current.len()))
         }
         ReviewMarkCommand::Clear { payload } => {
             let request: ReviewMarkRequest = parse_payload(&payload, &copy::REVIEW_MARK_INVALID)?;
             let marks = clear_review_mark_impl(sql, service, request).await?;
-            Output::new(
-                "review.mark.clear",
-                &marks,
-                format!("{}\n", copy::review_mark_count(marks.current.len())),
-            )
+            Output::line("review.mark.clear", &marks, &copy::review_mark_count(marks.current.len()))
         }
         ReviewMarkCommand::List { review, scope } => {
             let review: WorkspaceReview = parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;

@@ -127,7 +127,7 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
         }
         LayerCommand::Prune => {
             let removed = guest_layers::prune(&root).await?;
-            Output::new(PRUNE_COMMAND, &removed, format!("{removed}\n"))
+            Output::line(PRUNE_COMMAND, &removed, &removed)
         }
         LayerCommand::Build { name, packages, flake_ref } => {
             let request = UserLayerBuildRequest { name, packages, flake_ref };
@@ -160,7 +160,7 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
                 return remove_user_local(&root, user, REMOVE_COMMAND).await;
             }
             let removed = guest_layers::remove(&root, name).await?;
-            Output::new(REMOVE_COMMAND, &removed, format!("{removed}\n"))
+            Output::line(REMOVE_COMMAND, &removed, &removed)
         }
     }
 }
@@ -334,7 +334,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
             let (result, warning) =
                 live_client::request_host_controller(global, LiveOperation::LayerPrune).await?;
             expect_variant!(result, LiveResult::LayerPruned(removed), PRUNE_COMMAND);
-            Ok(Output::new(PRUNE_COMMAND, &removed, format!("{removed}\n"))?.with_warning(warning))
+            Ok(Output::line(PRUNE_COMMAND, &removed, &removed)?.with_warning(warning))
         }
         LayerCommand::Build { name, packages, flake_ref } => {
             let (result, warning) = live_client::request_host_controller(
@@ -378,7 +378,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
                 live_client::request_host_controller(global, LiveOperation::LayerRemove { name })
                     .await?;
             expect_variant!(result, LiveResult::LayerRemoved(removed), REMOVE_COMMAND);
-            Ok(Output::new(REMOVE_COMMAND, &removed, format!("{removed}\n"))?.with_warning(warning))
+            Ok(Output::line(REMOVE_COMMAND, &removed, &removed)?.with_warning(warning))
         }
     }
 }

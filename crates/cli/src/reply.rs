@@ -689,6 +689,14 @@ impl Output {
         })
     }
 
+    pub fn line<T: Serialize>(
+        command: &'static str,
+        result: &T,
+        text: &dyn std::fmt::Display,
+    ) -> Result<Self, Failure> {
+        Self::new(command, result, format!("{text}\n"))
+    }
+
     pub fn with_exit_class(mut self, class: ErrorClass) -> Self {
         self.exit_class = Some(class);
         self

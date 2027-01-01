@@ -387,7 +387,7 @@ async fn admit(
     confirm_device(&question, pasted.device(), fingerprint)?;
     tell(&view::own_fingerprint(service.device().await?))?;
     let admission = service.admit(space, &pasted, seat).await?.encode()?;
-    Output::new(ADMIT_COMMAND, &admission.as_str(), format!("{}\n", admission.as_str()))
+    Output::line(ADMIT_COMMAND, &admission.as_str(), &admission.as_str())
 }
 
 async fn join(
@@ -534,7 +534,7 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
         SpaceCommand::DeviceCode { label } => {
             let code = service.device_code(&label).await?;
             tell(&view::own_fingerprint(service.device().await?))?;
-            Output::new(DEVICE_CODE_COMMAND, &code, format!("{code}\n"))
+            Output::line(DEVICE_CODE_COMMAND, &code, &code)
         }
         SpaceCommand::Admit { space, seat, fingerprint } => {
             admit(&service, space, seat.into(), fingerprint.as_ref()).await
@@ -562,11 +562,7 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
             if !offer_recovery(&service, space, save).await? {
                 return Err(invalid(CONFIRM_REFUSED));
             }
-            Output::new(
-                RECOVERY_CODE_COMMAND,
-                &true,
-                format!("{}\n", copy::SPACE_RECOVERY_CODE_SET),
-            )
+            Output::line(RECOVERY_CODE_COMMAND, &true, &copy::SPACE_RECOVERY_CODE_SET)
         }
         SpaceCommand::Recover { space, label, save } => {
             recover(&service, space, &label, save).await

@@ -177,7 +177,7 @@ fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
         }
         PullRequestSnapshotResult::Unpinned(removed) => {
             let text = if removed { copy::PR_UNPINNED } else { copy::PR_ALREADY_UNPINNED };
-            Output::new(UNPIN_COMMAND, &removed, format!("{text}\n"))
+            Output::line(UNPIN_COMMAND, &removed, &text)
         }
         PullRequestSnapshotResult::Snapshot(status) => {
             let status = status.ok_or_else(|| Error::RecordNotFound {
@@ -210,7 +210,7 @@ fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
             Output::new(OUTBOX_FLUSH_COMMAND, &report, replay_text(&report))
         }
         PullRequestSnapshotResult::ThreadOpened(local_id) => {
-            Output::new(THREAD_OPEN_COMMAND, &local_id, format!("{local_id}\n"))
+            Output::line(THREAD_OPEN_COMMAND, &local_id, &local_id)
         }
         PullRequestSnapshotResult::ThreadPostedBack(report) => {
             Output::new(THREAD_POST_BACK_COMMAND, &report, replay_text(&report))

@@ -455,10 +455,10 @@ async fn abort_merge(
         })
         .await?;
     expect_mutation!(result, AbortBranchIntegrationMerge(()), ABORT_MERGE_COMMAND);
-    Output::new(
+    Output::line(
         ABORT_MERGE_COMMAND,
         &SessionReceipt { session, state: "aborted" },
-        format!("{}\n", copy::INTEGRATE_MERGE_ABORTED),
+        &copy::INTEGRATE_MERGE_ABORTED,
     )
 }
 
@@ -500,10 +500,10 @@ async fn abort_rebase(
         })
         .await?;
     expect_mutation!(result, AbortBranchIntegrationRebase(()), ABORT_REBASE_COMMAND);
-    Output::new(
+    Output::line(
         ABORT_REBASE_COMMAND,
         &SessionReceipt { session, state: "aborted" },
-        format!("{}\n", copy::INTEGRATE_REBASE_ABORTED),
+        &copy::INTEGRATE_REBASE_ABORTED,
     )
 }
 

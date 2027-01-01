@@ -483,7 +483,7 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
         }
         AiCommand::Off => {
             save_ai_help_settings(store, saved_answers()?, AiHelpSettings::default()).await?;
-            Output::new("ai.off", &AiHelpSettings::default(), format!("{}\n", copy::AI_DISABLED))
+            Output::line("ai.off", &AiHelpSettings::default(), &copy::AI_DISABLED)
         }
         AiCommand::Models => {
             let (_sender, cancel) = tokio::sync::watch::channel(false);

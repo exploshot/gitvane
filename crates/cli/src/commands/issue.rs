@@ -586,7 +586,7 @@ where
     let bytes = fetch(asset_id.clone()).await?;
     let base64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
     let result = InlineTrackerAsset { asset_id, base64 };
-    Output::new("issue.tracker.asset", &result, format!("{}\n", result.base64))
+    Output::line("issue.tracker.asset", &result, &result.base64)
 }
 
 #[derive(Serialize)]
@@ -629,10 +629,10 @@ fn tracker_connect_output(
         },
     };
     let partial = matches!(&outcome, ConnectOutcome::Partial { .. });
-    let output = Output::new(
+    let output = Output::line(
         command,
         &outcome,
-        format!("{}\n", if partial { copy::ISSUE_CONNECT_PARTIAL } else { copy::ISSUE_CONNECTED }),
+        &if partial { copy::ISSUE_CONNECT_PARTIAL } else { copy::ISSUE_CONNECTED },
     )?;
     if partial {
         Ok(output.with_partial_failure(Failure::Remote {
@@ -959,21 +959,13 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
                 source: if jira { TrackerSource::Jira } else { TrackerSource::YouTrack },
             };
             issue_trackers::remove_leftover_credentials_impl(&service, connection.clone()).await?;
-            Output::new(
-                TRACKER_FORGET_COMMAND,
-                &connection,
-                format!("{}\n", copy::ISSUE_CREDENTIALS_REMOVED),
-            )
+            Output::line(TRACKER_FORGET_COMMAND, &connection, &copy::ISSUE_CREDENTIALS_REMOVED)
         }
         TrackerCommand::Disconnect { connection_id } => {
             let connection =
                 issue_trackers::require_connection_impl(&service, &connection_id).await?;
             issue_trackers::disconnect_impl(&service, connection.clone()).await?;
-            Output::new(
-                "issue.tracker.disconnect",
-                &connection,
-                format!("{}\n", copy::ISSUE_DISCONNECTED),
-            )
+            Output::line("issue.tracker.disconnect", &connection, &copy::ISSUE_DISCONNECTED)
         }
         command => {
             let target = Target::open(global).await?;
@@ -1044,7 +1036,7 @@ async fn run_repository_tracker(
                 |store, binding| async move { issue_trackers::put_binding_impl(&store, &binding) },
             );
             change_binding(service, target, saving).await?;
-            Output::new("issue.tracker.bind", &binding, format!("{}\n", copy::ISSUE_BINDING_SAVED))
+            Output::line("issue.tracker.bind", &binding, &copy::ISSUE_BINDING_SAVED)
         }
         TrackerCommand::Unbind { connection_id } => {
             let removing = issue_trackers::remove_binding_admitted(
@@ -1056,11 +1048,7 @@ async fn run_repository_tracker(
                 },
             );
             change_binding(service, target, removing).await?;
-            Output::new(
-                "issue.tracker.unbind",
-                &connection_id,
-                format!("{}\n", copy::ISSUE_BINDING_REMOVED),
-            )
+            Output::line("issue.tracker.unbind", &connection_id, &copy::ISSUE_BINDING_REMOVED)
         }
         other => run_sourced_tracker(other, service, target, repo_path).await,
     }
@@ -1335,10 +1323,10 @@ where
         |url| open(&url),
     )
     .await?;
-    Output::new(
+    Output::line(
         "issue.tracker.browse",
         &serde_json::json!({"connectionId": connection_id, "issueId": issue_id}),
-        format!("{}\n", copy::ISSUE_BROWSER_OPENED),
+        &copy::ISSUE_BROWSER_OPENED,
     )
 }
 
@@ -1356,14 +1344,14 @@ where
         provider_commands::provider_issue_browser_url_impl(source, repository.clone(), number)
             .await?;
     open(&url)?;
-    Output::new(
+    Output::line(
         "issue.provider.browse",
         &serde_json::json!({
             "connectionId": repository.connection_id,
             "repository": repository.full_path,
             "number": number,
         }),
-        format!("{}\n", copy::ISSUE_BROWSER_OPENED),
+        &copy::ISSUE_BROWSER_OPENED,
     )
 }
 

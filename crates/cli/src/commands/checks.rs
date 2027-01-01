@@ -95,9 +95,7 @@ pub async fn run(command: ChecksCommand, global: &GlobalArgs) -> Result<Output, 
             }
         };
         match result {
-            LocalCheckResult::Set => {
-                Output::new(SET_COMMAND, &(), format!("{}\n", copy::CHECKS_SAVED))
-            }
+            LocalCheckResult::Set => Output::line(SET_COMMAND, &(), &copy::CHECKS_SAVED),
             LocalCheckResult::List(definitions) => {
                 let mut text = String::new();
                 for definition in &definitions {
@@ -107,10 +105,10 @@ pub async fn run(command: ChecksCommand, global: &GlobalArgs) -> Result<Output, 
                 }
                 Output::new(LIST_COMMAND, &definitions, text)
             }
-            LocalCheckResult::Remove(removed) => Output::new(
+            LocalCheckResult::Remove(removed) => Output::line(
                 REMOVE_COMMAND,
                 &removed,
-                format!("{}\n", if removed { copy::CHECKS_REMOVED } else { copy::CHECKS_MISSING }),
+                &if removed { copy::CHECKS_REMOVED } else { copy::CHECKS_MISSING },
             ),
         }
     }

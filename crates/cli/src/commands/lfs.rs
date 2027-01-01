@@ -129,10 +129,10 @@ async fn pull(target: &Target, permission: Option<LfsPermission>) -> Result<Outp
                 .await?
         }
     };
-    Output::new(
+    Output::line(
         PULL_COMMAND,
         &OperationResult { operation: PULL_COMMAND, data: files },
-        format!("{}\n", copy::lfs_pulled(files)),
+        &copy::lfs_pulled(files),
     )
 }
 

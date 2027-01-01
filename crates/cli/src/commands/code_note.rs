@@ -83,7 +83,7 @@ fn changed(
     line: impl FnOnce(String, String) -> String,
 ) -> Result<Output, Failure> {
     let line = line(held.note.id.to_string(), place(held));
-    Output::new(command, held, format!("{line}\n"))
+    Output::line(command, held, &line)
 }
 
 pub async fn run(command: CodeNoteCommand, target: &Target) -> Result<Output, Failure> {

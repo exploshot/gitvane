@@ -117,7 +117,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                     })
                 })
                 .await?;
-            Output::new($command, &true, format!("{}\n", $text))
+            Output::line($command, &true, &$text)
         }};
     }
     match command {
@@ -156,11 +156,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                     })
                 })
                 .await?;
-            Output::new(
-                "review.draft.delete-comment",
-                &deleted,
-                format!("{}\n", copy::REVIEW_COMMENT_DELETED),
-            )
+            Output::line("review.draft.delete-comment", &deleted, &copy::REVIEW_COMMENT_DELETED)
         }
         DraftLifecycleCommand::Discard { review_draft_id } => change_draft!(
             review_draft_id,
@@ -189,7 +185,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
                 .to_owned();
             let hash = compute_anchor_context_hash_in_repository(&request)?;
-            Output::new("review.draft.anchor-hash", &hash, format!("{}\n", views::sanitize(&hash)))
+            Output::line("review.draft.anchor-hash", &hash, &views::sanitize(&hash))
         }
         DraftLifecycleCommand::ReconcileSubmission { payload, token } => {
             let request: SubmitReviewDraftRequest =

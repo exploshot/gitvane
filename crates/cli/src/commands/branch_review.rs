@@ -78,11 +78,11 @@ pub async fn run(command: BranchReviewCommand, target: &Target) -> Result<Output
         }
         BranchReviewCommand::ThreadOpen { branch, path, line, body } => {
             let thread = review(target, &branch)?.open_thread(&path, line, &body).await?;
-            Output::new(THREAD_OPEN_COMMAND, &thread, format!("{thread}\n"))
+            Output::line(THREAD_OPEN_COMMAND, &thread, &thread)
         }
         BranchReviewCommand::Reply { branch, thread, body } => {
             let comment = review(target, &branch)?.reply(&thread, &body).await?;
-            Output::new(REPLY_COMMAND, &comment, format!("{comment}\n"))
+            Output::line(REPLY_COMMAND, &comment, &comment)
         }
         BranchReviewCommand::Resolve { branch, thread, reopen } => {
             review(target, &branch)?.set_resolved(&thread, !reopen).await?;
@@ -91,7 +91,7 @@ pub async fn run(command: BranchReviewCommand, target: &Target) -> Result<Output
             } else {
                 copy::branch_review_resolved(&thread)
             };
-            Output::new(RESOLVE_COMMAND, &thread, format!("{text}\n"))
+            Output::line(RESOLVE_COMMAND, &thread, &text)
         }
         BranchReviewCommand::Verdict { branch, verdict } => {
             review(target, &branch)?.set_verdict(verdict).await?;

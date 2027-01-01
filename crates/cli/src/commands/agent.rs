@@ -275,7 +275,7 @@ pub fn local_task_launch(command: LocalTaskLaunchCommand) -> Result<Output, Fail
         }
     };
     workspace_runtime::agent_run_launch::set_local_task_launch_override(&store, profile)?;
-    Output::new(name, &true, format!("{text}\n"))
+    Output::line(name, &true, &text)
 }
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
@@ -2155,10 +2155,10 @@ async fn run_lease(command: AgentLeaseCommand, target: &Target) -> Result<Output
         }
         AgentLeaseCommand::Break { lease_id } => {
             target.break_agent_lease(&lease_id).await?;
-            Output::new(
+            Output::line(
                 LEASE_BREAK_COMMAND,
                 &BrokenLease { lease_id },
-                format!("{}\n", copy::AGENT_LEASE_BREAK_REQUESTED),
+                &copy::AGENT_LEASE_BREAK_REQUESTED,
             )
         }
         AgentLeaseCommand::Repair { dry_run } => {

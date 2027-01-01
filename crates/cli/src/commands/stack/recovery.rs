@@ -333,10 +333,10 @@ pub async fn overlaps(local: &Local) -> Result<Output, Failure> {
 pub async fn revision(local: &Local) -> Result<Output, Failure> {
     let store = open_store().await?;
     let revision = store.stack_revision(identity(local)?).await?;
-    Output::new(
+    Output::line(
         REVISION_COMMAND,
         &RecoveryResult::Revision(revision),
-        format!("{}\n", copy::stack_revision(revision)),
+        &copy::stack_revision(revision),
     )
 }
 
@@ -381,10 +381,10 @@ pub async fn dropped(local: &Local, command: DroppedCommand) -> Result<Output, F
                     )
                 })
                 .await?;
-            Output::new(
+            Output::line(
                 DROPPED_REVIEWED_COMMAND,
                 &RecoveryResult::DroppedReviewed(reviewed),
-                format!("{}\n", copy::stack_dropped_reviewed(id, reviewed)),
+                &copy::stack_dropped_reviewed(id, reviewed),
             )
         }
     }

@@ -254,7 +254,7 @@ fn unavailable_ci(reason: CiInsightsUnavailableReason) -> CiInsights {
 pub fn ci_output(report: &CiInsights) -> Result<Output, Failure> {
     let text = serde_json::to_string_pretty(report)
         .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
-    Output::new(CI_COMMAND, report, format!("{text}\n"))
+    Output::line(CI_COMMAND, report, &text)
 }
 
 pub async fn run_ci(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -887,7 +887,7 @@ pub fn present_coupling(
             lines.join("\n")
         }
     };
-    Output::new(COUPLING_COMMAND, &report, format!("{text}\n"))
+    Output::line(COUPLING_COMMAND, &report, &text)
 }
 
 fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {

@@ -710,16 +710,13 @@ fn unavailable<T: serde::Serialize>(
     outcome: &T,
     reason: PreviewUnavailable,
 ) -> Result<Output, Failure> {
-    Ok(Output::new(
+    Ok(Output::line(
         command,
         outcome,
-        format!(
-            "{}\n",
-            copy::preview_unavailable(
-                crate::reply::to_value(&reason)?
-                    .as_str()
-                    .ok_or_else(|| Error::Ipc { detail: INVALID_UNAVAILABLE_CAUSE.to_owned() })?
-            )
+        &copy::preview_unavailable(
+            crate::reply::to_value(&reason)?
+                .as_str()
+                .ok_or_else(|| Error::Ipc { detail: INVALID_UNAVAILABLE_CAUSE.to_owned() })?,
         ),
     )?
     .with_exit_class(ErrorClass::Unavailable))
@@ -800,7 +797,7 @@ async fn run_configuration_edit(
     if let Some(backend) = backend.clone().filter(|_| !edit.changes_file()) {
         service.set_backend(identity.clone(), backend)?;
         let settings = service.settings_outcome(identity)?;
-        return Output::new(CONFIG_EDIT, &settings, format!("{}\n", copy::PREVIEW_BACKEND_SAVED));
+        return Output::line(CONFIG_EDIT, &settings, &copy::PREVIEW_BACKEND_SAVED);
     }
     let outcome = match service.configuration_has_comments(&path).await? {
         Err(rejection) => PreviewConfigurationOutcome::Rejected(rejection),
@@ -817,12 +814,12 @@ async fn run_configuration_edit(
     };
     match &outcome {
         PreviewConfigurationOutcome::Draft(_) => {
-            Output::new(CONFIG_EDIT, &outcome, format!("{}\n", copy::PREVIEW_CONFIG_EDITED))
+            Output::line(CONFIG_EDIT, &outcome, &copy::PREVIEW_CONFIG_EDITED)
         }
-        PreviewConfigurationOutcome::Rejected(reason) => Ok(Output::new(
+        PreviewConfigurationOutcome::Rejected(reason) => Ok(Output::line(
             CONFIG_EDIT,
             &outcome,
-            format!("{}\n", copy::preview_config_rejected(shown(&reason.to_string()))),
+            &copy::preview_config_rejected(shown(&reason.to_string())),
         )?
         .with_exit_class(ErrorClass::InvalidInput)),
         PreviewConfigurationOutcome::Unavailable(reason) => unavailable_for(CONFIG_EDIT, *reason),
@@ -862,7 +859,7 @@ async fn run_pr_configuration(
     };
     if export && let Some(settings) = service.settings(identity.clone())? {
         let outcome = service.export_configuration(&path, settings.proposal).await?;
-        return Output::new(name, &outcome, format!("{}\n", texts::words(&outcome)));
+        return Output::line(name, &outcome, &texts::words(&outcome));
     }
     if !export && let Some((expected_proposal_digest, approval)) = approval {
         service.approve(identity.clone(), expected_proposal_digest.clone(), approval)?;
@@ -889,7 +886,7 @@ async fn run_pr_configuration(
                 PreviewExportOutcome::Unavailable(*reason)
             }
         };
-        return Output::new(name, &outcome, format!("{}\n", texts::words(&outcome)));
+        return Output::line(name, &outcome, &texts::words(&outcome));
     }
     let settings = service.settings(identity)?;
     let view = ConfigurationView { source, settings };
@@ -1169,7 +1166,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 Err(error @ Error::Validation { .. }) => return Err(error.into()),
                 Err(error) => return recover_unavailable_output(name, error),
             }
-            Output::new(name, &(), format!("{}\n", copy::PREVIEW_AUTHORIZED))
+            Output::line(name, &(), &copy::PREVIEW_AUTHORIZED)
         }
         PreviewCommand::Start { .. } => {
             let owner = local_service(&store, &directory)?
@@ -1325,11 +1322,9 @@ async fn run_session_command(
                     && session.guest_running != Some(false) =>
             {
                 match session.endpoint.clone() {
-                    Some(endpoint) => Output::new(
-                        name,
-                        &PreviewSessionOutcome::Session(session),
-                        format!("{endpoint}\n"),
-                    ),
+                    Some(endpoint) => {
+                        Output::line(name, &PreviewSessionOutcome::Session(session), &endpoint)
+                    }
                     None => unavailable_for(name, PreviewUnavailable::GuestRuntime),
                 }
             }
@@ -1508,11 +1503,7 @@ async fn run_images(
         Err(reason) => return Ok(unavailable_for(IMAGES, reason)?.with_warning(cause)),
     };
     let Some(plan) = preview_image_plan(&service, &path, identity).await? else {
-        return Output::new(
-            IMAGES,
-            &None::<PreviewImagesState>,
-            format!("{}\n", copy::PREVIEW_NO_SERVICE_IMAGES),
-        );
+        return Output::line(IMAGES, &None::<PreviewImagesState>, &copy::PREVIEW_NO_SERVICE_IMAGES);
     };
     let images = PreviewImages::public(&crate::data_dir::app_data_dir()?);
     if let Some(digest) = approve {
@@ -1844,10 +1835,10 @@ async fn follow_comparison(
             let current = peer.resolve_comparison(&common, pull_request_id).await?;
             if comparison_is_stale(&current, &comparison) {
                 comparison.stale = true;
-                emit(Output::new(
+                emit(Output::line(
                     COMPARE,
                     &PreviewComparisonOutcome::Comparison(Box::new(comparison.clone())),
-                    format!("{}\n", copy::PREVIEW_COMPARE_PREPARED),
+                    &copy::PREVIEW_COMPARE_PREPARED,
                 )?)?;
             }
         }
@@ -1947,7 +1938,7 @@ fn comparison_output(comparison: &PreviewComparison, causes: &[String]) -> Resul
     } else {
         copy::PREVIEW_COMPARE_PREPARED
     };
-    let output = Output::new(COMPARE, &outcome, format!("{text}\n"))?;
+    let output = Output::line(COMPARE, &outcome, &text)?;
     let output = if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output };
     Ok(if causes.is_empty() { output } else { output.with_warning(Some(causes.join("; "))) })
 }
@@ -2072,7 +2063,7 @@ fn route_output(
         .iter()
         .any(|session| session.availability == PreviewRouteAvailability::Unavailable);
     let report = PreviewRouteReport { path: path.to_owned(), sessions };
-    let output = Output::new(ROUTE, &report, format!("{}\n", texts::words(&report)))?;
+    let output = Output::line(ROUTE, &report, &texts::words(&report))?;
     let output = if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output };
     Ok(if causes.is_empty() { output } else { output.with_warning(Some(causes.join("; "))) })
 }
@@ -2115,7 +2106,7 @@ async fn run_stop_pair(
     } else {
         copy::PREVIEW_SESSIONS_STOPPED
     };
-    let output = Output::new(STOP, &report, format!("{text}\n"))?;
+    let output = Output::line(STOP, &report, &text)?;
     let output = if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output };
     Ok(if causes.is_empty() { output } else { output.with_warning(Some(causes.join("; "))) })
 }

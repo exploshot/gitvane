@@ -250,7 +250,7 @@ pub async fn run_with_context(
         AnalysisCommand::Resolve { review } => {
             let review: WorkspaceReview = parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;
             let id = resolve_review_pull_request_id(&review, sql, service).await?;
-            Output::new("review.analysis.resolve", &id, format!("{}\n", views::sanitize(&id)))
+            Output::line("review.analysis.resolve", &id, &views::sanitize(&id))
         }
         AnalysisCommand::Page { review, ordinal } => {
             let review: WorkspaceReview = parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;

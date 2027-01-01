@@ -971,17 +971,13 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
         FlowCommand::Validate(FlowFileArgs { path }) => {
             let yaml = flow_library::read_flow_file(&path)?;
             let definition = flows::import_yaml(&yaml)?;
-            return Output::new(
-                FLOW_VALIDATE,
-                &definition,
-                format!("{}\n", copy::flow_valid(&definition.name)),
-            );
+            return Output::line(FLOW_VALIDATE, &definition, &copy::flow_valid(&definition.name));
         }
         FlowCommand::Parse(FlowFileArgs { path }) => {
             let definition = flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let json = serde_json::to_string_pretty(&definition)
                 .map_err(|error| Error::Ipc { detail: error.to_string() })?;
-            return Output::new(FLOW_PARSE, &definition, format!("{json}\n"));
+            return Output::line(FLOW_PARSE, &definition, &json);
         }
         FlowCommand::Render(FlowFileArgs { path }) => {
             let definition = flows::parse_draft_yaml(&flow_library::read_flow_file(&path)?)?;
@@ -1016,54 +1012,34 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
         FlowCommand::Create(FlowFileArgs { path }) => {
             let definition = flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = sql.create_flow(definition).await?;
-            Output::new(
-                FLOW_CREATE,
-                &record,
-                format!("{}\n", copy::flow_created(&record.summary.id)),
-            )
+            Output::line(FLOW_CREATE, &record, &copy::flow_created(&record.summary.id))
         }
         FlowCommand::Duplicate { id, new_id, name } => {
             let record = flow_library::duplicate(&sql, id, new_id, name).await?;
-            Output::new(
-                FLOW_DUPLICATE,
-                &record,
-                format!("{}\n", copy::flow_duplicated(&record.summary.id)),
-            )
+            Output::line(FLOW_DUPLICATE, &record, &copy::flow_duplicated(&record.summary.id))
         }
         FlowCommand::Archive(FlowIdArgs { id }) => {
             let summary = sql.set_flow_archived(id, true).await?;
-            Output::new(FLOW_ARCHIVE, &summary, format!("{}\n", copy::flow_archived(&summary.id)))
+            Output::line(FLOW_ARCHIVE, &summary, &copy::flow_archived(&summary.id))
         }
         FlowCommand::Restore(FlowIdArgs { id }) => {
             let summary = sql.set_flow_archived(id, false).await?;
-            Output::new(FLOW_RESTORE, &summary, format!("{}\n", copy::flow_restored(&summary.id)))
+            Output::line(FLOW_RESTORE, &summary, &copy::flow_restored(&summary.id))
         }
         FlowCommand::SaveDraft(FlowFileArgs { path }) => {
             let definition = flows::parse_draft_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = flow_library::save_draft(&sql, definition).await?;
-            Output::new(
-                FLOW_SAVE_DRAFT,
-                &record,
-                format!("{}\n", copy::flow_saved_draft(&record.summary.id)),
-            )
+            Output::line(FLOW_SAVE_DRAFT, &record, &copy::flow_saved_draft(&record.summary.id))
         }
         FlowCommand::SaveVersion(FlowIdArgs { id }) => {
             let version = flow_library::save_version(&sql, id).await?;
-            Output::new(
-                FLOW_SAVE_VERSION,
-                &version,
-                format!("{}\n", copy::flow_saved_version(version.number)),
-            )
+            Output::line(FLOW_SAVE_VERSION, &version, &copy::flow_saved_version(version.number))
         }
         FlowCommand::Edit { id, command } => {
             let mut definition = sql.get_flow(id).await?.draft;
             apply_edit(&mut definition, command)?;
             let record = flow_library::save_draft(&sql, definition).await?;
-            Output::new(
-                FLOW_EDIT,
-                &record,
-                format!("{}\n", copy::flow_saved_draft(&record.summary.id)),
-            )
+            Output::line(FLOW_EDIT, &record, &copy::flow_saved_draft(&record.summary.id))
         }
         FlowCommand::Validate(FlowFileArgs { .. })
         | FlowCommand::Parse(FlowFileArgs { .. })
@@ -1090,11 +1066,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             let definition: FlowDefinition =
                 flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = sql.create_flow(definition).await?;
-            Output::new(
-                FLOW_IMPORT,
-                &record,
-                format!("{}\n", copy::flow_imported(&record.summary.id)),
-            )
+            Output::line(FLOW_IMPORT, &record, &copy::flow_imported(&record.summary.id))
         }
         FlowCommand::Export { id, version } => {
             let definition = record_definition(sql.get_flow(id).await?, version)?;

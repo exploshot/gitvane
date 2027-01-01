@@ -6,19 +6,50 @@ use crate::commands::log::LogArgs;
 use crate::commands::show::{ShowArgs, ShowResult, against, header};
 use crate::commands::stage::{self, PathsArgs, RestoreArgs, StageArgs};
 use crate::commands::status::short_text;
+use crate::commands::transport::{FetchArgs, PullChangesArgs, PushArgs, TokenArgs};
 use crate::copy;
-use crate::reply::{Failure, OperationResult, Output, expect_mutation, expect_read};
+use crate::data_dir;
+use crate::lfs_checkout::LfsPushArgs;
+use crate::reply::{
+    Failure, OperationResult, Output, expect_mutation, expect_read, expect_variant,
+};
 use crate::target::{PathDisplay, path_inside};
 use crate::views;
+use clap::Subcommand;
+use gitvane_core::lore_server;
 use shared_errors::Error;
-use shared_types::{CommitRequest, DiffFile, DiffFileSummary, DiffTarget, GraphPageRequest};
+use shared_types::{
+    CommitRequest, DiffFile, DiffFileSummary, DiffTarget, FetchRequest, GraphPageRequest,
+    PullPolicy, PullRequest, PushRefspecRequest,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::lore::{LoreRepository, MAX_PAGE_REVISIONS};
+use workspace_runtime::lore_write::LoreWorkplace;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
+const FETCH_COMMAND: &str = "fetch";
+const PULL_COMMAND: &str = "pull";
+const PUSH_COMMAND: &str = "push";
+const SERVERS_COMMAND: &str = "lore.servers";
+const TRUST_COMMAND: &str = "lore.trust";
+const UNTRUST_COMMAND: &str = "lore.untrust";
+const SIGN_IN_COMMAND: &str = "lore.sign-in";
+const SIGN_OUT_COMMAND: &str = "lore.sign-out";
+const SERVERS_ABOUT: &str = "List the Lore servers GitVane may connect to";
+const TRUST_ABOUT: &str = "Let GitVane connect to this Lore server";
+const UNTRUST_ABOUT: &str = "Stop connecting to this Lore server and forget its sign-in";
+const SIGN_IN_ABOUT: &str = "Store an access token for a confirmed Lore server in the keychain";
+const SIGN_OUT_ABOUT: &str = "Remove the access token of a Lore server from the keychain";
+const HOST_HELP: &str = "Host name or address of the Lore server";
+const HOST_VALUE: &str = "HOST";
+const TOKEN_ORIGIN: &str = "https://lore.invalid";
+const TOKEN_REQUIRED: &str = "gv lore sign-in needs --token-env or --token-file";
+const EXCHANGE_OPERATION: &str = "exchange_with_lore_server";
+const EXCHANGE_SELECTION: &str = "fetch, pull and push take no options in a Lore repository; they exchange the current branch with its server, and gv lore sign-in stores the access token";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const LOG_COMMAND: &str = "log";
 const SHOW_COMMAND: &str = "show";
@@ -33,6 +64,34 @@ const READ_OPERATION: &str = "read_lore_working_tree";
 const DIFF_SELECTION: &str = "a Lore diff takes only --staged, --stat, --name-only, --name-status, --include-untracked and paths; gv show compares a revision with its parent";
 const WHOLE_TREE: &str = ".";
 const LOG_SELECTION: &str = "a Lore history takes only -n, --cursor and --oneline";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum LoreCommand {
+    #[command(about = SERVERS_ABOUT)]
+    Servers,
+    #[command(about = TRUST_ABOUT)]
+    Trust {
+        #[arg(value_name = HOST_VALUE, value_parser = crate::parse_text, help = HOST_HELP)]
+        host: String,
+    },
+    #[command(about = UNTRUST_ABOUT)]
+    Untrust {
+        #[arg(value_name = HOST_VALUE, value_parser = crate::parse_text, help = HOST_HELP)]
+        host: String,
+    },
+    #[command(about = SIGN_IN_ABOUT)]
+    SignIn {
+        #[arg(value_name = HOST_VALUE, value_parser = crate::parse_text, help = HOST_HELP)]
+        host: String,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = SIGN_OUT_ABOUT)]
+    SignOut {
+        #[arg(value_name = HOST_VALUE, value_parser = crate::parse_text, help = HOST_HELP)]
+        host: String,
+    },
+}
 
 pub fn repository(global: &GlobalArgs) -> Option<LoreRepository> {
     opened(global).map(|opened| opened.lore)
@@ -67,6 +126,9 @@ pub async fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output
             | Command::Unstage { .. }
             | Command::Restore { .. }
             | Command::Commit { .. }
+            | Command::Fetch { .. }
+            | Command::Pull { .. }
+            | Command::Push { .. }
     ) {
         return Ok(None);
     }
@@ -120,6 +182,14 @@ pub async fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output
         Command::Unstage { args, .. } => opened.unstage(args).await.map(Some),
         Command::Restore { args } => opened.restore(args).await.map(Some),
         Command::Commit { args } => opened.commit(args).await.map(Some),
+        Command::Fetch { args } => opened.fetch(args).await.map(Some),
+        Command::Pull { policy, changes, token } => {
+            if policy.is_some() || *changes != PullChangesArgs::default() || token.selected() {
+                return Err(refused(EXCHANGE_SELECTION));
+            }
+            opened.pull().await.map(Some)
+        }
+        Command::Push { args } => opened.push(args).await.map(Some),
         _ => Ok(None),
     }
 }
@@ -291,6 +361,110 @@ impl Opened {
         expect_mutation!(&result, CreateCommit(outcome), commit::COMMAND);
         let text = views::commit(false, outcome);
         Output::new(commit::COMMAND, &result, text)
+    }
+}
+
+impl Opened {
+    async fn exchange(&self, operation: TransportOperation) -> Result<TransportResult, Failure> {
+        let lore = self.lore.clone();
+        let data_dir = data_dir::app_data_dir()?;
+        let exchanged = run_blocking(EXCHANGE_OPERATION, move || {
+            let server = lore_server::server_of(&store::open_peer_sql_store(&data_dir)?, &lore)?;
+            let workplace = LoreWorkplace { data_dir: &data_dir, stop: &|| false, told: &|_| () };
+            lore.transport(&operation, server, &workplace)
+        });
+        Ok(exchanged.await?)
+    }
+
+    async fn fetch(&self, args: &FetchArgs) -> Result<Output, Failure> {
+        let FetchArgs { remote_name, prune, no_tags, unshallow, missing, token, .. } = args;
+        let is_plain = remote_name.is_none() && missing.is_none() && !token.selected();
+        if !is_plain || *prune || *no_tags || *unshallow {
+            return Err(refused(EXCHANGE_SELECTION));
+        }
+        let request = FetchRequest {
+            remote_name: String::new(),
+            refspecs: Vec::new(),
+            prune: false,
+            download_tags: false,
+        };
+        let result = self.exchange(TransportOperation::Fetch { request }).await?;
+        expect_variant!(result, TransportResult::Fetch(outcome), FETCH_COMMAND);
+        Output::new(FETCH_COMMAND, &outcome, views::fetch(&outcome))
+    }
+
+    async fn pull(&self) -> Result<Output, Failure> {
+        let request = PullRequest {
+            target: None,
+            expected_branch: None,
+            policy: PullPolicy::FastForwardOnly,
+        };
+        let result = self.exchange(TransportOperation::Pull { request }).await?;
+        expect_variant!(result, TransportResult::Pull(outcome), PULL_COMMAND);
+        Output::new(PULL_COMMAND, &outcome, views::pull(&outcome))
+    }
+
+    async fn push(&self, args: &PushArgs) -> Result<Output, Failure> {
+        let PushArgs {
+            remote_name,
+            branch,
+            set_upstream,
+            delete,
+            all_remotes,
+            expected_remote_oid,
+            no_verify,
+            lfs,
+            token,
+        } = args;
+        let is_named = remote_name.is_some() || branch.is_some() || expected_remote_oid.is_some();
+        let is_git = *set_upstream || *delete || *all_remotes || *no_verify;
+        if is_named || is_git || *lfs != LfsPushArgs::default() || token.selected() {
+            return Err(refused(EXCHANGE_SELECTION));
+        }
+        let request = PushRefspecRequest {
+            expected_address_digest: None,
+            skip_lfs_push: false,
+            expected_local_oid: None,
+            remote_name: String::new(),
+            source_branch: String::new(),
+            destination_branch: String::new(),
+            expected_remote_oid: None,
+            no_verify: false,
+            lfs_allowed: Vec::new(),
+        };
+        let result = self.exchange(TransportOperation::PushRefspec { request }).await?;
+        expect_variant!(result, TransportResult::PushRefspec(outcome), PUSH_COMMAND);
+        Output::new(PUSH_COMMAND, &outcome, views::push(&outcome))
+    }
+}
+
+pub fn serve(command: LoreCommand) -> Result<Output, Failure> {
+    let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+    match command {
+        LoreCommand::Servers => {
+            let hosts = store::confirmed_lore_hosts(&store)?;
+            let text = hosts.iter().map(|host| format!("{host}\n")).collect::<String>();
+            Output::new(SERVERS_COMMAND, &hosts, text)
+        }
+        LoreCommand::Trust { host } => {
+            let host = lore_server::confirm_host(&store, &host)?;
+            Output::line(TRUST_COMMAND, &host, &host)
+        }
+        LoreCommand::Untrust { host } => {
+            let is_removed = lore_server::forget_host(&store, &host)?;
+            Output::line(UNTRUST_COMMAND, &is_removed, &is_removed)
+        }
+        LoreCommand::SignIn { host, token } => {
+            let token = token
+                .provider_token_for_origin(TOKEN_ORIGIN)?
+                .ok_or_else(|| refused(TOKEN_REQUIRED))?;
+            let host = lore_server::sign_in_with(&store, &host, &token)?;
+            Output::line(SIGN_IN_COMMAND, &host, &host)
+        }
+        LoreCommand::SignOut { host } => {
+            let host = lore_server::sign_out(&host)?;
+            Output::line(SIGN_OUT_COMMAND, &host, &host)
+        }
     }
 }
 

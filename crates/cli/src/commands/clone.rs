@@ -5,11 +5,12 @@ use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_variant};
 use clap::Subcommand;
+use gitvane_core::lore_server::server_at;
 use gitvane_core::stack_submission_session::clone_credentials;
 use shared_errors::Error;
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
-    CloneProgressUpdate, CloneUrl, RemoteCloneRequest,
+    CloneProgressUpdate, CloneTransport, CloneUrl, RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 use std::sync::Arc;
@@ -172,6 +173,12 @@ pub async fn run_foreground_local(
         Arc::new(RepositoryScope::default()),
         clone_credentials(Box::new(move || Ok(Arc::clone(&accounts)))),
     );
+    let registry = match request.url().transport() {
+        CloneTransport::Lore => {
+            registry.with_lore_server(server_at(&sql_store, request.url().as_str())?)
+        }
+        _ => registry,
+    };
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let start = registry.start_with_store(
         request,

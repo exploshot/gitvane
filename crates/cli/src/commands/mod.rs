@@ -180,9 +180,9 @@ const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
 const CHERRY_PICK_ABOUT: &str = "Cherry-pick commits onto HEAD";
 const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
 const CONFLICTS_ABOUT: &str = "Inspect and resolve merge conflicts";
-const FETCH_ABOUT: &str = "Fetch refs from a remote";
-const PULL_ABOUT: &str = "Pull the current branch's configured upstream";
-const PUSH_ABOUT: &str = "Push a local branch or revision; defaults to the current branch upstream, or with --set-upstream publishes the current branch";
+const FETCH_ABOUT: &str = "Fetch refs from a remote (Lore: experimental)";
+const PULL_ABOUT: &str = "Pull the current branch's configured upstream (Lore: experimental)";
+const PUSH_ABOUT: &str = "Push a local branch or revision; defaults to the current branch upstream, or with --set-upstream publishes the current branch (Lore: experimental)";
 const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
 const REMOTE_VALUE: &str = "REMOTE";
 const STACK_ABOUT: &str = "Inspect and manage stacked branches";
@@ -211,6 +211,7 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
     "Allow model pool history retention changes for this MCP session";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const DEVICE_ABOUT: &str = "Show device identity and manage trusted devices";
+const LORE_ABOUT: &str = "Manage the servers of Lore repositories (experimental)";
 const COMPANION_ABOUT: &str = "Pair companions and manage what each paired companion may do";
 const SPACE_ABOUT: &str = "Share reviews through end-to-end encrypted spaces";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
@@ -275,6 +276,11 @@ pub enum Command {
     Device {
         #[command(subcommand)]
         command: device::DeviceCommand,
+    },
+    #[command(about = LORE_ABOUT)]
+    Lore {
+        #[command(subcommand)]
+        command: lore::LoreCommand,
     },
     #[command(about = COMPANION_ABOUT)]
     Companion {
@@ -843,6 +849,7 @@ where
         Command::Ci { command } => return on_heap(|| ci::run(command, global)).await,
         Command::Multiplan { command } => return on_heap(|| multiplan::run(command, global)).await,
         Command::Device { command } => return on_heap(|| device::run(command, global)).await,
+        Command::Lore { command } => return lore::serve(command),
         Command::Companion { command } => return on_heap(|| companion::run(command, global)).await,
         Command::Account { command } => return on_heap(|| account::run(command, global)).await,
         Command::Ai { command } => return on_heap(|| ai::run(command)).await,
@@ -1042,6 +1049,7 @@ async fn dispatch(
         Command::Ci { command } => on_heap(|| ci::run(command, global)).await,
         Command::Multiplan { command } => on_heap(|| multiplan::run(command, global)).await,
         Command::Device { command } => device::run_on_target(command, target),
+        Command::Lore { command } => lore::serve(command),
         Command::Companion { command } => on_heap(|| companion::run(command, global)).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             on_heap(|| insights::run_ci(number, global)).await

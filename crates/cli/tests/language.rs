@@ -60,6 +60,7 @@ const COMPLETE_GROUPS: &[&str] = &[
     "lease",
     "lfs",
     "log",
+    "lore",
     "ls-files",
     "ls-remote",
     "ls-tree",

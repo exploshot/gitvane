@@ -17,7 +17,6 @@ lore-server-body = GitVane hatte mit { $host } bisher keinen Kontakt. Nach deine
 lore-server-named-body = Der Server { $server } nennt einen weiteren Server: { $host }. Mit ihm hatte GitVane bisher keinen Kontakt. Nach deiner Zustimmung verbindet es sich auch mit diesem Server, wenn du abrufst, pullst, pushst oder klonst. Auch deine Anmeldung kann an ihn gehen.
 lore-server-once = GitVane merkt sich diesen Server.
 lore-server-cancel = Nicht verbinden
-lore-server-accept = Verbinden
 lore-server-failed = Der Server konnte nicht bestätigt werden
 clone-hint-local = Ein Ordner auf diesem Computer
 clone-history-full = Vollständiger Verlauf

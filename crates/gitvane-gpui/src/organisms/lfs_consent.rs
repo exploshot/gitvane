@@ -205,7 +205,7 @@ impl<Answer: Clone + 'static> LfsConsent<Answer> {
             },
             once: copy::LORE_SERVER_ONCE,
             cancel: copy::LORE_SERVER_CANCEL,
-            accept: copy::LORE_SERVER_ACCEPT,
+            accept: copy::COMMON_CONNECT,
             files: Vec::new(),
         };
         Self::with_text(text, answer, on_decide, cx)

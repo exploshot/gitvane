@@ -3,8 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::Result;
 use shared_types::{
     DependencyIdentity, DependencyInventory, DependencyInventoryDiff, DependencyLicense,
-    DependencyNode, DependencyRelation, Ecosystem, LicenseChange, LicenseConcern,
-    PackageLicenseConcern,
+    DependencyNode, DependencyRelation, Ecosystem, LicenseChange, PackageLicenseConcern,
 };
 
 use crate::compare::{IdentityKey, identity_key};
@@ -113,8 +112,7 @@ pub fn package_concerns<'a>(
                 license,
                 repository.as_deref(),
                 rule.map(|rule| (rule, identity.name.as_str(), version)),
-            )
-            .filter(LicenseConcern::does_not_fit)?;
+            )?;
             Some(PackageLicenseConcern {
                 identity: identity.clone(),
                 version: version.to_owned(),

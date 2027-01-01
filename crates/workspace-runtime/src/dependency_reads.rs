@@ -16,7 +16,7 @@ use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
     document_limit, included_documents, is_document_of,
 };
-use dependency_insights::usage::{Declarations, UsageIndex, UsageMatcher};
+use dependency_insights::usage::{Declarations, UsageIndex};
 use git_engine::{
     FirstParentWindow, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
     RevisionTreeListingTruncation, TreeScan,
@@ -32,7 +32,7 @@ use shared_types::{
     DependencyNotice, DependencyOrigin, DependencyOriginOutcome, DependencyPath,
     DependencyReadLimit, DependencyRelation, DependencyRevision, DependencyTreeView,
     DependencyUnavailable, DependencyUsage, DependencyUsageQuery, DependencyUsageReport, Ecosystem,
-    PackageSource,
+    LicenseConcern, PackageLicenseConcern, PackageSource,
 };
 use store::engine::Engine;
 
@@ -312,14 +312,29 @@ pub fn read_inventory(
             });
         match package_concerns(nodes, &sources) {
             Ok(concerns) => read.license_concerns = concerns,
-            Err(error) => read.notices.push(DependencyNotice::UnreadableLicenses {
-                packages: read.inventory.nodes.len(),
-                detail: error.to_string(),
-            }),
+            Err(error) => {
+                read.license_concerns = unread_licences(&read.inventory);
+                read.notices.push(DependencyNotice::UnreadableLicenses {
+                    packages: read.inventory.nodes.len(),
+                    detail: error.to_string(),
+                });
+            }
         }
         Ok(DependencyInventoryOutcome::Ready(read))
     })();
     settle(read, |reason| DependencyInventoryOutcome::Unavailable { reason })
+}
+
+fn unread_licences(inventory: &DependencyInventory) -> Vec<PackageLicenseConcern> {
+    inventory
+        .nodes
+        .iter()
+        .map(|node| PackageLicenseConcern {
+            identity: node.identity.clone(),
+            version: node.resolved_version.clone(),
+            concern: LicenseConcern::Unknown,
+        })
+        .collect()
 }
 
 fn local_licenses(
@@ -543,7 +558,6 @@ pub fn read_usages(
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyUsageReport> {
     query.validated()?;
-    let pathspecs = UsageMatcher::pathspecs(&query.roots, &query.identity);
     let mut version = query.identity.version.clone();
     let scan = match query.revision.as_deref() {
         Some(revision) => {
@@ -551,14 +565,14 @@ pub fn read_usages(
             let read = index.full(path, &entry, cache)?;
             let declarations = declarations_of(&read);
             version = version.or(declarations.version_of(&query.identity).map(str::to_owned));
-            let own = UsageMatcher::pathspecs(&[], &query.identity);
             if declarations
-                .excludes(&query.identity, version.as_deref(), |owner| within(owner, &own))
+                .excludes(&query.identity, version.as_deref(), |owner| within(owner, &query.roots))
             {
                 return Ok(DependencyUsageReport {
                     usages: Vec::new(),
                     truncated: false,
                     not_declared: true,
+                    skipped_files: 0,
                 });
             }
             let shared = index.shared_usages(path, &entry, cache, checkpoint)?;
@@ -567,14 +581,14 @@ pub fn read_usages(
             }
             shared
         }
-        None => Arc::new(package_scan(path, None, &pathspecs, &query.identity, checkpoint)?),
+        None => Arc::new(package_scan(path, None, &query.roots, &query.identity, checkpoint)?),
     };
     let (hits, slot_over_cap) = scan
         .index
         .usages(&query.identity, version.as_deref())
         .ok_or_else(|| Error::Validation { reason: USAGE_SLOT_MISSING.to_owned() })?;
     let mut usages = Vec::new();
-    for hit in hits.into_iter().filter(|hit| within(&hit.path, &pathspecs)) {
+    for hit in hits.into_iter().filter(|hit| within(&hit.path, &query.roots)) {
         let line = u32::try_from(hit.line)
             .map_err(|_| Error::Validation { reason: USAGE_LINE_INVALID.to_owned() })?;
         usages.push(DependencyUsage {
@@ -588,7 +602,12 @@ pub fn read_usages(
     let scan_over_cap = scan.scan.truncated || slot_over_cap;
     let over_cap = usages.len() > MAX_USAGES;
     usages.truncate(MAX_USAGES);
-    Ok(DependencyUsageReport { usages, truncated: scan_over_cap || over_cap, not_declared: false })
+    Ok(DependencyUsageReport {
+        usages,
+        truncated: scan_over_cap || over_cap,
+        not_declared: false,
+        skipped_files: scan.scan.skipped_files,
+    })
 }
 
 fn now_unix() -> Result<u64> {

@@ -355,16 +355,6 @@ impl UsageMatcher {
         Ok(Self { ecosystem: identity.ecosystem, compiled })
     }
 
-    pub fn pathspecs(roots: &[String], identity: &DependencyIdentity) -> Vec<String> {
-        if !roots.is_empty() {
-            return roots.to_vec();
-        }
-        match identity.manifest_path.rsplit_once('/') {
-            Some((directory, _)) => vec![directory.to_owned()],
-            None => Vec::new(),
-        }
-    }
-
     pub fn classify(&self, line_text: &str) -> Option<(u32, UsageKind, String)> {
         let found = self.compiled.find(line_text)?;
         let column = u32::try_from(found.start()).ok()?.checked_add(1)?;

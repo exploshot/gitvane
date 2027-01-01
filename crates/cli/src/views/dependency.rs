@@ -377,6 +377,9 @@ pub fn usages(report: &DependencyUsageReport) -> String {
     if report.not_declared {
         text.push_str(&format!("{}\n", copy::DEPENDENCY_USAGES_NOT_DECLARED));
     }
+    if report.skipped_files > 0 {
+        text.push_str(&format!("{}\n", copy::dependency_usages_skipped(report.skipped_files)));
+    }
     if report.truncated {
         text.push_str(&format!("{}\n", copy::DEPENDENCY_LIST_CUT));
     }

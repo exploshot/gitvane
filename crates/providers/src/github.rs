@@ -1273,14 +1273,10 @@ impl GithubAdapter {
         let job_id = wire::positive_number_field(job_id, "job_id")?;
         let mut path = self.repository_path(repository).await?;
         path.extend(["actions".into(), "jobs".into(), job_id.clone(), "logs".into()]);
-        match self.client.job_log(&borrow_path(&path), Capability::JobLogs).await? {
-            CapabilityOutcome::Available(body) => {
-                Ok(CapabilityOutcome::Available(JobLog::build(job_id, body, search_query)?))
-            }
-            CapabilityOutcome::Unavailable { capability, detail } => {
-                Ok(CapabilityOutcome::Unavailable { capability, detail })
-            }
-        }
+        self.client
+            .job_log(&borrow_path(&path), Capability::JobLogs)
+            .await?
+            .try_map(|body| JobLog::build(job_id, body, search_query))
     }
 
     pub async fn submit_review(
@@ -1612,14 +1608,7 @@ impl GithubAdapter {
                 repository.remote_id(),
             )
             .await?;
-        match outcome {
-            CapabilityOutcome::Unavailable { capability, detail } => {
-                Ok(CapabilityOutcome::Unavailable { capability, detail })
-            }
-            CapabilityOutcome::Available(page) => {
-                Ok(CapabilityOutcome::Available(map_page(page, parse_provider_stack)?))
-            }
-        }
+        outcome.try_map(|page| map_page(page, parse_provider_stack))
     }
 
     pub async fn list_all_stacks(

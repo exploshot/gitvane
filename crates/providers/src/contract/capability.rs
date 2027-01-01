@@ -75,6 +75,18 @@ impl<T> CapabilityOutcome<T> {
         }
     }
 
+    pub(crate) fn try_map<U>(
+        self,
+        map: impl FnOnce(T) -> Result<U>,
+    ) -> Result<CapabilityOutcome<U>> {
+        Ok(match self {
+            Self::Available(value) => CapabilityOutcome::Available(map(value)?),
+            Self::Unavailable { capability, detail } => {
+                CapabilityOutcome::Unavailable { capability, detail }
+            }
+        })
+    }
+
     pub fn into_available(self) -> Result<T> {
         match self {
             Self::Available(value) => Ok(value),

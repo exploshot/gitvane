@@ -1648,14 +1648,10 @@ impl GitlabAdapter {
         let job_id = wire::positive_number_field(job_id, "job_id")?;
         let mut path = self.repository_path(repository)?;
         path.extend(["jobs".into(), job_id.clone(), "trace".into()]);
-        match self.client.job_log(&borrow_path(&path), Capability::JobLogs).await? {
-            CapabilityOutcome::Available(body) => {
-                Ok(CapabilityOutcome::Available(JobLog::build(job_id, body, search_query)?))
-            }
-            CapabilityOutcome::Unavailable { capability, detail } => {
-                Ok(CapabilityOutcome::Unavailable { capability, detail })
-            }
-        }
+        self.client
+            .job_log(&borrow_path(&path), Capability::JobLogs)
+            .await?
+            .try_map(|body| JobLog::build(job_id, body, search_query))
     }
 
     pub async fn approvals(
@@ -1665,14 +1661,10 @@ impl GitlabAdapter {
     ) -> Result<CapabilityOutcome<ApprovalState>> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "approvals".into()]);
-        match self.client.get_capability(&borrow_path(&path), Capability::Approvals).await? {
-            CapabilityOutcome::Available(value) => {
-                Ok(CapabilityOutcome::Available(parse_approvals(&value)?))
-            }
-            CapabilityOutcome::Unavailable { capability, detail } => {
-                Ok(CapabilityOutcome::Unavailable { capability, detail })
-            }
-        }
+        self.client
+            .get_capability(&borrow_path(&path), Capability::Approvals)
+            .await?
+            .try_map(|value| parse_approvals(&value))
     }
     pub async fn create_discussion(
         &self,

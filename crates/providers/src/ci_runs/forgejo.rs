@@ -297,14 +297,10 @@ impl ForgejoAdapter {
         let job_id = wire::positive_number_field(job_id, JOB_ID_FIELD)?;
         let mut path = self.rest().repository_path(repository).await?;
         path.extend(["actions".into(), "jobs".into(), job_id.clone(), "logs".into()]);
-        match self.client().job_log(&borrow_path(&path), Capability::JobLogs).await? {
-            CapabilityOutcome::Available(body) => {
-                Ok(CapabilityOutcome::Available(JobLog::build(job_id, body, search_query)?))
-            }
-            CapabilityOutcome::Unavailable { capability, detail } => {
-                Ok(CapabilityOutcome::Unavailable { capability, detail })
-            }
-        }
+        self.client()
+            .job_log(&borrow_path(&path), Capability::JobLogs)
+            .await?
+            .try_map(|body| JobLog::build(job_id, body, search_query))
     }
 
     async fn run_command(

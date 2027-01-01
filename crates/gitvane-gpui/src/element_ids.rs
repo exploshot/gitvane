@@ -1471,6 +1471,7 @@ pub const INSIGHTS_LOAD_MORE_ID: &str = "insights-load-more";
 pub const INSIGHTS_SCROLL_ID: &str = "insights-scroll";
 pub const INSIGHTS_CI_SELECTOR: &str = "insights-ci";
 pub const INSIGHTS_CI_SLOW_SELECTOR: &str = "insights-ci-slow";
+pub const CHANGED_FILE_PATH_ID: &str = "changed-file-path";
 pub const INSIGHTS_CHURN_ABOUT_ID: &str = "insights-churn-about";
 pub const INSIGHTS_DEPENDENCIES_SELECTOR: &str = "insights-dependencies";
 pub const INSIGHTS_STATE_SELECTOR: &str = "insights-state";

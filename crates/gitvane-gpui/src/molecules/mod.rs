@@ -141,7 +141,9 @@ pub use branch_chip::identified_branch_chip;
 pub use branch_hovercard::branch_hovercard;
 pub use branch_select::branch_select;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
-pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
+pub use changed_file_row::{
+    RowReveal, changed_file_row, file_row_fill, file_stat_cells, path_label,
+};
 pub use ci_tables::{ci_check_rows, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::{code_file_header, code_line_hit, code_search_hit};
 pub use comment_card::{CommentCard, CommentFold, CommentTime, comment_card};

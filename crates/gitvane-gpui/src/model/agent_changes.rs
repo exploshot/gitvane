@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use gpui::SharedString;
+
 use shared_types::agent_run_changes::{
     AgentRunChangeSet, AgentRunChangedFile, AgentRunChangesUnavailable,
 };
@@ -28,11 +30,7 @@ pub fn changes_target(set: &AgentRunChangeSet, worktree: Option<PathBuf>) -> Opt
 }
 
 pub fn changed_file_entry(file: &AgentRunChangedFile) -> FileEntry {
-    let path = escape_control(&file.path);
-    let title = match path.rsplit_once('/') {
-        Some((folder, name)) => copy::agent_changed_file(name, folder),
-        None => path.clone(),
-    };
+    let path: SharedString = escape_control(&file.path).into();
     let stats = match (file.binary, file.added, file.removed) {
         (true, ..) => FileStats::Binary,
         (false, Some(additions), Some(deletions)) => {
@@ -40,13 +38,7 @@ pub fn changed_file_entry(file: &AgentRunChangedFile) -> FileEntry {
         }
         _ => FileStats::Unavailable,
     };
-    FileEntry {
-        title: title.into(),
-        path: path.into(),
-        status: file.status.into(),
-        stats,
-        stats_reason: None,
-    }
+    FileEntry { title: path.clone(), path, status: file.status.into(), stats, stats_reason: None }
 }
 
 pub fn changes_unavailable_label(reason: AgentRunChangesUnavailable) -> ::texts::Text {

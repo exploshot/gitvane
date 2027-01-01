@@ -9,6 +9,7 @@ use gpui::{
 
 use crate::atoms::{TooltipExt, hover_wash, named, press, pressable, reveal_spring, status_code};
 use crate::copy;
+use crate::element_ids::CHANGED_FILE_PATH_ID;
 use crate::model::{FileEntry, FileStats};
 use crate::theme::{self, Tint};
 use shared_types::LfsBlobStatus;
@@ -16,6 +17,7 @@ use shared_types::LfsBlobStatus;
 const ACTION_REVEAL_ANIMATION: &str = "changed-file-action-reveal";
 const STATS_FADE_ANIMATION: &str = "changed-file-stats-fade";
 const STATS_TOOLTIP_ID: &str = "changed-file-stats-tooltip";
+const PATH_SEPARATOR: char = '/';
 
 fn meta(text: String, color: u32) -> gpui::Div {
     div()
@@ -120,6 +122,18 @@ fn trailing_slot(
     })
 }
 
+pub fn path_label(id: impl Into<ElementId>, path: SharedString) -> Stateful<gpui::Div> {
+    let label = div().id(id).flex().min_w_0().whitespace_nowrap();
+    let Some(name_start) = path.rfind(PATH_SEPARATOR) else {
+        return label.child(div().min_w_0().truncate().child(path));
+    };
+    let (folder, name) = path.split_at(name_start);
+    label
+        .child(div().min_w_0().truncate().child(SharedString::from(folder.to_owned())))
+        .child(div().flex_none().max_w_full().truncate().child(SharedString::from(name.to_owned())))
+        .hint(path)
+}
+
 pub fn changed_file_row(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -131,24 +145,28 @@ pub fn changed_file_row(
 ) -> Stateful<gpui::Div> {
     let row_id = id.into();
     let name = label.clone();
-    let row = pressable(
-        layout::inline(px(theme::SPACE_6_PX))
-            .size_full()
-            .pl(px(theme::SPACE_16_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
-            .pr(px(theme::SPACE_16_PX))
-            .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
-            .when_some(file_row_fill(selected), |row, fill| row.bg(fill.rgba()))
-            .child(
-                div()
-                    .w(px(theme::FILE_STATUS_COLUMN_PX))
-                    .flex_none()
-                    .child(status_code(file.status)),
-            )
-            .child(layout::flexible().truncate().font_family(theme::MONO_FONT_FAMILY).child(label))
-            .children(trailing_slot(file, reveal, &row_id)),
-        row_id,
-        press(on_click),
-    );
+    let row =
+        pressable(
+            layout::inline(px(theme::SPACE_6_PX))
+                .size_full()
+                .pl(px(theme::SPACE_16_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
+                .pr(px(theme::SPACE_16_PX))
+                .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
+                .when_some(file_row_fill(selected), |row, fill| row.bg(fill.rgba()))
+                .child(
+                    div()
+                        .w(px(theme::FILE_STATUS_COLUMN_PX))
+                        .flex_none()
+                        .child(status_code(file.status)),
+                )
+                .child(layout::flexible().font_family(theme::MONO_FONT_FAMILY).child(path_label(
+                    ElementId::from((row_id.clone(), CHANGED_FILE_PATH_ID)),
+                    label,
+                )))
+                .children(trailing_slot(file, reveal, &row_id)),
+            row_id,
+            press(on_click),
+        );
     let row = named(row, Role::Button, name);
     if selected { row } else { hover_wash(row) }
 }

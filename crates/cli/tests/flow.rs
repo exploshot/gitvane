@@ -42,29 +42,11 @@ fn flow_mutations_match_gui_flow_actions() {
     std::fs::write(&path, create_yaml).expect("write flow");
     let yaml_path = path.to_str().expect("YAML path");
 
-    let run = |arguments: &[&str]| -> serde_json::Value {
-        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-            .args(arguments)
-            .arg("--json")
-            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
-            .output()
-            .expect("run gv flow");
-        assert!(
-            output.status.success(),
-            "{}: {}",
-            arguments.join(" "),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice(&output.stdout).expect("flow JSON")
-    };
+    let run = |arguments: &[&str]| run_flow_json(directory.path(), arguments);
 
     let created = run(&["flow", "create", yaml_path]);
     assert_eq!(created["result"]["summary"]["id"], definition.id);
-    let listed = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["flow", "list"])
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
-        .output()
-        .expect("human flow list");
+    let listed = flow_output(directory.path(), &["flow", "list"]);
     assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
     let listed = String::from_utf8(listed.stdout).expect("UTF-8 flow list");
     assert!(listed.contains("cli-flow\tCLI flow\tv0\n"), "{listed}");
@@ -90,11 +72,8 @@ fn flow_mutations_match_gui_flow_actions() {
     .expect("write draft");
     let saved_draft = run(&["flow", "save-draft", yaml_path]);
     assert_eq!(saved_draft["result"]["draft"]["name"], "Edited draft");
-    let failed_version = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["flow", "save-version", "cli-flow", "--json"])
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
-        .output()
-        .expect("reject invalid version");
+    let failed_version =
+        flow_output(directory.path(), &["flow", "save-version", "cli-flow", "--json"]);
     assert!(!failed_version.status.success());
 
     definition.edges = workspace_runtime::flows::built_in_definition().edges;
@@ -117,24 +96,26 @@ fn flow_mutations_match_gui_flow_actions() {
         run(&["flow", "edit", "cli-flow", "add-node", "agents.plan", "Plan again", "1", "2"]);
     let count = added["result"]["draft"]["nodes"].as_array().expect("draft nodes").len();
     assert_eq!(count, nodes.len() + 1);
-    let refused = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["flow", "edit", "cli-flow", "connect", "review", "missing", "cleanup", "--json"])
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
-        .output()
-        .expect("reject unknown outcome");
+    let refused = flow_output(
+        directory.path(),
+        &["flow", "edit", "cli-flow", "connect", "review", "missing", "cleanup", "--json"],
+    );
     assert!(!refused.status.success());
     let reply: serde_json::Value =
         serde_json::from_slice(&refused.stdout).expect("unknown outcome failure");
     assert_eq!(reply["code"], "flow_unknown_outcome");
 }
 
-fn run_flow_failure(directory: &std::path::Path, arguments: &[&str]) -> serde_json::Value {
-    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+fn flow_output(directory: &std::path::Path, arguments: &[&str]) -> std::process::Output {
+    ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .args(arguments)
-        .arg("--json")
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory)
         .output()
-        .expect("run invalid gv flow command");
+        .expect("run gv flow")
+}
+
+fn run_flow_failure(directory: &std::path::Path, arguments: &[&str]) -> serde_json::Value {
+    let output = flow_output(directory, &[arguments, &["--json"]].concat());
     assert!(!output.status.success());
     serde_json::from_slice(&output.stdout).expect("flow failure JSON")
 }
@@ -181,12 +162,7 @@ fn remote_flow_commands_never_open_a_local_flow_store() {
 }
 
 fn run_flow_json(directory: &std::path::Path, arguments: &[&str]) -> serde_json::Value {
-    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-        .args(arguments)
-        .arg("--json")
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory)
-        .output()
-        .expect("run gv flow JSON");
+    let output = flow_output(directory, &[arguments, &["--json"]].concat());
     assert!(
         output.status.success(),
         "{}: stdout={} stderr={}",
@@ -301,11 +277,10 @@ async fn gv_flow_run_approve_reject_and_resume_use_saved_revisions() {
         run_flow_json(directory.path(), &["flow", "run", "reject", &reject_id, "--revision", "0"]);
     assert_eq!(rejected["command"], "flow.run.reject");
     assert_eq!(rejected["result"]["state"], "rejected");
-    let stale = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["flow", "run", "reject", &reject_id, "--revision", "0", "--json"])
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
-        .output()
-        .expect("run gv flow with stale revision");
+    let stale = flow_output(
+        directory.path(),
+        &["flow", "run", "reject", &reject_id, "--revision", "0", "--json"],
+    );
     assert!(!stale.status.success());
     let stale: serde_json::Value =
         serde_json::from_slice(&stale.stdout).expect("stale revision JSON");
@@ -343,11 +318,7 @@ fn gv_flow_library_commands_work_without_a_repository() {
         vec!["flow", "simulate", "imported-flow"],
         vec!["flow", "export", "imported-flow"],
     ] {
-        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-            .args(&arguments)
-            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
-            .output()
-            .expect("run gv flow");
+        let output = flow_output(directory.path(), &arguments);
         assert!(
             output.status.success(),
             "{}: {}",
@@ -357,8 +328,9 @@ fn gv_flow_library_commands_work_without_a_repository() {
         assert!(!output.stdout.is_empty(), "{}", arguments.join(" "));
     }
 
-    let duplicate_choice = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-        .args([
+    let duplicate_choice = flow_output(
+        directory.path(),
+        &[
             "flow",
             "simulate",
             "imported-flow",
@@ -367,10 +339,8 @@ fn gv_flow_library_commands_work_without_a_repository() {
             "--choice",
             "implement=completed",
             "--json",
-        ])
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
-        .output()
-        .expect("run gv flow with duplicate choice");
+        ],
+    );
     assert!(!duplicate_choice.status.success());
     let response: serde_json::Value =
         serde_json::from_slice(&duplicate_choice.stdout).expect("flow failure JSON");

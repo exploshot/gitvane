@@ -51,7 +51,7 @@ struct Member<'a> {
 fn lock_key(node: &DependencyNode) -> LockKey<'_> {
     (
         node.lockfile.as_deref(),
-        node.locked_name(),
+        node.identity.locked_name(),
         node.identity.source,
         node.resolved_version.as_str(),
     )

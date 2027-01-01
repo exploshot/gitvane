@@ -317,6 +317,13 @@ pub struct DependencyIdentity {
 }
 
 impl DependencyIdentity {
+    pub fn locked_name(&self) -> &str {
+        match &self.alias_of {
+            Some(target) => target,
+            None => &self.name,
+        }
+    }
+
     pub fn has_release_source(&self) -> bool {
         self.source.is_public_registry()
             && self.ecosystem.has_public_data()
@@ -717,15 +724,6 @@ pub struct DependencyNode {
     pub lockfile: Option<String>,
     pub span: Option<SourceSpan>,
     pub license: Option<String>,
-}
-
-impl DependencyNode {
-    pub fn locked_name(&self) -> &str {
-        match &self.identity.alias_of {
-            Some(target) => target,
-            None => &self.identity.name,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

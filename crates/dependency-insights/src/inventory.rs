@@ -74,7 +74,12 @@ impl LockGraphs {
         }
         for node in nodes {
             let Some(lockfile) = node.lockfile.as_deref() else { continue };
-            let key = (lockfile, node.locked_name(), node.identity.source, &*node.resolved_version);
+            let key = (
+                lockfile,
+                node.identity.locked_name(),
+                node.identity.source,
+                &*node.resolved_version,
+            );
             let requires: BTreeSet<DependencyRequirement> = locked
                 .get(&key)
                 .into_iter()

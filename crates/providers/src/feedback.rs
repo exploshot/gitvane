@@ -280,10 +280,6 @@ pub fn image_attachment(
     Ok(attachment)
 }
 
-pub fn view_attachment(bytes: &[u8]) -> Result<FeedbackAttachment> {
-    image_attachment(FeedbackAttachmentKind::ViewScreenshot, VIEW_FILE_NAME.to_owned(), bytes)
-}
-
 pub async fn view_attachment_from_rgba(
     width: u32,
     height: u32,
@@ -308,7 +304,7 @@ fn encode_view_attachment(
     PngEncoder::new(&mut png)
         .write_image(logical.as_raw(), logical.width(), logical.height(), ExtendedColorType::Rgba8)
         .map_err(|_| Error::FeedbackSnapshotFailed { reason: VIEW_ENCODE_FAILED })?;
-    view_attachment(&png)
+    image_attachment(FeedbackAttachmentKind::ViewScreenshot, VIEW_FILE_NAME.to_owned(), &png)
 }
 
 fn scaled_to_logical(capture: image::RgbaImage, scale_factor: f32) -> Result<image::RgbaImage> {

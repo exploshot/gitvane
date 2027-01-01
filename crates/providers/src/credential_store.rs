@@ -380,18 +380,7 @@ pub fn write_guarded_with(
     keychain: Arc<dyn Keychain>,
     guard: CredentialMutationGuard,
 ) -> Result<()> {
-    write_guarded_with_deadline(service, account, bytes, keychain, guard, CREDENTIAL_STORE_DEADLINE)
-}
-
-pub fn write_guarded_with_deadline(
-    service: &str,
-    account: &str,
-    bytes: &[u8],
-    keychain: Arc<dyn Keychain>,
-    guard: CredentialMutationGuard,
-    deadline: Duration,
-) -> Result<()> {
-    write_kind(service, account, bytes, keychain, Some(guard), deadline)
+    write_kind(service, account, bytes, keychain, Some(guard), CREDENTIAL_STORE_DEADLINE)
 }
 
 fn write_kind(

@@ -218,10 +218,6 @@ impl GithubAdapter {
         resolved_commit(self.client(), path, &query, "sha").await
     }
 
-    async fn workflow_bytes(&self, path: &[String], revision: &str) -> Result<String> {
-        file_text(self.client().github_file(&borrow_path(path), revision).await?)
-    }
-
     pub async fn ci_workflow_source(
         &self,
         repository: &RepositoryIdentity,
@@ -232,7 +228,7 @@ impl GithubAdapter {
         let mut path = self.repository_path(repository).await?;
         path.push("contents".into());
         path.extend(relative.split('/').map(str::to_owned));
-        self.workflow_bytes(&path, revision).await
+        file_text(self.client().github_file(&borrow_path(&path), revision).await?)
     }
 
     pub async fn ci_workflow_sources(

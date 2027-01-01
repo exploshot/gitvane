@@ -1218,6 +1218,10 @@ fn vulnerable_cooldown_bypassed_row() -> DependencyInventoryRowView {
         ),
         selected: false,
         menu_open: false,
+        places: 1,
+        why: None,
+        fixed_from: None,
+        versions: false,
     }
 }
 

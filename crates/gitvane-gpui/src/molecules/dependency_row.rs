@@ -13,8 +13,8 @@ use shared_types::{Ecosystem, PolicyKind};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ChipSize, IconButtonKind, IconName, IconSize, action_press,
-    action_press_if, badge, control, count_badge, hover_reveal, icon_button, icon_sized, meta_text,
-    mono_text, muted_text, named, outline_chip, press, pressable, ring_dot,
+    action_press_if, badge, control, hover_reveal, icon_button, icon_sized, meta_text, mono_text,
+    muted_text, named, outline_chip, press, pressable, ring_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -173,7 +173,7 @@ fn status_mark(key: impl std::fmt::Display, status: DependencyStatus, note: &Sta
 }
 
 fn row_mark(row: &DependencyInventoryRowView) -> Div {
-    match severity_badge(row.severity, None) {
+    match severity_badge(row.severity, None).filter(|_| row.status_note == StatusNote::None) {
         Some(pill) => div().flex().child(pill),
         None => status_mark(row.key, row.status, &row.status_note),
     }

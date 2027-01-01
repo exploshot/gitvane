@@ -449,41 +449,36 @@ impl Shared {
         if !self.opened.get() || !bounds.contains(&event.position) {
             return;
         }
-        let Some(button) = page_button(event.button) else {
-            return;
-        };
-        let Some(at) = self.page_point(bounds, event.position) else {
-            return;
-        };
-        let Ok(count) = u32::try_from(event.click_count.max(1)) else {
-            return;
-        };
-        let Ok(presses) = PressCount::try_from(count) else {
-            return;
-        };
-        self.pointer_down.set(true);
-        let modifiers = page_modifiers(event.modifiers);
-        self.enqueue(AppToHelper::PointerButton { down: true, button, at, modifiers, presses });
+        let at = (event.position, event.modifiers, event.click_count);
+        if let Some(pressed) = self.pointer_button(bounds, event.button, at, true) {
+            self.pointer_down.set(true);
+            self.enqueue(pressed);
+        }
     }
 
     fn pointer_released(&self, bounds: Bounds<Pixels>, event: &MouseUpEvent) {
         if !self.opened.get() || !self.pointer_down.replace(false) {
             return;
         }
-        let Some(button) = page_button(event.button) else {
-            return;
-        };
-        let Some(at) = self.page_point(bounds, event.position) else {
-            return;
-        };
-        let Ok(count) = u32::try_from(event.click_count.max(1)) else {
-            return;
-        };
-        let Ok(presses) = PressCount::try_from(count) else {
-            return;
-        };
-        let modifiers = page_modifiers(event.modifiers);
-        self.enqueue(AppToHelper::PointerButton { down: false, button, at, modifiers, presses });
+        let at = (event.position, event.modifiers, event.click_count);
+        if let Some(released) = self.pointer_button(bounds, event.button, at, false) {
+            self.enqueue(released);
+        }
+    }
+
+    fn pointer_button(
+        &self,
+        bounds: Bounds<Pixels>,
+        button: MouseButton,
+        (position, modifiers, click_count): (gpui::Point<Pixels>, Modifiers, usize),
+        down: bool,
+    ) -> Option<AppToHelper> {
+        let button = page_button(button)?;
+        let at = self.page_point(bounds, position)?;
+        let count = u32::try_from(click_count.max(1)).ok()?;
+        let presses = PressCount::try_from(count).ok()?;
+        let modifiers = page_modifiers(modifiers);
+        Some(AppToHelper::PointerButton { down, button, at, modifiers, presses })
     }
 
     fn scrolled(&self, bounds: Bounds<Pixels>, event: &ScrollEvent) {

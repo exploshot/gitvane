@@ -41,8 +41,7 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         filter: CiRunFilter,
     ) -> RuntimeFuture<Option<Stored<CiRunPage>>> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let item = StoredItem::CiRuns(filter);
             stored_reads::load(environment.store(), environment.provider(), &repository, &item)
                 .await
@@ -54,8 +53,7 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         id: String,
     ) -> RuntimeFuture<Option<Stored<CiRunDetail>>> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let item = StoredItem::CiRun(id);
             stored_reads::load(environment.store(), environment.provider(), &repository, &item)
                 .await
@@ -70,8 +68,7 @@ impl RepositoryRuntime {
         validator: Option<String>,
         faults: CacheFaults,
     ) -> RuntimeFuture<ConditionalFetch<CiRunPage>> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let fetched = session.runs(&filter, page, validator.as_deref()).await?;
             if let ConditionalFetch::Fresh { value, .. } = &fetched
                 && page <= 1
@@ -98,8 +95,7 @@ impl RepositoryRuntime {
         plan: Option<CiPlan>,
         faults: CacheFaults,
     ) -> RuntimeFuture<CiRunRead> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let read = session.run(&id, known.as_deref(), plan).await?;
             if let CiRunRead::Fresh { snapshot, .. } = &read
                 && snapshot.detail.problem.is_none()
@@ -125,8 +121,7 @@ impl RepositoryRuntime {
         request: CiLogRequest,
         faults: CacheFaults,
     ) -> RuntimeFuture<ProviderJobLog> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let (sql, service) = (environment.store(), environment.provider());
             let CiLogRequest { job_id, searched, finished_at } = request;
             let item = StoredItem::CiLog(job_id.clone());

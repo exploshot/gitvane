@@ -9,24 +9,22 @@ impl RepositoryRuntime {
     }
 
     pub fn reread_provider_accounts(&self) -> RuntimeFuture<ProviderAccountListing> {
-        self.on_providers(
-            |providers| async move { providers?.environment.provider().restore().await },
-        )
+        self.on_environment(|environment| async move { environment.provider().restore().await })
     }
 
     pub fn ask_keychain_again(&self) -> RuntimeFuture<()> {
-        self.on_providers(|providers| async move {
+        self.on_environment(|environment| async move {
             ask_keychain_again()?;
-            providers?.environment.provider().restore().await?;
+            environment.provider().restore().await?;
             announce_keychain_answer();
             Ok(())
         })
     }
 
     pub fn set_sign_ins_aside(&self) -> RuntimeFuture<()> {
-        self.on_providers(|providers| async move {
+        self.on_environment(|environment| async move {
             set_unopened_sign_ins_aside().await?;
-            providers?.environment.provider().restore().await?;
+            environment.provider().restore().await?;
             announce_keychain_answer();
             Ok(())
         })
@@ -120,8 +118,8 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         number: u64,
     ) -> RuntimeFuture<NormalizedPullRequest> {
-        self.on_providers(move |providers| async move {
-            stored_pull_request(&providers?.environment, &repository, number).await
+        self.on_environment(move |environment| async move {
+            stored_pull_request(&environment, &repository, number).await
         })
     }
 
@@ -131,14 +129,8 @@ impl RepositoryRuntime {
         repository_remote_id: String,
         number: u64,
     ) -> RuntimeFuture<Vec<OutboxEntry>> {
-        self.on_providers(move |providers| async move {
-            load_outbox_entries(
-                &providers?.environment,
-                &connection_id,
-                &repository_remote_id,
-                number,
-            )
-            .await
+        self.on_environment(move |environment| async move {
+            load_outbox_entries(&environment, &connection_id, &repository_remote_id, number).await
         })
     }
 
@@ -167,18 +159,15 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
     ) -> RuntimeFuture<RepositoryOfflineMarks> {
-        self.on_providers(move |providers| async move {
-            load_offline_marks(
-                &providers?.environment,
-                vec![(repository.connection_id, repository.remote_id)],
-            )
-            .await
+        self.on_environment(move |environment| async move {
+            load_offline_marks(&environment, vec![(repository.connection_id, repository.remote_id)])
+                .await
         })
     }
 
     pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
-        self.on_providers(move |providers| async move {
-            release_offline_set(&providers?.environment, set).await
+        self.on_environment(move |environment| async move {
+            release_offline_set(&environment, set).await
         })
     }
 
@@ -194,14 +183,13 @@ impl RepositoryRuntime {
     }
 
     pub fn viewer_teams(&self) -> RuntimeFuture<Vec<ConnectionViewerTeams>> {
-        self.on_providers(move |providers| async move {
-            load_stored_viewer_teams(&providers?.environment).await
+        self.on_environment(move |environment| async move {
+            load_stored_viewer_teams(&environment).await
         })
     }
 
     pub fn pr_views(&self, connection_id: String) -> RuntimeFuture<Option<AccountViews>> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let accounts = environment.provider().registered_inbox_accounts().await?;
             let Some(account) =
                 accounts.into_iter().find(|account| account.connection_id == connection_id)
@@ -228,8 +216,7 @@ impl RepositoryRuntime {
     }
 
     pub fn save_pr_view(&self, account_id: String, input: SavedPrViewInput) -> RuntimeFuture<()> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             upsert_saved_pr_view_impl(environment.store(), account_id, input, &SystemClock)
                 .await
                 .map(|_| ())
@@ -237,8 +224,7 @@ impl RepositoryRuntime {
     }
 
     pub fn delete_pr_view(&self, account_id: String, id: String) -> RuntimeFuture<()> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             delete_saved_pr_view_impl(environment.store(), account_id, id).await
         })
     }
@@ -277,8 +263,7 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         number: u64,
     ) -> RuntimeFuture<Option<Stored<ProviderIssue>>> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             stored_reads::load(
                 environment.store(),
                 environment.provider(),
@@ -296,8 +281,7 @@ impl RepositoryRuntime {
         state: ProviderIssueState,
         faults: CacheFaults,
     ) -> RuntimeFuture<ProviderIssuePage> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let refreshed =
                 refresh_provider_issue_page(&environment, repository, cursor, state).await?;
             if let Some(error) = refreshed.cache_fault {
@@ -314,8 +298,7 @@ impl RepositoryRuntime {
         pages: mpsc::UnboundedSender<ProviderIssue>,
         faults: CacheFaults,
     ) -> RuntimeFuture<ProviderIssue> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let provider = environment.provider();
             let source = repository.clone();
             let issue = get_provider_issue_impl(provider.as_ref(), source, number, &move |issue| {
@@ -353,8 +336,8 @@ impl RepositoryRuntime {
         &self,
         request: ProviderIssueCommentRequest,
     ) -> RuntimeFuture<ProviderIssueCommentOutcome> {
-        self.on_providers(move |providers| async move {
-            post_provider_issue_comment(&providers?.environment, request).await
+        self.on_environment(move |environment| async move {
+            post_provider_issue_comment(&environment, request).await
         })
     }
 
@@ -650,8 +633,8 @@ impl RepositoryRuntime {
         key: PullRequestSnapshotKey,
         head_oid: String,
     ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
-        self.on_providers(move |providers| async move {
-            stored_files_at_head(providers?.environment.store(), key, head_oid).await
+        self.on_environment(move |environment| async move {
+            stored_files_at_head(environment.store(), key, head_oid).await
         })
     }
 
@@ -659,8 +642,8 @@ impl RepositoryRuntime {
         &self,
         key: PullRequestSnapshotKey,
     ) -> RuntimeFuture<Option<String>> {
-        self.on_providers(move |providers| async move {
-            let manifest = providers?.environment.store().read_pull_request_snapshot(key).await?;
+        self.on_environment(move |environment| async move {
+            let manifest = environment.store().read_pull_request_snapshot(key).await?;
             Ok(manifest.map(|manifest| manifest.head_oid))
         })
     }
@@ -670,8 +653,8 @@ impl RepositoryRuntime {
         key: PullRequestSnapshotKey,
         head_oid: String,
     ) -> RuntimeFuture<Option<Vec<CommitNode>>> {
-        self.on_providers(move |providers| async move {
-            commits_at_head(providers?.environment.store(), key, head_oid).await
+        self.on_environment(move |environment| async move {
+            commits_at_head(environment.store(), key, head_oid).await
         })
     }
 
@@ -679,8 +662,8 @@ impl RepositoryRuntime {
         &self,
         key: PullRequestSnapshotKey,
     ) -> RuntimeFuture<Vec<ProviderCheck>> {
-        self.on_providers(move |providers| async move {
-            providers?.environment.store().read_pull_request_snapshot_bodies(key).await
+        self.on_environment(move |environment| async move {
+            environment.store().read_pull_request_snapshot_bodies(key).await
         })
     }
 
@@ -735,8 +718,7 @@ impl RepositoryRuntime {
     }
 
     pub fn pull_request_issues(&self, target: ReviewTarget) -> RuntimeFuture<Vec<String>> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let scope = target_scope(&environment, target).await?;
             environment.store().list_pull_request_issues(scope).await
         })
@@ -748,8 +730,7 @@ impl RepositoryRuntime {
         issue_key: String,
         linked: bool,
     ) -> RuntimeFuture<Vec<String>> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let scope = target_scope(&environment, target).await?;
             set_pull_request_issue(environment.store(), scope, &issue_key, linked).await
         })
@@ -759,8 +740,7 @@ impl RepositoryRuntime {
         &self,
         review: WorkspaceReview,
     ) -> RuntimeFuture<ReviewMarksSnapshot> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let store = environment.store();
             let provider = environment.provider();
             let scope = review_mark_scope(&review, store, provider).await?;
@@ -785,8 +765,7 @@ impl RepositoryRuntime {
         scope: ReviewAnalysisScope,
         changes: Vec<MarkChange>,
     ) -> RuntimeFuture<ReviewMarkSet> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let (store, provider) = (environment.store(), environment.provider());
             let mut marks = None;
             for (node_id, reviewed) in changes {
@@ -809,8 +788,8 @@ impl RepositoryRuntime {
         &self,
         request: ProviderReviewSubmit,
     ) -> RuntimeFuture<(String, String)> {
-        self.on_providers(move |providers| async move {
-            queue_review_submission(&providers?.environment, request).await
+        self.on_environment(move |environment| async move {
+            queue_review_submission(&environment, request).await
         })
     }
 
@@ -820,14 +799,8 @@ impl RepositoryRuntime {
         pull_request_id: String,
         number: u64,
     ) -> RuntimeFuture<ReplayReport> {
-        self.on_providers(move |providers| async move {
-            replay_pull_request_outbox(
-                &providers?.environment,
-                repository,
-                &pull_request_id,
-                number,
-            )
-            .await
+        self.on_environment(move |environment| async move {
+            replay_pull_request_outbox(&environment, repository, &pull_request_id, number).await
         })
     }
 
@@ -999,8 +972,8 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         number: u64,
     ) -> RuntimeFuture<Option<DeployedPreview>> {
-        self.on_providers(move |providers| async move {
-            deployed_preview(providers?.environment.provider(), &repository, number).await
+        self.on_environment(move |environment| async move {
+            deployed_preview(environment.provider(), &repository, number).await
         })
     }
 }

@@ -146,8 +146,7 @@ impl RepositoryRuntime {
         head: HeadChoice,
         choice: (Option<String>, Option<String>),
     ) -> RuntimeFuture<Option<PullRequestOffer>> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let metadata = git_engine::repository_metadata(repository_text(&path)?)?;
             offer_pull_request(
                 environment.store(),
@@ -166,8 +165,7 @@ impl RepositoryRuntime {
         new: NewPullRequest,
         requests: PullRequestRequests,
     ) -> RuntimeFuture<(PullRequestSubmission, Result<()>)> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let provider = environment.provider();
             let submission = submit_pull_request(provider, repository.clone(), &new).await?;
             let asked = match &submission {
@@ -190,8 +188,7 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         query: String,
     ) -> RuntimeFuture<Vec<ProviderReviewerCandidate>> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             reviewer_candidates_on_provider(environment.provider(), repository, &query).await
         })
     }
@@ -202,8 +199,7 @@ impl RepositoryRuntime {
         remote_ref_name: String,
         expected_oid: String,
     ) -> RuntimeFuture<String> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
+        self.on_environment(move |environment| async move {
             let repo_path = repository_text(&path)?.to_owned();
             let metadata = git_engine::repository_metadata(&repo_path)?;
             start_pull_request_url_for_local(

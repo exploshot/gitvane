@@ -1965,6 +1965,17 @@ impl RepositoryRuntime {
         run_on(&self.handle, body(self.providers()))
     }
 
+    fn on_environment<T, Fut>(
+        &self,
+        body: impl FnOnce(Arc<ProviderEnvironment>) -> Fut + Send + 'static,
+    ) -> RuntimeFuture<T>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        self.on_providers(move |providers| async move { body(providers?.environment).await })
+    }
+
     fn on_provider<T, Fut>(
         &self,
         body: impl FnOnce(Arc<ProviderService>) -> Fut + Send + 'static,
@@ -1973,8 +1984,8 @@ impl RepositoryRuntime {
         T: Send + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
-        self.on_providers(move |providers| async move {
-            body(Arc::clone(providers?.environment.provider())).await
+        self.on_environment(move |environment| async move {
+            body(Arc::clone(environment.provider())).await
         })
     }
 

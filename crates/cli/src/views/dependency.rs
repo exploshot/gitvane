@@ -296,7 +296,7 @@ pub fn why<'a>(
 ) -> String {
     let mut rows = Vec::new();
     let mut ecosystems = Vec::new();
-    let mut required = String::new();
+    let mut required = Vec::new();
     for (identity, paths, locations) in versions {
         let file = locations.lockfile.as_ref().or(locations.manifest.as_ref()).map(location);
         rows.push(row(
@@ -307,23 +307,23 @@ pub fn why<'a>(
         ));
         ecosystems.push(identity.ecosystem);
         for path in paths {
-            let hops: Vec<String> = path
-                .hops
-                .iter()
-                .map(|hop| match &hop.version {
+            let manifest = path.hops.first().map(|hop| sanitize(&hop.manifest_path));
+            let hops: Vec<String> = manifest
+                .into_iter()
+                .chain(path.hops.iter().map(|hop| match &hop.version {
                     Some(version) => sanitize(&format!("{} {version}", hop.name)),
                     None => sanitize(&hop.name),
-                })
+                }))
                 .collect();
-            required.push_str(&format!(
-                "{} {}\n",
-                copy::DEPENDENCY_REQUIRED_THROUGH,
-                hops.join(PATH_SEPARATOR)
-            ));
+            let line =
+                format!("{} {}\n", copy::DEPENDENCY_REQUIRED_THROUGH, hops.join(PATH_SEPARATOR));
+            if !required.contains(&line) {
+                required.push(line);
+            }
         }
     }
     let mut text = render_table(&copy::DEPENDENCY_WHY_TITLE, headers(), rows);
-    text.push_str(&required);
+    text.extend(required);
     text.push_str(&totals(ecosystems));
     text
 }

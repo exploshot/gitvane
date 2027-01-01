@@ -274,11 +274,13 @@ fn clear_inventory() -> MatchedInventory {
             inventory: DependencyInventory {
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
+                manifests: vec![MANIFEST.to_owned()],
                 nodes: vec![DependencyNode {
                     identity: identity.clone(),
                     resolved_version: "2.0.0".to_owned(),
                     requires: Vec::new(),
                     used_by: 0,
+                    used_in: vec![0],
                     relation: DependencyRelation::Direct,
                     manifest: MANIFEST.to_owned(),
                     lockfile: Some("Cargo.lock".to_owned()),
@@ -569,6 +571,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         resolved_version: "2.0.0".to_owned(),
         requires: Vec::new(),
         used_by: 0,
+        used_in: vec![0],
         relation: DependencyRelation::Direct,
         manifest: MANIFEST.to_owned(),
         lockfile: Some("Cargo.lock".to_owned()),
@@ -580,6 +583,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         resolved_version: "1.4.2".to_owned(),
         requires: Vec::new(),
         used_by: 0,
+        used_in: vec![0],
         relation: DependencyRelation::Transitive { depth: 1 },
         manifest: MANIFEST.to_owned(),
         lockfile: Some("Cargo.lock".to_owned()),
@@ -596,6 +600,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
             inventory: DependencyInventory {
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
+                manifests: vec![MANIFEST.to_owned()],
                 nodes: vec![root_node.clone(), child_node.clone()],
                 truncated: false,
             },
@@ -795,36 +800,27 @@ fn lockfile_hover_cards_retain_the_originating_manifest() {
 #[test]
 fn a_manifest_filter_lists_what_the_manifest_uses_under_another_manifest() {
     let other = "crates/other/Cargo.toml";
-    let node = |name: &str, manifest: &str, requires: &[&str], relation: DependencyRelation| {
-        let identity = DependencyIdentity {
+    let node = |name: &str, manifest: &str, used_in: &[u32]| DependencyNode {
+        identity: DependencyIdentity {
             name: name.to_owned(),
             version: Some("1.0.0".to_owned()),
             manifest_path: manifest.to_owned(),
             ..root_identity()
-        };
-        DependencyNode {
-            requires: requires
-                .iter()
-                .map(|&required| DependencyRequirement {
-                    name: required.to_owned(),
-                    source: identity.source,
-                    version: "1.0.0".to_owned(),
-                })
-                .collect(),
-            used_by: 0,
-            identity,
-            resolved_version: "1.0.0".to_owned(),
-            relation,
-            manifest: manifest.to_owned(),
-            lockfile: Some("Cargo.lock".to_owned()),
-            span: None,
-            license: None,
-        }
+        },
+        resolved_version: "1.0.0".to_owned(),
+        requires: Vec::new(),
+        used_by: 0,
+        used_in: used_in.to_vec(),
+        relation: DependencyRelation::Direct,
+        manifest: manifest.to_owned(),
+        lockfile: Some("Cargo.lock".to_owned()),
+        span: None,
+        license: None,
     };
     let nodes = vec![
-        node("first", MANIFEST, &["shared"], DependencyRelation::Direct),
-        node("second", other, &["shared"], DependencyRelation::Direct),
-        node("shared", other, &[], DependencyRelation::Transitive { depth: 1 }),
+        node("first", MANIFEST, &[0]),
+        node("second", other, &[1]),
+        node("shared", other, &[0, 1]),
     ];
     let mut model = DependencyInsightsModel::default();
     let load = model.begin_inventory();
@@ -836,6 +832,7 @@ fn a_manifest_filter_lists_what_the_manifest_uses_under_another_manifest() {
                 inventory: DependencyInventory {
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],
+                    manifests: vec![MANIFEST.to_owned(), other.to_owned()],
                     nodes,
                     truncated: false,
                 },
@@ -898,6 +895,7 @@ fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
         resolved_version: "4.4.0".to_owned(),
         requires: Vec::new(),
         used_by: 0,
+        used_in: vec![0],
         relation: DependencyRelation::Direct,
         manifest: identity.manifest_path.clone(),
         lockfile: None,
@@ -914,6 +912,7 @@ fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
                 inventory: DependencyInventory {
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],
+                    manifests: vec![MANIFEST.to_owned()],
                     nodes: vec![node],
                     truncated: false,
                 },
@@ -948,6 +947,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         resolved_version: "2.0.0".to_owned(),
         requires: Vec::new(),
         used_by: 0,
+        used_in: vec![0, 1],
         relation: DependencyRelation::Direct,
         manifest: identity.manifest_path.clone(),
         lockfile: None,
@@ -982,6 +982,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
                 inventory: DependencyInventory {
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],
+                    manifests: vec![MANIFEST.to_owned(), "crates/other/Cargo.toml".to_owned()],
                     nodes: vec![node(&identity), node(&other)],
                     truncated: false,
                 },
@@ -1169,6 +1170,7 @@ fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
             resolved_version: node.version.clone(),
             requires: Vec::new(),
             used_by: 0,
+            used_in: vec![0],
             relation: if tree.roots.contains(&(index as u32)) {
                 DependencyRelation::Direct
             } else {
@@ -1196,6 +1198,7 @@ fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
             inventory: DependencyInventory {
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
+                manifests: vec![tree.manifest.clone()],
                 nodes,
                 truncated: false,
             },
@@ -1931,6 +1934,7 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
         resolved_version: "2.0.0".to_owned(),
         requires: Vec::new(),
         used_by: 0,
+        used_in: vec![0, 1],
         relation: DependencyRelation::Direct,
         manifest: identity.manifest_path.clone(),
         lockfile: None,
@@ -1947,6 +1951,7 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
                 inventory: DependencyInventory {
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],
+                    manifests: vec![MANIFEST.to_owned(), "crates/other/Cargo.toml".to_owned()],
                     nodes: vec![node(&identity), node(&other)],
                     truncated: false,
                 },

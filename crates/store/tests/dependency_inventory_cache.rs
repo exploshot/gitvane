@@ -27,11 +27,13 @@ fn read(commit: &str) -> DependencyInventoryRead {
         inventory: DependencyInventory {
             revision_oid: commit.to_owned(),
             ecosystems: vec![Ecosystem::CratesIo],
+            manifests: Vec::new(),
             nodes: vec![DependencyNode {
                 identity: identity("serde"),
                 resolved_version: "1.0.0".to_owned(),
                 requires: Vec::new(),
                 used_by: 0,
+                used_in: Vec::new(),
                 relation: DependencyRelation::Transitive { depth: 2 },
                 manifest: "Cargo.toml".to_owned(),
                 lockfile: Some("Cargo.lock".to_owned()),

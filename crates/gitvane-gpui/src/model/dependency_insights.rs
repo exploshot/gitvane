@@ -2742,7 +2742,7 @@ impl DependencyInsightsModel {
             .iter()
             .zip(data.facts.iter())
             .enumerate()
-            .filter(|(key, (node, facts))| filter.passes(node, facts, data.packages.used_in(*key)))
+            .filter(|(key, (node, facts))| filter.passes(node, facts, data.packages.places(*key)))
             .map(|(key, (node, facts))| (key, node, facts))
             .collect();
         let grouped = !state.flat;
@@ -2805,10 +2805,11 @@ impl DependencyInsightsModel {
         let query = state.normalised_query();
         let filter =
             FacetFilter { selected: &state.facets, query: &query, manifests: &data.manifests };
-        let shown =
-            data.nodes.get(key).zip(data.facts.get(key)).is_some_and(|(node, facts)| {
-                filter.passes(node, facts, data.packages.used_in(key))
-            });
+        let shown = data
+            .nodes
+            .get(key)
+            .zip(data.facts.get(key))
+            .is_some_and(|(node, facts)| filter.passes(node, facts, data.packages.places(key)));
         if !shown {
             self.clear_filters();
         }
@@ -3027,7 +3028,7 @@ impl DependencyInsightsModel {
                     by_identity.entry(node.identity.clone()).or_insert(key);
                 }
                 let advisory_npm_packages = dependency_config::advisory_npm_packages(&read.direct);
-                let packages = Packages::new(&read.inventory.nodes, &manifests);
+                let packages = Packages::new(&read.inventory.nodes, &read.inventory.manifests);
                 let nodes = std::mem::take(&mut read.inventory.nodes);
                 let loaded = LoadedRows::from(read);
                 let mut data = InventoryData {
@@ -3329,11 +3330,7 @@ impl DependencyInsightsModel {
             DependencyRelation::Direct => {
                 (vec![copy::dependency_why_direct(&node.manifest)], Vec::new())
             }
-            DependencyRelation::Transitive { .. } => {
-                let hops = state.explore.shortest_path();
-                let project = hops.first().map(|_| node.manifest.clone());
-                (Vec::new(), project.into_iter().chain(hops).collect())
-            }
+            DependencyRelation::Transitive { .. } => (Vec::new(), state.explore.shortest_path()),
         };
         if node.used_by > 0 {
             why.push(copy::dependency_used_by(node.used_by as usize));

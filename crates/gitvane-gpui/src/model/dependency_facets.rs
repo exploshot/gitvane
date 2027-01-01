@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use gitvane_core::dependency_policy::{RiskGroup, UpdateKind, UpdateStatus, manifest_packages};
+use gitvane_core::dependency_policy::{RiskGroup, UpdateKind, UpdateStatus};
 use shared_types::{
     DependencyDelta, DependencyIdentity, DependencyNode, DependencyPolicy, DependencyRelation,
     Ecosystem, PolicyKind, PolicyScope,
@@ -78,33 +78,29 @@ impl NeedGroup {
 pub(super) struct Packages {
     of: Vec<usize>,
     places: HashMap<usize, Vec<String>>,
-    used_in: HashMap<usize, Vec<String>>,
 }
 
 impl Packages {
     pub(super) fn new(nodes: &[DependencyNode], manifests: &[String]) -> Self {
         let mut first = HashMap::new();
         let mut packages = Self::default();
-        let named = |node: &DependencyNode| {
-            let identity = &node.identity;
-            let version = node.resolved_version.clone();
-            (identity.ecosystem, identity.name.clone(), identity.alias_of.clone(), version)
-        };
         for (key, node) in nodes.iter().enumerate() {
-            let package = *first.entry(named(node)).or_insert(key);
+            let identity = &node.identity;
+            let package = *first
+                .entry((
+                    identity.ecosystem,
+                    &identity.name,
+                    &identity.alias_of,
+                    &node.resolved_version,
+                ))
+                .or_insert(key);
             packages.of.push(package);
-            packages.places.entry(package).or_default().push(node.manifest.clone());
+            let users = node.used_in.iter().filter_map(|&index| manifests.get(index as usize));
+            packages.places.entry(package).or_default().extend(users.cloned());
         }
         for places in packages.places.values_mut() {
             places.sort();
             places.dedup();
-        }
-        for manifest in manifests {
-            for node in manifest_packages(nodes, manifest) {
-                if let Some(&package) = first.get(&named(node)) {
-                    packages.used_in.entry(package).or_default().push(manifest.clone());
-                }
-            }
         }
         packages
     }
@@ -115,10 +111,6 @@ impl Packages {
 
     pub(super) fn places(&self, key: usize) -> &[String] {
         self.places.get(&self.of(key)).map_or(&[], Vec::as_slice)
-    }
-
-    pub(super) fn used_in(&self, key: usize) -> &[String] {
-        self.used_in.get(&self.of(key)).map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn count(&self) -> usize {
@@ -475,7 +467,7 @@ impl FacetFilter<'_> {
             .zip(facts)
             .enumerate()
             .map(|(key, (node, facts))| {
-                facts.subject(packages.of(key), node, packages.used_in(key), self.query)
+                facts.subject(packages.of(key), node, packages.places(key), self.query)
             })
             .collect();
         self.selection().views(&subjects)

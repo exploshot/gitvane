@@ -280,16 +280,37 @@ impl IdentitySelector<'_> {
 
 pub fn locked_identities(
     direct: Vec<DependencyInsight>,
-    nodes: Vec<DependencyNode>,
+    inventory: DependencyInventory,
     name: &str,
     manifest: Option<&str>,
     version: Option<&str>,
     incomplete: Option<DependencyReadLimit>,
 ) -> Result<Vec<DependencyIdentity>> {
     let selector = IdentitySelector { name, manifest, version };
+    let anywhere = IdentitySelector { name, manifest: None, version };
+    let used_in = manifest.and_then(|wanted| {
+        inventory.manifests.iter().zip(0_u32..).find(|(path, _)| *path == wanted)
+    });
+    let mut nodes: Vec<_> = inventory
+        .nodes
+        .into_iter()
+        .filter(|node| anywhere.selects(&node.identity, Some(node.resolved_version.as_str())))
+        .filter(|node| {
+            manifest.is_none() || used_in.is_some_and(|(_, index)| node.used_in.contains(&index))
+        })
+        .collect();
+    let own = |node: &DependencyNode| manifest == Some(node.manifest.as_str());
+    if nodes.iter().any(own) {
+        nodes.retain(own);
+    } else if manifest.is_some() {
+        let mut seen = HashSet::new();
+        nodes.retain(|node| {
+            let package = (node.identity.name.clone(), node.identity.source);
+            seen.insert((node.lockfile.clone(), package, node.resolved_version.clone()))
+        });
+    }
     let mut matches: Vec<DependencyIdentity> = nodes
         .into_iter()
-        .filter(|node| selector.selects(&node.identity, Some(node.resolved_version.as_str())))
         .map(|node| DependencyIdentity { version: Some(node.resolved_version), ..node.identity })
         .collect();
     if matches.is_empty() {

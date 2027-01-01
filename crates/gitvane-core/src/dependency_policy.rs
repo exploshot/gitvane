@@ -5,7 +5,6 @@ pub use dependency_insights::bump::{admits_bump_target, is_wanted_update};
 pub use dependency_insights::matcher::{clears_advisory, first_clear_version};
 pub use dependency_insights::policy::{RiskGroup, UpdateKind, UpdateStatus, compare_versions};
 use dependency_insights::policy::{comparable, extended_until, update_kind, validate_policy};
-pub use dependency_insights::tree::manifest_packages;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 pub use shared_types::advisory_severity::{SeverityBand, band as severity_band};
 use shared_types::{

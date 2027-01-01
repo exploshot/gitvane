@@ -49,6 +49,7 @@ fn inventory(packages: &[(&str, &str, &str)]) -> DependencyInventory {
     DependencyInventory {
         revision_oid: OID.to_owned(),
         ecosystems: vec![Ecosystem::CratesIo],
+        manifests: vec![MANIFEST.to_owned()],
         nodes: packages
             .iter()
             .map(|(name, version, license)| DependencyNode {
@@ -56,6 +57,7 @@ fn inventory(packages: &[(&str, &str, &str)]) -> DependencyInventory {
                 resolved_version: (*version).to_owned(),
                 requires: Vec::new(),
                 used_by: 0,
+                used_in: vec![0],
                 relation: DependencyRelation::Direct,
                 manifest: MANIFEST.to_owned(),
                 lockfile: None,

@@ -504,7 +504,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 manifest.map(|path| target.repository_tree_path_argument(&path)).transpose()?;
             let identities = locked_identities(
                 routed.head,
-                routed.inventory.nodes,
+                routed.inventory,
                 &name,
                 manifest.as_deref(),
                 resolved.as_deref(),
@@ -514,9 +514,18 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             let mut versions = Vec::with_capacity(identities.len());
             for identity in identities {
                 require_listed(routed.incomplete, identity.ecosystem)?;
-                let paths = fetch_dependency_paths(&read, revision.clone(), identity.clone())
+                let mut asked = identity.clone();
+                if let Some(wanted) = manifest.as_ref() {
+                    asked.manifest_path.clone_from(wanted);
+                }
+                let mut paths = fetch_dependency_paths(&read, revision.clone(), asked)
                     .await
                     .map_err(|error| settled(&failed, &rev, error))?;
+                if let Some(wanted) = manifest.as_deref() {
+                    paths.retain(|path| {
+                        path.hops.first().is_some_and(|hop| hop.manifest_path == wanted)
+                    });
+                }
                 let locations =
                     fetch_dependency_locations(&read, revision.clone(), identity.clone())
                         .await

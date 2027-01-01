@@ -8,6 +8,7 @@ use crate::cargo::StandardCargoDocumentParser;
 use crate::compare::{IdentityKey, compare_dependencies_with, identity_key};
 use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, invalid};
 use crate::sbom::package_of;
+use crate::tree::assign_users;
 
 pub const MAX_WALK_DEPTH: u32 = 32;
 const INVALID_LOCKFILE_USERS: &str = "lockfile names too many users of a package";
@@ -204,9 +205,11 @@ pub fn inventory_with_direct(
         }
     }
     graphs.require(&mut nodes)?;
+    let manifests = assign_users(&mut nodes)?;
     let inventory = DependencyInventory {
         revision_oid: revision_oid.to_owned(),
         ecosystems: ecosystems.to_vec(),
+        manifests,
         nodes,
         truncated,
     };
@@ -229,6 +232,7 @@ fn listed_node(row: &DependencyInsight) -> Option<DependencyNode> {
         relation: DependencyRelation::Direct,
         requires: Vec::new(),
         used_by: 0,
+        used_in: Vec::new(),
         manifest: identity.manifest_path.clone(),
         lockfile,
         span: None,
@@ -497,6 +501,7 @@ fn walk<'g>(
             relation: DependencyRelation::Transitive { depth: found.depth },
             requires: Vec::new(),
             used_by: 0,
+            used_in: Vec::new(),
             identity: found.identity,
         })
         .collect()

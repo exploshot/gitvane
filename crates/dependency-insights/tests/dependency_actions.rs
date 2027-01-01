@@ -310,3 +310,51 @@ fn tree_keeps_every_edge_of_a_diamond_with_a_cycle() {
         .collect();
     assert_eq!(ways, [vec!["a"], vec!["b", "d", "a"]]);
 }
+
+#[test]
+fn every_manifest_that_brings_a_package_in_is_recorded_once_resolved() {
+    let root = "[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n\
+                [workspace]\nmembers = [\"m\"]\n\n[dependencies]\na = \"1\"\n";
+    let member = "[package]\nname = \"m\"\nversion = \"1.0.0\"\n\n[dependencies]\nd = \"1\"\n";
+    let package = |name: &str, dependencies: &str| {
+        format!(
+            "[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nsource = \"{REGISTRY}\"\n\
+             dependencies = [{dependencies}]\n\n"
+        )
+    };
+    let lock = format!(
+        "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"1.0.0\"\ndependencies = [\"a\"]\n\n\
+         [[package]]\nname = \"m\"\nversion = \"1.0.0\"\ndependencies = [\"d\"]\n\n{}{}{}{}",
+        package("a", "\"b\""),
+        package("b", "\"t\""),
+        package("d", "\"t\""),
+        package("t", ""),
+    );
+    let documents = BTreeMap::from([
+        (MANIFEST_PATH.to_owned(), root.as_bytes().to_vec()),
+        ("m/Cargo.toml".to_owned(), member.as_bytes().to_vec()),
+        (LOCK_PATH.to_owned(), lock.into_bytes()),
+    ]);
+    let inventory =
+        inventory_with_direct(documents, &[Ecosystem::CratesIo], OID).expect("inventory").inventory;
+    assert_eq!(inventory.manifests, [MANIFEST_PATH, "m/Cargo.toml"]);
+    let used: Vec<_> = inventory
+        .nodes
+        .iter()
+        .map(|node| (&*node.identity.name, node.used_in.as_slice()))
+        .collect();
+    assert_eq!(used.len(), 4);
+    for expected in [("a", &[0][..]), ("b", &[0][..]), ("d", &[1][..]), ("t", &[0, 1][..])] {
+        assert!(used.contains(&expected), "{expected:?} in {used:?}");
+    }
+    let target = inventory.nodes.iter().find(|node| node.identity.name == "t").expect("t");
+    let ways: Vec<Vec<String>> = dependency_paths(&inventory, &target.identity)
+        .expect("paths")
+        .into_iter()
+        .map(|path| {
+            let manifest = path.hops.first().map(|hop| hop.manifest_path.clone());
+            manifest.into_iter().chain(path.hops.into_iter().map(|hop| hop.name)).collect()
+        })
+        .collect();
+    assert_eq!(ways, [vec!["m/Cargo.toml", "d", "t"], vec![MANIFEST_PATH, "a", "b", "t"]]);
+}

@@ -24,6 +24,7 @@ fn list_policy_caps_only_requested_transitive_nodes_and_marks_truncation() {
         resolved_version: "1.0.0".to_owned(),
         requires: Vec::new(),
         used_by: 0,
+        used_in: Vec::new(),
         relation: DependencyRelation::Transitive { depth: 1 },
         manifest: "package.json".to_owned(),
         lockfile: None,

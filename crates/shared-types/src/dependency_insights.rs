@@ -5,7 +5,7 @@ use crate::package_versions::{
 };
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
-pub const DEPENDENCY_RESOLVER_VERSION: u32 = 8;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 9;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 9;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
@@ -721,6 +721,7 @@ pub struct DependencyNode {
     pub relation: DependencyRelation,
     pub requires: Vec<DependencyRequirement>,
     pub used_by: u32,
+    pub used_in: Vec<u32>,
     pub manifest: String,
     pub lockfile: Option<String>,
     pub span: Option<SourceSpan>,
@@ -732,6 +733,7 @@ pub struct DependencyNode {
 pub struct DependencyInventory {
     pub revision_oid: String,
     pub ecosystems: Vec<Ecosystem>,
+    pub manifests: Vec<String>,
     pub nodes: Vec<DependencyNode>,
     pub truncated: bool,
 }

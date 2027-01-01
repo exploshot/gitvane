@@ -328,7 +328,10 @@ impl ExploreState {
             .flatten()
             .min_by_key(|path| path.hops.len())
             .into_iter()
-            .flat_map(|path| path.hops.iter().map(|hop| hop.name.clone()))
+            .flat_map(|path| {
+                let project = path.hops.first().map(|hop| hop.manifest_path.clone());
+                project.into_iter().chain(path.hops.iter().map(|hop| hop.name.clone()))
+            })
             .collect()
     }
 

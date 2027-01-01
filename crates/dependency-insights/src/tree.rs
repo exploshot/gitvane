@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::{
@@ -101,11 +101,23 @@ fn reach<'a>(nodes: &'a [DependencyNode], manifest: &str) -> (Vec<Member<'a>>, b
     (members, truncated)
 }
 
-pub fn manifest_packages<'a>(
-    nodes: &'a [DependencyNode],
-    manifest: &str,
-) -> impl Iterator<Item = &'a DependencyNode> {
-    reach(nodes, manifest).0.into_iter().map(|member| member.node)
+pub(crate) fn assign_users(nodes: &mut [DependencyNode]) -> Result<Vec<String>> {
+    let manifests: BTreeSet<String> = nodes.iter().map(|node| node.manifest.clone()).collect();
+    let mut users = vec![Vec::new(); nodes.len()];
+    for (index, manifest) in manifests.iter().enumerate() {
+        let index = u32::try_from(index).map_err(|_| manifest_missing(manifest))?;
+        let reached: BTreeSet<LockKey<'_>> =
+            reach(nodes, manifest).0.iter().map(|member| lock_key(member.node)).collect();
+        for (node, users) in nodes.iter().zip(&mut users) {
+            if node.manifest == *manifest || reached.contains(&lock_key(node)) {
+                users.push(index);
+            }
+        }
+    }
+    for (node, users) in nodes.iter_mut().zip(users) {
+        node.used_in = users;
+    }
+    Ok(manifests.into_iter().collect())
 }
 
 pub fn dependency_tree(
@@ -171,18 +183,38 @@ pub fn dependency_paths(
     inventory: &DependencyInventory,
     identity: &DependencyIdentity,
 ) -> Result<Vec<DependencyPath>> {
-    let version = identity.version.as_deref();
-    let manifest = identity.manifest_path.as_str();
-    let (members, _) = reach(&inventory.nodes, manifest);
-    if members.is_empty() {
-        return Err(manifest_missing(manifest));
+    if !inventory.manifests.contains(&identity.manifest_path) {
+        return Err(manifest_missing(&identity.manifest_path));
     }
-    let target = members.iter().position(|member| {
-        member.node.identity.name == identity.name
-            && member.node.identity.source == identity.source
-            && version.is_none_or(|wanted| member.node.resolved_version == wanted)
-    });
-    let Some(target) = target else { return Ok(Vec::new()) };
+    let version = identity.version.as_deref();
+    let wanted = |node: &DependencyNode| {
+        node.identity.name == identity.name
+            && node.identity.source == identity.source
+            && version.is_none_or(|wanted| node.resolved_version == wanted)
+    };
+    let using: BTreeSet<u32> = inventory
+        .nodes
+        .iter()
+        .filter(|node| wanted(node))
+        .flat_map(|node| node.used_in.iter().copied())
+        .collect();
+    let mut ways = Vec::new();
+    for manifest in using.iter().filter_map(|&index| inventory.manifests.get(index as usize)) {
+        let (members, _) = reach(&inventory.nodes, manifest);
+        if let Some(target) = members.iter().position(|member| wanted(member.node)) {
+            let own = ways_to(&members, target, manifest);
+            let elsewhere = *manifest != identity.manifest_path;
+            let ranked = own.into_iter().enumerate();
+            ways.extend(ranked.map(|(rank, way)| ((rank > 0, elsewhere), way)));
+        }
+    }
+    ways.sort_by_key(|(priority, way)| (*priority, way.hops.len()));
+    ways.truncate(MAX_PATHS_PER_PACKAGE);
+    ways.sort_by_key(|(_, way)| way.hops.len());
+    Ok(ways.into_iter().map(|(_, way)| way).collect())
+}
+
+fn ways_to(members: &[Member<'_>], target: usize, manifest: &str) -> Vec<DependencyPath> {
     let mut before: Vec<Option<usize>> = vec![None; members.len()];
     for (position, member) in members.iter().enumerate() {
         for &child in &member.children {
@@ -218,9 +250,7 @@ pub fn dependency_paths(
         });
     let mut ways: Vec<Vec<usize>> = direct.into_iter().chain(through).collect();
     ways.sort_by_key(Vec::len);
-    ways.truncate(MAX_PATHS_PER_PACKAGE);
-    Ok(ways
-        .into_iter()
+    ways.into_iter()
         .map(|way| DependencyPath { hops: way.into_iter().map(hop).collect() })
-        .collect())
+        .collect()
 }

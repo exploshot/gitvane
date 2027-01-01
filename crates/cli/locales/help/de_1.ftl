@@ -26,6 +26,7 @@ arg-ls-files-pathspecs = Nur Pfade auflisten, die diesen gleichen oder darunter 
 arg-cat-file-kind-only = Den Typ des Objekts ausgeben
 arg-cat-file-pretty = Das Objekt lesbar ausgeben
 arg-cat-file-object = Objekt-ID oder Revision
+arg-cat-file-batch = Objektnamen von der Standardeingabe lesen und jedes Objekt mit ID, Typ und Größe ausgeben
 arg-ls-tree-rev = Revision, deren Tree aufgelistet wird
 arg-ls-tree-path = Ordner im Tree, der aufgelistet wird
 arg-ls-tree-recursive = In Unter-Trees absteigen und nur Dateien auflisten

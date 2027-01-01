@@ -1,6 +1,8 @@
 use crate::common;
 
 use common::{TRACKED, assert_failure, gv_in, json_in};
+use std::io::Write;
+use std::process::Stdio;
 
 #[test]
 fn cat_file_pretty_prints_blob_commit_and_tree() {
@@ -31,4 +33,26 @@ fn cat_file_reports_unknown_object_and_requires_one_mode() {
     assert_failure(&reply, "revision_not_found", "not_found");
     assert!(!gv_in(&fixture.path, ["cat-file", "HEAD"]).status.success());
     assert!(!gv_in(&fixture.path, ["cat-file", "-t", "-p", "HEAD"]).status.success());
+}
+
+#[test]
+fn cat_file_batch_answers_every_name_from_standard_input() {
+    let fixture = common::repository();
+    let bytes = [0_u8, 159, b'\n', 7];
+    common::commit_file(&fixture, "raw.bin", bytes);
+    let blob = fixture.repo.blob(&bytes).unwrap();
+    let mut child = common::gv_command(&fixture.path, ["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child.stdin.take().unwrap().write_all(b"HEAD:raw.bin\nHEAD:absent\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(output.status.success());
+    let mut expected = format!("{blob} blob {}\n", bytes.len()).into_bytes();
+    expected.extend(bytes);
+    expected.extend(b"\nHEAD:absent missing\n");
+    assert_eq!(output.stdout, expected);
 }

@@ -448,7 +448,7 @@ pub enum Command {
     },
     #[command(
         about = CAT_FILE_ABOUT,
-        group(clap::ArgGroup::new(CAT_FILE_MODE_GROUP).required(true).multiple(false).args(["kind_only", "pretty"]))
+        group(clap::ArgGroup::new(CAT_FILE_MODE_GROUP).required(true).multiple(false).args(["kind_only", "pretty", "batch"]))
     )]
     CatFile {
         #[command(flatten)]
@@ -1090,7 +1090,9 @@ async fn dispatch(
             on_heap(|| remote::ls_remote(target, remote_name, pattern, &token)).await
         }
         Command::LsFiles { args } => on_heap(|| ls_files::run(target, args)).await,
-        Command::CatFile { args } => on_heap(|| cat_file::run(target, args)).await,
+        Command::CatFile { args } => {
+            on_heap(|| cat_file::run(target, args, global.json || mcp)).await
+        }
         Command::LsTree { args } => on_heap(|| ls_tree::run(target, args)).await,
         Command::Archive { args } => on_heap(|| archive::run(target, args)).await,
         Command::Grep { args } => on_heap(|| grep::run(target, args)).await,

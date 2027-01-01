@@ -375,7 +375,7 @@ pub use native_rebase::{
     run_native_rebase, run_native_rebase_alone, run_native_rebase_onto, skip_native_rebase,
     waiting_rebase_step,
 };
-pub use object_inspection::{ObjectRead, read_object};
+pub use object_inspection::{ObjectRead, read_object, read_object_batch};
 pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges_bounded,
 };

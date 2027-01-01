@@ -322,9 +322,6 @@ impl AppShell {
     }
 
     pub(super) fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        for view in self.open_repository_views() {
-            view.update(cx, |view, cx| view.leave_graph_hover(cx));
-        }
         if self.tabs.activate(index) {
             self.foreign_active = None;
             self.select_page(ShellPage::Workspace, cx);
@@ -334,7 +331,10 @@ impl AppShell {
 
     pub(super) fn dismiss_ticket_cards(&self, cx: &mut Context<Self>) {
         for view in self.open_repository_views() {
-            view.update(cx, |view, cx| view.dismiss_ticket_card(cx));
+            view.update(cx, |view, cx| {
+                view.dismiss_ticket_card(cx);
+                view.leave_graph_hover(cx);
+            });
         }
         for review in self.tabs.tabs().iter().filter_map(OpenRepository::review) {
             review.update(cx, |review, _| review.release_escape_watch());

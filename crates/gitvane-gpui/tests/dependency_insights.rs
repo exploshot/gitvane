@@ -334,7 +334,7 @@ fn a_licence_that_came_with_the_releases_reaches_the_package_and_is_judged() {
     let mut model = scoped();
     let load = model.begin_inventory();
     let _ = model.apply_inventory(load.generation, clear_inventory());
-    let mut fetch = evaluated(UpdateStatus::Available, RiskGroup::Current);
+    let mut fetch = evaluated(UpdateStatus::UpToDate, RiskGroup::UpToDate);
     let ReleaseFetch::Fetched(fetched) = &mut fetch else {
         panic!("releases were fetched");
     };

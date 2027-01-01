@@ -5,8 +5,9 @@ use git2::Oid;
 use shared_types::{ResetMode, ResetRequest};
 
 use crate::{
+    common::git_twin::commit_file,
     common::git_twin::{TwinRepos, child_failure, real_git, spawn_gitvane_child},
-    rebase_twin::{assert_complete_snapshot, commit_file, prepare_repository},
+    rebase_twin::{assert_complete_snapshot, prepare_repository},
 };
 
 const CHILD: &str = "GITVANE_RESET_TWIN_CASE";

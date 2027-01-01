@@ -1,20 +1,13 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::Path;
 
 use git_engine::{GitEnvironmentPolicy, StructuralPolicy, start_merge};
 
 use crate::common::git_twin::{
     TwinRepos, assert_head_matches, assert_index_matches, assert_refs_match,
-    assert_worktree_matches, real_git,
+    assert_worktree_matches, commit_file, prepare_merge_repository, real_git,
 };
-use crate::rebase_twin::commit_file;
-
-fn prepare_repository(path: &Path) {
-    real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    real_git(path, &["config", "core.logAllRefUpdates", "true"]);
-}
 
 // A fast-forward turning a tracked directory into a file must clear every
 // occupant; an ignored one is removed as git removes it.
@@ -22,7 +15,7 @@ fn prepare_repository(path: &Path) {
 fn fast_forward_turning_a_directory_into_a_file_clears_every_occupant() {
     let twin = TwinRepos::init("ff-directory-to-file-occupants");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        prepare_repository(path);
+        prepare_merge_repository(path);
         fs::create_dir_all(path.join("thing")).expect("make thing dir");
         fs::write(path.join("thing/inner.txt"), "dir content\n").expect("write inner file");
         fs::write(path.join(".gitignore"), "thing/scratch.ignored\n").expect("write gitignore");
@@ -66,7 +59,7 @@ fn fast_forward_turning_a_directory_into_a_file_clears_every_occupant() {
 fn fast_forward_clears_occupants_under_every_directory_that_becomes_a_file() {
     let twin = TwinRepos::init("ff-two-directories-to-files-occupants");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        prepare_repository(path);
+        prepare_merge_repository(path);
         for directory in ["alpha", "zeta"] {
             fs::create_dir_all(path.join(directory)).expect("make directory");
             fs::write(path.join(directory).join("inner.txt"), "dir content\n")
@@ -122,7 +115,7 @@ fn a_refused_fast_forward_never_deletes_an_ignored_occupant_first() {
 fn refused_fast_forward_keeps_an_ignored_occupant(staged: bool) {
     let twin = TwinRepos::init(&format!("ff-directory-to-file-refused-{staged}"));
     let path = &twin.gitvane_path;
-    prepare_repository(path);
+    prepare_merge_repository(path);
     fs::create_dir_all(path.join("thing")).expect("make thing dir");
     fs::write(path.join("thing/inner.txt"), "dir content\n").expect("write inner file");
     fs::write(path.join(".gitignore"), "thing/scratch.ignored\n").expect("write gitignore");
@@ -169,7 +162,7 @@ fn refused_fast_forward_keeps_an_ignored_occupant(staged: bool) {
 fn a_failing_filter_during_a_fast_forward_restores_a_cleared_ignored_occupant() {
     let twin = TwinRepos::init("ff-directory-to-file-filter-failure-keeps-occupant");
     let path = &twin.gitvane_path;
-    prepare_repository(path);
+    prepare_merge_repository(path);
     fs::create_dir_all(path.join("thing")).expect("make thing dir");
     fs::write(path.join("thing/inner.txt"), "dir content\n").expect("write inner file");
     fs::write(path.join(".gitignore"), "thing/scratch.ignored\n").expect("write gitignore");

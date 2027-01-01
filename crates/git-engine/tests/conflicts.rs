@@ -1,15 +1,15 @@
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process;
-use test_support::commit_staged_to;
 
-use git2::{Oid, Repository, WorktreeAddOptions, build::CheckoutBuilder};
+use crate::common::merge_conflict_repository;
+use git2::{Oid, Repository, WorktreeAddOptions};
 use shared_errors::Error;
 use shared_types::{
     ConflictAgentNodeIdentity, ConflictResolution, ConflictResolutionChoice, StackId,
     StackOperationId,
 };
-use test_support::{stage, test_signature, write_file};
+use test_support::write_file;
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
@@ -105,15 +105,6 @@ fn scratch_repo_path(name: &str) -> PathBuf {
     path
 }
 
-fn commit(
-    repo: &Repository,
-    update_ref: Option<&str>,
-    message: &str,
-    parent: &git2::Commit<'_>,
-) -> Oid {
-    commit_staged_to(repo, update_ref, &[parent.id()], message, &test_signature())
-}
-
 fn build_fixture(name: &str) -> Fixture {
     build_fixture_with_conflict_path(name, CONFLICT_FILE)
 }
@@ -130,45 +121,8 @@ fn build_fixture_with_contents(
     theirs_content: &str,
 ) -> Fixture {
     let path = scratch_repo_path(name);
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
-    let repo = Repository::init(&path).expect("repository must be initializable");
-
-    write_file(&path, conflict_path, initial);
-    stage(&repo, conflict_path);
-    let signature = test_signature();
-    let mut index = repo.index().expect("index must be readable");
-    let base_tree_oid = index.write_tree().expect("tree must be writable from index");
-    let base_tree = repo.find_tree(base_tree_oid).expect("base tree must be findable");
-    let base_oid = repo
-        .commit(Some("HEAD"), &signature, &signature, "base", &base_tree, &[])
-        .expect("base commit must succeed");
-    let base = repo.find_commit(base_oid).expect("base commit must be findable");
-
-    write_file(&path, conflict_path, ours_content);
-    stage(&repo, conflict_path);
-    commit(&repo, Some("HEAD"), "ours", &base);
-    let ours =
-        repo.head().expect("HEAD must be readable").peel_to_commit().expect("HEAD must peel");
-
-    write_file(&path, conflict_path, theirs_content);
-    stage(&repo, conflict_path);
-    let theirs_oid = commit(&repo, Some("refs/heads/theirs"), "theirs", &base);
-    let theirs = repo.find_commit(theirs_oid).expect("their commit must be findable");
-
-    let mut checkout = CheckoutBuilder::new();
-    checkout.force();
-    repo.checkout_tree(ours.as_object(), Some(&mut checkout)).expect("ours must checkout");
-    let annotated =
-        repo.find_annotated_commit(theirs.id()).expect("their commit must be annotatable");
-    repo.merge(&[&annotated], None, None).expect("merge must produce a conflict");
-
-    drop(annotated);
-    drop(theirs);
-    drop(ours);
-    drop(base);
-    drop(base_tree);
-
+    let repo =
+        merge_conflict_repository(&path, &[[conflict_path, initial, ours_content, theirs_content]]);
     Fixture { path, repo, conflict_path: conflict_path.to_string(), outside_paths: Vec::new() }
 }
 
@@ -190,52 +144,13 @@ fn build_two_conflict_fixture(name: &str) -> Fixture {
 
 fn build_two_conflict_fixture_with_ours(name: &str, first_ours: &str) -> Fixture {
     let path = scratch_repo_path(name);
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
-    let repo = Repository::init(&path).expect("repository must be initializable");
-
-    for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_file(&path, file_name, INITIAL_CONTENT);
-        stage(&repo, file_name);
-    }
-    let signature = test_signature();
-    let mut index = repo.index().expect("index must be readable");
-    let base_tree_oid = index.write_tree().expect("tree must be writable from index");
-    let base_tree = repo.find_tree(base_tree_oid).expect("base tree must be findable");
-    let base_oid = repo
-        .commit(Some("HEAD"), &signature, &signature, "base", &base_tree, &[])
-        .expect("base commit must succeed");
-    let base = repo.find_commit(base_oid).expect("base commit must be findable");
-
-    for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        let content = if file_name == CONFLICT_FILE { first_ours } else { OURS_CONTENT };
-        write_file(&path, file_name, content);
-        stage(&repo, file_name);
-    }
-    commit(&repo, Some("HEAD"), "ours", &base);
-    let ours =
-        repo.head().expect("HEAD must be readable").peel_to_commit().expect("HEAD must peel");
-
-    for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_file(&path, file_name, THEIRS_CONTENT);
-        stage(&repo, file_name);
-    }
-    let theirs_oid = commit(&repo, Some("refs/heads/theirs"), "theirs", &base);
-    let theirs = repo.find_commit(theirs_oid).expect("their commit must be findable");
-
-    let mut checkout = CheckoutBuilder::new();
-    checkout.force();
-    repo.checkout_tree(ours.as_object(), Some(&mut checkout)).expect("ours must checkout");
-    let annotated =
-        repo.find_annotated_commit(theirs.id()).expect("their commit must be annotatable");
-    repo.merge(&[&annotated], None, None).expect("merge must produce conflicts");
-
-    drop(annotated);
-    drop(theirs);
-    drop(ours);
-    drop(base);
-    drop(base_tree);
-
+    let repo = merge_conflict_repository(
+        &path,
+        &[
+            [CONFLICT_FILE, INITIAL_CONTENT, first_ours, THEIRS_CONTENT],
+            [SECOND_CONFLICT_FILE, INITIAL_CONTENT, OURS_CONTENT, THEIRS_CONTENT],
+        ],
+    );
     Fixture { path, repo, conflict_path: CONFLICT_FILE.to_string(), outside_paths: Vec::new() }
 }
 

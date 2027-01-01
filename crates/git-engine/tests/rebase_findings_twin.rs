@@ -13,12 +13,12 @@ use shared_types::{RebaseStepMessage, RevertRequest};
 
 use crate::common::git_twin::{
     TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_head_matches,
-    assert_reflog_matches, real_git, real_git_output,
+    assert_reflog_matches, commit_file, real_git, real_git_output,
 };
 use crate::common::script_fixture::write_executable;
 use crate::rebase_twin::{
     assert_all_cases_succeeded, assert_complete_snapshot, assert_replayed_merges_match,
-    assert_results_match, commit_file, prepare_repository,
+    assert_results_match, prepare_repository,
 };
 
 const CHILD: &str = "GITVANE_REBASE_FINDINGS_CASE";

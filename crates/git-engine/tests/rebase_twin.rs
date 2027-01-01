@@ -8,7 +8,7 @@ use git2::Repository;
 
 use crate::common::git_twin::{
     TwinRepos, assert_head_matches, assert_index_matches, assert_refs_match,
-    assert_worktree_matches, real_git, real_git_output, spawn_gitvane_child,
+    assert_worktree_matches, commit_file, real_git, real_git_output, spawn_gitvane_child,
 };
 use crate::common::git_version::{Version, case_runs_on_this_git, running_git_version};
 
@@ -106,12 +106,6 @@ pub(super) fn assert_replayed_merges_match(twin: &TwinRepos) {
     } else {
         assert_complete_snapshot(twin);
     }
-}
-
-pub(super) fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
-    fs::write(path.join(name), content).unwrap();
-    real_git(path, &["add", "--", name]);
-    real_git(path, &["commit", "-qm", message]);
 }
 
 fn fixture(path: &Path, case: &str) {

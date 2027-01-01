@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -514,4 +515,45 @@ fn assert_raw_objects_match(twin: &TwinRepos) {
         population += 1;
     }
     assert!(population > 0, "raw commit/tag comparison must be populated");
+}
+
+pub fn assert_all_cases_succeed(marker_env: &str, cases: &[&str], exact_test_path: &str) {
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|case| {
+            let output = spawn_gitvane_child(marker_env, case, exact_test_path);
+            (!output.status.success()).then(|| {
+                format!(
+                    "{case}:\nstdout:\n{}\nstderr:\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            })
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases failed:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n---\n")
+    );
+}
+
+pub fn prepare_merge_repository(path: &Path) {
+    real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    real_git(path, &["config", "core.logAllRefUpdates", "true"]);
+}
+
+pub fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
+    fs::write(path.join(name), content).expect("write fixture file");
+    real_git(path, &["add", "--", name]);
+    real_git(path, &["commit", "-qm", message]);
+}
+
+pub fn head_tree_id(path: &Path) -> Oid {
+    let repository = Repository::open(path).expect("open repository");
+    let head = repository.head().expect("HEAD");
+    let commit = head.peel_to_commit().expect("HEAD commit");
+    commit.tree().expect("HEAD tree").id()
 }

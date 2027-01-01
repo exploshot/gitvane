@@ -8,44 +8,10 @@ use git_engine::{GitEnvironmentPolicy, MergeStatus, StructuralPolicy, start_merg
 use git2::Oid;
 
 use crate::common::git_twin::{
-    TwinRepos, assert_commits_match, assert_index_matches, assert_refs_match,
-    assert_state_files_match, assert_worktree_matches, real_git, real_git_output,
-    spawn_gitvane_child,
+    TwinRepos, assert_all_cases_succeed, assert_commits_match, assert_index_matches,
+    assert_refs_match, assert_state_files_match, assert_worktree_matches, commit_file,
+    prepare_merge_repository, real_git, real_git_output,
 };
-
-fn assert_all_cases_succeed(marker_env: &str, cases: &[&str], exact_test_path: &str) {
-    let failures: Vec<String> = cases
-        .iter()
-        .filter_map(|case| {
-            let output = spawn_gitvane_child(marker_env, case, exact_test_path);
-            (!output.status.success()).then(|| {
-                format!(
-                    "{case}:\nstdout:\n{}\nstderr:\n{}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                )
-            })
-        })
-        .collect();
-    assert!(
-        failures.is_empty(),
-        "{} of {} cases failed:\n{}",
-        failures.len(),
-        cases.len(),
-        failures.join("\n---\n")
-    );
-}
-
-fn prepare_repository(path: &Path) {
-    real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    real_git(path, &["config", "core.logAllRefUpdates", "true"]);
-}
-
-fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
-    fs::write(path.join(name), content).expect("write fixture file");
-    real_git(path, &["add", "--", name]);
-    real_git(path, &["commit", "-qm", message]);
-}
 
 fn make_executable(path: &Path) {
     let mut permissions = fs::metadata(path).expect("fixture metadata").permissions();
@@ -61,7 +27,7 @@ fn assert_complete(twin: &TwinRepos) {
 }
 
 fn build_case(path: &Path, case: &str) {
-    prepare_repository(path);
+    prepare_merge_repository(path);
     match case {
         "text-clean" => {
             commit_file(path, "a.txt", "one\ntwo\nthree\n", "base");
@@ -508,7 +474,7 @@ fn random_plan(index: u64) -> RandomPlan {
 }
 
 fn apply_random_plan(path: &Path, plan: &RandomPlan) {
-    prepare_repository(path);
+    prepare_merge_repository(path);
     for file in &plan.files {
         commit_file(path, file, "base\n", &format!("base {file}"));
     }

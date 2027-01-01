@@ -1,4 +1,4 @@
-use test_support::{commit_blob_tree, commit_child_tree};
+use test_support::{commit_blob_tree, commit_child_tree, commit_staged_to, write_and_stage};
 pub mod bare_remote;
 #[cfg(unix)]
 pub mod git_twin;
@@ -11,11 +11,11 @@ pub mod script_fixture;
 #[cfg(unix)]
 pub mod terminal_sync;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use git_engine::StagedWorktreeRemoval;
 use git2::{Oid, Repository};
-use shared_errors::Error;
+use shared_errors::{Error, StackRejection};
 use shared_types::WorktreeState;
 pub use test_support::{
     ScratchRepo, commit_all, init_repo, scratch_repo_path, test_signature, write_file,
@@ -156,4 +156,40 @@ pub fn remove_branch_and_worktree(
         staged.delete().unwrap();
     }
     removed
+}
+
+pub fn stack_rejection(error: Error) -> StackRejection {
+    match error {
+        Error::Stack { reason } => reason,
+        other => panic!("expected a stack rejection: {other:?}"),
+    }
+}
+
+pub fn merge_conflict_repository(path: &Path, files: &[[&str; 4]]) -> Repository {
+    let _ = std::fs::remove_dir_all(path);
+    std::fs::create_dir_all(path).expect("scratch dir must be creatable");
+    let repo = Repository::init(path).expect("repository must be initializable");
+    for [name, base, _, _] in files {
+        write_and_stage(&repo, name, base);
+    }
+    let base = commit_all(&repo, "base", None);
+    for [name, _, ours, _] in files {
+        write_and_stage(&repo, name, ours);
+    }
+    let ours = commit_all(&repo, "ours", Some(base));
+    for [name, _, _, theirs] in files {
+        write_and_stage(&repo, name, theirs);
+    }
+    let signature = test_signature();
+    let theirs = commit_staged_to(&repo, Some("refs/heads/theirs"), &[base], "theirs", &signature);
+    {
+        let ours = repo.find_commit(ours).expect("our commit must be findable");
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout.force();
+        repo.checkout_tree(ours.as_object(), Some(&mut checkout)).expect("ours must checkout");
+        let annotated =
+            repo.find_annotated_commit(theirs).expect("their commit must be annotatable");
+        repo.merge(&[&annotated], None, None).expect("merge must produce a conflict");
+    }
+    repo
 }

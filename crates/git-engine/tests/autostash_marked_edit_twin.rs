@@ -1,40 +1,23 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::Path;
 
 use git_engine::{GitEnvironmentPolicy, StructuralPolicy, run_native_rebase, start_merge};
-use git2::{Oid, Repository};
 
-use crate::common::git_twin::{TwinRepos, assert_index_matches, assert_worktree_matches, real_git};
-
-fn prepare_repository(path: &Path) {
-    real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    real_git(path, &["config", "core.logAllRefUpdates", "true"]);
-}
-
-fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
-    fs::write(path.join(name), content).expect("write fixture file");
-    real_git(path, &["add", "--", name]);
-    real_git(path, &["commit", "-qm", message]);
-}
+use crate::common::git_twin::{
+    TwinRepos, assert_index_matches, assert_worktree_matches, commit_file, head_tree_id,
+    prepare_merge_repository, real_git,
+};
 
 // The commit dates are not pinned on the gitvane side, so comparing the tree
 // still proves content, mode and presence of every path.
-fn head_tree_id(path: &Path) -> Oid {
-    let repository = Repository::open(path).expect("open repository");
-    let head = repository.head().expect("HEAD");
-    let commit = head.peel_to_commit().expect("HEAD commit");
-    commit.tree().expect("HEAD tree").id()
-}
-
 // A merge autostash resets the worktree to HEAD before replaying the merge; git
 // never touches a skip-worktree path while doing so.
 #[test]
 fn merge_autostash_keeps_a_present_skip_worktree_edit() {
     let twin = TwinRepos::init("merge-autostash-skip-worktree");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        prepare_repository(path);
+        prepare_merge_repository(path);
         commit_file(path, "marked.txt", "tracked base\n", "base");
         commit_file(path, "dirty.txt", "dirty base\n", "base dirty");
         real_git(path, &["branch", "topic"]);
@@ -81,7 +64,7 @@ fn merge_autostash_keeps_a_present_skip_worktree_edit() {
 fn rebase_autostash_keeps_a_present_assume_unchanged_edit() {
     let twin = TwinRepos::init("rebase-autostash-assume-unchanged");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        prepare_repository(path);
+        prepare_merge_repository(path);
         commit_file(path, "marked.txt", "tracked base\n", "base");
         commit_file(path, "dirty.txt", "dirty base\n", "base dirty");
         real_git(path, &["branch", "upstream"]);
@@ -129,7 +112,7 @@ fn rebase_autostash_keeps_a_present_assume_unchanged_edit() {
 fn merge_autostash_keeps_a_present_sparse_excluded_edit() {
     let twin = TwinRepos::init("merge-autostash-sparse-cone");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        prepare_repository(path);
+        prepare_merge_repository(path);
         fs::create_dir_all(path.join("included")).expect("make included dir");
         fs::create_dir_all(path.join("excluded")).expect("make excluded dir");
         fs::write(path.join("included/dirty.txt"), "included base\n").expect("write included file");
@@ -187,7 +170,7 @@ fn merge_autostash_keeps_a_present_sparse_excluded_edit() {
 fn a_refused_merge_autostash_leaves_no_state_file() {
     let twin = TwinRepos::init("merge-autostash-refused-leaves-no-state");
     let path = &twin.gitvane_path;
-    prepare_repository(path);
+    prepare_merge_repository(path);
     commit_file(path, "marked.txt", "base\n", "base");
     commit_file(path, "dirty.txt", "dirty base\n", "base dirty");
     real_git(path, &["branch", "topic"]);
@@ -222,7 +205,7 @@ fn a_refused_merge_autostash_leaves_no_state_file() {
 fn a_locked_index_during_merge_autostash_leaves_no_state_file_and_keeps_the_edit() {
     let twin = TwinRepos::init("merge-autostash-locked-index");
     let path = &twin.gitvane_path;
-    prepare_repository(path);
+    prepare_merge_repository(path);
     commit_file(path, "dirty.txt", "dirty base\n", "base dirty");
     real_git(path, &["branch", "topic"]);
     real_git(path, &["checkout", "-q", "topic"]);

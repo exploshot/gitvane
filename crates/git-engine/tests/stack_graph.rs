@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::common::stack_rejection;
 use git_engine::{
     BlockedJoin, CommitAncestry, JoinGateQuery, JoinMergeGate, STACK_MAX_NODES, ValidatedStack,
     reconcile_stack, validate_stack, validate_stack_membership,
@@ -182,15 +183,8 @@ fn versioned_diamond(schema_version: u32) -> Stack {
     candidate
 }
 
-fn rejection(error: Error) -> StackRejection {
-    match error {
-        Error::Stack { reason } => reason,
-        other => panic!("expected a stack rejection: {other:?}"),
-    }
-}
-
 fn rejection_of(candidate: &Stack) -> StackRejection {
-    rejection(validate_stack(candidate, &ancestry()).expect_err("the stack must be rejected"))
+    stack_rejection(validate_stack(candidate, &ancestry()).expect_err("the stack must be rejected"))
 }
 
 fn order_of(validated: &ValidatedStack) -> Vec<&str> {
@@ -381,7 +375,7 @@ fn branch_in_two_stacks_of_one_repository_is_rejected() {
     let stacks = [first, second];
     let error = validate_stack_membership(&stacks).expect_err("a shared branch must be rejected");
     assert_eq!(
-        rejection(error),
+        stack_rejection(error),
         StackRejection::BranchInTwoStacks {
             branch_name: BRANCH_A.to_string(),
             stack_id: STACK_ONE.to_string(),

@@ -6,31 +6,12 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use git_engine::{GitEnvironmentPolicy, MergeStatus, StructuralPolicy, start_merge};
-use git2::{Oid, Repository};
 
 use crate::common::git_twin::{
     TwinRepos, apply_fixed_environment, assert_head_matches, assert_index_matches,
-    assert_refs_match, assert_state_files_match, assert_worktree_matches, real_git,
-    real_git_output,
+    assert_refs_match, assert_state_files_match, assert_worktree_matches, commit_file,
+    head_tree_id, prepare_merge_repository, real_git, real_git_output,
 };
-
-fn prepare_repository(path: &Path) {
-    real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    real_git(path, &["config", "core.logAllRefUpdates", "true"]);
-}
-
-fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
-    fs::write(path.join(name), content).expect("write fixture file");
-    real_git(path, &["add", "--", name]);
-    real_git(path, &["commit", "-qm", message]);
-}
-
-fn head_tree_id(path: &Path) -> Oid {
-    let repository = Repository::open(path).expect("open repository");
-    let head = repository.head().expect("HEAD");
-    let commit = head.peel_to_commit().expect("HEAD commit");
-    commit.tree().expect("HEAD tree").id()
-}
 
 fn mktree(path: &Path, lines: &str) -> String {
     let mut command = Command::new("git");
@@ -55,7 +36,7 @@ fn mktree(path: &Path, lines: &str) -> String {
 fn merge_renames_copies_setting_does_not_fail_a_rename_merge() {
     let twin = TwinRepos::init("merge-renames-copies");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        prepare_repository(path);
+        prepare_merge_repository(path);
         commit_file(path, "old.txt", "line one\nline two\nline three\n", "base");
         real_git(path, &["branch", "topic"]);
         real_git(path, &["checkout", "-q", "topic"]);
@@ -96,7 +77,7 @@ fn merge_renames_copies_setting_does_not_fail_a_rename_merge() {
 fn merge_autostash_reapply_failure_lands_edits_in_the_stash_list() {
     let twin = TwinRepos::init("merge-autostash-reapply-failure");
     let path = twin.gitvane_path.as_path();
-    prepare_repository(path);
+    prepare_merge_repository(path);
     commit_file(path, "file.txt", "base\n", "base");
     real_git(path, &["branch", "topic"]);
     real_git(path, &["checkout", "-q", "topic"]);
@@ -136,7 +117,7 @@ fn merge_autostash_reapply_failure_lands_edits_in_the_stash_list() {
 fn merge_with_a_legacy_raw_filemode_does_not_panic() {
     let twin = TwinRepos::init("merge-legacy-filemode");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        prepare_repository(path);
+        prepare_merge_repository(path);
         commit_file(path, "file.txt", "base\n", "base");
         fs::write(path.join("file.txt"), "topic\n").expect("write topic content");
         let blob = real_git(path, &["hash-object", "-w", "--", "file.txt"]);
@@ -181,7 +162,7 @@ fn directory_renames_negative_spellings_disable_relocation() {
     for value in ["no", "off", "0"] {
         let twin = TwinRepos::init(&format!("directory-renames-{value}"));
         for path in [&twin.gitvane_path, &twin.git_path] {
-            prepare_repository(path);
+            prepare_merge_repository(path);
             fs::create_dir_all(path.join("olddir")).expect("make olddir");
             fs::write(path.join("olddir/a.txt"), "a\n").expect("write olddir file");
             real_git(path, &["add", "."]);
@@ -227,7 +208,7 @@ fn directory_renames_negative_spellings_disable_relocation() {
 fn unparsable_conflict_marker_size_falls_back_to_the_default() {
     let twin = TwinRepos::init("conflict-marker-size-fallback");
     for path in [&twin.gitvane_path, &twin.git_path] {
-        prepare_repository(path);
+        prepare_merge_repository(path);
         commit_file(path, "file.txt", "one\ntwo\nthree\n", "base");
         fs::write(path.join(".gitattributes"), "file.txt conflict-marker-size=banana\n")
             .expect("write gitattributes");

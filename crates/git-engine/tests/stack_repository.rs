@@ -53,6 +53,7 @@ fn main_tip(repo: &Repository) -> Oid {
 }
 
 use crate::common::commit_labeled_tree as commit_on;
+use crate::common::stack_rejection;
 
 fn set_branch(repo: &Repository, branch_name: &str, oid: Oid) {
     repo.reference(&format!("{REF_PREFIX}{branch_name}"), oid, true, REF_LOG).unwrap();
@@ -101,13 +102,6 @@ fn outcome(outcomes: &[StackReconciliation], branch_name: &str) -> StackNodeOutc
         .find(|entry| entry.branch_name == branch_name)
         .map(|entry| entry.outcome.clone())
         .unwrap_or_else(|| panic!("{branch_name} must be reconciled"))
-}
-
-fn stack_rejection(error: Error) -> StackRejection {
-    match error {
-        Error::Stack { reason } => reason,
-        other => panic!("expected a stack rejection: {other:?}"),
-    }
 }
 
 fn binding(target_branch: &str, number: u64, state: ProviderRequestState) -> StackProviderBinding {

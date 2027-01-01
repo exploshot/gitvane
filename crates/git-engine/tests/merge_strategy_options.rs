@@ -9,6 +9,7 @@ use crate::common::git_twin::{
     TwinRepos, assert_identical, real_git, real_git_output, spawn_gitvane_child,
 };
 use crate::common::git_version::{Version, case_runs_on_this_git};
+use crate::rebase_twin::prepare_repository;
 
 fn assert_all_cases_succeed(
     marker_env: &str,
@@ -69,12 +70,6 @@ const CASES: &[&str] = &[
 
 const RESOLVED_TRIGGER: &[u8] = b"resolved-trigger\n";
 const RESOLVED_SUBJECT: &[u8] = b"resolved-subject\n";
-
-fn prepare_repository(path: &Path) {
-    real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    real_git(path, &["config", "core.logAllRefUpdates", "true"]);
-    real_git(path, &["config", "core.editor", "true"]);
-}
 
 fn write(path: &Path, name: &str, content: &[u8]) {
     fs::write(path.join(name), content).expect("write fixture file");

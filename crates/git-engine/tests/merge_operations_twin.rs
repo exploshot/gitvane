@@ -15,11 +15,12 @@ use git2::Repository;
 use shared_types::RevertRequest;
 
 use crate::common::git_twin::{
-    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_commits_match,
-    assert_index_matches, assert_refs_match, assert_state_files_match, assert_worktree_matches,
-    real_git, real_git_output, spawn_gitvane_child,
+    TwinRepos, apply_fixed_environment, assert_all_cases_succeed, assert_child_succeeded,
+    assert_commits_match, assert_index_matches, assert_refs_match, assert_state_files_match,
+    assert_worktree_matches, commit_file, real_git, real_git_output, spawn_gitvane_child,
 };
 use crate::common::script_fixture::write_executable;
+use crate::rebase_twin::prepare_repository;
 
 fn isolated_child() -> bool {
     const MARKER: &str = "GITVANE_MERGE_OPERATIONS_ISOLATED_TWIN";
@@ -31,41 +32,6 @@ fn isolated_child() -> bool {
     }
     assert_child_succeeded(&spawn_gitvane_child(MARKER, test, test));
     true
-}
-
-fn assert_all_cases_succeed(marker_env: &str, cases: &[&str], exact_test_path: &str) {
-    let failures: Vec<String> = cases
-        .iter()
-        .filter_map(|case| {
-            let output = spawn_gitvane_child(marker_env, case, exact_test_path);
-            (!output.status.success()).then(|| {
-                format!(
-                    "{case}:\nstdout:\n{}\nstderr:\n{}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                )
-            })
-        })
-        .collect();
-    assert!(
-        failures.is_empty(),
-        "{} of {} cases failed:\n{}",
-        failures.len(),
-        cases.len(),
-        failures.join("\n---\n")
-    );
-}
-
-fn prepare_repository(path: &Path) {
-    real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    real_git(path, &["config", "core.logAllRefUpdates", "true"]);
-    real_git(path, &["config", "core.editor", "true"]);
-}
-
-fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
-    fs::write(path.join(name), content).expect("write fixture file");
-    real_git(path, &["add", "--", name]);
-    real_git(path, &["commit", "-qm", message]);
 }
 
 fn assert_complete(twin: &TwinRepos) {

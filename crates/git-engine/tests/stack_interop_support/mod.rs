@@ -3,12 +3,13 @@ use std::time::SystemTime;
 
 use git_engine::ForeignStackImportRequest;
 use git2::{ObjectType, Oid, Repository};
-use shared_errors::{Error, StackRejection};
+use shared_errors::Error;
 use shared_types::{
     ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance,
 };
 
 use crate::common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF};
+pub use crate::common::stack_rejection;
 
 pub const REPOSITORY_IDENTITY: &str = "directory:stack-interop-fixture";
 pub const PREVIEWED_AT_UNIX_MS: i64 = 1_760_000_000_000;
@@ -199,13 +200,6 @@ pub fn ref_snapshot(repo: &Repository) -> Vec<(String, Oid)> {
         .collect();
     refs.sort();
     refs
-}
-
-pub fn stack_rejection(error: Error) -> StackRejection {
-    match error {
-        Error::Stack { reason } => reason,
-        other => panic!("expected a stack rejection: {other:?}"),
-    }
 }
 
 pub fn assert_validation(error: Error) {

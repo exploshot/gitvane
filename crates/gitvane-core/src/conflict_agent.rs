@@ -240,6 +240,7 @@ pub async fn follow(
     target: PausedNodeTarget<'_>,
     run_id: AgentRunId,
 ) -> Result<ConflictAgentProposal> {
+    let mut changes = store.profile_change_feed();
     loop {
         let state = store.get_agent_run(run_id).await?.run.state;
         match state {
@@ -254,7 +255,9 @@ pub async fn follow(
                     },
                 });
             }
-            _ => tokio::time::sleep(CONFLICT_AGENT_POLL_INTERVAL).await,
+            _ => {
+                changes.changed_within(CONFLICT_AGENT_POLL_INTERVAL).await?;
+            }
         }
     }
 }

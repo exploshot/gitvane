@@ -361,22 +361,17 @@ impl RepositoryView {
             Err(error) => self.report_operation_error(copy::HISTORY_CUT_LOAD_FAILED, &error, cx),
         }
         let repository = Some(self.repository_label.clone());
-        let truncated = tags.listed().is_some_and(|tags| tags.len() > git_engine::TAG_LIST_LIMIT);
+        let truncated = tags.listed().is_some_and(|tags| tags.more);
+        let tags = tags.map(|tags| tags.names);
         self.messages.update(cx, |messages, cx| {
             if truncated {
+                let notice = copy::TAGS_NOT_ALL_SHOWN.as_str();
                 let key = MessageKey {
-                    group: git_engine::TAGS_TRUNCATED_NOTICE.to_owned(),
+                    group: notice.to_owned(),
                     kind: MessageKind::RepositoryTagsFailed,
                     code: repository.as_ref().map(ToString::to_string),
                 };
-                let severity = MessageSeverity::Warning;
-                messages.push_keyed_severity(
-                    key,
-                    severity,
-                    git_engine::TAGS_TRUNCATED_NOTICE,
-                    None,
-                    cx,
-                );
+                messages.push_keyed_severity(key, MessageSeverity::Warning, notice, None, cx);
             }
             let reports = [
                 (

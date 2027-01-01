@@ -54,9 +54,9 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
         TagCommand::List => {
             let result = target.read(ReadOperation::Tags {}).await?;
             expect_read!(&result, Tags(tags), LIST_COMMAND);
-            let truncated = tags.len() > git_engine::TAG_LIST_LIMIT;
-            let output = Output::new(LIST_COMMAND, &result, views::tags(tags))?;
-            Ok(output.with_warning(truncated.then(|| git_engine::TAGS_TRUNCATED_NOTICE.to_owned())))
+            let listed = serde_json::json!({ "operation": "tags", "data": tags.names });
+            let output = Output::new(LIST_COMMAND, &listed, views::tags(&tags.names))?;
+            Ok(output.with_warning(tags.more.then(|| copy::TAGS_NOT_ALL_SHOWN.to_owned())))
         }
         TagCommand::Delete { name, remote_name, token } => {
             delete(target, name, remote_name, &token).await

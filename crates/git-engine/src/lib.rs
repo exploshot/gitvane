@@ -510,7 +510,7 @@ pub use switch::{
     with_integration_changes,
 };
 pub use tags::{
-    TAG_LIST_LIMIT, TAGS_TRUNCATED_NOTICE, TagTarget, create_tag, delete_tag, list_tags,
+    MAX_LIST_TAG_BYTES, TAG_LIST_LIMIT, TagList, TagTarget, create_tag, delete_tag, list_tags,
     tag_object, tag_targets,
 };
 pub use team_document_refs::{

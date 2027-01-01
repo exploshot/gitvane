@@ -4,6 +4,7 @@ use std::collections::BinaryHeap;
 use crate::ref_transaction::transaction;
 
 use git2::{ErrorCode, Object, ObjectType, Oid, Repository, Tag};
+use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{TagCreateOutcome, TagCreateRequest};
 
@@ -26,9 +27,7 @@ const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
 const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
 const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
 pub const TAG_LIST_LIMIT: usize = 100_000;
-pub const TAGS_TRUNCATED_NOTICE: &str = "More than 100,000 tags: showing the newest.";
-const TAG_LIST_CAPACITY: usize = TAG_LIST_LIMIT + 1;
-const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
 const EDITOR_VARIABLE: &str = "GIT_EDITOR";
 const VISUAL_VARIABLE: &str = "VISUAL";
 const EDITOR_FALLBACK_VARIABLE: &str = "EDITOR";
@@ -40,25 +39,34 @@ const EDITOR_SHELL: &str = "sh";
 const EDITOR_SHELL_FLAG: &str = "-c";
 const EDITOR_FAILED: &str = "the tag message editor exited with a failure";
 
-pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Vec<String>, Error> {
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TagList {
+    pub names: Vec<String>,
+    pub more: bool,
+}
+
+pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<TagList, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let references =
         repo.references_glob(TAG_REFERENCE_GLOB).map_err(|err| git_err(LIST_TAGS, err))?;
-    let mut tags = Vec::new();
+    let mut names = Vec::new();
+    let mut bytes = 0;
+    let mut more = false;
     for reference in references {
         let reference = reference.map_err(|err| git_err(LIST_TAGS, err))?;
-        if tags.len() == TAG_LIST_CAPACITY {
-            tags = newest_tags(&repo)?;
+        let name = tag_name(&reference)?;
+        bytes += name.len();
+        if names.len() == TAG_LIST_LIMIT || bytes > MAX_LIST_TAG_BYTES {
+            names = newest_tags(&repo)?;
+            more = true;
             break;
         }
-        tags.push(tag_name(&reference)?);
-    }
-    if tags.iter().map(String::len).sum::<usize>() > MAX_LIST_TAG_BYTES {
-        return Err(Error::OutputLimitExceeded { operation: LIST_TAGS, limit: MAX_LIST_TAG_BYTES });
+        names.push(name);
     }
     let config = repo.config().map_err(|error| git_err(LIST_TAGS, error))?;
-    TagSort::configured(&config)?.sort(&mut tags);
-    Ok(tags)
+    TagSort::configured(&config)?.sort(&mut names);
+    Ok(TagList { names, more })
 }
 
 fn tag_name(reference: &git2::Reference<'_>) -> Result<String, Error> {
@@ -77,11 +85,20 @@ fn newest_tags(repo: &git2::Repository) -> Result<Vec<String>, Error> {
     for reference in repo.references_glob(TAG_REFERENCE_GLOB).map_err(failed)? {
         let reference = reference.map_err(failed)?;
         newest.push(Reverse((tagged_at(repo, &reference)?, tag_name(&reference)?)));
-        if newest.len() > TAG_LIST_CAPACITY {
+        if newest.len() > TAG_LIST_LIMIT {
             newest.pop();
         }
     }
-    Ok(newest.into_iter().map(|Reverse((_, name))| name).collect())
+    let mut bytes = 0;
+    Ok(newest
+        .into_sorted_vec()
+        .into_iter()
+        .map(|Reverse((_, name))| name)
+        .take_while(|name| {
+            bytes += name.len();
+            bytes <= MAX_LIST_TAG_BYTES
+        })
+        .collect())
 }
 
 fn tagged_at(

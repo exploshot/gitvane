@@ -632,7 +632,7 @@ impl RepositoryReader {
         })
         .await?;
         shown.extend(remotes.into_iter().take(MAX_LISTED_BRANCHES));
-        let tags = self.read_repository(ReadOperation::Tags {}).await?.into_tags()?;
+        let tags = self.read_repository(ReadOperation::Tags {}).await?.into_tags()?.names;
         let worktrees =
             self.read_repository(ReadOperation::Worktrees {}).await?.into_list_worktrees()?;
         let worktrees = worktrees

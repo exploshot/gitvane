@@ -22,6 +22,7 @@ section-branches = Local
 section-remotes = Remotes
 section-tags = Tags
 tags-load-failed = Could not read the repository tags
+tags-not-all-shown = Not all tags are shown: showing the newest
 worktrees-unavailable = Worktrees unavailable
 worktrees-load-failed = Could not read the repository worktrees
 submodules-load-failed = Could not read the repository submodules

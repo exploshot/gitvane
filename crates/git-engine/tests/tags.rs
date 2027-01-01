@@ -30,7 +30,7 @@ const SIGNED_CONFIG_ENTRY_COUNT: &str = "2";
 fn list_tags_returns_annotated_and_lightweight_tags_in_name_order_not_creation_order() {
     let fixture = Fixture::new("tag-list-git2");
     assert_eq!(
-        list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap().len(),
+        list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap().names.len(),
         NO_TAG_POPULATION
     );
     let head = fixture.repo.find_object(fixture.head_oid, None).unwrap();
@@ -44,8 +44,9 @@ fn list_tags_returns_annotated_and_lightweight_tags_in_name_order_not_creation_o
         Some(ObjectType::Tag)
     );
     let listed = list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap();
-    assert_eq!(listed.len(), fixture.repo.tag_names(None).unwrap().len());
-    assert_eq!(listed, [ANNOTATED_TAG, LIGHTWEIGHT_TAG]);
+    assert_eq!(listed.names.len(), fixture.repo.tag_names(None).unwrap().len());
+    assert_eq!(listed.names, [ANNOTATED_TAG, LIGHTWEIGHT_TAG]);
+    assert!(!listed.more);
 }
 
 #[test]
@@ -56,7 +57,7 @@ fn list_tags_orders_numbers_by_value_without_a_configured_sort() {
         fixture.repo.tag_lightweight(name, &head, false).unwrap();
     }
     let listed = list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap();
-    assert_eq!(listed, ["v1.0.0-beta.1", "v1.0.0-beta.2", "v1.0.0-beta.10", "v1.0.0"]);
+    assert_eq!(listed.names, ["v1.0.0-beta.1", "v1.0.0-beta.2", "v1.0.0-beta.10", "v1.0.0"]);
 }
 
 #[test]
@@ -84,8 +85,27 @@ fn above_the_limit_the_newest_tags_are_listed() {
 
     let listed = list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap();
 
-    assert!(listed.len() > git_engine::TAG_LIST_LIMIT);
-    assert!(listed.iter().any(|name| name == "z-newest"));
+    assert!(listed.more);
+    assert_eq!(listed.names.len(), git_engine::TAG_LIST_LIMIT);
+    assert!(listed.names.iter().any(|name| name == "z-newest"));
+}
+
+#[test]
+fn list_tags_cuts_names_beyond_the_byte_limit_and_says_so() {
+    let fixture = Fixture::new("tag-list-bytes");
+    let padding = "x".repeat(200);
+    let count = git_engine::MAX_LIST_TAG_BYTES / padding.len() + 1;
+    let packed: String = (0..count)
+        .map(|index| format!("{} refs/tags/{padding}{index:06}\n", fixture.head_oid))
+        .collect();
+    std::fs::write(fixture.repo.path().join("packed-refs"), packed).unwrap();
+
+    let listed = list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap();
+
+    assert!(listed.more);
+    assert!(!listed.names.is_empty() && listed.names.len() < count);
+    let bytes: usize = listed.names.iter().map(String::len).sum();
+    assert!(bytes <= git_engine::MAX_LIST_TAG_BYTES);
 }
 
 #[cfg(unix)]

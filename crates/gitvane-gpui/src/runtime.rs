@@ -779,7 +779,7 @@ async fn read_retried<T: Send + 'static>(
 }
 
 pub struct DeferredListings {
-    pub tags: Listing<Vec<String>>,
+    pub tags: Listing<git_engine::TagList>,
     pub worktrees: Listing<Vec<Worktree>>,
     pub submodules: Listing<SubmoduleListing>,
     pub history_cut: Result<Vec<String>>,

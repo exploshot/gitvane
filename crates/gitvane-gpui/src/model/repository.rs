@@ -287,6 +287,14 @@ impl<T> Listing<T> {
         }
     }
 
+    pub fn map<U>(self, with: impl FnOnce(T) -> U) -> Listing<U> {
+        match self {
+            Self::Pending => Listing::Pending,
+            Self::Listed(listed) => Listing::Listed(with(listed)),
+            Self::Unavailable(error) => Listing::Unavailable(error),
+        }
+    }
+
     pub fn listed(&self) -> Option<&T> {
         match self {
             Self::Listed(listed) => Some(listed),

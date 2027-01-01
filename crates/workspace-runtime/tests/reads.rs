@@ -394,7 +394,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
                 assert!(preparation.measurement_errors.is_empty());
                 assert!(preparation.worktree_logical_bytes.is_empty());
             }
-            ReadResult::Tags(tags) => assert!(tags.is_empty()),
+            ReadResult::Tags(tags) => assert!(tags.names.is_empty()),
             ReadResult::ResolveRevision(oid) => {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())
             }

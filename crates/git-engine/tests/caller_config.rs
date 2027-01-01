@@ -414,7 +414,7 @@ fn overlay_child() {
             assert!(!stock.status.success());
         }
         assert_eq!(
-            list_tags(path.to_str().unwrap(), GitEnvironmentPolicy::ScrubInherited).unwrap(),
+            list_tags(path.to_str().unwrap(), GitEnvironmentPolicy::ScrubInherited).unwrap().names,
             ["v1", "v10", "v2"]
         );
         assert!(matches!(
@@ -430,9 +430,9 @@ fn overlay_child() {
         assert_eq!(stock_tags.len(), repo.tag_names(None).unwrap().len());
         assert!(!stock_tags.is_empty());
         if case == "nosystem" {
-            assert_eq!(actual.unwrap(), ["v1", "v2", "v10"]);
+            assert_eq!(actual.unwrap().names, ["v1", "v2", "v10"]);
         } else {
-            assert_eq!(actual.unwrap(), stock_tags);
+            assert_eq!(actual.unwrap().names, stock_tags);
         }
     }
     let stock =

@@ -53,14 +53,12 @@ EXPECTED_IGNORED_TESTS = {
         'share::live_guest_share_transfer_times_real_repository_fixture',
     ),
     'agents/advisory_lifecycle': ('advisory_lock_holder',),
-    'gitvane-terminal/gitvane_terminal_integration': (
-        'session::crash_checks::crash_owner_entry',
-        'session::lifecycle::child_inspection_entry',
-    ),
     'engine-git/engine_git_integration': (
         'commit_identity::identity_fixture_child',
         'commit_timezone::author_time_child',
         'signing::global_signing_configuration_child',
+        'signing::included_identity_child',
+        'signing::written_identity_child',
         'caller_config::overlay_child',
         'caller_config::trust_folder_child',
         'status_matches_git::status_of_a_large_checkout_is_as_fast_as_git',
@@ -176,8 +174,8 @@ ADDITIONAL_TESTS = (
     ('companion-client', 'host_session', 9),
     ('gitvane-gpui', 'language', 5),
 )
-TOOLS_CI_TEST_COUNT = 744
-TOOLS_CI_TEST_DIGEST = 'e62f4cdc668d8dbd00ac098f8f7e22ec3419a7d4c450dd4dfa3fac80591f22f8'
+TOOLS_CI_TEST_COUNT = 745
+TOOLS_CI_TEST_DIGEST = 'a2d39c522a908b9cd7cc0e1ea02a2a3220d4eba720c22c1fa49b2f939ace9ab6'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_commit_ignores_a_branch_named_like_the_oid',

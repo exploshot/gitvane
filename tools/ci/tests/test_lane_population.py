@@ -22,6 +22,10 @@ AARCH64_LINUX_AGENT_TEST_COUNT = 230
 AARCH64_LINUX_AGENT_NAME_DIGEST = '548ee3ae6ed4e225181c4eaba1bca039c1a982b175a48d91607ead33c278c271'
 
 
+IGNORED_IN_OTHER_LANES = ('native_coordinator_forwarder', 'release_build_ignores_invalid_dev_override')
+IGNORED_FUNCTION = re.compile(r'#\[ignore\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async )?fn (\w+)')
+
+
 def repin_module():
     path = MODULE_PATH.parent / 'repin.py'
     spec = importlib.util.spec_from_file_location('repin', path)
@@ -167,6 +171,17 @@ fn unconditional() {}
             self.assertEqual(orphans, [], crate.name)
             checked += len(files)
         self.assertGreater(checked, 0)
+
+    def test_every_ignored_test_is_pinned(self):
+        sources = [file.read_text() for file in (ROOT / 'crates').rglob('*.rs')]
+        found = [name for source in sources for name in IGNORED_FUNCTION.findall(source)]
+        pinned = [
+            name.rsplit('::', 1)[-1]
+            for names in module.EXPECTED_IGNORED_TESTS.values() for name in names
+        ]
+        attributes = sum(len(re.findall(r'^\s*#\[ignore\b', source, re.MULTILINE)) for source in sources)
+        self.assertEqual(len(found), attributes)
+        self.assertEqual(sorted(found), sorted([*pinned, *IGNORED_IN_OTHER_LANES]))
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         identities = set(module.CONSOLIDATED_TESTS)

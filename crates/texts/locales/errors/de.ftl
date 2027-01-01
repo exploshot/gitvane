@@ -73,6 +73,7 @@ agent-bus-mailbox-refused = Der Agent nimmt keine Nachrichten an.
 agent-bus-queue-full = Das Postfach des Agents ist voll.
 agent-bus-rate-limited = Zu viele Nachrichten in kurzer Zeit.
 agent-bus-storage-unavailable = Die Nachrichten der Agents können nicht gespeichert werden.
+agent-commit-signature-refused = Ein signierter Commit müsste beim Veröffentlichen neu geschrieben werden, und GitVane kann ihn nicht für dich signieren. Ändere ihn unter deiner Commit-Identität mit funktionierender Signierung oder ohne Signatur und veröffentliche erneut.
 agent-environment-approval-required = Gib zuerst die Agent-Umgebung dieses Repositorys frei.
 agent-environment-configuration-invalid = Die Datei mit der Agent-Umgebung ist ungültig.
 agent-environment-configuration-version = Die Datei mit der Agent-Umgebung hat eine Version, die GitVane nicht kennt.

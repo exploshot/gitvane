@@ -7,8 +7,8 @@ use git_engine::{
 use git2::Repository;
 use shared_errors::Error;
 use shared_types::{
-    CommitRequest, DestructiveOperation, RebaseAction, RebaseRecoveryEntry, Signature,
-    SignatureLoss, TagAnnotation, TagCreateRequest,
+    AgentRunId, CommitRequest, DestructiveOperation, RebaseAction, RebaseRecoveryEntry, Signature,
+    SignatureLoss, TagAnnotation, TagCreateRequest, WorktreeId,
 };
 
 const FILE: &str = "signed.txt";
@@ -496,4 +496,80 @@ fn a_refused_signature_moves_nothing_and_continue_signs() {
     .expect("continue");
 
     assert_rewritten_and_signed(&repo, base);
+}
+
+#[test]
+fn a_signed_commit_above_an_agent_commit_is_signed_again_or_refuses_the_publication() {
+    let (directory, repo) = fixture();
+    let signer = directory.path().join("fake-gpg");
+    std::fs::write(&signer, SCRIPT).expect("signer");
+    std::fs::set_permissions(&signer, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    let mut config = repo.config().expect("config");
+    config.set_str("user.name", "Signer").expect("name");
+    config.set_str("user.email", "signer@example.test").expect("email");
+    config.set_str("user.signingkey", "fixture-key").expect("key");
+    let path = directory.path().to_str().expect("repository path");
+    let identity = git_engine::create_agent_worktree(
+        path,
+        AgentRunId::from_bytes([7; 16]),
+        WorktreeId::from_bytes([8; 16]),
+    )
+    .expect("agent worktree");
+    let worktree = Repository::open(&identity.canonical_path).expect("worktree");
+    let base = worktree.head().expect("head").peel_to_commit().expect("base commit");
+    let tree = base.tree().expect("tree");
+    let agent = git2::Signature::new(
+        "Agent",
+        "gitvane-agent@localhost",
+        &git2::Time::new(1_700_000_000, 0),
+    )
+    .expect("agent identity");
+    let below =
+        worktree.commit(None, &agent, &agent, "agent", &tree, &[&base]).expect("agent commit");
+    let below = worktree.find_commit(below).expect("agent commit");
+    let person =
+        git2::Signature::new("Signer", "signer@example.test", &git2::Time::new(1_700_000_100, 0))
+            .expect("identity");
+    let buffer = worktree
+        .commit_create_buffer(&person, &person, "signed on top", &tree, &[&below])
+        .expect("commit buffer");
+    let content = buffer.as_str().expect("utf8 commit").replacen("\n\n", "\nx-kept yes\n\n", 1);
+    let signed = worktree.commit_signed(&content, SIGNATURE, None).expect("signed commit");
+    worktree.set_head_detached(signed).expect("head");
+    let base = base.id().to_string();
+    let adopt = || {
+        git_engine::adopt_agent_commits(
+            path,
+            &identity,
+            &base,
+            0,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+    };
+
+    let missing = directory.path().join("missing-signer");
+    config.set_str("gpg.program", missing.to_str().expect("program path")).expect("program");
+    let refused = adopt();
+    assert!(
+        matches!(
+            &refused,
+            Err(Error::AgentCommitSignatureRefused { commit }) if *commit == signed.to_string()
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(worktree.head().expect("head").target(), Some(signed));
+
+    config.set_str("gpg.program", signer.to_str().expect("program path")).expect("program");
+    let tip = git2::Oid::from_str(&adopt().expect("adopted")).expect("tip oid");
+    let tip = repo.find_commit(tip).expect("tip");
+    assert_ne!(tip.id(), signed);
+    assert!(tip.header_field_bytes("gpgsig").is_ok());
+    assert_eq!(
+        tip.header_field_bytes("x-kept").expect("kept header").as_str().expect("utf8"),
+        "yes"
+    );
+    assert_eq!(tip.committer().when().seconds(), 1_700_000_100);
+    let adopted = tip.parent(0).expect("adopted agent commit");
+    assert_eq!(adopted.committer().email(), Ok("signer@example.test"));
+    assert_eq!(adopted.committer().when().seconds(), 1_700_000_000);
 }

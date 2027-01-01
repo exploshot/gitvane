@@ -862,6 +862,12 @@ pub enum Error {
     RepositoryScopeBusy,
     #[error("GitVane cannot change a Jujutsu repository yet; use jj")]
     JujutsuRepository,
+    #[error(
+        "commit {commit} is signed and publishing has to write it again because of the agent \
+         commit below it, but GitVane cannot sign it for you; amend it under your own commit \
+         identity with signing working, or without a signature, then publish again"
+    )]
+    AgentCommitSignatureRefused { commit: String },
     #[error("agent lease advisory is busy")]
     AgentLeaseAdvisoryBusy,
     #[error("agent lease advisory is not a regular file")]

@@ -7,7 +7,7 @@ use shared_errors::Error;
 
 use crate::agent_snapshot::GUEST_AGENT_EMAIL;
 use crate::agent_worktrees::AgentWorktreeIdentity;
-use crate::commit_writer::{RawIdentity, identity, rewrite_commits};
+use crate::commit_writer::{RawIdentity, identity, is_signed, rewrite_commits};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::programs::signer::{SignedObject, signing_wanted};
 use crate::push_target::DEFAULT_REMOTE;
@@ -127,7 +127,9 @@ pub fn adopt_agent_commits(
     walk.hide(Oid::from_str(base_oid).map_err(failed)?).map_err(failed)?;
     let config = repo.config().map_err(failed)?;
     let mut adopted = Vec::new();
+    let mut resigning = None;
     let moved = rewrite_commits(&repo, policy, walk, |original, remapped, mut draft| {
+        resigning = None;
         let recent = original.time().seconds() >= since_seconds;
         let [wrote, committed] = [original.author(), original.committer()]
             .map(|who| recent && who.email_bytes() == GUEST_AGENT_EMAIL.as_bytes());
@@ -137,13 +139,28 @@ pub fn adopt_agent_commits(
             draft.author = RawIdentity { seconds, offset, ..person };
         }
         if committed {
-            draft.committer = identity(&repo, policy, false, None)?;
+            let person = identity(&repo, policy, false, None)?;
+            let (seconds, offset) = (draft.committer.seconds, draft.committer.offset);
+            draft.committer = RawIdentity { seconds, offset, ..person };
             draft.sign = signing_wanted(&config, SignedObject::Commit)?;
+        } else if (wrote || remapped) && is_signed(original) {
+            let commit = original.id().to_string();
+            if draft.committer.email != identity(&repo, policy, false, None)?.email {
+                return Err(Error::AgentCommitSignatureRefused { commit });
+            }
+            draft.sign = true;
+            resigning = Some(commit);
         }
         if wrote || committed {
             adopted.push(original.id());
         }
         Ok((wrote || committed || remapped).then_some(draft))
+    })
+    .map_err(|error| match (error, resigning) {
+        (Error::Commit { .. } | Error::Signing { .. }, Some(commit)) => {
+            Error::AgentCommitSignatureRefused { commit }
+        }
+        (error, _) => error,
     })?;
     let tip = match moved.get(&head) {
         Some(tip) => *tip,

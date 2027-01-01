@@ -20,6 +20,7 @@ use crate::{
     repository::git_err,
 };
 
+const SIGNATURE_HEADERS: [&str; 2] = ["gpgsig", "gpgsig-sha256"];
 const OPERATION: &str = "commit";
 const HOOK_TERMINATED_STATUS: i32 = -1;
 const EDIT_MESSAGE: &str = "COMMIT_EDITMSG";
@@ -205,7 +206,7 @@ fn write_signed_by(
         append_header(&mut bytes, "encoding", encoding.as_bytes())?;
     }
     for (name, value) in &draft.extra_headers {
-        if !matches!(name.as_str(), "gpgsig" | "gpgsig-sha256") {
+        if !SIGNATURE_HEADERS.contains(&name.as_str()) {
             append_header(&mut bytes, name, value)?;
         }
     }
@@ -290,8 +291,7 @@ pub(crate) fn sign_rewritten(
         walk.hide_glob(glob).map_err(failed)?;
     }
     let moved = rewrite_commits(repo, policy, walk, |original, remapped, kept| {
-        let signed = |header| original.header_field_bytes(header).is_ok();
-        Ok((remapped || !(signed("gpgsig") || signed("gpgsig-sha256"))).then(|| CommitDraft {
+        Ok((remapped || !is_signed(original)).then(|| CommitDraft {
             committer: committer.clone(),
             sign: true,
             ..kept
@@ -303,6 +303,10 @@ pub(crate) fn sign_rewritten(
         }
     }
     Ok(moved)
+}
+
+pub(crate) fn is_signed(commit: &Commit<'_>) -> bool {
+    SIGNATURE_HEADERS.iter().any(|header| commit.header_field_bytes(header).is_ok())
 }
 
 pub(crate) fn rewrite_commits(
@@ -330,7 +334,7 @@ pub(crate) fn rewrite_commits(
             committer: RawIdentity::from_signature(&original.committer()),
             message: original.message_raw_bytes().to_vec(),
             encoding: original.message_encoding().map_err(failed)?.map(str::to_owned),
-            extra_headers: Vec::new(),
+            extra_headers: extra_headers(&original)?,
             sign: false,
         };
         if let Some(draft) = redraft(&original, remapped, kept)? {

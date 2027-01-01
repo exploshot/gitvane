@@ -231,6 +231,9 @@ pub fn failure_note(error: &Error) -> String {
         } => copy::GUEST_IMAGE_NOT_THERE.to_owned(),
         Error::Commit { detail, .. } => output_note(copy::COMMIT_STOPPED.as_str(), detail),
         Error::Signing { detail } => output_note(copy::SIGNING_STOPPED.as_str(), detail),
+        Error::AgentCommitSignatureRefused { commit } => {
+            copy::agent_commit_signature_refused(commit)
+        }
         Error::PushHookRejected { stderr, .. }
         | Error::ReferenceTransactionHookRejected { stderr } => {
             output_note(copy::HOOK_REFUSED.as_str(), stderr)

@@ -9,6 +9,7 @@ guest-image-unreachable = GitVane's guest image cannot be downloaded: check the 
 guest-image-not-there = GitVane's guest image is not in GitHub's package store.
 commit-stopped = The commit was not made.
 signing-stopped = Signing failed.
+agent-commit-signature-refused = Commit {$commit} is signed and has to be written again, but GitVane cannot sign it for you. Amend it under your own commit identity with signing working, or without a signature, then publish again.
 hook-refused = A Git hook refused this.
 removed-from-recents = Repository removed from recents.
 recent-failed = Could not load recent repositories

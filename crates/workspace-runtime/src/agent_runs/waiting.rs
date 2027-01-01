@@ -70,9 +70,9 @@ impl RunServices {
         permit: RepositoryLocalLeasePermit,
     ) -> Result<Option<RepositoryLocalLeasePermit>> {
         let antigravity = model_family(AccountToolKind::Antigravity);
-        let never_alone = self.account_package(record).is_ok_and(|package| {
-            package.is_some_and(|package| package.model_family == antigravity)
-        });
+        let never_alone = self
+            .account_package(record)?
+            .is_some_and(|package| package.model_family == antigravity);
         let run_id = record.run.run_id.to_hex();
         if !never_alone && self.store.get_flow_execution_for_run(run_id).await?.is_none() {
             return Ok(Some(permit));
@@ -121,6 +121,9 @@ impl RunServices {
     fn left_behind(&self, record: &AgentRunRecord) -> Result<bool> {
         if self.run_folder_holder(record)?.is_some() {
             return Ok(false);
+        }
+        if record.run.updated_at_ms < self.started_at_ms {
+            return Ok(true);
         }
         let owner = queued_owner(record.run.run_id);
         if self.last_run_folder_lease(record)?.is_some_and(|lease| lease.holder().owner() == owner)

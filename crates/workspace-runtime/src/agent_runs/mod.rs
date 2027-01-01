@@ -497,6 +497,7 @@ pub struct RunServices {
     settlement_notify: Arc<Notify>,
     queue_lifetime: Arc<()>,
     command_run_ids: Option<Arc<Mutex<HashSet<AgentRunId>>>>,
+    started_at_ms: i64,
     waiting: Arc<Mutex<waiting::WaitingRuns>>,
     launch: Arc<Mutex<RunLaunchConfig>>,
     reload_launch_from_store: bool,

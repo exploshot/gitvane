@@ -873,6 +873,7 @@ lore-in-use = Ein anderes Programm benutzt dieses Lore-Repository gerade. Versuc
 lore-link-in-path = Dieser Pfad führt über einen Link. GitVane hat dort nichts geändert.
 lore-not-on-this-computer = Der Inhalt dieses Lore-Repositorys ist nicht auf diesem Computer.
 lore-nothing-staged = In diesem Lore-Repository ist nichts gestagt.
+lore-path-refused = Lore nimmt einen Pfad mit so einem Namen nicht an.
 lore-shared-store = Lore-Repositorys mit gemeinsamem Speicher kann GitVane nicht lesen.
 lore-stopped = Die Arbeit an diesem Lore-Repository wurde abgebrochen.
 lore-too-large = Dieser Lore-Inhalt ist zu groß.

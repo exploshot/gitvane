@@ -119,3 +119,4 @@ release-too-many-commits = Mit { $ref_name } würden { $total } Commits diesen C
 jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioniert liegen. Verschiebe sie zuerst: { $files }
 jujutsu-git-paused = Git steckt hier mitten in einer Aktion ({ $action }). Schließe sie zuerst mit Git ab oder brich sie ab.
 lore-link-in-path = { $path } führt über einen Link. GitVane hat dort nichts geändert.
+lore-path-refused = Lore nimmt den Pfad { $path } wegen seines Namens nicht an.

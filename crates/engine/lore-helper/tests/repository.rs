@@ -308,7 +308,7 @@ fn a_store_in_use_is_refused_at_once_and_a_path_outside_never_reaches_the_librar
     let workspace = Workspace::create();
     workspace.write("one.txt", b"one\n");
     for outside in ["../one.txt", "/etc/hosts"] {
-        assert_eq!(refusal(workspace.stage(&[outside])), LoreRefusal::Failed);
+        assert_eq!(refusal(workspace.stage(&[outside])), LoreRefusal::PathRefused);
     }
     let held: Vec<std::fs::File> = workspace
         .bytes()
@@ -323,6 +323,21 @@ fn a_store_in_use_is_refused_at_once_and_a_path_outside_never_reaches_the_librar
     assert!(started.elapsed() < DEADLINE / 4);
     drop(held);
     workspace.committed(&["one.txt"], "one");
+}
+
+#[test]
+fn a_name_the_library_reads_as_another_path_is_refused() {
+    let workspace = Workspace::create();
+    workspace.write("a/b", b"one\n");
+    workspace.committed(&["a/b"], "one");
+    workspace.write("a/b", b"another\n");
+    for name in ["a\\b", ".lore/config.toml", "a/.URC", "a/b.", "a/b ", "a/b:", "a/b::$DATA"] {
+        for outcome in [workspace.discard(&[name]), workspace.stage(&[name])] {
+            assert_eq!(refusal(outcome), LoreRefusal::PathRefused, "{name}");
+        }
+    }
+    assert_eq!(workspace.content("a/b").as_deref(), Some(b"another\n".as_slice()));
+    assert_eq!(workspace.changes(), [entry("a/b", LoreAction::Modified, false)]);
 }
 
 #[test]

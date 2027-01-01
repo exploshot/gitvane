@@ -10,7 +10,7 @@ use lore::repository::{LoreRepositoryCreateArgs, LoreVfsType};
 use lore_base::error::LoreErrorCode;
 use shared_errors::{LoreRefusal, Result};
 
-use crate::paths::{named, require_no_link};
+use crate::paths::{named, require_no_link, require_taken};
 use crate::scan::scanned;
 
 const ON: u8 = 1;
@@ -26,6 +26,7 @@ enum Seen {
     At { branch: String, staged_revision: Option<String> },
     Changed(LoreEntry),
     Complained(String),
+    LeftOut(String),
 }
 
 pub struct Session {
@@ -72,7 +73,7 @@ impl Session {
                     tree.staged_revision = staged_revision;
                 }
                 Seen::Changed(entry) => tree.entries.push(entry),
-                Seen::Committed { .. } | Seen::Complained(_) => {}
+                Seen::Committed { .. } | Seen::Complained(_) | Seen::LeftOut(_) => {}
             }
         }
         Ok(LoreOutcome::Status(tree))
@@ -81,10 +82,7 @@ impl Session {
     pub fn unstage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
         let args = lore::file::LoreFileUnstageArgs { paths: named(root, paths)? };
         require_no_link(root, paths.iter().filter_map(|path| path.parent()))?;
-        self.run(root, String::new(), |globals, callback| {
-            lore::file::unstage(globals, args, callback)
-        })?;
-        Ok(LoreOutcome::Changed)
+        self.change(root, paths, |globals, callback| lore::file::unstage(globals, args, callback))
     }
 
     pub fn discard(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
@@ -97,10 +95,7 @@ impl Session {
             purge: ON,
         };
         require_no_link(root, paths.iter().map(PathBuf::as_path))?;
-        self.run(root, String::new(), |globals, callback| {
-            lore::file::reset(globals, args, callback)
-        })?;
-        Ok(LoreOutcome::Changed)
+        self.change(root, paths, |globals, callback| lore::file::reset(globals, args, callback))
     }
 
     pub fn stage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
@@ -110,10 +105,7 @@ impl Session {
             scan: ON,
         };
         require_no_link(root, paths.iter().map(PathBuf::as_path))?;
-        self.run(root, String::new(), |globals, callback| {
-            lore::file::stage(globals, args, callback)
-        })?;
-        Ok(LoreOutcome::Changed)
+        self.change(root, paths, |globals, callback| lore::file::stage(globals, args, callback))
     }
 
     pub fn commit(&self, root: &Path, message: String, author: String) -> Result<LoreOutcome> {
@@ -133,6 +125,24 @@ impl Session {
                 _ => None,
             })
             .ok_or_else(|| refused(LoreRefusal::Failed, "the commit names no revision"))
+    }
+
+    fn change<Call: Future<Output = i32>>(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+        call: impl FnOnce(LoreGlobalArgs, LoreEventCallback) -> Call,
+    ) -> Result<LoreOutcome> {
+        let seen = self.run(root, String::new(), call)?;
+        let left_out: Vec<String> = seen
+            .into_iter()
+            .filter_map(|seen| match seen {
+                Seen::LeftOut(path) => Some(path),
+                _ => None,
+            })
+            .collect();
+        require_taken(root, paths, &left_out)?;
+        Ok(LoreOutcome::Changed)
     }
 
     fn run<Call: Future<Output = i32>>(
@@ -215,6 +225,7 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
             conflicted: file.flag_conflict_unresolved != 0,
             size: file.size,
         })),
+        LoreEvent::PathIgnore(ignored) => Some(Seen::LeftOut(ignored.path.to_string())),
         LoreEvent::Complete(complete) if complete.status != SUCCESS => {
             Some(Seen::Complained(complete.error.message.to_string()))
         }

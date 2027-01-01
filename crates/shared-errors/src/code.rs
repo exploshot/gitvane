@@ -785,6 +785,7 @@ define_error_codes! {
     Error::Lore { refusal: LoreRefusal::HelperUnavailable, .. } => "lore_helper_unavailable", Internal,
     Error::Lore { refusal: LoreRefusal::HelperNotInstalled, .. } => "lore_helper_not_installed", NotFound,
     Error::Lore { refusal: LoreRefusal::LinkInPath, .. } => "lore_link_in_path", Refused,
+    Error::Lore { refusal: LoreRefusal::PathRefused, .. } => "lore_path_refused", Refused,
     Error::RepositoryForeignOwner { .. } => "repository_foreign_owner", Refused,
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,

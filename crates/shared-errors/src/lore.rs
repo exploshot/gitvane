@@ -13,6 +13,7 @@ pub enum LoreRefusal {
     HelperUnavailable,
     HelperNotInstalled,
     LinkInPath,
+    PathRefused,
 }
 
 impl std::fmt::Display for LoreRefusal {
@@ -35,6 +36,7 @@ impl std::fmt::Display for LoreRefusal {
                 "the program GitVane uses to change Lore repositories is not installed"
             }
             Self::LinkInPath => "this path leads through a link, so Lore did not touch it",
+            Self::PathRefused => "Lore does not take a path with such a name",
         })
     }
 }

@@ -12,7 +12,7 @@ const ENV: GitEnvironmentPolicy = GitEnvironmentPolicy::HonourCaller;
 const CHILD: &str = "GITVANE_BISECT_TWIN_CHILD";
 const SEED: u64 = 0x4248_b15e_c720_2612;
 const GRAPHS: usize = 40;
-const GRAPH_WORKERS: usize = 4;
+const GRAPH_WORKERS: usize = 8;
 const COMMITS: usize = 18;
 const MAX_STEPS: usize = 64;
 const TIMESTAMP: i64 = 1_700_000_000;
@@ -443,9 +443,8 @@ fn taking_back_an_answer_matches_git_bisect_replay() {
 
 fn every_culprit(graph: usize) -> (usize, Vec<String>) {
     let seed = SEED.wrapping_add(graph as u64);
-    let probe = Pair::new(seed, false, Vec::new());
-    let culprits = probe.commits[1..].to_vec();
-    drop(probe);
+    let probe = init_repo("bisect-twin-probe");
+    let culprits = history(&probe.repo, seed, false)[1..].to_vec();
     let mut failures = Vec::new();
     for &culprit in &culprits {
         let pair = Pair::new(seed, false, Vec::new());

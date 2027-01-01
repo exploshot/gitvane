@@ -111,6 +111,10 @@ struct AgentStartSheet: View {
             } label: {
                 Text(.agentBaseBranch)
             }
+            if UInt64(options.branches.count) < options.branchCount {
+                Text(.listShortened(options.branches.count, Int(clamping: options.branchCount)))
+                    .font(.caption).foregroundStyle(Palette.muted)
+            }
             if startsFlow {
                 Picker(selection: $flow) {
                     ForEach(options.flows.filter { !$0.onComputer }, id: \.id) {
@@ -118,6 +122,10 @@ struct AgentStartSheet: View {
                     }
                 } label: {
                     Text(.agentFlow)
+                }
+                if UInt64(options.flows.count) < options.flowCount {
+                    Text(.listShortened(options.flows.count, Int(clamping: options.flowCount)))
+                        .font(.caption).foregroundStyle(Palette.muted)
                 }
             } else {
                 Picker(selection: $account) {
@@ -131,13 +139,6 @@ struct AgentStartSheet: View {
             }
             if let cost = cost(options) {
                 Text(cost).font(.caption).foregroundStyle(Palette.warning)
-            }
-        } footer: {
-            if UInt64(options.branches.count) < options.branchCount {
-                Text(.listShortened(options.branches.count, Int(clamping: options.branchCount)))
-            }
-            if startsFlow && UInt64(options.flows.count) < options.flowCount {
-                Text(.listShortened(options.flows.count, Int(clamping: options.flowCount)))
             }
         }
         .surfaceRow()

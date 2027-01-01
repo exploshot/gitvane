@@ -45,7 +45,7 @@ struct OverviewView: View {
         .page()
         .overlay {
             if host.needsAnswer == 0, snapshot.activeRuns.isEmpty,
-                snapshot.repositoriesNeedingAttention.isEmpty
+                snapshot.repositoriesNeedingAttention.isEmpty, snapshot.dashboardMore != true
             {
                 if snapshot.takenAt != nil {
                     EmptyNote(title: .overviewClear, symbol: "checkmark.circle", detail: .overviewClearDetail)

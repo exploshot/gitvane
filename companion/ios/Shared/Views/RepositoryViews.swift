@@ -266,6 +266,11 @@ struct RepositoryView: View {
                 }
                 .disabled(!host.isConnected || host.isActing)
                 flowRows
+                if let flows = host.executions[repository.id],
+                    let count = host.executionCounts[repository.id], UInt64(flows.count) < count {
+                    Text(.listShortened(flows.count, Int(clamping: count)))
+                        .font(.caption).foregroundStyle(Palette.muted)
+                }
             }
             if hidden > 0 {
                 Text(.runsUnknown(Int(hidden))).font(.callout).foregroundStyle(Palette.muted)
@@ -281,10 +286,6 @@ struct RepositoryView: View {
             Text(.agentsTitle)
         } footer: {
             if runs.count > Self.runsShown { Text(.runsShown(Self.runsShown)) }
-            if host.mayStartAgents, let flows = host.executions[repository.id],
-                let count = host.executionCounts[repository.id], UInt64(flows.count) < count {
-                Text(.listShortened(flows.count, Int(clamping: count)))
-            }
         }
         .surfaceRow()
     }

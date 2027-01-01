@@ -437,6 +437,7 @@ impl RepositoryView {
         self.refresh_coupling(cx);
         self.dependencies_mut(DiffSlot::History).dismiss_detail();
         self.subview = subview;
+        self.leave_graph_hover(cx);
         match subview {
             RepositorySubview::History => {}
             RepositorySubview::PullRequests => self.show_repository_pull_requests(cx),
@@ -861,10 +862,20 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_file_match(position, cx))
             })
         };
-        let code_panel = self.code_search.is_scoped().then(|| {
+        let code_panel = self.code_search.shows_results().then(|| {
             code_search_panel(&self.code_search, &code_reveal, &code_open, &self.file_hits_scroll)
+                .into_any_element()
         });
-        let body = v_flex().flex_1().min_w_0().min_h_0().children(code_panel).child(
+        let found_overlay = dropdown_host(
+            CODE_SEARCH_OVERLAY_ID,
+            div().w_full(),
+            code_panel,
+            PanelWidth::Trigger,
+            DropdownAlign::Start,
+            |_, _, _| {},
+        )
+        .w_full();
+        let body = v_flex().flex_1().min_w_0().min_h_0().child(found_overlay).child(
             self.history_scopes
                 .rows
                 .clone()
@@ -1031,7 +1042,7 @@ impl RepositoryView {
                 now: epoch_seconds(SystemTime::now()),
                 menu: self.graph_menu.as_deref(),
                 menu_highlight: self.graph_menu_highlight.index(),
-                hover: self.graph_hover.as_ref(),
+                hover: self.graph_hover.shown(),
                 card: card.as_ref(),
                 branch_card: branch.as_ref(),
                 branch_anchor: self.branch_card.anchor(),
@@ -1083,6 +1094,12 @@ impl RepositoryView {
             },
         );
         let rows = commit_rows_scope(history, &self.rows_focus)
+            .id(HISTORY_ROWS_SCOPE_ID)
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !*over {
+                    this.settle_hover(None, cx)
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {

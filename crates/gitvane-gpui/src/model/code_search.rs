@@ -209,8 +209,12 @@ impl CodeSearchModel {
         self.scope
     }
 
-    pub fn is_scoped(&self) -> bool {
+    pub fn shows_results(&self) -> bool {
         self.scope != FindScope::Commits
+            && (!self.hits.is_empty()
+                || !self.files.is_empty()
+                || !self.chips.is_empty()
+                || self.line().is_some())
     }
 
     pub fn line(&self) -> Option<::texts::Text> {

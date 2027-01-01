@@ -17,36 +17,35 @@ impl RepositoryView {
         if entered {
             self.ensure_history_reorder(cx);
             self.settle_hover(Some(sha.to_owned()), cx);
-        } else if self.graph_hover_target.as_deref() == Some(sha) {
+        } else if self.graph_hover.target() == Some(sha) {
             self.settle_hover(None, cx);
         }
     }
 
     pub(crate) fn refresh_graph_hover(&mut self) {
-        if self.graph_hover.is_some() {
-            let mode = theme::palette().hover_lineage;
-            self.graph_hover =
-                self.graph_hover_target.as_deref().and_then(|sha| self.graph.hover_for(sha, mode));
-        }
+        let mode = theme::palette().hover_lineage;
+        self.graph_hover.refresh(|sha| self.graph.hover_for(sha, mode));
+    }
+
+    pub(crate) fn leave_graph_hover(&mut self, cx: &mut Context<Self>) {
+        self.graph_hover.leave();
+        self.dismiss_commit_card(cx);
+        self.redraw_rows(cx);
     }
 
     pub(super) fn settle_hover(&mut self, target: Option<String>, cx: &mut Context<Self>) {
-        self.graph_hover_epoch += 1;
-        let epoch = self.graph_hover_epoch;
-        self.graph_hover_target = target.clone();
-        if target.is_none() && self.graph_hover.is_none() {
+        let Some(epoch) = self.graph_hover.aim(target.clone()) else {
             return;
-        }
+        };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor()
                 .timer(Duration::from_millis(theme::GRAPH_HOVER_DELAY_MS))
                 .await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    if view.graph_hover_epoch == epoch {
-                        let mode = theme::palette().hover_lineage;
-                        view.graph_hover =
-                            target.as_deref().and_then(|sha| view.graph.hover_for(sha, mode));
+                    let mode = theme::palette().hover_lineage;
+                    let hover = target.as_deref().and_then(|sha| view.graph.hover_for(sha, mode));
+                    if view.graph_hover.show(epoch, hover) {
                         view.redraw_rows(cx);
                     }
                 });

@@ -322,6 +322,9 @@ impl AppShell {
     }
 
     pub(super) fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.leave_graph_hover(cx));
+        }
         if self.tabs.activate(index) {
             self.foreign_active = None;
             self.select_page(ShellPage::Workspace, cx);

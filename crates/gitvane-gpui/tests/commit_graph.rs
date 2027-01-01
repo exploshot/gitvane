@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use gitvane_gpui::model::{
     ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, FindScope,
-    GraphHover, GraphModel, GraphRefAction, GraphRow, GraphStatus, PageEffect, PageRequest,
-    WorktreeReadout, WorktreeRowView, worktree_rows, worktree_status_targets,
+    GraphHover, GraphModel, GraphRefAction, GraphRow, GraphStatus, HoverTrack, PageEffect,
+    PageRequest, WorktreeReadout, WorktreeRowView, worktree_rows, worktree_status_targets,
 };
 use gitvane_gpui::model::{Dimming, edge_points, lane_x};
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -146,6 +146,34 @@ fn a_new_search_replaces_the_running_one_and_shows_only_its_own_hits() {
     assert_eq!(search.apply(first, Ok(outcome(5, false))), CodeSearchEffect::Stale);
     assert_eq!(search.apply(second, Ok(outcome(2, false))), CodeSearchEffect::Applied);
     assert_eq!(search.hits().len(), 2);
+}
+
+#[test]
+fn a_search_mode_takes_no_room_before_it_has_something_to_show() {
+    let mut search = CodeSearchModel::default();
+    for scope in [FindScope::Files, FindScope::History, FindScope::Filtered] {
+        search.set_scope(scope);
+        assert!(!search.shows_results());
+    }
+    search.set_scope(FindScope::History);
+    let (generation, _) = search.begin(true, "needle").unwrap();
+    assert!(!search.shows_results());
+    search.add_hit(generation, outcome(1, false).hits.remove(0));
+    assert!(search.shows_results());
+}
+
+#[test]
+fn a_hidden_history_drops_its_hover_and_ignores_the_late_dimming() {
+    let mut track = HoverTrack::default();
+    let epoch = track.aim(Some(sha(1))).unwrap();
+    let hover = GraphHover::new(sha(1), 1, Default::default(), GraphHoverLineage::Ancestors);
+    assert!(track.show(epoch, Some(hover.clone())));
+    assert!(track.shown().is_some());
+    track.leave();
+    assert!(track.shown().is_none());
+    assert!(track.target().is_none());
+    assert!(!track.show(epoch, Some(hover)));
+    assert!(track.shown().is_none());
 }
 
 fn found_at(path: &str) -> CodeSearchReport {

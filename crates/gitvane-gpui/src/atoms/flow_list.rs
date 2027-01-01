@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Div, ElementId, HighlightStyle, ScrollHandle, SharedString, Stateful, StyledText,
-    div, point, px, rgb,
+    AnyElement, App, Div, ElementId, HighlightStyle, ScrollHandle, SharedString, Stateful,
+    StyledText, Window, canvas, div, point, px, rgb,
 };
 
 use crate::atoms::scroll_area::scrollbar_frame;
@@ -145,5 +145,20 @@ pub fn flow_list(
         }
         None => list,
     };
-    scrollbar_frame(frame_id, handle, list)
+    scrollbar_frame(frame_id, handle, list).child(outgrown_probe(handle, heights.row_px()))
+}
+
+fn outgrown_probe(handle: &ScrollHandle, row_px: f32) -> impl IntoElement + use<> {
+    let built_px = flow_viewport_px(handle, theme::COMMIT_INITIAL_VIEWPORT_ROWS as f32 * row_px);
+    let handle = handle.clone();
+    canvas(
+        move |_, window: &mut Window, cx: &mut App| {
+            if f32::from(handle.bounds().size.height) > built_px {
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .flex_none()
+    .size_0()
 }

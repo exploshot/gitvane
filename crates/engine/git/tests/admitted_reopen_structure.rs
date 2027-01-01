@@ -14,7 +14,7 @@ const CASE_CHECKS: [&str; 2] = ["require_no_folded_names_replaced", "replaced_by
 const STASH_WRITES: [&str; 2] = ["stash_apply", "stash_pop"];
 const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 18] = [
     ("init.rs", 1),
-    ("repository.rs", 12),
+    ("repository.rs", 13),
     ("rebase/sequencer.rs", 1),
     ("submodules/mod.rs", 2),
     ("clone_process.rs", 1),

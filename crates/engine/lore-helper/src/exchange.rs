@@ -313,7 +313,7 @@ async fn environment(url: &str) -> std::result::Result<EnvironmentConfig, Protoc
 
 fn unreached(error: ProtocolError) -> Error {
     let detail = LoreErrorDetail::from_error(&error);
-    failed(detail.error_code, &detail.message.to_string())
+    failed(detail.error_code, detail.message.as_ref())
 }
 
 async fn require_hosts(environment: &EnvironmentConfig, server: &LoreServer) -> Result<()> {

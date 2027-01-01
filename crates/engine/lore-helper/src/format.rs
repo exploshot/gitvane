@@ -33,14 +33,18 @@ const STORES: [Store; 2] = [
 ];
 
 pub(crate) fn require_known(root: &Path) -> Result<()> {
-    let control = CONTROL_DIRECTORIES
-        .iter()
-        .map(|name| root.join(name))
-        .find(|folder| folder.is_dir())
-        .ok_or_else(|| refused(LoreRefusal::Unreadable, "there is no Lore directory"))?;
+    let control = control_directory(root)?;
     require_plain_folder(&control.join(CONFIG))?;
     STORES.iter().try_for_each(|store| store.require_known(&control.join(store.folder)))?;
     engine_lore::history(root, None, 1, &|| Ok(())).map(|_| ())
+}
+
+pub(crate) fn control_directory(root: &Path) -> Result<PathBuf> {
+    CONTROL_DIRECTORIES
+        .iter()
+        .map(|name| root.join(name))
+        .find(|folder| folder.is_dir())
+        .ok_or_else(|| refused(LoreRefusal::Unreadable, "there is no Lore directory"))
 }
 
 fn require_plain_folder(config: &Path) -> Result<()> {

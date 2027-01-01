@@ -8,8 +8,10 @@ use lore::interface::{
 };
 use lore::repository::{LoreRepositoryCreateArgs, LoreVfsType};
 use lore_base::error::LoreErrorCode;
+use lore_revision::repository::{ImmutableStoreHold, try_hold_immutable_store};
 use shared_errors::{LoreRefusal, Result};
 
+use crate::format::{control_directory, require_known};
 use crate::paths::{named, require_no_link, require_taken};
 use crate::scan::scanned;
 
@@ -81,8 +83,10 @@ impl Session {
 
     pub fn unstage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
         let args = lore::file::LoreFileUnstageArgs { paths: named(root, paths)? };
-        require_no_link(root, paths.iter().filter_map(|path| path.parent()))?;
-        self.change(root, paths, |globals, callback| lore::file::unstage(globals, args, callback))
+        let allowed = || require_no_link(root, paths.iter().filter_map(|path| path.parent()));
+        self.change(root, paths, allowed, |globals, callback| {
+            lore::file::unstage(globals, args, callback)
+        })
     }
 
     pub fn discard(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
@@ -94,8 +98,10 @@ impl Session {
             revision: LoreString::default(),
             purge: ON,
         };
-        require_no_link(root, paths.iter().map(PathBuf::as_path))?;
-        self.change(root, paths, |globals, callback| lore::file::reset(globals, args, callback))
+        let allowed = || require_no_link(root, paths.iter().map(PathBuf::as_path));
+        self.change(root, paths, allowed, |globals, callback| {
+            lore::file::reset(globals, args, callback)
+        })
     }
 
     pub fn stage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
@@ -104,8 +110,10 @@ impl Session {
             case_change: CASE_CHANGE_IS_AN_ERROR,
             scan: ON,
         };
-        require_no_link(root, paths.iter().map(PathBuf::as_path))?;
-        self.change(root, paths, |globals, callback| lore::file::stage(globals, args, callback))
+        let allowed = || require_no_link(root, paths.iter().map(PathBuf::as_path));
+        self.change(root, paths, allowed, |globals, callback| {
+            lore::file::stage(globals, args, callback)
+        })
     }
 
     pub fn commit(&self, root: &Path, message: String, author: String) -> Result<LoreOutcome> {
@@ -113,9 +121,12 @@ impl Session {
             message: message.into(),
             ..Default::default()
         };
-        let committed = self.run(root, author, |globals, callback| {
-            lore::revision::commit(globals, args, callback)
-        })?;
+        let committed = self.write(
+            root,
+            author,
+            || Ok(()),
+            |globals, callback| lore::revision::commit(globals, args, callback),
+        )?;
         committed
             .into_iter()
             .find_map(|seen| match seen {
@@ -131,9 +142,10 @@ impl Session {
         &self,
         root: &Path,
         paths: &[PathBuf],
+        allowed: impl FnOnce() -> Result<()>,
         call: impl FnOnce(LoreGlobalArgs, LoreEventCallback) -> Call,
     ) -> Result<LoreOutcome> {
-        let seen = self.run(root, String::new(), call)?;
+        let seen = self.write(root, String::new(), allowed, call)?;
         let left_out: Vec<String> = seen
             .into_iter()
             .filter_map(|seen| match seen {
@@ -151,13 +163,49 @@ impl Session {
         identity: String,
         call: impl FnOnce(LoreGlobalArgs, LoreEventCallback) -> Call,
     ) -> Result<Vec<Seen>> {
+        lore::runtime().block_on(self.called(root, identity, call))
+    }
+
+    fn write<Call: Future<Output = i32>>(
+        &self,
+        root: &Path,
+        identity: String,
+        allowed: impl FnOnce() -> Result<()>,
+        call: impl FnOnce(LoreGlobalArgs, LoreEventCallback) -> Call,
+    ) -> Result<Vec<Seen>> {
+        let control = control_directory(root)?;
+        lore::runtime().block_on(async {
+            let hold = try_hold_immutable_store(&control).await;
+            match hold {
+                ImmutableStoreHold::Held(_) => {}
+                ImmutableStoreHold::Busy => {
+                    return Err(refused(LoreRefusal::InUse, control.display().to_string()));
+                }
+                ImmutableStoreHold::Nothing => {
+                    return Err(refused(LoreRefusal::Unreadable, "its store cannot be locked"));
+                }
+            }
+            require_known(root)?;
+            allowed()?;
+            let seen = self.called(root, identity, call).await;
+            drop(hold);
+            seen
+        })
+    }
+
+    async fn called<Call: Future<Output = i32>>(
+        &self,
+        root: &Path,
+        identity: String,
+        call: impl FnOnce(LoreGlobalArgs, LoreEventCallback) -> Call,
+    ) -> Result<Vec<Seen>> {
         let (sender, seen) = mpsc::channel();
         let callback: LoreEventCallback = Some(Box::new(move |event: &LoreEvent| {
             if let Some(event) = noted(event) {
                 drop(sender.send(event));
             }
         }));
-        let status = lore::runtime().block_on(call(self.globals(root, identity), callback));
+        let status = call(self.globals(root, identity), callback).await;
         let seen: Vec<Seen> = seen.try_iter().collect();
         if status == SUCCESS {
             return Ok(seen);

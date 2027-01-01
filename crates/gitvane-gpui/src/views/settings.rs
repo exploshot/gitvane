@@ -108,6 +108,17 @@ pub(super) fn report_settings_failure(
     report_to(messages, group, MessageKind::SettingsFailed, code, summary, detail, cx);
 }
 
+pub(super) fn report_page_failure(
+    messages: &Entity<MessageCentre>,
+    page: ManagedPage,
+    error: &Error,
+    cx: &mut App,
+) {
+    let code = Some(copy::page_label(page).to_owned());
+    let (group, summary) = (element_ids::MANAGED_LOAD_GROUP, copy::MANAGED_LOAD_FAILED);
+    report_settings_failure(messages, group, code, summary, error.to_string(), cx);
+}
+
 pub(super) fn report_row_failures(
     messages: &Entity<MessageCentre>,
     rows: &[ManagedRow],
@@ -744,14 +755,7 @@ impl SettingsView {
                             cx,
                         );
                     }
-                    report_settings_failure(
-                        &view.messages,
-                        element_ids::MANAGED_LOAD_GROUP,
-                        Some(copy::page_label(page).to_owned()),
-                        copy::MANAGED_LOAD_FAILED,
-                        error.to_string(),
-                        cx,
-                    )
+                    report_page_failure(&view.messages, page, &error, cx)
                 }
             });
         })
@@ -991,14 +995,7 @@ impl SettingsView {
                 stage
             }
             Err(error) => {
-                report_settings_failure(
-                    &self.messages,
-                    element_ids::MANAGED_LOAD_GROUP,
-                    Some(copy::page_label(ManagedPage::Companion).to_owned()),
-                    copy::MANAGED_LOAD_FAILED,
-                    error.to_string(),
-                    cx,
-                );
+                report_page_failure(&self.messages, ManagedPage::Companion, &error, cx);
                 None
             }
         }

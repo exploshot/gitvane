@@ -53,6 +53,16 @@ fn report_search(
     report_settings_failure(messages, element_ids::AI_HELP_FIND_GROUP, None, summary, detail, cx);
 }
 
+fn report_load(
+    messages: &Entity<MessageCentre>,
+    summary: impl Into<Caption>,
+    detail: String,
+    cx: &mut App,
+) {
+    let group = element_ids::AI_HELP_LOAD_GROUP;
+    report_settings_failure(messages, group, None, summary, detail, cx);
+}
+
 impl SettingsView {
     fn watch_ai_help(&mut self, cx: &mut Context<Self>) {
         if self.ai_help.watch.is_some() {
@@ -82,10 +92,8 @@ impl SettingsView {
                         Err(error) => {
                             if this
                                 .update(cx, |view, cx| {
-                                    report_settings_failure(
+                                    report_load(
                                         &view.messages,
-                                        element_ids::AI_HELP_LOAD_GROUP,
-                                        None,
                                         copy::AI_HELP_LOAD_FAILED,
                                         error.to_string(),
                                         cx,
@@ -152,10 +160,8 @@ impl SettingsView {
                         if view.ai_help.load == AiHelpLoad::Loading {
                             view.ai_help.load = AiHelpLoad::Failed;
                         }
-                        report_settings_failure(
+                        report_load(
                             &view.messages,
-                            element_ids::AI_HELP_LOAD_GROUP,
-                            None,
                             copy::AI_HELP_LOAD_FAILED,
                             error.to_string(),
                             cx,
@@ -270,10 +276,8 @@ impl SettingsView {
                 Ok(models) => view.ai_help.meaning_models = models,
                 Err(error) => {
                     view.ai_help.meaning_menu = false;
-                    report_settings_failure(
+                    report_load(
                         &view.messages,
-                        element_ids::AI_HELP_LOAD_GROUP,
-                        None,
                         copy::CODE_MEANING_LIST_FAILED,
                         error.to_string(),
                         cx,
@@ -300,10 +304,8 @@ impl SettingsView {
                 view.ai_help.meaning_busy = false;
                 match outcome {
                     Ok(choice) => view.ai_help.meaning = choice,
-                    Err(error) => report_settings_failure(
+                    Err(error) => report_load(
                         &view.messages,
-                        element_ids::AI_HELP_LOAD_GROUP,
-                        None,
                         copy::CODE_MEANING_FAILED,
                         error.to_string(),
                         cx,
@@ -321,14 +323,9 @@ impl SettingsView {
                 dismiss_group(&self.messages, element_ids::AI_HELP_LOAD_GROUP, cx);
                 self.run_managed(command, cx);
             }
-            Err(refusal) => report_settings_failure(
-                &self.messages,
-                element_ids::AI_HELP_LOAD_GROUP,
-                None,
-                refusal.summary(),
-                refusal.summary().to_owned(),
-                cx,
-            ),
+            Err(refusal) => {
+                report_load(&self.messages, refusal.summary(), refusal.summary().to_owned(), cx)
+            }
         }
     }
 

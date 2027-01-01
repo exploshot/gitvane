@@ -18,7 +18,7 @@ use shared_types::AgentRunId;
 use shared_types::account_registry::AccountToolKind;
 use shared_types::settings_schema::SettingScope;
 
-use super::{SettingsView, report_row_failures, report_settings_failure};
+use super::{SettingsView, report_page_failure, report_row_failures, report_settings_failure};
 use crate::atoms::ActionHandler;
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
@@ -504,14 +504,9 @@ impl SettingsView {
                 self.managed = Some((ManagedPage::ModelProviders, ManagedState::Loaded(rows)));
                 cx.notify();
             }
-            Err(error) => report_settings_failure(
-                &self.messages,
-                element_ids::MANAGED_LOAD_GROUP,
-                Some(copy::page_label(ManagedPage::ModelProviders).to_owned()),
-                copy::MANAGED_LOAD_FAILED,
-                error.to_string(),
-                cx,
-            ),
+            Err(error) => {
+                report_page_failure(&self.messages, ManagedPage::ModelProviders, &error, cx)
+            }
         }
     }
 }

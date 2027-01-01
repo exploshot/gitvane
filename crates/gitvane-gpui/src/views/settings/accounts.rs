@@ -278,15 +278,17 @@ impl SettingsView {
         report_settings_failure(&self.messages, group, code, summary, detail, cx);
     }
 
+    fn report_sign_in(&self, summary: impl Into<Caption>, detail: String, cx: &mut Context<Self>) {
+        self.report_account(element_ids::ACCOUNT_SIGN_IN_GROUP, None, summary, detail, cx);
+    }
+
+    fn report_gitvane(&self, summary: impl Into<Caption>, detail: String, cx: &mut Context<Self>) {
+        self.report_account(element_ids::ACCOUNT_GITVANE_GROUP, None, summary, detail, cx);
+    }
+
     fn finish_job(&self, job: u64, outcome: JobOutcome, cx: &mut Context<Self>) {
         if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(job, outcome, cx)) {
-            self.report_account(
-                element_ids::ACCOUNT_SIGN_IN_GROUP,
-                None,
-                copy::JOB_UNTRACKED,
-                failure_detail(&error),
-                cx,
-            );
+            self.report_sign_in(copy::JOB_UNTRACKED, failure_detail(&error), cx);
         }
     }
 
@@ -391,7 +393,7 @@ impl SettingsView {
         self.accounts.sign_in = None;
         self.finish_job(job, JobOutcome::Failed, cx);
         let detail = failure_detail(&error);
-        self.report_account(element_ids::ACCOUNT_SIGN_IN_GROUP, None, summary, detail, cx);
+        self.report_sign_in(summary, detail, cx);
         cx.notify();
     }
 
@@ -414,9 +416,7 @@ impl SettingsView {
                 self.account_connected(cx);
             }
             ProviderSignInState::Cancelled => {}
-            _ => self.report_account(
-                element_ids::ACCOUNT_SIGN_IN_GROUP,
-                None,
+            _ => self.report_sign_in(
                 copy::sign_in_failure(state),
                 sign_in_failure_detail(&progress.status),
                 cx,
@@ -454,9 +454,7 @@ impl SettingsView {
                     view.accept_sign_in(job, Ok(status), DeviceStage::Poll, cx);
                 }
                 Ok(_) => {}
-                Err(error) => view.report_account(
-                    element_ids::ACCOUNT_SIGN_IN_GROUP,
-                    None,
+                Err(error) => view.report_sign_in(
                     copy::ACCOUNT_SIGN_IN_CANCEL_FAILED,
                     failure_detail(&error),
                     cx,
@@ -475,13 +473,7 @@ impl SettingsView {
         let opening = backend.sign_in_open(progress.status.attempt_id.clone());
         self.spawn_tracked(None, opening, cx, |view, outcome, cx| {
             if let Err(error) = outcome {
-                view.report_account(
-                    element_ids::ACCOUNT_SIGN_IN_GROUP,
-                    None,
-                    copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
-                    failure_detail(&error),
-                    cx,
-                );
+                view.report_sign_in(copy::ACCOUNT_SIGN_IN_OPEN_FAILED, failure_detail(&error), cx);
             }
         });
     }
@@ -558,9 +550,7 @@ impl SettingsView {
                     view.accounts.gitvane.status = Some(idle_when_failed(status))
                 }
                 Ok(_) => {}
-                Err(error) => view.report_account(
-                    element_ids::ACCOUNT_GITVANE_GROUP,
-                    None,
+                Err(error) => view.report_gitvane(
                     copy::ACCOUNT_GITVANE_STATUS_FAILED,
                     failure_detail(&error),
                     cx,
@@ -601,13 +591,7 @@ impl SettingsView {
                 self.accounts.gitvane.status = None;
                 self.settle_gitvane(job, JobOutcome::Failed, cx);
                 self.refresh_gitvane(cx);
-                self.report_account(
-                    element_ids::ACCOUNT_GITVANE_GROUP,
-                    None,
-                    copy::ACCOUNT_GITVANE_FAILED,
-                    failure_detail(&error),
-                    cx,
-                );
+                self.report_gitvane(copy::ACCOUNT_GITVANE_FAILED, failure_detail(&error), cx);
                 return None;
             }
         };
@@ -633,9 +617,7 @@ impl SettingsView {
         if outcome != JobOutcome::Failed {
             dismiss_group(&self.messages, element_ids::ACCOUNT_GITVANE_GROUP, cx);
         } else {
-            self.report_account(
-                element_ids::ACCOUNT_GITVANE_GROUP,
-                None,
+            self.report_gitvane(
                 copy::ACCOUNT_GITVANE_FAILED,
                 copy::gitvane_failure(state).to_owned(),
                 cx,
@@ -674,9 +656,7 @@ impl SettingsView {
                         view.accept_gitvane(job, Ok(status), cx);
                     }
                     Ok(_) => {}
-                    Err(error) => view.report_account(
-                        element_ids::ACCOUNT_GITVANE_GROUP,
-                        None,
+                    Err(error) => view.report_gitvane(
                         copy::ACCOUNT_SIGN_IN_CANCEL_FAILED,
                         failure_detail(&error),
                         cx,
@@ -705,9 +685,7 @@ impl SettingsView {
                         view.refresh_gitvane(cx);
                         cx.emit(ProviderAccountsChanged);
                     }
-                    Err(error) => view.report_account(
-                        element_ids::ACCOUNT_GITVANE_GROUP,
-                        None,
+                    Err(error) => view.report_gitvane(
                         copy::ACCOUNT_GITVANE_DISCONNECT_FAILED,
                         failure_detail(&error),
                         cx,

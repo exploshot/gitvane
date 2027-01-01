@@ -12,7 +12,7 @@ use gpui::{
 };
 use shared_types::companion::{CompanionCapability, CompanionDevice};
 
-use super::{SettingsView, report_settings_failure};
+use super::{SettingsView, report_page_failure, report_settings_failure};
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, action_press_if, button, mono_text, muted_text, press,
     qr_code, secondary_button, section_title, toggle,
@@ -203,14 +203,9 @@ impl SettingsView {
                 let outcome = loading.await;
                 view.update(cx, |view, cx| match outcome {
                     Ok(rows) => view.show_managed_rows(ManagedPage::Companion, rows, cx),
-                    Err(error) => report_settings_failure(
-                        &view.messages,
-                        element_ids::MANAGED_LOAD_GROUP,
-                        Some(copy::page_label(ManagedPage::Companion).to_owned()),
-                        copy::MANAGED_LOAD_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
+                    Err(error) => {
+                        report_page_failure(&view.messages, ManagedPage::Companion, &error, cx)
+                    }
                 });
                 cx.background_executor()
                     .timer(Duration::from_millis(theme::COMPANION_REFRESH_MS))

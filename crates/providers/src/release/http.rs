@@ -294,7 +294,7 @@ impl<H: ReleaseHttp> ReleaseTransport for RegistryReleaseTransport<H> {
                     Err(Error::DependencyInsights {
                         reason:
                             DependencyInsightsRejection::ReleaseHttpStatusRejected { status, .. },
-                    }) if ecosystem == Ecosystem::Maven
+                    }) if (ecosystem == Ecosystem::Maven || request.license_of.is_some())
                         && status == StatusCode::NOT_FOUND.as_u16() =>
                     {
                         Ok(shared_types::ReleaseAvailability::default())

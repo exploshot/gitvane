@@ -118,7 +118,7 @@ fn linked_account() -> LinkedAccount {
             origin: web_origin,
             ..crate::record_seed::github_account(
                 RecordId::generate().expect("record id"),
-                "1",
+                "1".to_owned(),
                 CredentialReference::parse("keychain:credential-1").expect("reference"),
             )
         },

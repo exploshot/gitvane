@@ -3592,6 +3592,8 @@ impl DependencyInsightsModel {
             facts.fetched_license = Some(found.license);
             facts.licence = found.concern;
         }
+        data.shape.take();
+        data.compared.take();
         data.refresh_risk();
     }
 

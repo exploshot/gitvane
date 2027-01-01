@@ -349,17 +349,7 @@ fn refspec_push_refuses_a_non_fast_forward_destination() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let (local, remote) = fixture.diverge();
     let source = CountingCredentialSource::default();
-    let request = PushRefspecRequest {
-        expected_local_oid: None,
-        remote_name: ORIGIN.to_string(),
-        source_branch: MAIN_BRANCH.to_string(),
-        destination_branch: MAIN_BRANCH.to_string(),
-        expected_remote_oid: None,
-        expected_address_digest: None,
-        skip_lfs_push: false,
-        no_verify: false,
-        lfs_allowed: Vec::new(),
-    };
+    let request = push_refspec(MAIN_BRANCH, MAIN_BRANCH);
 
     let error = push_refspec_with_checkpoint(
         repo_path(&fixture),
@@ -381,17 +371,7 @@ const STUDIO_TRACKING_REF: &str = "refs/remotes/studio/NAME";
 fn push_refspec_accepts_a_full_ref_destination_outside_heads_and_tags() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let local = advance_local(&fixture);
-    let request = PushRefspecRequest {
-        expected_local_oid: None,
-        remote_name: ORIGIN.to_string(),
-        source_branch: MAIN_BRANCH.to_string(),
-        destination_branch: STUDIO_TRACKING_REF.to_string(),
-        expected_remote_oid: None,
-        expected_address_digest: None,
-        skip_lfs_push: false,
-        no_verify: false,
-        lfs_allowed: Vec::new(),
-    };
+    let request = push_refspec(MAIN_BRANCH, STUDIO_TRACKING_REF);
 
     let outcome = push_refspec_with_checkpoint(
         repo_path(&fixture),
@@ -412,17 +392,7 @@ fn push_refspec_refuses_a_non_fast_forward_full_ref_destination() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let (local, remote) = fixture.diverge();
     fixture.remote.reference(STUDIO_TRACKING_REF, remote, true, FIXTURE_REFLOG).unwrap();
-    let request = PushRefspecRequest {
-        expected_local_oid: None,
-        remote_name: ORIGIN.to_string(),
-        source_branch: MAIN_BRANCH.to_string(),
-        destination_branch: STUDIO_TRACKING_REF.to_string(),
-        expected_remote_oid: None,
-        expected_address_digest: None,
-        skip_lfs_push: false,
-        no_verify: false,
-        lfs_allowed: Vec::new(),
-    };
+    let request = push_refspec(MAIN_BRANCH, STUDIO_TRACKING_REF);
 
     let error = push_refspec_with_checkpoint(
         repo_path(&fixture),
@@ -442,17 +412,7 @@ fn push_refspec_refuses_a_non_fast_forward_full_ref_destination() {
 fn push_refspec_full_ref_heads_destination_matches_short_branch_name_protection() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let (local, remote) = fixture.diverge();
-    let request = PushRefspecRequest {
-        remote_name: ORIGIN.to_string(),
-        source_branch: MAIN_BRANCH.to_string(),
-        destination_branch: format!("refs/heads/{MAIN_BRANCH}"),
-        expected_local_oid: None,
-        expected_remote_oid: None,
-        expected_address_digest: None,
-        skip_lfs_push: false,
-        no_verify: false,
-        lfs_allowed: Vec::new(),
-    };
+    let request = push_refspec(MAIN_BRANCH, &format!("refs/heads/{MAIN_BRANCH}"));
 
     let error = push_refspec_with_checkpoint(
         repo_path(&fixture),
@@ -475,17 +435,7 @@ fn push_refspec_refuses_an_existing_tag_and_case_variants_of_guarded_refs() {
     let (_, remote) = fixture.diverge();
     fixture.remote.reference(TAG_REF, remote, true, FIXTURE_REFLOG).unwrap();
     for destination in [TAG_REF, "refs/Tags/v1", "refs/Heads/main"] {
-        let request = PushRefspecRequest {
-            expected_local_oid: None,
-            remote_name: ORIGIN.to_string(),
-            source_branch: MAIN_BRANCH.to_string(),
-            destination_branch: destination.to_string(),
-            expected_remote_oid: None,
-            expected_address_digest: None,
-            skip_lfs_push: false,
-            no_verify: false,
-            lfs_allowed: Vec::new(),
-        };
+        let request = push_refspec(MAIN_BRANCH, destination);
         let error = push_refspec_with_checkpoint(
             repo_path(&fixture),
             &request,
@@ -532,7 +482,7 @@ fn a_tag_push_sends_the_tag_object_and_reports_it_to_the_hook() {
             source_branch: source,
             destination_branch: destination,
             expected_remote_oid: expected.map(|oid| oid.to_string()),
-            ..tag_push_refspec(ANNOTATED_TAG_NAME)
+            ..push_refspec(ANNOTATED_TAG_NAME, ANNOTATED_TAG_NAME)
         };
         push_refspec_with_checkpoint(
             repo_path(&fixture),
@@ -600,17 +550,7 @@ fn a_tag_push_sends_the_tag_object_and_reports_it_to_the_hook() {
 #[test]
 fn push_refspec_refuses_an_empty_source_against_a_full_ref_destination() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
-    let request = PushRefspecRequest {
-        expected_local_oid: None,
-        remote_name: ORIGIN.to_string(),
-        source_branch: String::new(),
-        destination_branch: STUDIO_TRACKING_REF.to_string(),
-        expected_remote_oid: None,
-        expected_address_digest: None,
-        skip_lfs_push: false,
-        no_verify: false,
-        lfs_allowed: Vec::new(),
-    };
+    let request = push_refspec("", STUDIO_TRACKING_REF);
     let source = CountingCredentialSource::default();
 
     let error = push_refspec_with_checkpoint(
@@ -819,17 +759,7 @@ fn rejected_push_preserves_tracking_ref() {
     let fixture = BareRemoteFixture::new(REFUSAL_FIXTURE);
     let tracking = fixture.local.refname_to_id(TRACKING_REF).unwrap();
     fixture.diverge();
-    let request = PushRefspecRequest {
-        expected_local_oid: None,
-        remote_name: ORIGIN.to_string(),
-        source_branch: MAIN_BRANCH.to_string(),
-        destination_branch: MAIN_BRANCH.to_string(),
-        expected_remote_oid: None,
-        expected_address_digest: None,
-        skip_lfs_push: false,
-        no_verify: false,
-        lfs_allowed: Vec::new(),
-    };
+    let request = push_refspec(MAIN_BRANCH, MAIN_BRANCH);
 
     let error = push_refspec_with_checkpoint(
         repo_path(&fixture),
@@ -968,12 +898,12 @@ fn branch_push_ignores_a_same_named_local_tag() {
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
 
-fn tag_push_refspec(tag_name: &str) -> PushRefspecRequest {
+fn push_refspec(source: &str, destination: &str) -> PushRefspecRequest {
     PushRefspecRequest {
         expected_local_oid: None,
         remote_name: ORIGIN.to_string(),
-        source_branch: tag_name.to_string(),
-        destination_branch: tag_name.to_string(),
+        source_branch: source.to_string(),
+        destination_branch: destination.to_string(),
         expected_remote_oid: None,
         expected_address_digest: None,
         skip_lfs_push: false,
@@ -1010,7 +940,7 @@ fn non_force_annotated_tag_push_is_refused_when_the_remote_tag_is_retargeted() {
         )
         .unwrap();
     let source = CountingCredentialSource::default();
-    let request = tag_push_refspec(ANNOTATED_TAG_NAME);
+    let request = push_refspec(ANNOTATED_TAG_NAME, ANNOTATED_TAG_NAME);
 
     let error = push_refspec_with_checkpoint(
         repo_path(&fixture),
@@ -1234,15 +1164,8 @@ const FETCH_CONFIG_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;
 
 fn overwrite_request(tip: Oid) -> PushRefspecRequest {
     PushRefspecRequest {
-        expected_local_oid: None,
-        remote_name: ORIGIN.into(),
-        source_branch: MAIN_BRANCH.into(),
-        destination_branch: MAIN_BRANCH.into(),
         expected_remote_oid: Some(tip.to_string()),
-        expected_address_digest: None,
-        skip_lfs_push: false,
-        no_verify: false,
-        lfs_allowed: Vec::new(),
+        ..push_refspec(MAIN_BRANCH, MAIN_BRANCH)
     }
 }
 

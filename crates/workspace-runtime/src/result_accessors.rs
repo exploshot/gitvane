@@ -1,5 +1,5 @@
 macro_rules! result_accessors {
-    ($mismatch:ident; $( $method:ident => $variant:ident : $payload:ty ),+ $(,)?) => {
+    ($mismatch:path; $( $method:ident => $variant:ident : $payload:ty ),+ $(,)?) => {
         $(
             pub fn $method(self) -> Result<$payload, Error> {
                 match self {

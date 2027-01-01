@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use text_sources::copy;
 
 use shared_errors::{Error, Result};
 
@@ -43,5 +42,5 @@ pub fn user_data_dir() -> Result<PathBuf> {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn user_data_dir() -> Result<PathBuf> {
-    Err(Error::Validation { reason: copy::UNSUPPORTED_PLATFORM_STORE.to_owned() })
+    Err(Error::Validation { reason: text_sources::copy::UNSUPPORTED_PLATFORM_STORE.to_owned() })
 }

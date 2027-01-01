@@ -2,7 +2,6 @@
 use std::fs::File;
 #[cfg(unix)]
 use std::io::{Read, Seek, SeekFrom, Write};
-use text_sources::copy;
 
 use shared_errors::Result;
 
@@ -93,7 +92,7 @@ pub(crate) fn lock_version(
 
 #[cfg(not(unix))]
 pub fn tracker_preview_version(_: &SqlStore, _: &str) -> Result<Option<TrackerPreviewVersion>> {
-    Err(store_failure(VERSION_OPERATION, VERSION_TABLE, copy::UNSUPPORTED_PLATFORM))
+    Err(store_failure(VERSION_OPERATION, VERSION_TABLE, text_sources::copy::UNSUPPORTED_PLATFORM))
 }
 
 #[cfg(unix)]
@@ -117,7 +116,7 @@ pub fn begin_tracker_removal_update(
 
 #[cfg(not(unix))]
 pub fn begin_tracker_removal_update(_: &SqlStore, _: &str) -> Result<TrackerCredentialUpdate> {
-    Err(store_failure(VERSION_OPERATION, VERSION_TABLE, copy::UNSUPPORTED_PLATFORM))
+    Err(store_failure(VERSION_OPERATION, VERSION_TABLE, text_sources::copy::UNSUPPORTED_PLATFORM))
 }
 
 #[cfg(unix)]
@@ -158,7 +157,7 @@ fn credential_update(
 
 #[cfg(not(unix))]
 pub fn begin_tracker_credential_update(_: &SqlStore, _: &str) -> Result<TrackerCredentialUpdate> {
-    Err(store_failure(VERSION_OPERATION, VERSION_TABLE, copy::UNSUPPORTED_PLATFORM))
+    Err(store_failure(VERSION_OPERATION, VERSION_TABLE, text_sources::copy::UNSUPPORTED_PLATFORM))
 }
 
 #[cfg(unix)]
@@ -172,7 +171,7 @@ pub(crate) fn begin_data_update(
 
 #[cfg(not(unix))]
 pub(crate) fn begin_data_update(_: &SqlStore, _: &str) -> Result<TrackerDataUpdate> {
-    Err(store_failure(VERSION_OPERATION, VERSION_TABLE, copy::UNSUPPORTED_PLATFORM))
+    Err(store_failure(VERSION_OPERATION, VERSION_TABLE, text_sources::copy::UNSUPPORTED_PLATFORM))
 }
 
 #[cfg(unix)]

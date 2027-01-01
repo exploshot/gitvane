@@ -15,7 +15,7 @@ const NIX_CONFIG = [
   'require-sigs = false',
 ].join('\n')
 const CLOSURE_TOP_COUNT = 20
-const EXPECTED_BASE_PACKAGES = 12
+const EXPECTED_BASE_PACKAGES = 13
 const EXPECTED_LAYERS = 5
 const SOURCES_PLATFORM = 'linux/amd64' as Platform
 
@@ -70,7 +70,7 @@ store_names = set()
 manifest = json.loads((base / 'manifest.json').read_text())
 layers = sorted((image / 'layers').iterdir())
 if len(manifest['packages']) != expected_base or len(layers) != expected_layers:
-    raise SystemExit('guest package or layer population mismatch')
+    raise SystemExit(f"guest image: expected {expected_base} packages and {expected_layers} layers, found {len(manifest['packages'])} and {len(layers)}")
 if {layer.name for layer in layers} != {entry['name'] for entry in manifest['layers']}:
     raise SystemExit('guest layer manifest mismatch')
 if manifest['userLayerDevice'] != {'name': 'user', 'device': '/dev/vdg',

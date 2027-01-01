@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,6 +86,13 @@ class GuestImageValidationTests(unittest.TestCase):
     def validate(self):
         self.write_reports()
         validator.validate(self.image, self.architecture)
+
+    def test_the_image_check_expects_every_base_package(self):
+        root = MODULE_PATH.parents[2]
+        image = (root / 'nix/agent-guest-image.nix').read_text()
+        runtimes = image.partition('baseRuntimes = [')[2].partition('];')[0]
+        expected = re.search(r'EXPECTED_BASE_PACKAGES = (\d+)', (root / 'ci/src/guest_image.ts').read_text())
+        self.assertEqual(int(expected.group(1)), len(re.findall(r'\bname = "', runtimes)))
 
     def test_accepts_exact_layer_population_on_both_architectures(self):
         self.assertGreater(len(validator.LAYER_DEVICES), 0)

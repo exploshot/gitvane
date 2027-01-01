@@ -1413,6 +1413,7 @@ pub enum WriteAction {
     Pull,
     Stash,
     Worktree,
+    Workspace,
     Submodule,
     Remote,
     TeamDocument,
@@ -1429,6 +1430,7 @@ const JUJUTSU_OPEN: &[WriteAction] = &[
     WriteAction::Pull,
     WriteAction::Undo,
     WriteAction::Rewrite,
+    WriteAction::Workspace,
 ];
 const LORE_OPEN: &[WriteAction] = &[WriteAction::Commit, WriteAction::Stage];
 

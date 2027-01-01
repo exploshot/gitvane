@@ -215,6 +215,9 @@ async fn step(
     if drops_what_git_made {
         return stopped(UndoStop::MadeWithGit);
     }
+    if now.wc_commit_ids().keys().ne(then.wc_commit_ids().keys()) {
+        return stopped(UndoStop::OtherWorkspace);
+    }
     if then.get_wc_commit_id(name).is_none() {
         return Ok(Err(UndoRejection::NothingToUndo));
     }

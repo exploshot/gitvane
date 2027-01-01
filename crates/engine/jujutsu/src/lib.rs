@@ -12,6 +12,7 @@ mod repository;
 mod rewrite;
 mod settings;
 mod working_copy;
+mod workspaces;
 
 use shared_errors::Error;
 
@@ -24,5 +25,6 @@ pub use references::JujutsuReference;
 pub use repository::JujutsuRepository;
 pub use rewrite::{JujutsuPart, JujutsuRewrite, JujutsuSplit};
 pub use working_copy::JujutsuStatus;
+pub use workspaces::JujutsuWorkspace;
 
 pub type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;

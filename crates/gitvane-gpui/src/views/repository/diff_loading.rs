@@ -677,6 +677,9 @@ impl RepositoryView {
             && workers::remote_endpoint(&path).is_none())
         .then(|| outcome.as_ref().ok().cloned())
         .flatten();
+        if target == WorkingTarget::Current {
+            self.follow_workspace(outcome.as_ref().ok(), cx);
+        }
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
                 let failure = WorktreeFailure::classify(&error);

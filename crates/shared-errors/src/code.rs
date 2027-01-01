@@ -776,6 +776,7 @@ define_error_codes! {
     Error::Jujutsu { refusal: JujutsuRefusal::TooLarge, .. } => "jujutsu_too_large", Refused,
     Error::Jujutsu { refusal: JujutsuRefusal::Unreadable, .. } => "jujutsu_unreadable", Internal,
     Error::Jujutsu { refusal: JujutsuRefusal::UnsupportedStore, .. } => "jujutsu_unsupported_store", Refused,
+    Error::Jujutsu { refusal: JujutsuRefusal::WorkspaceTaken, .. } => "jujutsu_workspace_taken", Refused,
     Error::Lore { refusal: LoreRefusal::UnknownFormat, .. } => "lore_unknown_format", Refused,
     Error::Lore { refusal: LoreRefusal::VirtualFolder, .. } => "lore_virtual_folder", Refused,
     Error::Lore { refusal: LoreRefusal::InUse, .. } => "lore_in_use", Refused,

@@ -44,6 +44,7 @@ pub enum JujutsuChange {
     Undo { seen: String },
     Redo { seen: String },
     Rewrite(JujutsuRewrite),
+    ForgetWorkspace { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,7 +177,8 @@ impl JujutsuRepository {
             | JujutsuChange::Commit { .. }
             | JujutsuChange::Rewrite(_)
             | JujutsuChange::Undo { .. }
-            | JujutsuChange::Redo { .. } => current.clone(),
+            | JujutsuChange::Redo { .. }
+            | JujutsuChange::ForgetWorkspace { .. } => current.clone(),
         };
         let restores = matches!(change, JujutsuChange::Undo { .. } | JujutsuChange::Redo { .. });
         let arranged = match change {
@@ -184,7 +186,8 @@ impl JujutsuRepository {
             JujutsuChange::New { .. }
             | JujutsuChange::Bookmark(_)
             | JujutsuChange::Undo { .. }
-            | JujutsuChange::Redo { .. } => Arranged::default(),
+            | JujutsuChange::Redo { .. }
+            | JujutsuChange::ForgetWorkspace { .. } => Arranged::default(),
             _ => {
                 self.require_unpublished(&target).await?;
                 Arranged::default()
@@ -415,6 +418,11 @@ async fn apply(
             changed.edit(name.clone(), target).await.map_err(unreadable)?;
             (target.clone(), format!("edit commit {short}"))
         }
+        JujutsuChange::ForgetWorkspace { name } => {
+            let forgotten = WorkspaceNameBuf::from(name.as_str());
+            changed.remove_workspace(&forgotten).await.map_err(unreadable)?;
+            (target.clone(), format!("forget workspace {name}"))
+        }
         JujutsuChange::Bookmark(bookmark) => {
             (target.clone(), bookmark.apply(changed, target, beside_git).await?)
         }
@@ -429,7 +437,7 @@ async fn apply(
     Ok(Applied { commit, description, parts: Vec::new() })
 }
 
-fn too_large(seen: SnapshotStats) -> Vec<String> {
+pub(crate) fn too_large(seen: SnapshotStats) -> Vec<String> {
     seen.untracked_paths
         .into_iter()
         .filter(|(_, reason)| matches!(reason, UntrackedReason::FileTooLarge { .. }))

@@ -34,6 +34,7 @@ fn report() -> RepositoryReport {
             merge_state: None,
             jujutsu: false,
             lore: false,
+            stale: false,
             entries: Vec::new(),
         },
         BranchState::Loaded(Vec::new()),

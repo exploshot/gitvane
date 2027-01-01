@@ -12,11 +12,12 @@ use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::worktree_overview::summarize_worktrees;
 
 const LIST_ABOUT: &str = "List worktrees";
-const ADD_ABOUT: &str = "Add a linked worktree";
+const ADD_ABOUT: &str = "Add a linked worktree or a Jujutsu workspace";
 const ADD_DETACHED_ABOUT: &str = "Add a detached worktree at a commit";
 const ADD_PATH_HELP: &str = "Directory for the new worktree";
 const REMOVE_ABOUT: &str = "Remove a linked worktree";
-const REMOVE_REGISTRATION_ABOUT: &str = "Remove an inaccessible worktree registration";
+const REMOVE_REGISTRATION_ABOUT: &str =
+    "Remove an inaccessible worktree registration, or forget a Jujutsu workspace";
 const PRUNE_ABOUT: &str = "Prune missing worktrees and recover recorded removals";
 const LOCK_ABOUT: &str = "Lock a worktree against removal";
 const UNLOCK_ABOUT: &str = "Unlock a worktree";
@@ -173,7 +174,14 @@ async fn add(
     if new_branch.is_none() && branch.is_some() && start.is_some() {
         return Err(Error::Validation { reason: UNEXPECTED_START.to_owned() }.into());
     }
-    let at_revision = new_branch.is_none() && branch.is_none() && start.is_some();
+    let git_worktrees = match target {
+        Target::Local(local) if workspace_runtime::jujutsu::colocated(local.path())?.is_none() => {
+            Some(local)
+        }
+        _ => None,
+    };
+    let detaches = start.is_some() || matches!(target, Target::Local(_)) && git_worktrees.is_none();
+    let at_revision = new_branch.is_none() && branch.is_none() && detaches;
     let start = match start {
         Some(start) => start,
         None => DEFAULT_START.to_owned(),
@@ -191,8 +199,8 @@ async fn add(
         }
         engine_git::WorktreePlacement::ContainedInRepository => path,
     };
-    let result = match target {
-        Target::Local(local) => {
+    let result = match git_worktrees {
+        Some(local) => {
             local
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, _context| {
                     let repo_path = canonical.to_str().ok_or_else(|| Error::Validation {
@@ -233,7 +241,7 @@ async fn add(
                 })
                 .await?
         }
-        Target::Remote(_) => {
+        None => {
             let operation = if new_branch.is_some() {
                 MutationOperation::AddWorktreeFromStart {
                     name,

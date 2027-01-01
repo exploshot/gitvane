@@ -54,6 +54,7 @@ impl JujutsuRepository {
                     merge_state: None,
                     jujutsu: true,
                     lore: false,
+                    stale: files.stale,
                     entries: entries.into_values().collect(),
                 },
                 stale: files.stale,

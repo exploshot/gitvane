@@ -356,7 +356,16 @@ fn repository_status_in(
         }
         None => false,
     };
-    Ok(RepositoryStatus { head, head_sha, detached, merge_state, jujutsu, lore: false, entries })
+    Ok(RepositoryStatus {
+        head,
+        head_sha,
+        detached,
+        merge_state,
+        jujutsu,
+        lore: false,
+        stale: false,
+        entries,
+    })
 }
 
 pub(crate) fn worktree_ignored_path_count(

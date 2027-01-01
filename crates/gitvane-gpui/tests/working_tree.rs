@@ -36,6 +36,7 @@ fn status(entries: Vec<StatusEntry>) -> RepositoryStatus {
         merge_state: None,
         jujutsu: false,
         lore: false,
+        stale: false,
         entries,
     }
 }

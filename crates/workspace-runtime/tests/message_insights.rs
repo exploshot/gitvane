@@ -31,6 +31,7 @@ fn status(path: &str) -> RepositoryStatus {
         merge_state: None,
         jujutsu: false,
         lore: false,
+        stale: false,
         entries: vec![StatusEntry {
             path: path.to_owned(),
             orig_path: None,

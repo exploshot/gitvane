@@ -17,6 +17,7 @@ fn status_does_not_call_an_unfinished_merge_clean_when_no_paths_differ() {
         merge_state: Some(MergeState { source_ref: None }),
         jujutsu: false,
         lore: false,
+        stale: false,
         entries: Vec::new(),
     };
     let text = gitvane_cli::views::status(&status, &PathDisplay::RootRelative).unwrap();

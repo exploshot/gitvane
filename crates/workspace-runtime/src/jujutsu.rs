@@ -30,6 +30,8 @@ use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 use crate::repository_scope::RepositoryAdmission;
 
+mod workspaces;
+
 pub(crate) const LOCAL_BRANCHES: &str = "refs/heads/";
 pub(crate) const REMOTE_BRANCHES: &str = "refs/remotes/";
 const PARENT_SUFFIX: char = '-';
@@ -74,6 +76,11 @@ pub(crate) fn writes(operation: &MutationOperation) -> bool {
             | MutationOperation::ExecuteRebase { .. }
             | MutationOperation::RunNativeRebase { keep_other_branches: false, .. }
             | MutationOperation::CreateSplitCommits { .. }
+            | MutationOperation::AddWorktree { .. }
+            | MutationOperation::AddWorktreeFromStart { .. }
+            | MutationOperation::AddWorktreeAtRevision { .. }
+            | MutationOperation::AddDetachedWorktree { .. }
+            | MutationOperation::RemoveWorktreeRegistration { .. }
     )
 }
 
@@ -92,8 +99,12 @@ pub(crate) fn write(
         Err(error) => return Err(error),
     }
     let root = admission.canonical();
-    let repository = colocated(root)?.ok_or(Error::JujutsuRepository)?;
-    let seen = JujutsuReads::new(root, repository, checkpoint)?;
+        let repository = colocated(root)?.ok_or(Error::JujutsuRepository)?;
+        let done = workspaces::write(admission, operation.guarded(), environment, checkpoint)?;
+        if done.is_some() {
+            return Ok(done);
+        }
+        let seen = JujutsuReads::new(root, repository, checkpoint)?;
     let (change, rest) = prepared(path_of(root)?, operation.guarded(), checkpoint)?;
     let change = change.ok_or(Error::JujutsuRepository)?;
     if let MutationOperation::SwitchWithChanges { request } = operation.guarded() {
@@ -525,6 +536,7 @@ fn differs_from_git(operation: &ReadOperation) -> bool {
                 | ReadOperation::DestructivePreview {
                     operation: DestructiveOperation::DropCommit { .. }
                 }
+                | ReadOperation::Worktrees {}
         )
         || starts_at_the_tips(operation)
 }
@@ -620,6 +632,9 @@ impl<'a> JujutsuReads<'a> {
             ReadOperation::Branches {} | ReadOperation::BranchRefs {} if self.hidden => {
                 let branches = branches(&self.repository, self.path, self.checkpoint)?;
                 Answer::Own(ReadResult::Branches(branches))
+            }
+            ReadOperation::Worktrees {} => {
+                Answer::Own(ReadResult::Worktrees(workspaces::listed(&self.repository)?))
             }
             ReadOperation::ResolveRevision { revision } => match self.commit_id(&revision)? {
                 Some(id) => Answer::Own(ReadResult::ResolveRevision(id)),

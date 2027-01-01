@@ -213,6 +213,7 @@ impl LoreRepository {
             merge_state: None,
             jujutsu: false,
             lore: true,
+            stale: false,
             entries: Vec::new(),
         })
     }

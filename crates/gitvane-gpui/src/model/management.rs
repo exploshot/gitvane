@@ -227,10 +227,10 @@ impl ManagementAction {
             Self::CreateTeamDocument | Self::RebindTeamDocument => Some(WriteAction::TeamDocument),
             Self::RemoveBranch(_)
             | Self::RemoveSelected
-            | Self::RemoveWorktree(_)
             | Self::ForceRemoveWorktree(_)
             | Self::RemoveWorktreeWithBranch(_)
             | Self::PruneWorktrees => Some(WriteAction::Worktree),
+            Self::RemoveWorktree(_) => Some(WriteAction::Workspace),
             Self::InitSubmodule(_)
             | Self::SyncSubmoduleUrl(_)
             | Self::UpdateSubmodule(_)
@@ -587,6 +587,7 @@ pub struct ManagementModel {
     subtree_draft: Option<SubtreeDraft>,
     submodule_form: Option<SubmoduleForm>,
     worktrees: Option<Listing<Vec<Worktree>>>,
+    workspaces: bool,
     leases: Option<Listing<Vec<AgentWorktreeLease>>>,
     leases_reading: bool,
     bisecting: HashSet<String>,
@@ -639,6 +640,7 @@ impl ManagementModel {
             remotes: std::mem::take(&mut self.remotes),
             consequence_generation: self.consequence_generation,
             worktrees: self.worktrees.take(),
+            workspaces: self.workspaces,
             leases: self.leases.take(),
             leases_reading: self.leases_reading,
             bisecting: std::mem::take(&mut self.bisecting),
@@ -652,6 +654,10 @@ impl ManagementModel {
             },
             ..Self::default()
         };
+    }
+
+    pub fn set_workspaces(&mut self, workspaces: bool) {
+        self.workspaces = workspaces;
     }
 
     pub fn set_remotes(&mut self, remotes: Vec<RemoteEntry>) {
@@ -1450,6 +1456,15 @@ impl ManagementModel {
 
     pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {
         let (title, warning, confirm, subject) = match self.pending? {
+            Pending::RemoveWorktree(index) if self.workspaces => {
+                let worktree = self.pending_worktree(index)?;
+                (
+                    copy::WORKSPACE_FORGET_TITLE.as_str(),
+                    copy::WORKSPACE_FORGET_WARNING.as_str(),
+                    copy::WORKSPACE_FORGET.as_str(),
+                    copy::remove_subject(&worktree.path),
+                )
+            }
             Pending::RemoveWorktree(index) => {
                 let worktree = self.pending_worktree(index)?;
                 (
@@ -1586,7 +1601,9 @@ impl ManagementModel {
         self.consequence = None;
         match pending {
             Pending::RemoveWorktree(index) => {
-                self.worktrees.as_ref()?.listed()?.get(index).map(remove_worktree_plan)
+                let plan =
+                    if self.workspaces { forget_workspace_plan } else { remove_worktree_plan };
+                self.worktrees.as_ref()?.listed()?.get(index).map(plan)
             }
             Pending::ForceRemoveWorktree(index) => {
                 self.worktrees.as_ref()?.listed()?.get(index).map(|worktree| {
@@ -2202,6 +2219,16 @@ pub fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> ::texts::
 
 pub fn remove_worktree_plan(worktree: &Worktree) -> ManagementPlan {
     remove_worktree_plan_forced(worktree, WORKTREE_REMOVE_WITHOUT_FORCE)
+}
+
+fn forget_workspace_plan(worktree: &Worktree) -> ManagementPlan {
+    ManagementPlan {
+        operation: MutationOperation::RemoveWorktreeRegistration {
+            worktree_path: worktree.path.clone(),
+        },
+        job: copy::JOB_REMOVING_WORKTREE,
+        failure: copy::WORKTREE_REMOVE_FAILED,
+    }
 }
 
 fn remove_worktree_plan_forced(worktree: &Worktree, force: u8) -> ManagementPlan {

@@ -2,15 +2,18 @@ use std::path::Path;
 
 use gitvane_core::stack_plan::local_branch_names;
 use gpui::{App, Context, Keystroke, Window, point, px};
+use shared_types::RepositoryStatus;
 
 use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::reveal_row;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_F10, KEY_MENU, KEY_UP};
+use crate::messages::{MessageSeverity, ToastAction, push_note, push_severity};
 use crate::model::{
     HighlightStep, Listing, ManagementAction, ManagementTab, WorktreeEntry, WorktreeListRow,
-    WorktreeModalAction, WorktreeModalModel, WriteAction, worktree_entries, worktree_list_rows,
+    WorktreeModalAction, WorktreeModalModel, WriteAction, update_workspace_plan, worktree_entries,
+    worktree_list_rows,
 };
 use crate::organisms::{WorktreesContent, WorktreesHandler, WorktreesModal, worktrees_page};
 use crate::theme;
@@ -20,11 +23,12 @@ use texts::Label;
 pub(super) struct WorktreesModalState {
     model: WorktreeModalModel,
     modal: ModalFocus,
+    stale: bool,
 }
 
 impl WorktreesModalState {
     pub(super) fn new(cx: &mut App) -> Self {
-        Self { model: WorktreeModalModel::default(), modal: ModalFocus::new(cx) }
+        Self { model: WorktreeModalModel::default(), modal: ModalFocus::new(cx), stale: false }
     }
 
     pub(super) fn finish_add(&mut self, refusal: Option<Label>) {
@@ -77,6 +81,38 @@ impl RepositoryView {
             WorktreeModalAction::Manage(action) => self.management_action(action, cx),
         }
         cx.notify();
+    }
+
+    pub(super) fn follow_workspace(
+        &mut self,
+        status: Option<&RepositoryStatus>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(status) = status else {
+            return;
+        };
+        self.management.set_workspaces(status.jujutsu);
+        if std::mem::replace(&mut self.worktrees_modal.stale, status.stale) || !status.stale {
+            return;
+        }
+        let view = cx.entity().downgrade();
+        let messages = self.messages.clone();
+        let update = ToastAction::new(copy::WORKSPACE_UPDATE, move |_, cx| {
+            let updated =
+                view.update(cx, |view, cx| view.spawn_or_refuse(Ok(update_workspace_plan()), cx));
+            if updated.is_err() {
+                let messages = messages.clone();
+                cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
+            }
+        });
+        push_severity(
+            &self.messages,
+            MessageSeverity::Warning,
+            copy::WORKSPACE_STALE,
+            None,
+            Some(update),
+            cx,
+        );
     }
 
     fn load_worktree_defaults(&mut self, cx: &mut Context<Self>) {
@@ -246,7 +282,7 @@ impl RepositoryView {
                 holder: model.branch_holder(self.management.worktree_listing()),
                 scroll: &self.worktrees_modal.modal.scroll,
                 branches: &branches,
-                refused: self.refused(WriteAction::Worktree),
+                refused: self.refused(WriteAction::Workspace),
             },
             &on_action,
         ))

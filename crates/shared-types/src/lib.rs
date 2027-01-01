@@ -700,6 +700,8 @@ pub struct RepositoryStatus {
     pub jujutsu: bool,
     #[serde(default)]
     pub lore: bool,
+    #[serde(default)]
+    pub stale: bool,
     pub entries: Vec<StatusEntry>,
 }
 

@@ -540,6 +540,7 @@ impl Repository {
                 merge_state: self.merging.then_some(MergeState { source_ref: None }),
                 jujutsu: false,
                 lore: false,
+                stale: false,
                 entries: Vec::new(),
             }),
             ReadOperation::CommitMessageRules {} => {

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use shared_types::{AgentWorktreeLease, Worktree, WorktreeSettings};
+use shared_types::{AgentWorktreeLease, CheckoutRequest, Worktree, WorktreeSettings};
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::management::{
@@ -16,10 +16,21 @@ use crate::theme;
 use texts::Label;
 
 const WORKTREE_START_DEFAULT: &str = "HEAD";
+const CURRENT_CHANGE: &str = "@";
 const PARENT_REPOSITORY: &str = "{repo}";
 const PARENT_BRANCH: &str = "{branch}";
 const BRANCH_PATH_SEPARATOR: char = '/';
 const BRANCH_PATH_REPLACEMENT: &str = "-";
+
+pub fn update_workspace_plan() -> ManagementPlan {
+    ManagementPlan {
+        operation: MutationOperation::Checkout {
+            request: CheckoutRequest { target: CURRENT_CHANGE.to_owned() },
+        },
+        job: copy::COMMON_CHECKOUT,
+        failure: copy::CHECKOUT_FAILED,
+    }
+}
 
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

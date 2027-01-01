@@ -124,6 +124,7 @@ impl DashboardSource for FakeSource {
                 merge_state: None,
                 jujutsu: false,
                 lore: false,
+                stale: false,
                 entries: Vec::new(),
             })
         })

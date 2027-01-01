@@ -118,6 +118,7 @@ fn status(oid: &str) -> ReadResult {
         merge_state: None,
         jujutsu: false,
         lore: false,
+        stale: false,
         entries: Vec::new(),
     })
 }

@@ -5,4 +5,5 @@ mod bookmarks;
 mod operations;
 mod reading;
 mod rewrite;
+mod workspaces;
 mod writing;

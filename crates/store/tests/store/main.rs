@@ -52,6 +52,8 @@ mod commit_node_cache;
 mod companion_stored_numbers;
 #[path = "../confirmed_lfs_address.rs"]
 mod confirmed_lfs_address;
+#[path = "../confirmed_lore_host.rs"]
+mod confirmed_lore_host;
 #[path = "../dependency_inventory_cache.rs"]
 mod dependency_inventory_cache;
 #[path = "../dependency_inventory_migration.rs"]

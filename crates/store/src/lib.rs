@@ -78,6 +78,7 @@ mod ci_insights;
 mod commit_graph;
 mod commit_nodes;
 mod confirmed_lfs_address;
+mod confirmed_lore_host;
 mod conflict_agent_drafts;
 mod db;
 mod durable;
@@ -370,6 +371,9 @@ pub use provider_profiles::{
 pub use automatic_fetch_choice::{automatic_fetch_choices, set_automatic_fetch_choice};
 pub use confirmed_lfs_address::{
     ConfirmedLfsAddress, confirm_lfs_address, confirmed_lfs_address, forget_lfs_address,
+};
+pub use confirmed_lore_host::{
+    ConfirmedLoreHost, confirm_lore_host, confirmed_lore_hosts, forget_lore_host,
 };
 
 pub use remote_consent::{

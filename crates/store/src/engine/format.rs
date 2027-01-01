@@ -15,6 +15,7 @@ use super::{
     bus_thread_index_migration::backfill_bus_thread_index,
     committer::begin_immediate,
     confirmed_lfs_addresses_migration::introduce_confirmed_lfs_addresses,
+    confirmed_lore_hosts_migration::introduce_confirmed_lore_hosts,
     dependency_inventory_migration::clear_dependency_inventory,
     dependency_policy_migration::migrate_dependency_policies,
     flow_execution_runs_migration::record_flow_node_runs,
@@ -43,7 +44,7 @@ use crate::{
     sql::{PullRequestFilterView, StoredPullRequest, network_mount::is_local_filesystem},
 };
 
-pub const ENGINE_FORMAT: u32 = 32;
+pub const ENGINE_FORMAT: u32 = 33;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +104,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     introduce_preview_places,
     introduce_automatic_fetch_choices,
     introduce_preview_setups,
+    introduce_confirmed_lore_hosts,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

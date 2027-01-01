@@ -35,6 +35,7 @@ use crate::{
     code_embeddings::{StoredEmbeddingModel, StoredEmbeddingShard},
     code_index::{CodeSegment, CodeTreeFiles, StoredCodeManifest, StoredCodePostings},
     confirmed_lfs_address::ConfirmedLfsAddress,
+    confirmed_lore_host::ConfirmedLoreHost,
     conflict_agent_drafts::StoredDraftRow,
     durable_blob::DurableBlob,
     job_sequence_ledger::LedgerHighWater,
@@ -260,6 +261,9 @@ pub const REMOTE_DEPLOYMENT_CONSENT: Keyspace<DurableBlob> =
 
 pub const CONFIRMED_LFS_ADDRESSES: Keyspace<ConfirmedLfsAddress> =
     Keyspace::new("durable.confirmed_lfs_addresses", &[0x3C, 0x09], 1, DurabilityClass::Synced);
+
+pub const CONFIRMED_LORE_HOSTS: Keyspace<ConfirmedLoreHost> =
+    Keyspace::new("durable.confirmed_lore_hosts", &[0x3C, 0x0B], 1, DurabilityClass::Synced);
 
 pub const AUTOMATIC_FETCH_CHOICES: Keyspace<AutomaticFetchChoice> =
     Keyspace::new("durable.automatic_fetch_choices", &[0x3C, 0x0A], 1, DurabilityClass::Synced);
@@ -977,6 +981,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AUTHORIZED_REPOSITORIES.descriptor(),
         REMOTE_DEPLOYMENT_CONSENT.descriptor(),
         CONFIRMED_LFS_ADDRESSES.descriptor(),
+        CONFIRMED_LORE_HOSTS.descriptor(),
         AUTOMATIC_FETCH_CHOICES.descriptor(),
         REPOSITORY_CONFIGURATION.descriptor(),
         TRACKER_BINDINGS.descriptor(),
@@ -1218,6 +1223,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AUTHORIZED_REPOSITORIES.prefix(),
     REMOTE_DEPLOYMENT_CONSENT.prefix(),
     CONFIRMED_LFS_ADDRESSES.prefix(),
+    CONFIRMED_LORE_HOSTS.prefix(),
     AUTOMATIC_FETCH_CHOICES.prefix(),
     REPOSITORY_CONFIGURATION.prefix(),
     TRACKER_BINDINGS.prefix(),

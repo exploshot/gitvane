@@ -4,7 +4,7 @@ Generated from Cargo.lock.
 Each entry lists the package's declared license. Upstream package distributions
 contain the corresponding license texts and copyright notices.
 
-Cargo packages: 1236
+Cargo packages: 1237
 
 Cargo:
 accesskit@0.24.1 | MIT OR Apache-2.0
@@ -873,6 +873,7 @@ smawk@0.3.3 | MIT
 smol@2.0.2 | Apache-2.0 OR MIT
 smol_str@0.3.7 | MIT OR Apache-2.0
 socket2@0.6.5 | MIT OR Apache-2.0
+spdx@0.13.8 | Apache-2.0
 spez@0.1.2 | BSD-2-Clause
 spin@0.10.1 | MIT
 spin@0.9.9 | MIT

@@ -61,17 +61,11 @@ impl Declarations {
         self.0.get(&key)?.get(&usage_token(identity))?.iter().find_map(Option::as_deref)
     }
 
-    pub fn excludes(
-        &self,
-        identity: &DependencyIdentity,
-        version: Option<&str>,
-        within: impl Fn(&str) -> bool,
-    ) -> bool {
+    pub fn excludes(&self, identity: &DependencyIdentity, version: Option<&str>) -> bool {
         let token = usage_token(identity);
         self.by_manifest(identity.ecosystem, &token)
             && !self.0.keys().any(|(ecosystem, owner)| {
                 *ecosystem == identity.ecosystem
-                    && within(owner)
                     && self.resolves(*ecosystem, owner, &token, version)
             })
     }

@@ -550,9 +550,7 @@ pub fn read_usages(
             let read = index.full(path, &entry, cache)?;
             let declarations = declarations_of(&read);
             version = version.or(declarations.version_of(&query.identity).map(str::to_owned));
-            if declarations
-                .excludes(&query.identity, version.as_deref(), |owner| within(owner, &query.roots))
-            {
+            if declarations.excludes(&query.identity, version.as_deref()) {
                 return Ok(DependencyUsageReport { not_declared: true, ..Default::default() });
             }
             if declarations.version_unclear(&query.identity) {

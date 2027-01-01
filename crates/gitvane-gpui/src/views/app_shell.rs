@@ -1978,6 +1978,11 @@ impl AppShell {
         if let Some(review) = self.tabs.active().and_then(OpenRepository::review) {
             review.update(cx, |review, cx| review.load_waiting(cx));
         }
+        if self.navigation.page() == ShellPage::Workspace
+            && let Some(view) = self.repository_view().cloned()
+        {
+            view.update(cx, |view, cx| view.load_identity(cx));
+        }
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         self.sync_agents_surface(cx);
     }

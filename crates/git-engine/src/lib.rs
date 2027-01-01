@@ -264,7 +264,7 @@ pub use commit_graph::{
     get_commit_graph_from_snapshot, get_commit_graph_from_snapshot_with_cache,
     get_initial_commit_graph_from_snapshot_with_cache,
 };
-pub use commit_writer::EMPTY_INDEX;
+pub use commit_writer::{COMMIT_IDENTITY_MISSING, EMPTY_INDEX};
 pub use conflict_leftovers::{
     refuse_marked_conflicts, refuse_sequencer_markers, refuse_staged_markers,
 };
@@ -481,7 +481,7 @@ pub use revision::{
     resolve_revision,
 };
 pub use sequence_state::AbortChoice;
-pub use signing::{get_signing_settings, set_global_signing_value};
+pub use signing::{get_signing_settings, set_global_signing_value, set_repository_identity_value};
 pub use sound::{MAX_SOUND_BLOB_BYTES, SOUND_EXTENSIONS, is_sound_path, read_sound_blob};
 pub use stack_push::{
     SubmissionLeasePushOutcome, decide_submission_lease, lease_push_submission_layer,

@@ -1,13 +1,17 @@
 use git2::{Config, ConfigLevel, ErrorCode};
-use shared_errors::Error;
+use shared_errors::{Error, SettingsEditRejection};
 use shared_types::{
-    EffectiveSigningValues, SigningFormat, SigningSettings, SigningValues, SourcedSigningValue,
+    EffectiveSigningValues, IdentityValues, SigningFormat, SigningSettings, SigningValues,
+    SourcedSigningValue,
 };
 
 use crate::GitEnvironmentPolicy;
 use crate::repository::git_err;
 
 const OPERATION: &str = "signing_configuration";
+pub const USER_NAME_KEY: &str = "user.name";
+pub const USER_EMAIL_KEY: &str = "user.email";
+const INCLUDE_SOURCE: &str = "include";
 pub const FORMAT_KEY: &str = "gpg.format";
 pub const KEY_KEY: &str = "user.signingkey";
 pub const COMMIT_KEY: &str = "commit.gpgsign";
@@ -53,8 +57,16 @@ fn format(config: &Config) -> Result<SigningFormat, Error> {
     }
 }
 
+fn identity_values(config: &Config) -> Result<IdentityValues, Error> {
+    Ok(IdentityValues {
+        name: optional(config, USER_NAME_KEY)?,
+        email: optional(config, USER_EMAIL_KEY)?,
+    })
+}
+
 fn values(config: &Config) -> Result<SigningValues, Error> {
     Ok(SigningValues {
+        identity: identity_values(config)?,
         format: format(config)?,
         key: optional(config, KEY_KEY)?,
         commit_sign: enabled(config, COMMIT_KEY)?,
@@ -74,6 +86,7 @@ fn sourced(config: &Config, key: &str) -> Result<SourcedSigningValue, Error> {
             },
             level: Some(
                 match entry.level() {
+                    _ if entry.include_depth() > 0 => INCLUDE_SOURCE,
                     ConfigLevel::Local | ConfigLevel::Worktree => "local",
                     ConfigLevel::Global | ConfigLevel::XDG => "global",
                     ConfigLevel::System => "system",
@@ -112,11 +125,16 @@ pub fn get_signing_settings(
     environment: GitEnvironmentPolicy,
 ) -> Result<SigningSettings, Error> {
     let global = values(&crate::caller_config::global_files(None, false)?)?;
+    let mut local = None;
     let effective = match repo_path {
         Some(path) => {
             let repo = crate::caller_config::open(path, environment)?;
             let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+            let own = config.open_level(ConfigLevel::Local);
+            local = Some(identity_values(&own.map_err(|error| git_err(OPERATION, error))?)?);
             Some(EffectiveSigningValues {
+                name: sourced(&config, USER_NAME_KEY)?,
+                email: sourced(&config, USER_EMAIL_KEY)?,
                 format: sourced_with_default(&config, FORMAT_KEY, OPENPGP)?,
                 key: sourced(&config, KEY_KEY)?,
                 commit_sign: sourced_bool(&config, COMMIT_KEY)?,
@@ -127,7 +145,7 @@ pub fn get_signing_settings(
         }
         None => None,
     };
-    Ok(SigningSettings { global, effective })
+    Ok(SigningSettings { global, local, effective })
 }
 
 fn valid_program(value: &str) -> bool {
@@ -138,11 +156,43 @@ fn valid_program(value: &str) -> bool {
         && (!value.contains(std::path::MAIN_SEPARATOR) || path.is_absolute())
 }
 
+fn identity_key(key: &str) -> Option<&'static str> {
+    [USER_NAME_KEY, USER_EMAIL_KEY].into_iter().find(|identity| *identity == key)
+}
+
+fn refuse_included(config: &Config, key: &str) -> Result<(), Error> {
+    let Some(key) = identity_key(key) else { return Ok(()) };
+    match config.get_entry(key) {
+        Ok(entry) if entry.include_depth() > 0 => {
+            Err(Error::SettingsEdit { key, reason: SettingsEditRejection::DefinedElsewhere })
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+pub fn set_repository_identity_value(repo_path: &str, key: &str, value: &str) -> Result<(), Error> {
+    if identity_key(key).is_none() || value.chars().any(char::is_control) {
+        return Err(invalid("invalid commit identity value"));
+    }
+    let repo = crate::repository::open_repository(repo_path)?;
+    let own = repo.config().and_then(|config| config.open_level(ConfigLevel::Local));
+    refuse_included(&own.map_err(|error| git_err(OPERATION, error))?, key)?;
+    if value.is_empty() {
+        crate::local_config::unset_local_config_value(repo_path, key).map(drop)
+    } else {
+        crate::local_config::set_local_config_value(repo_path, key, value, false)
+    }
+}
+
 pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
     let global = crate::caller_config::global_files(None, true)?;
-    let reset =
+    refuse_included(&global, key)?;
+    let resettable =
         matches!(key, FORMAT_KEY | COMMIT_KEY | TAG_KEY | KEY_KEY | PROGRAM_KEY | SSH_PROGRAM_KEY)
-            && value.is_empty();
+            || identity_key(key).is_some();
+    let reset = resettable && value.is_empty();
     let mut removed = Vec::new();
     (|| loop {
         let level = match global.get_entry(key) {
@@ -156,7 +206,9 @@ pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
             FORMAT_KEY if matches!(value, OPENPGP | SSH | X509) => config.set_str(key, value),
             COMMIT_KEY | TAG_KEY if matches!(value, TRUE | FALSE) => config.set_str(key, value),
             _ if reset => config.remove(key),
-            KEY_KEY if !value.chars().any(char::is_control) => config.set_str(key, value),
+            KEY_KEY | USER_NAME_KEY | USER_EMAIL_KEY if !value.chars().any(char::is_control) => {
+                config.set_str(key, value)
+            }
             PROGRAM_KEY | SSH_PROGRAM_KEY if valid_program(value) => config.set_str(key, value),
             _ => return Err(invalid("invalid signing configuration value")),
         }

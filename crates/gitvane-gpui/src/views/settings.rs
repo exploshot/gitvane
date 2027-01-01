@@ -359,15 +359,20 @@ impl SettingsView {
         let repository = self.repository.clone();
         self.signing_generation += 1;
         let generation = self.signing_generation;
-        let loading = cx.background_spawn(async move { signing_rows::load(repository.as_deref()) });
+        let store = self.store.clone();
+        let loading = cx.background_spawn(async move {
+            let rows = signing_rows::load(repository.as_deref())?;
+            Ok::<_, Error>((rows, signing_rows::noreply_addresses(&store).await?))
+        });
         self.spawn_tracked(copy::JOB_LOADING_SIGNING, loading, cx, move |view, outcome, cx| {
             if view.signing_generation != generation {
                 return;
             }
             match outcome {
-                Ok(rows) => {
+                Ok((rows, addresses)) => {
                     dismiss_group(&view.messages, element_ids::SIGNING_LOAD_GROUP, cx);
                     view.model.signing = rows;
+                    view.model.noreply_addresses = addresses;
                 }
                 Err(error) => report_settings_failure(
                     &view.messages,
@@ -1341,9 +1346,13 @@ impl SettingsView {
     }
 
     fn apply_signing(&mut self, key: SigningKey, change: SettingChange, cx: &mut Context<Self>) {
+        let repository = match self.model.scope() {
+            SettingScope::Global => None,
+            SettingScope::Repository => self.repository.clone(),
+        };
         let write = cx.background_spawn(async move {
             match change {
-                SettingChange::Set(value) => signing_rows::save(key, value),
+                SettingChange::Set(value) => signing_rows::save(key, value, repository.as_deref()),
                 SettingChange::Ecosystems(_)
                 | SettingChange::Derivations(_)
                 | SettingChange::Binding(_)
@@ -2102,25 +2111,48 @@ impl SettingsView {
                             if row.key == SigningKey::Format && *current == SettingChoice::OpenPgp
                     )
                 });
-                let signing = (!page.signing.is_empty()).then(|| {
-                    settings_group(
-                        copy::SETTINGS_GROUP_SIGNING,
-                        None,
-                        page.signing
-                            .iter()
-                            .filter(|row| openpgp || row.key != SigningKey::GpgProgram)
-                            .map(|row| {
-                                signing_row(
-                                    row,
-                                    state(row.key.config_key()),
-                                    &handlers,
-                                    SettingRowHost { window: &mut *window, cx: &mut *cx },
-                                )
-                                .into_any_element()
-                            }),
+                let (identity_rows, signing_rows): (Vec<_>, Vec<_>) = page
+                    .signing
+                    .iter()
+                    .copied()
+                    .filter(|row| openpgp || row.key != SigningKey::GpgProgram)
+                    .partition(|row| row.key.is_identity());
+                let addresses = self.model.noreply_addresses.iter().map(|address| {
+                    let chosen = address.clone();
+                    text_action(
+                        SharedString::from(address.clone()),
+                        copy::settings_use_address(address),
+                        press(cx.listener(move |view, _, _, cx| {
+                            let value = SettingValue::Text(chosen.clone());
+                            view.apply_signing(SigningKey::UserEmail, SettingChange::Set(value), cx)
+                        })),
                     )
                     .into_any_element()
                 });
+                let addresses = addresses.collect();
+                let mut row_group = |title, rows: Vec<&SigningRow>, extra: Vec<AnyElement>| {
+                    (!rows.is_empty()).then(|| {
+                        settings_group(
+                            title,
+                            None,
+                            rows.into_iter()
+                                .map(|row| {
+                                    signing_row(
+                                        row,
+                                        state(row.key.config_key()),
+                                        &handlers,
+                                        SettingRowHost { window: &mut *window, cx: &mut *cx },
+                                    )
+                                    .into_any_element()
+                                })
+                                .chain(extra),
+                        )
+                        .into_any_element()
+                    })
+                };
+                let identity =
+                    row_group(copy::SETTINGS_GROUP_COMMIT_AUTHOR, identity_rows, addresses);
+                let signing = row_group(copy::SETTINGS_GROUP_SIGNING, signing_rows, Vec::new());
                 let effective = (!page.signing.is_empty()).then(|| {
                     signing_effective_group(&page.signing, self.repository.is_some())
                         .into_any_element()
@@ -2130,6 +2162,7 @@ impl SettingsView {
                 settings_groups(
                     sections
                         .into_iter()
+                        .chain(identity)
                         .chain(signing)
                         .chain(effective)
                         .chain(self.agent_status_group(cx).map(IntoElement::into_any_element))

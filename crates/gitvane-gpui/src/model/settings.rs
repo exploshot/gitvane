@@ -171,6 +171,7 @@ pub struct SettingsModel {
     state: SettingsState,
     target: RepositoryTarget,
     pub signing: Vec<SigningRow>,
+    pub noreply_addresses: Vec<String>,
 }
 
 fn search_text(descriptor: &SettingDescriptor) -> String {
@@ -223,6 +224,7 @@ impl SettingsModel {
             state,
             target,
             signing: Vec::new(),
+            noreply_addresses: Vec::new(),
         }
     }
 
@@ -325,12 +327,11 @@ impl SettingsModel {
             }
         }
         let needle = self.query.to_lowercase();
-        let signing: Vec<&SigningRow> = match self.scope {
-            SettingScope::Global => {
-                self.signing.iter().filter(|row| signing_matches(row, &needle)).collect()
-            }
-            SettingScope::Repository => Vec::new(),
-        };
+        let signing: Vec<&SigningRow> = self
+            .signing
+            .iter()
+            .filter(|row| row.scope == self.scope && signing_matches(row, &needle))
+            .collect();
         if !signing.is_empty() && !categories.contains(&SettingCategory::Git) {
             categories.push(SettingCategory::Git);
         }

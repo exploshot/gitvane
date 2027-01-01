@@ -270,6 +270,8 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.notifications.quietFrom" => ("21:30", json!("21:30")),
         "app.notifications.quietUntil" => ("06:15", json!("06:15")),
         "app.notifications.nightSummaryAt" => ("09:05", json!("09:05")),
+        "identity.name" => ("Test Person", json!("Test Person")),
+        "identity.email" => ("person@example.test", json!("person@example.test")),
         "signing.format" => ("ssh", json!("ssh")),
         "signing.key" => ("test-signing-key", json!("test-signing-key")),
         "signing.commitSign" => ("true", json!(true)),

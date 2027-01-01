@@ -28,7 +28,9 @@ const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 pub const EMPTY_INDEX: &str = "index has no changes relative to HEAD";
 const EMPTY_AMEND: &str = "amending would make the most recent commit empty";
 pub(crate) const REBASE_MERGE_DIRECTORY: &str = "rebase-merge";
-const BAD_IDENTITY: &str = "configure valid user.name and user.email before committing";
+pub const COMMIT_IDENTITY_MISSING: &str =
+    "configure valid user.name and user.email before committing";
+const BAD_IDENTITY: &str = COMMIT_IDENTITY_MISSING;
 const MINUTES_PER_HOUR: i32 = 60;
 const MAX_OFFSET_MINUTES: i32 = 23 * MINUTES_PER_HOUR + 59;
 const MAX_MESSAGE_BYTES: u64 = 16 * 1024 * 1024;

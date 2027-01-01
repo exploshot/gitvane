@@ -40,7 +40,7 @@ use crate::model::{
 use crate::molecules::{ToastCardProps, ToastKind, copy_notice, toast_card, toast_overflow};
 use crate::theme;
 
-gpui::actions!(gitvane, [OpenSandboxingSettings]);
+gpui::actions!(gitvane, [OpenSandboxingSettings, OpenCommitIdentitySettings]);
 
 const CLIPBOARD_GROUP: &str = "clipboard";
 const TOAST_GROUP: &str = "toast";
@@ -296,6 +296,11 @@ fn remedy_action(error: &Error) -> Option<ToastAction> {
         } => Some(ToastAction::new(copy::OPEN_WORK_FOLDER_SETTING, |window, cx| {
             window.dispatch_action(Box::new(OpenSandboxingSettings), cx)
         })),
+        Error::Commit { detail, .. } if detail == git_engine::COMMIT_IDENTITY_MISSING => {
+            Some(ToastAction::new(copy::COMMON_OPEN_IDENTITY_SETTINGS, |window, cx| {
+                window.dispatch_action(Box::new(OpenCommitIdentitySettings), cx)
+            }))
+        }
         _ => None,
     }
 }

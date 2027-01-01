@@ -386,6 +386,16 @@ pub const fn setting_about(id: SettingId) -> &'static About {
 }
 pub const fn signing_about(key: SigningKey) -> &'static About {
     match key {
+        SigningKey::UserName => &[
+            super::ABOUT_SIGNING_KEY_USER_NAME_WHAT,
+            super::ABOUT_SIGNING_KEY_USER_NAME_CHANGE,
+            NO_DEFAULT,
+        ],
+        SigningKey::UserEmail => &[
+            super::ABOUT_SIGNING_KEY_USER_EMAIL_WHAT,
+            super::ABOUT_SIGNING_KEY_USER_EMAIL_CHANGE,
+            NO_DEFAULT,
+        ],
         SigningKey::Format => &[
             super::ABOUT_SIGNING_KEY_FORMAT_WHAT,
             super::ABOUT_SIGNING_KEY_FORMAT_CHANGE,

@@ -234,6 +234,8 @@ pub fn page_section_title(page: ManagedPage, scope: SettingScope) -> Option<&'st
 
 pub fn signing_label(key: SigningKey) -> ::texts::Caption {
     match key {
+        SigningKey::UserName => super::COMMON_NAME.into(),
+        SigningKey::UserEmail => super::SETTINGS_COMMIT_EMAIL.into(),
         SigningKey::Format => super::SETTINGS_SIGNATURE_FORMAT.into(),
         SigningKey::Key => super::SETTINGS_SIGNING_KEY.into(),
         SigningKey::CommitSign => super::SETTINGS_SIGN_COMMITS.into(),
@@ -291,6 +293,7 @@ pub fn settings_rejection_summary(reason: SettingsEditRejection) -> ::texts::Tex
         | SettingsEditRejection::NumberUnitMismatch => SETTINGS_NUMBER_NOT_PARSABLE,
         SettingsEditRejection::StoredValueMissing => SETTINGS_VALUE_MISSING,
         SettingsEditRejection::ValueKindMismatch => SETTINGS_VALUE_KIND_MISMATCH,
+        SettingsEditRejection::DefinedElsewhere => SETTINGS_DEFINED_ELSEWHERE,
         SettingsEditRejection::UnknownKey
         | SettingsEditRejection::WrongScope
         | SettingsEditRejection::NoRepository

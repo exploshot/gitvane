@@ -647,6 +647,7 @@ define_error_codes! {
     Error::SettingsEdit { reason: SettingsEditRejection::StoredNumberInvalid, .. } => "settings_edit_stored_number_invalid", InvalidInput,
     Error::SettingsEdit { reason: SettingsEditRejection::StoredValueMissing, .. } => "settings_edit_stored_value_missing", InvalidInput,
     Error::SettingsEdit { reason: SettingsEditRejection::ValueKindMismatch, .. } => "settings_edit_value_kind_mismatch", InvalidInput,
+    Error::SettingsEdit { reason: SettingsEditRejection::DefinedElsewhere, .. } => "settings_edit_defined_elsewhere", Refused,
     Error::SettingsEdit { reason: SettingsEditRejection::NumberNotParsable, .. } => "settings_edit_number_not_parsable", InvalidInput,
     Error::SettingsEdit { reason: SettingsEditRejection::NumberOutOfRange, .. } => "settings_edit_number_out_of_range", InvalidInput,
     Error::SettingsEdit { reason: SettingsEditRejection::ChordConflict, .. } => "settings_edit_chord_conflict", Conflict,

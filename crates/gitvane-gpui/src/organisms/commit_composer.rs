@@ -14,10 +14,12 @@ use crate::element_ids::{
     COMMIT_SUGGEST_ID, COMMIT_SUGGEST_MORE_DETAIL_ID, COMMIT_SUGGEST_NOTE_ID,
     COMMIT_SUGGEST_OFF_SETTINGS_ID, COMMIT_SUGGEST_OFFER_DISMISS_ID, COMMIT_SUGGEST_OFFER_USE_ID,
     COMMIT_SUGGEST_REASON_ID, COMMIT_SUGGEST_SHORTER_ID, COMPOSER_AMEND_ID,
-    COMPOSER_AMEND_WARNING_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_OPTIONS_ID,
-    COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID, COMPOSER_SELECTOR,
-    COMPOSER_SKIP_HOOKS_ID, COMPOSER_SPLIT_ID, COMPOSER_SUGGESTION_ID,
+    COMPOSER_AMEND_WARNING_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID,
+    COMPOSER_IDENTITY_SETTINGS_ID, COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID,
+    COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID, COMPOSER_SELECTOR, COMPOSER_SKIP_HOOKS_ID,
+    COMPOSER_SPLIT_ID, COMPOSER_SUGGESTION_ID,
 };
+use crate::messages::OpenCommitIdentitySettings;
 use crate::model::{AmendState, AskPhase, RemoteRewriteNote};
 use crate::molecules::option_row;
 use crate::theme::{self, ThemeStyle};
@@ -383,6 +385,15 @@ pub fn commit_composer(
             .child(options)
             .children(needed_fields)
             .children(props.identity_absent.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
+            .children(props.identity_absent.then(|| {
+                text_action(
+                    COMPOSER_IDENTITY_SETTINGS_ID,
+                    copy::COMMON_OPEN_IDENTITY_SETTINGS,
+                    press(|_, window, cx| {
+                        window.dispatch_action(Box::new(OpenCommitIdentitySettings), cx)
+                    }),
+                )
+            }))
             .children(props.unfinished.clone().map(muted_text))
             .child(
                 primary_action(COMPOSER_COMMIT_ID, commit_label, !props.commit_blocked, on_commit)

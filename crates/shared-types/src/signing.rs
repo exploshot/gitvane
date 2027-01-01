@@ -6,9 +6,17 @@ pub enum SigningFormat {
     X509,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityValues {
+    pub name: Option<String>,
+    pub email: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SigningValues {
+    pub identity: IdentityValues,
     pub format: SigningFormat,
     pub key: Option<String>,
     pub commit_sign: bool,
@@ -27,6 +35,8 @@ pub struct SourcedSigningValue {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveSigningValues {
+    pub name: SourcedSigningValue,
+    pub email: SourcedSigningValue,
     pub format: SourcedSigningValue,
     pub key: SourcedSigningValue,
     pub commit_sign: SourcedSigningValue,
@@ -39,5 +49,6 @@ pub struct EffectiveSigningValues {
 #[serde(rename_all = "camelCase")]
 pub struct SigningSettings {
     pub global: SigningValues,
+    pub local: Option<IdentityValues>,
     pub effective: Option<EffectiveSigningValues>,
 }

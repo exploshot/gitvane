@@ -778,6 +778,8 @@ settings_keys! {
             app.notifications.night_summary_at, value.to_owned();
     }
     signing {
+        IdentityName => "identity.name", signing.global.identity.name;
+        IdentityEmail => "identity.email", signing.global.identity.email;
         SigningFormat => "signing.format", signing.global.format;
         SigningKey => "signing.key", signing.global.key;
         SigningCommits => "signing.commitSign", signing.global.commit_sign;
@@ -861,6 +863,8 @@ impl SettingsKey {
 
     fn signing_config_key(&self) -> Option<&'static str> {
         match self {
+            Self::IdentityName => Some("user.name"),
+            Self::IdentityEmail => Some("user.email"),
             Self::SigningFormat => Some("gpg.format"),
             Self::SigningKey => Some("user.signingkey"),
             Self::SigningCommits => Some("commit.gpgsign"),

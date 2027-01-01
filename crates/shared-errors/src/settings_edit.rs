@@ -16,6 +16,8 @@ pub enum SettingsEditRejection {
     StoredValueMissing,
     #[error("the value does not match the kind of the setting")]
     ValueKindMismatch,
+    #[error("the value comes from an included file; change it there")]
+    DefinedElsewhere,
     #[error("the value is not a number in the unit of the setting")]
     NumberNotParsable,
     #[error("the value is outside the range of the setting")]

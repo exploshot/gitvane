@@ -2,19 +2,28 @@ use std::path::Path;
 
 use git_engine::signing::{
     COMMIT_KEY, FALSE, FORMAT_KEY, KEY_KEY, PROGRAM_KEY, SSH_PROGRAM_KEY, TAG_KEY, TRUE,
+    USER_EMAIL_KEY, USER_NAME_KEY,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_id::SettingChoice;
+use shared_types::settings_schema::SettingScope;
 use shared_types::{SigningFormat, SigningSettings, SourcedSigningValue};
+use store::SqlStore;
 
 use crate::settings_document::{SettingDisplay, SettingValue};
 
 const FORMATS: [SettingChoice; 3] =
     [SettingChoice::OpenPgp, SettingChoice::Ssh, SettingChoice::X509];
+const NOREPLY_HOSTS: [(&str, char, &str); 2] = [
+    ("github.com", '+', "users.noreply.github.com"),
+    ("gitlab.com", '-', "users.noreply.gitlab.com"),
+];
 const PATH_UNREADABLE: &str = "the repository path is not valid UTF-8";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SigningKey {
+    UserName,
+    UserEmail,
     Format,
     Key,
     CommitSign,
@@ -24,7 +33,9 @@ pub enum SigningKey {
 }
 
 impl SigningKey {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
+        Self::UserName,
+        Self::UserEmail,
         Self::Format,
         Self::Key,
         Self::CommitSign,
@@ -35,6 +46,8 @@ impl SigningKey {
 
     pub const fn config_key(self) -> &'static str {
         match self {
+            Self::UserName => USER_NAME_KEY,
+            Self::UserEmail => USER_EMAIL_KEY,
             Self::Format => FORMAT_KEY,
             Self::Key => KEY_KEY,
             Self::CommitSign => COMMIT_KEY,
@@ -42,6 +55,10 @@ impl SigningKey {
             Self::GpgProgram => PROGRAM_KEY,
             Self::SshProgram => SSH_PROGRAM_KEY,
         }
+    }
+
+    pub const fn is_identity(self) -> bool {
+        matches!(self, Self::UserName | Self::UserEmail)
     }
 
     pub fn from_config_key(key: &str) -> Option<Self> {
@@ -52,6 +69,7 @@ impl SigningKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SigningRow {
     pub key: SigningKey,
+    pub scope: SettingScope,
     pub display: SettingDisplay,
     pub effective: Option<SourcedSigningValue>,
 }
@@ -74,6 +92,12 @@ fn text(value: &Option<String>) -> SettingDisplay {
 pub fn signing_rows(settings: &SigningSettings) -> Vec<SigningRow> {
     let (global, effective) = (&settings.global, settings.effective.as_ref());
     let displays = [
+        (SigningKey::UserName, text(&global.identity.name), effective.map(|values| &values.name)),
+        (
+            SigningKey::UserEmail,
+            text(&global.identity.email),
+            effective.map(|values| &values.email),
+        ),
         (
             SigningKey::Format,
             SettingDisplay::Choice { options: &FORMATS, current: format_choice(global.format) },
@@ -101,23 +125,56 @@ pub fn signing_rows(settings: &SigningSettings) -> Vec<SigningRow> {
             effective.map(|values| &values.ssh_program),
         ),
     ];
+    let own = settings.local.iter().flat_map(|local| {
+        [
+            (SigningKey::UserName, text(&local.name), effective.map(|values| &values.name)),
+            (SigningKey::UserEmail, text(&local.email), effective.map(|values| &values.email)),
+        ]
+    });
+    let row = |scope| {
+        move |(key, display, effective): (_, _, Option<&SourcedSigningValue>)| SigningRow {
+            key,
+            scope,
+            display,
+            effective: effective.cloned(),
+        }
+    };
     displays
         .into_iter()
-        .map(|(key, display, effective)| SigningRow { key, display, effective: effective.cloned() })
+        .map(row(SettingScope::Global))
+        .chain(own.map(row(SettingScope::Repository)))
         .collect()
 }
 
 pub fn load(repository: Option<&Path>) -> Result<Vec<SigningRow>> {
-    let path = repository
-        .map(|path| {
-            path.to_str().ok_or_else(|| Error::Validation { reason: PATH_UNREADABLE.to_owned() })
-        })
-        .transpose()?;
+    let path = repository.map(readable).transpose()?;
     git_engine::get_signing_settings(path, git_engine::GitEnvironmentPolicy::ScrubInherited)
         .map(|settings| signing_rows(&settings))
 }
 
-pub fn save(key: SigningKey, value: SettingValue) -> Result<()> {
+fn readable(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: PATH_UNREADABLE.to_owned() })
+}
+
+pub async fn noreply_addresses(store: &SqlStore) -> Result<Vec<String>> {
+    let mut addresses = Vec::new();
+    for account in store.list_provider_accounts().await? {
+        let Some(login) = account.login else { continue };
+        let id = account.remote_account_id;
+        if !id.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        let known = NOREPLY_HOSTS.iter().find(|(host, ..)| *host == account.host.as_str());
+        if let Some((_, separator, domain)) = known {
+            addresses.push(format!("{id}{separator}{login}@{domain}"));
+        }
+    }
+    addresses.sort();
+    addresses.dedup();
+    Ok(addresses)
+}
+
+pub fn save(key: SigningKey, value: SettingValue, repository: Option<&Path>) -> Result<()> {
     let config_key = key.config_key();
     let written = match value {
         SettingValue::Toggle(true) => TRUE.to_owned(),
@@ -135,5 +192,10 @@ pub fn save(key: SigningKey, value: SettingValue) -> Result<()> {
             });
         }
     };
-    git_engine::set_global_signing_value(config_key, &written)
+    match repository {
+        Some(path) if key.is_identity() => {
+            git_engine::set_repository_identity_value(readable(path)?, config_key, &written)
+        }
+        _ => git_engine::set_global_signing_value(config_key, &written),
+    }
 }

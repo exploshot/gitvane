@@ -2,10 +2,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use git_engine::{
-    GitEnvironmentPolicy, create_commit, create_tag, get_signing_settings, set_global_signing_value,
+    GitEnvironmentPolicy, create_commit, create_tag, get_commit_identity, get_signing_settings,
+    set_global_signing_value,
 };
 use git2::Repository;
-use shared_errors::Error;
+use shared_errors::{Error, SettingsEditRejection};
 use shared_types::{
     AgentRunId, CommitRequest, DestructiveOperation, RebaseAction, RebaseRecoveryEntry, Signature,
     SignatureLoss, TagAnnotation, TagCreateRequest, WorktreeId,
@@ -158,6 +159,92 @@ fn ssh_signed_commit_uses_fixed_argv() {
     let odb = repo.odb().expect("odb");
     let raw = odb.read(git2::Oid::from_str(&outcome.commit_oid).expect("oid")).expect("object");
     assert!(String::from_utf8_lossy(raw.data()).contains("-----BEGIN SSH SIGNATURE-----"));
+}
+
+fn run_with_home(child: &str, home: &Path) {
+    let output = test_support::test_process(&test_support::sibling_test(child))
+        .args(["--ignored", "--nocapture"])
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("xdg"))
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .output()
+        .expect("child");
+    test_support::assert_one_test_ran(&output);
+}
+
+fn unborn_identity_repository() -> (tempfile::TempDir, String) {
+    let directory = tempfile::tempdir().expect("repository directory");
+    Repository::init(directory.path()).expect("repository");
+    std::fs::write(directory.path().join(FILE), "first\n").expect("file");
+    let mut index = Repository::open(directory.path()).expect("open").index().expect("index");
+    index.add_path(Path::new(FILE)).expect("stage");
+    index.write().expect("index write");
+    let path = directory.path().to_str().expect("path").to_owned();
+    (directory, path)
+}
+
+#[test]
+fn a_written_identity_signs_the_next_commit() {
+    let home = tempfile::tempdir().expect("home");
+    run_with_home("written_identity_child", home.path());
+}
+
+#[test]
+#[ignore = "isolated global Git configuration"]
+fn written_identity_child() {
+    set_global_signing_value("user.name", "Written Person").expect("name");
+    set_global_signing_value("user.email", "written@example.test").expect("email");
+    let (_directory, path) = unborn_identity_repository();
+    let identity = get_commit_identity(&path, GitEnvironmentPolicy::ScrubInherited)
+        .expect("identity")
+        .expect("configured identity");
+    assert_eq!(identity.name, "Written Person");
+    let request = CommitRequest {
+        message: "first".to_owned(),
+        author: Signature {
+            name: identity.name,
+            email: identity.email,
+            timestamp: 1_700_000_000,
+            offset_minutes: 0,
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    let outcome =
+        create_commit(&path, &request, GitEnvironmentPolicy::ScrubInherited).expect("commit");
+    let repo = Repository::open(&path).expect("open");
+    let oid = git2::Oid::from_str(&outcome.commit_oid).expect("oid");
+    let commit = repo.find_commit(oid).expect("commit object");
+    assert_eq!(commit.committer().email().expect("committer"), "written@example.test");
+}
+
+#[test]
+fn an_included_identity_is_shown_with_its_source_and_kept() {
+    let home = tempfile::tempdir().expect("home");
+    std::fs::write(home.path().join("work.inc"), "[user]\n\tname = Included Person\n")
+        .expect("included file");
+    std::fs::write(home.path().join(".gitconfig"), "[include]\n\tpath = work.inc\n")
+        .expect("global config");
+    run_with_home("included_identity_child", home.path());
+}
+
+#[test]
+#[ignore = "isolated global Git configuration"]
+fn included_identity_child() {
+    let (_directory, path) = unborn_identity_repository();
+    let settings =
+        get_signing_settings(Some(&path), GitEnvironmentPolicy::ScrubInherited).expect("settings");
+    let name = settings.effective.expect("effective").name;
+    assert_eq!(name.value.as_deref(), Some("Included Person"));
+    assert_eq!(name.level.as_deref(), Some("include"));
+    assert!(matches!(
+        set_global_signing_value("user.name", "Other Person"),
+        Err(Error::SettingsEdit { reason: SettingsEditRejection::DefinedElsewhere, .. })
+    ));
+    let settings = get_signing_settings(None, GitEnvironmentPolicy::ScrubInherited)
+        .expect("settings after refusal");
+    assert_eq!(settings.global.identity.name.as_deref(), Some("Included Person"));
 }
 
 #[test]

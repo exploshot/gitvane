@@ -237,6 +237,7 @@ common-move-commit-down = Commit nach unten verschieben
 common-move-commit-up = Commit nach oben verschieben
 common-must-merge-first = Muss zuerst gemergt werden
 common-name = Name
+common-open-identity-settings = Name und E-Mail festlegen
 common-needs-attention = Braucht Aufmerksamkeit
 common-new-branch = Neuer Branch
 common-new-pull-request = Neuer Pull Request

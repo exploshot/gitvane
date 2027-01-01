@@ -9,6 +9,8 @@ LOCK_VARIABLE = 'NGG_HEAVY_RUSTC_LOCK'
 PACKAGE_VARIABLE = 'CARGO_PKG_NAME'
 JOBSERVER_VARIABLE = 'CARGO_MAKEFLAGS'
 CRATE_NAME_ARGUMENT = '--crate-name'
+CRATE_TYPE_ARGUMENT = '--crate-type'
+PROGRAM_CRATE_TYPE = 'bin'
 CARGO_PROBE_CRATE = '___'
 
 
@@ -16,6 +18,14 @@ def heavy(arguments, package, budgets):
     if package not in budgets or CRATE_NAME_ARGUMENT not in arguments:
         return False
     return arguments[arguments.index(CRATE_NAME_ARGUMENT) + 1] != CARGO_PROBE_CRATE
+
+
+def budget_name(arguments, package, budgets):
+    program = f'{package}/{PROGRAM_CRATE_TYPE}'
+    if program in budgets and CRATE_TYPE_ARGUMENT in arguments:
+        if arguments[arguments.index(CRATE_TYPE_ARGUMENT) + 1] == PROGRAM_CRATE_TYPE:
+            return program
+    return package
 
 
 def own_jobserver(threads):
@@ -36,7 +46,7 @@ def main(command):
         fcntl.flock(descriptor, fcntl.LOCK_EX)
         # The lock stays with the descriptor that rustc and its linker inherit.
         os.set_inheritable(descriptor, True)
-        os.environ[JOBSERVER_VARIABLE] = own_jobserver(threads[package])
+        os.environ[JOBSERVER_VARIABLE] = own_jobserver(threads[budget_name(command, package, threads)])
     os.execvp(command[0], command)
 
 

@@ -6,8 +6,10 @@ const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES = GIB
 // A 10.7 GiB lease was killed building gitvane-gpui with 2 threads
 // The daemon peaked at 3.74 GiB with 4 threads, gv is taken from it
+// The gitvane-gpui program peaked at 5.15 GiB with 2 threads
 const HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES: Record<string, number> = {
   'gitvane-gpui': 5 * GIB,
+  'gitvane-gpui/bin': 2.75 * GIB,
   'gitvane-cli': 1.25 * GIB,
   'gitvane-daemon': 1.25 * GIB,
 }

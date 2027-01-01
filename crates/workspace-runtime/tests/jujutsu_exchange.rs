@@ -3,7 +3,6 @@ use std::path::Path;
 use crate::jujutsu_repository::fixture::Fixture;
 use crate::jujutsu_repository::{Opened, commit_request};
 use git2::Oid;
-use jj_lib::object_id::ObjectId as _;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{
     AmendedAuthor, BranchCreateRequest, BranchDeleteRequest, BranchUpstreamRequest, FetchRequest,

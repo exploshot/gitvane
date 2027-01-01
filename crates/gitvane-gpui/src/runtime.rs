@@ -1554,7 +1554,9 @@ impl RepositoryRuntime {
     pub fn take_over_left_behind_runs(&self) -> RuntimeFuture<()> {
         let (cell, session) = (Arc::clone(&self.run_services), Arc::clone(&self.session));
         run_on(&self.handle, async move {
-            resolve_run_services(&cell, &session)?.take_over_left_behind().await;
+            if RunServices::any_waiting_run(&session.store(), |_| true).await? {
+                resolve_run_services(&cell, &session)?.take_over_left_behind().await;
+            }
             Ok(())
         })
     }

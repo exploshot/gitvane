@@ -128,10 +128,14 @@ impl RunServices {
         if !is_waiting(record.run.state)
             || own.lock().map_err(|_| persistence())?.contains(&run_id)
             || !self.in_reconciliation_scope(record)
-            || self.admit_record(record).is_err()
-            || self.admit_source(record).is_err()
-            || !self.is_left_behind(record)
         {
+            return Ok(());
+        }
+        if let Err(error) = self.admit_record(record).and_then(|()| self.admit_source(record)) {
+            tracing::info!(%error, %run_id, "a waiting agent run is skipped");
+            return Ok(());
+        }
+        if !self.is_left_behind(record) {
             return Ok(());
         }
         own.lock().map_err(|_| persistence())?.insert(run_id);

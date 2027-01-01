@@ -645,7 +645,15 @@ impl RunServices {
                         .await
                         .record_conflict(run_id, tokio::time::Instant::now());
                 }
-                _ => self.dispatch_backoff.lock().await.clear(run_id),
+                outcome => {
+                    let queued = matches!(outcome, Ok(run) if run.state == RunState::Queued);
+                    let mut backoff = self.dispatch_backoff.lock().await;
+                    if queued && backoff.waits_for_sign_in(run_id) {
+                        backoff.record_conflict(run_id, tokio::time::Instant::now());
+                    } else {
+                        backoff.clear(run_id);
+                    }
+                }
             }
             match dispatched {
                 Ok(run) => pending |= run.state == RunState::Queued,

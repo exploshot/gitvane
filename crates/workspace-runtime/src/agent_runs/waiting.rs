@@ -49,25 +49,39 @@ impl RunServices {
             }
         };
         permit.release_checkout_coordination().map_err(|_| persistence())?;
-        if abandoned && self.ends_when_abandoned(record).await? {
-            let failed = RunTransition::Failed(RunFailure::AppClosed);
-            let ended = self.terminal_transition(record, failed).await?;
-            drop(permit);
-            self.retain_active_worktree(ended).await?;
-            return Ok(false);
+        if abandoned {
+            permit = match self.end_abandoned(record, permit).await {
+                Ok(Some(kept)) => kept,
+                Ok(None) => return Ok(false),
+                Err(error) => {
+                    tracing::warn!(%error, "an abandoned agent run could not be ended");
+                    return Ok(false);
+                }
+            };
         }
         self.keep_waiting(run_id, Arc::new(permit))?;
         self.mark_own_run(run_id)?;
         Ok(true)
     }
 
-    async fn ends_when_abandoned(&self, record: &AgentRunRecord) -> Result<bool> {
+    async fn end_abandoned(
+        &self,
+        record: &AgentRunRecord,
+        permit: RepositoryLocalLeasePermit,
+    ) -> Result<Option<RepositoryLocalLeasePermit>> {
         let antigravity = model_family(AccountToolKind::Antigravity);
         let never_alone = self.account_package(record).is_ok_and(|package| {
             package.is_some_and(|package| package.model_family == antigravity)
         });
         let run_id = record.run.run_id.to_hex();
-        Ok(never_alone || self.store.get_flow_execution_for_run(run_id).await?.is_some())
+        if !never_alone && self.store.get_flow_execution_for_run(run_id).await?.is_none() {
+            return Ok(Some(permit));
+        }
+        let failed = RunTransition::Failed(RunFailure::AppClosed);
+        let ended = self.terminal_transition(record, failed).await?;
+        drop(permit);
+        self.retain_active_worktree(ended).await?;
+        Ok(None)
     }
 
     pub(super) async fn hold_waiting(&self, run_id: AgentRunId) -> Result<()> {

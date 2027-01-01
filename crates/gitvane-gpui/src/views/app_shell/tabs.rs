@@ -660,6 +660,22 @@ impl AppShell {
         );
     }
 
+    fn take_over_left_runs(&mut self, runtime: &RepositoryRuntime, cx: &mut Context<Self>) {
+        spawn_tracked_with(
+            self.dashboard.read(cx).jobs().clone(),
+            self.messages.clone(),
+            None,
+            JobTracking::finished(),
+            runtime.take_over_left_behind_runs(),
+            cx,
+            |shell, outcome, cx| {
+                if let Err(error) = outcome {
+                    shell.report(copy::LEFT_RUNS_NOT_CHECKED, error, cx);
+                }
+            },
+        );
+    }
+
     fn grants_restored(
         &mut self,
         runtime: &RepositoryRuntime,
@@ -667,7 +683,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let granted = match outcome {
-            Ok(()) => true,
+            Ok(()) => {
+                self.take_over_left_runs(runtime, cx);
+                true
+            }
             Err(error) => {
                 self.report(copy::GRANT_RESTORE_FAILED, error, cx);
                 false

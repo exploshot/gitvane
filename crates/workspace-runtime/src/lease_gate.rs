@@ -10,9 +10,8 @@ use crate::repository_leases::{
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
     LeaseError, LeaseId, LeaseService, PublicationPermit, RepositoryLeaseAcquire,
-    RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseHolder,
-    RepositoryLeasePermit, RepositoryMutationPermit, RepositoryReservation, WorktreeAuthority,
-    WorktreeHandle,
+    RepositoryLeaseControlRecord, RepositoryLeaseHolder, RepositoryLeasePermit,
+    RepositoryMutationPermit, RepositoryReservation, WorktreeAuthority, WorktreeHandle,
 };
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use rustix::io::Errno;

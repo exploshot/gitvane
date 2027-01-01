@@ -24,14 +24,17 @@ impl RunServices {
         if finishing {
             return Ok(false);
         }
+        Self::any_waiting_run(&self.store, |record| self.in_reconciliation_scope(record)).await
+    }
+
+    pub async fn any_waiting_run(
+        store: &SqlStore,
+        counts: impl Fn(&AgentRunRecord) -> bool + Send,
+    ) -> Result<bool> {
         let mut cursor = None;
         loop {
-            let page =
-                self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
-            if page.rows.iter().any(|record| {
-                matches!(record.run.state, RunState::Queued | RunState::WaitingForAccount)
-                    && self.in_reconciliation_scope(record)
-            }) {
+            let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
+            if page.rows.iter().any(|record| is_waiting(record.run.state) && counts(record)) {
                 return Ok(true);
             }
             if page.next_cursor.is_none() {

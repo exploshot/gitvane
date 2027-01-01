@@ -403,20 +403,29 @@ let
       ${busybox}/bin/sync
     fi
     step scratch-mount
-    ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
+    scratchDisk=/run/gitvane/scratch-disk
+    ${busybox}/bin/mkdir -p "$scratchDisk"
+    ${busybox}/bin/mount -t ext4 /dev/vdb "$scratchDisk"
+    step scratch-owner
+    # whoever owns the root of the disk could have replaced the store on it
+    [ "$(${busybox}/bin/stat -c %u "$scratchDisk")" = 0 ]
+    ${busybox}/bin/mkdir -p "$scratchDisk/scratch"
+    ${busybox}/bin/mount --bind "$scratchDisk/scratch" /scratch
     step scratch-permissions
     ${busybox}/bin/chown ${toString scratchDeviceUid}:${toString scratchDeviceGid} /dev/vdb
     ${busybox}/bin/chmod ${scratchDeviceMode} /dev/vdb
     ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
     ${busybox}/bin/chmod ${previewScratchMode} /scratch
     step store-directories
-    ${busybox}/bin/mkdir -p /run/gitvane/base-store /scratch/store-upper /scratch/store-work /scratch/nix-var
+    ${busybox}/bin/mkdir -p /run/gitvane/base-store "$scratchDisk/store-upper" "$scratchDisk/store-work" "$scratchDisk/nix-var"
     step store-var-bind
-    ${busybox}/bin/mount --bind /scratch/nix-var /nix/var
+    ${busybox}/bin/mount --bind "$scratchDisk/nix-var" /nix/var
     step store-base-bind
     ${busybox}/bin/mount --bind /nix/store /run/gitvane/base-store
     step store-overlay
-    ${busybox}/bin/mount -t overlay overlay -o lowerdir=/run/gitvane/base-store,upperdir=/scratch/store-upper,workdir=/scratch/store-work /nix/store
+    ${busybox}/bin/mount -t overlay overlay -o "lowerdir=/run/gitvane/base-store,upperdir=$scratchDisk/store-upper,workdir=$scratchDisk/store-work" /nix/store
+    step scratch-hide
+    ${busybox}/bin/umount "$scratchDisk"
     step optional-layers
     ${lib.concatMapStringsSep "\n    " (runtime: ''
       if [ -b ${runtime.device} ]; then

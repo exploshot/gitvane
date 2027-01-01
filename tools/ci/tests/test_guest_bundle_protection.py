@@ -306,7 +306,7 @@ class GuestBundleHarnessSourceTests(unittest.TestCase):
         self.assertGreater(uid, 0)
         self.assertGreater(gid, 0)
         self.assertEqual(mode, 0)
-        mount = image.index('${busybox}/bin/mount -t ext4 /dev/vdb /scratch')
+        mount = image.index('${busybox}/bin/mount -t ext4 /dev/vdb "$scratchDisk"')
         owner = image.index('${busybox}/bin/chown ${toString scratchDeviceUid}:${toString scratchDeviceGid} /dev/vdb', mount)
         permissions = image.index('${busybox}/bin/chmod ${scratchDeviceMode} /dev/vdb', owner)
         ready = image.index('${busybox}/bin/touch /run/gitvane/runtime-ready', permissions)

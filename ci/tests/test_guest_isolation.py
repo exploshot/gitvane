@@ -27,6 +27,19 @@ class GuestIsolationTests(unittest.TestCase):
         self.assertIn('chmod ${temporaryMode} /tmp', image)
         self.assertIn('root/bin/chown', image)
 
+    def test_the_store_layers_lie_outside_the_folder_of_the_preview_user(self):
+        runtime = DEFINITION.read_text().split('writeScript "gitvane-runtime-mount"', 1)[1].split("\n  '';", 1)[0]
+        steps = [runtime.index(step) for step in (
+            'mount -t ext4 /dev/vdb "$scratchDisk"',
+            '[ "$(${busybox}/bin/stat -c %u "$scratchDisk")" = 0 ]',
+            'mount --bind "$scratchDisk/scratch" /scratch',
+            'chown ${toString previewUid}:${toString previewGid} /scratch',
+            'upperdir=$scratchDisk/store-upper,workdir=$scratchDisk/store-work',
+            'umount "$scratchDisk"',
+            'touch /run/gitvane/runtime-ready')]
+        self.assertEqual(steps, sorted(steps))
+        self.assertNotIn('/scratch/', runtime.replace('"$scratchDisk/scratch"', ''))
+
     def test_guest_runs_package_scripts_and_resolves_localhost(self):
         image = DEFINITION.read_text()
         self.assertIn('ln -s ${busybox}/bin/env root/usr/bin/env', image)

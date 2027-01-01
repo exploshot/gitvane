@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use git2::{Branch, BranchType, Direction, ErrorCode, ObjectType, Oid, Repository};
+use git2::{Branch, Direction, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
 
@@ -13,6 +13,7 @@ const HEAD_SUFFIX: &str = "HEAD";
 const CONVENTIONAL_DEFAULT_BRANCHES: [&str; 2] = ["main", "master"];
 const LOCAL_REMOTE_MARKER: &str = ".";
 const GLOB_SUFFIX: char = '*';
+const TAG_REF_PREFIX: &str = "refs/tags/";
 const BRANCH_CONFIG_SECTION: &str = "branch";
 const BRANCH_REMOTE_KEY: &str = "remote";
 const BRANCH_MERGE_KEY: &str = "merge";
@@ -169,6 +170,14 @@ fn list_refs(repo_path: &str, listing: Listing) -> Result<Vec<BranchRef>, Error>
     Ok(refs)
 }
 
+fn branches_under<'repo>(
+    repo: &'repo Repository,
+    prefix: &str,
+) -> Result<impl Iterator<Item = Result<Branch<'repo>, git2::Error>>, git2::Error> {
+    let references = repo.references_glob(&format!("{prefix}{GLOB_SUFFIX}"))?;
+    Ok(references.map(|reference| reference.map(Branch::wrap)))
+}
+
 fn collect_local_branches(
     repo: &Repository,
     tracking: &TrackingIndex,
@@ -176,15 +185,15 @@ fn collect_local_branches(
     listing: Listing,
 ) -> Result<(), Error> {
     let limit = listing.limit();
-    let branches =
-        repo.branches(Some(BranchType::Local)).map_err(|err| git_err("branches_local", err))?;
+    let branches = branches_under(repo, LOCAL_BRANCH_REF_PREFIX)
+        .map_err(|err| git_err("branches_local", err))?;
     let mut tracked = Vec::new();
 
     for entry in branches {
         if out.len() >= limit {
             break;
         }
-        let (branch, _) = entry.map_err(|err| git_err("branches_local_next", err))?;
+        let branch = entry.map_err(|err| git_err("branches_local_next", err))?;
         let Some((name, full_name, target)) = branch_identity(&branch)? else {
             continue;
         };
@@ -315,14 +324,14 @@ fn collect_remote_branches(
     out: &mut Vec<BranchRef>,
     limit: usize,
 ) -> Result<(), Error> {
-    let branches =
-        repo.branches(Some(BranchType::Remote)).map_err(|err| git_err("branches_remote", err))?;
+    let branches = branches_under(repo, REMOTE_BRANCH_REF_PREFIX)
+        .map_err(|err| git_err("branches_remote", err))?;
 
     for entry in branches {
         if out.len() >= limit {
             break;
         }
-        let (branch, _) = entry.map_err(|err| git_err("branches_remote_next", err))?;
+        let branch = entry.map_err(|err| git_err("branches_remote_next", err))?;
         let Some((name, full_name, target)) = branch_identity(&branch)? else {
             continue;
         };
@@ -345,13 +354,16 @@ fn collect_remote_branches(
 }
 
 fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error> {
-    let tag_names = repo.tag_names(None).map_err(|err| git_err("tag_names", err))?;
+    let references = repo
+        .references_glob(&format!("{TAG_REF_PREFIX}{GLOB_SUFFIX}"))
+        .map_err(|err| git_err("tag_names", err))?;
 
-    for name in tag_names.iter() {
-        let name = name.map_err(|err| git_err("tag_name", err))?;
-        let full_name = format!("refs/tags/{name}");
-        let reference =
-            repo.find_reference(&full_name).map_err(|err| git_err("find_tag_reference", err))?;
+    for reference in references {
+        let reference = reference.map_err(|err| git_err("find_tag_reference", err))?;
+        let full_name = reference.name().map_err(|err| git_err("tag_name", err))?.to_owned();
+        let Some(name) = full_name.strip_prefix(TAG_REF_PREFIX).map(str::to_owned) else {
+            continue;
+        };
         let object = reference.peel(ObjectType::Any).map_err(|err| git_err("tag_peel", err))?;
         let Some(commit) = object.as_commit() else {
             continue;
@@ -359,7 +371,7 @@ fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error
         let target = commit.id();
 
         out.push(BranchRef {
-            name: name.to_string(),
+            name,
             full_name,
             kind: RefKind::Tag,
             remote_name: None,

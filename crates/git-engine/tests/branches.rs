@@ -90,3 +90,34 @@ fn non_commit_tag_is_skipped_while_commit_refs_remain_available()
     assert_eq!(remote.remote_name.as_deref(), Some("team/fork"));
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn a_branch_listing_opens_no_ref_outside_branches_and_tags()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TestDirectory::new("branch-listing-opens-no-other-ref")?;
+    let repo = Repository::init(directory.path())?;
+    create_commit(&repo)?;
+    drop(repo);
+    let namespace = directory.path().join(".git/refs/ngg/undo");
+    std::fs::create_dir_all(&namespace)?;
+    let fifo = directory.path().join("probe");
+    let raw = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(fifo.as_os_str()))?;
+    assert_eq!(unsafe { libc::mkfifo(raw.as_ptr(), 0o600) }, 0);
+    std::os::unix::fs::symlink(&fifo, namespace.join("probe"))?;
+    let (opened, opens) = std::sync::mpsc::channel();
+    let watched = fifo.clone();
+    let writer = std::thread::spawn(move || {
+        let end = std::fs::OpenOptions::new().write(true).open(watched);
+        let _ = opened.send(end.is_ok());
+    });
+
+    let listed = git_engine::list_branch_refs(directory.path().to_str().ok_or("path")?)?;
+
+    assert!(!listed.is_empty());
+    assert!(opens.recv_timeout(std::time::Duration::from_millis(500)).is_err());
+    let _reader = std::fs::File::open(&fifo)?;
+    assert!(opens.recv()?);
+    writer.join().map_err(|_| "writer")?;
+    Ok(())
+}

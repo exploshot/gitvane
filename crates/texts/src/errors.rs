@@ -5,14 +5,14 @@ use crate::{Language, Text, copy, language};
 include!(concat!(env!("OUT_DIR"), "/errors.rs"));
 
 pub fn error_note(code: &str, class: ErrorClass, message: &str) -> &'static str {
-    match german(message).or_else(|| german(code)) {
+    match german_note(message).or_else(|| german_note(code)) {
         Some(note) => note,
         None => class_note(class).as_str(),
     }
 }
 
 pub fn shown(sentence: &str) -> &str {
-    match (language(), german(sentence)) {
+    match (language(), german_note(sentence)) {
         (Language::German, Some(note)) => note,
         _ => sentence,
     }
@@ -22,7 +22,7 @@ pub fn shown_reason(reason: impl ToString) -> String {
     shown(&reason.to_string()).to_owned()
 }
 
-fn german(sentence: &str) -> Option<&'static str> {
+pub(crate) fn german_note(sentence: &str) -> Option<&'static str> {
     let slug = slug(sentence);
     let found = GERMAN_NOTES.binary_search_by_key(&slug.as_str(), |(key, _)| *key).ok()?;
     Some(GERMAN_NOTES[found].1)

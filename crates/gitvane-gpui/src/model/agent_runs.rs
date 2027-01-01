@@ -422,7 +422,9 @@ pub fn failure_line(failure: &RunFailure) -> String {
         RunFailure::AgentCliExited { code, .. } => return copy::agent_runs_cli_exit(*code),
         RunFailure::UserLayerBaseIncompatible => copy::AGENT_RUN_FAILURE_USER_LAYER,
         RunFailure::StagedBundleMismatch { .. } => copy::AGENT_RUN_FAILURE_BUNDLE_MISMATCH,
-        RunFailure::RunnerHostRejected { cause } => return escape_control(&cause.to_string()),
+        RunFailure::RunnerHostRejected { cause } => {
+            return escape_control(&texts::outcomes::host_failure(cause));
+        }
         RunFailure::RunnerLost
         | RunFailure::RunnerStageFailed { .. }
         | RunFailure::RunnerFailed => copy::AGENT_RUN_FAILURE_RUNNER,

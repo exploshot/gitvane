@@ -21,6 +21,11 @@ pub fn build_table(source: &Path, output: &Path) -> Result<(), Error> {
     fs::write(output, table(&source)?).map_err(|error| file(output, &error))
 }
 
+pub fn build_german(source: &Path, output: &Path) -> Result<(), Error> {
+    let source = fs::read_to_string(source).map_err(|error| file(source, &error))?;
+    fs::write(output, generate(&source, "")?).map_err(|error| file(output, &error))
+}
+
 fn table(source: &str) -> Result<String, Error> {
     let mut rows = String::new();
     for (key, message) in &parse(source)? {

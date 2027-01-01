@@ -136,6 +136,13 @@ fn remote_next_steps(code: &str, refused: Option<&IpcRefusal>) -> &'static str {
     }
 }
 
+fn told(error: &Error) -> String {
+    match texts::sentences::of(error) {
+        Some(sentence) => sentence.trim_end_matches('.').to_owned(),
+        None => error.to_string(),
+    }
+}
+
 fn with_error_hint(error: &Error, message: String) -> String {
     match error {
         Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen } => {
@@ -381,13 +388,20 @@ impl Failure {
         }
     }
 
+    pub fn shown(&self) -> String {
+        match self.as_error().and_then(texts::sentences::of) {
+            Some(_) => views::told(&self.message()),
+            None => views::error(self.code(), self.class(), &self.message()),
+        }
+    }
+
     pub fn message(&self) -> String {
         match self {
             Self::Local(error) => {
-                with_error_hint(error, with_next_steps(error.code(), error.to_string()))
+                with_error_hint(error, with_next_steps(error.code(), told(error)))
             }
             Self::LocalWithWarning { error, .. } => {
-                with_error_hint(error, with_next_steps(error.code(), error.to_string()))
+                with_error_hint(error, with_next_steps(error.code(), told(error)))
             }
             Self::GitProcess { error, .. } => error.to_string(),
             Self::Remote { code, message, .. } => with_next_steps(code, message.clone()),
@@ -707,11 +721,7 @@ impl Output {
     }
 
     pub fn with_partial_failure(mut self, failure: Failure) -> Self {
-        self.stderr.get_or_insert_default().push_str(&views::error(
-            failure.code(),
-            failure.class(),
-            &failure.message(),
-        ));
+        self.stderr.get_or_insert_default().push_str(&failure.shown());
         self.failure = Some(failure);
         self
     }

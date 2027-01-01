@@ -309,10 +309,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
                         gitvane_cli::output::terminal_safe(stderr),
                     )?;
                 } else {
-                    write_error(
-                        std::io::stderr().lock(),
-                        views::error(failure.code(), failure.class(), &failure.message()),
-                    )?;
+                    write_error(std::io::stderr().lock(), failure.shown())?;
                 }
                 if let Some(warning) = failure.warning() {
                     write_warning(Some(warning))?;
@@ -374,10 +371,7 @@ fn write_failure(json: bool, failure: &Failure) -> Result<(), Error> {
     if json {
         write_output(std::io::stdout().lock(), &json_line(&Reply::failure(failure))?)
     } else {
-        write_error(
-            std::io::stderr().lock(),
-            views::error(failure.code(), failure.class(), &failure.message()),
-        )
+        write_error(std::io::stderr().lock(), failure.shown())
     }
 }
 

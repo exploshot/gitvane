@@ -1,10 +1,12 @@
+use shared_errors::{HostFailureCause, HostProblem, ReleaseRejection};
 use shared_types::account_registry::{ConfiguredModel, ModelKeyCheck};
 use shared_types::bisect::BisectRunStop;
 use shared_types::subtree::SubtreeProvenanceSkips;
 use shared_types::text_safety::sanitize;
 use shared_types::{PullRequestBranch, PullRequestHeadSource, UndoRefEffect};
 
-use crate::copy;
+use crate::sentences::{german, machine_refusal};
+use crate::{Language, copy, language};
 
 const LIST_SEPARATOR: &str = ", ";
 
@@ -97,5 +99,82 @@ pub fn key_check(check: &ModelKeyCheck) -> String {
         ConfiguredModel::NotChecked | ConfiguredModel::Found => accepted,
         ConfiguredModel::Missing => copy::key_check_model_missing(accepted),
         ConfiguredModel::WithoutTools => copy::key_check_without_tools(accepted),
+    }
+}
+
+pub fn release_rejection(reason: &ReleaseRejection) -> String {
+    if language() == Language::English {
+        return reason.to_string();
+    }
+    match reason {
+        ReleaseRejection::PlanChanged {} => german::RELEASE_PLAN_CHANGED.to_owned(),
+        ReleaseRejection::ApprovalNeeded {} => german::RELEASE_APPROVAL_NEEDED.to_owned(),
+        ReleaseRejection::Moved { ref_name } => german::release_moved(ref_name),
+        ReleaseRejection::AddressChanged { remote } => german::release_address_changed(remote),
+        ReleaseRejection::TargetCheckedOut { branch, path } => {
+            german::release_target_checked_out(branch, path)
+        }
+        ReleaseRejection::BranchMissing { branch } => german::release_branch_missing(branch),
+        ReleaseRejection::Diverged { branch, local, remote } => {
+            german::release_diverged(branch, local, remote)
+        }
+        ReleaseRejection::NotFastForward { from, to } => german::release_not_fast_forward(to, from),
+        ReleaseRejection::MergeChanged { branch } => german::release_merge_changed(branch),
+        ReleaseRejection::ConflictOpen { branch, worktree_path } => {
+            german::release_conflict_open(branch, worktree_path)
+        }
+        ReleaseRejection::TagExists { tag, object } => german::release_tag_exists(tag, object),
+        ReleaseRejection::UnsafeFetch { remote } => german::release_unsafe_fetch(remote),
+        ReleaseRejection::PushRefused { ref_name, detail } => {
+            german::release_push_refused(ref_name, detail)
+        }
+        ReleaseRejection::HookRefused { ref_name, detail } => {
+            german::release_hook_refused(ref_name, detail)
+        }
+        ReleaseRejection::CommandNotApproved { node_id, .. } => {
+            german::release_command_not_approved(node_id)
+        }
+        ReleaseRejection::CommandFailed {} => german::RELEASE_COMMAND_FAILED.to_owned(),
+        ReleaseRejection::TargetReplaced { branch, released, found } => {
+            german::release_target_replaced(branch, found, released)
+        }
+        ReleaseRejection::TargetNotMerged { branch, released, found } => {
+            german::release_target_not_merged(branch, found, released)
+        }
+        ReleaseRejection::TooManyCommits { ref_name, total } => {
+            german::release_too_many_commits(ref_name, total)
+        }
+    }
+}
+
+pub fn host_failure(cause: &HostFailureCause) -> String {
+    if language() == Language::English {
+        return cause.to_string();
+    }
+    let path = match cause.shown_path() {
+        Some(path) => path,
+        None => german::HOST_WORKING_FOLDER.to_owned(),
+    };
+    let problem = match cause.problem() {
+        HostProblem::LinkLoop => german::host_link_loop(path),
+        HostProblem::LinkOutside => german::host_link_outside(path),
+        HostProblem::LinkIntoGitData => german::host_link_git_data(path),
+        HostProblem::UnsupportedType => german::host_unsupported_type(path),
+        HostProblem::HardLink => german::host_hard_link(path),
+        HostProblem::OtherMount => german::host_other_mount(path),
+        HostProblem::Changed => german::host_changed(path),
+        HostProblem::Unreadable(None) => german::host_unreadable(path),
+        HostProblem::Unreadable(Some(code)) => {
+            german::host_unreadable_because(path, std::io::Error::from_raw_os_error(code))
+        }
+        HostProblem::HoldsCheckout => german::HOST_HOLDS_CHECKOUT.to_owned(),
+        HostProblem::ForeignFolder => german::HOST_FOREIGN_FOLDER.to_owned(),
+        HostProblem::PathUnusable => german::HOST_PATH_UNUSABLE.to_owned(),
+        HostProblem::Refused(reason) => machine_refusal(reason),
+        HostProblem::StepFailed => german::HOST_STEP_FAILED.to_owned(),
+    };
+    match cause.is_before_start() {
+        true => german::host_not_started(problem),
+        false => german::host_stopped(problem),
     }
 }

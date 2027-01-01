@@ -405,7 +405,7 @@ impl fmt::Display for HostLayer {
     }
 }
 
-const BYTES_PER_MEGABYTE: u64 = 1_000_000;
+pub const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
 impl fmt::Display for MicroVmRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -721,10 +721,27 @@ impl HostFailureCause {
 
 const PATH_CUT: &str = "...";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostProblem<'a> {
+    LinkLoop,
+    LinkOutside,
+    LinkIntoGitData,
+    UnsupportedType,
+    HardLink,
+    OtherMount,
+    Changed,
+    Unreadable(Option<i32>),
+    HoldsCheckout,
+    ForeignFolder,
+    PathUnusable,
+    Refused(&'a MicroVmRefusal),
+    StepFailed,
+}
+
 impl HostFailureCause {
-    fn shown_path(&self) -> String {
+    pub fn shown_path(&self) -> Option<String> {
         if self.relative_path.is_empty() {
-            return "the working folder of the run".to_owned();
+            return None;
         }
         let mut shown = String::from("`");
         for character in String::from_utf8_lossy(&self.relative_path).chars() {
@@ -738,45 +755,33 @@ impl HostFailureCause {
             shown.push_str(PATH_CUT);
         }
         shown.push('`');
-        shown
+        Some(shown)
     }
-}
 
-impl fmt::Display for HostFailureCause {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self.phase {
+    pub fn is_before_start(&self) -> bool {
+        matches!(
+            self.phase,
             MicroVmStage::Preflight
-            | MicroVmStage::Artifact
-            | MicroVmStage::Mount
-            | MicroVmStage::Boot
-            | MicroVmStage::Handshake => "GitVane did not start the agent: ",
-            _ => "GitVane stopped the agent: ",
-        })?;
-        let path = self.shown_path();
+                | MicroVmStage::Artifact
+                | MicroVmStage::Mount
+                | MicroVmStage::Boot
+                | MicroVmStage::Handshake
+        )
+    }
+
+    pub fn problem(&self) -> HostProblem<'_> {
         let is_link =
             self.observed.is_some_and(|found| found.file_type == Some(HostFileType::Symlink));
         match self.predicate {
             HostPredicate::SupportedType if is_link && self.os_error.is_some() => {
-                write!(formatter, "the link {path} leads through too many other links")
+                HostProblem::LinkLoop
             }
-            HostPredicate::SupportedType if is_link => {
-                write!(formatter, "the link {path} points outside the repository")
-            }
-            HostPredicate::GitDataLink => {
-                write!(formatter, "the link {path} points into the Git data of the run")
-            }
-            HostPredicate::SupportedType => {
-                write!(formatter, "{path} is not a file, a folder or a link")
-            }
-            HostPredicate::SingleLink => {
-                write!(formatter, "the file {path} is shared with another place (hard link)")
-            }
-            HostPredicate::SameDevice | HostPredicate::SameMount => {
-                write!(formatter, "{path} is on another disk or mount")
-            }
-            HostPredicate::SameIdentity => {
-                write!(formatter, "{path} changed while GitVane checked it")
-            }
+            HostPredicate::SupportedType if is_link => HostProblem::LinkOutside,
+            HostPredicate::GitDataLink => HostProblem::LinkIntoGitData,
+            HostPredicate::SupportedType => HostProblem::UnsupportedType,
+            HostPredicate::SingleLink => HostProblem::HardLink,
+            HostPredicate::SameDevice | HostPredicate::SameMount => HostProblem::OtherMount,
+            HostPredicate::SameIdentity => HostProblem::Changed,
             HostPredicate::Open
             | HostPredicate::Metadata
             | HostPredicate::ReadDirectory
@@ -784,27 +789,66 @@ impl fmt::Display for HostFailureCause {
             | HostPredicate::Canonicalize
                 if self.operation != HostOperation::Egress =>
             {
-                write!(formatter, "GitVane could not read {path}")?;
-                match self.os_error {
-                    Some(code) => {
-                        write!(formatter, ": {}", std::io::Error::from_raw_os_error(code))
-                    }
-                    None => Ok(()),
-                }
+                HostProblem::Unreadable(self.os_error)
             }
-            HostPredicate::CheckoutDisjoint => formatter
-                .write_str("the working folder of the run contains the repository you have open"),
-            HostPredicate::WorktreeOwner => formatter
-                .write_str("the working folder of the run is not the one GitVane created for it"),
-            HostPredicate::Utf8Path | HostPredicate::AbsolutePath => {
-                formatter.write_str("the path of the repository cannot be used")
-            }
+            HostPredicate::CheckoutDisjoint => HostProblem::HoldsCheckout,
+            HostPredicate::WorktreeOwner => HostProblem::ForeignFolder,
+            HostPredicate::Utf8Path | HostPredicate::AbsolutePath => HostProblem::PathUnusable,
             _ => match &self.source {
                 HostFailureSource::Refused(reason) if *reason != MicroVmRefusal::UnsafeWorktree => {
-                    write!(formatter, "{reason}")
+                    HostProblem::Refused(reason)
                 }
-                _ => formatter.write_str("a step of GitVane on this computer failed"),
+                _ => HostProblem::StepFailed,
             },
+        }
+    }
+}
+
+impl fmt::Display for HostFailureCause {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self.is_before_start() {
+            true => "GitVane did not start the agent: ",
+            false => "GitVane stopped the agent: ",
+        })?;
+        let path = match self.shown_path() {
+            Some(path) => path,
+            None => "the working folder of the run".to_owned(),
+        };
+        match self.problem() {
+            HostProblem::LinkLoop => {
+                write!(formatter, "the link {path} leads through too many other links")
+            }
+            HostProblem::LinkOutside => {
+                write!(formatter, "the link {path} points outside the repository")
+            }
+            HostProblem::LinkIntoGitData => {
+                write!(formatter, "the link {path} points into the Git data of the run")
+            }
+            HostProblem::UnsupportedType => {
+                write!(formatter, "{path} is not a file, a folder or a link")
+            }
+            HostProblem::HardLink => {
+                write!(formatter, "the file {path} is shared with another place (hard link)")
+            }
+            HostProblem::OtherMount => write!(formatter, "{path} is on another disk or mount"),
+            HostProblem::Changed => write!(formatter, "{path} changed while GitVane checked it"),
+            HostProblem::Unreadable(None) => write!(formatter, "GitVane could not read {path}"),
+            HostProblem::Unreadable(Some(code)) => write!(
+                formatter,
+                "GitVane could not read {path}: {}",
+                std::io::Error::from_raw_os_error(code)
+            ),
+            HostProblem::HoldsCheckout => formatter
+                .write_str("the working folder of the run contains the repository you have open"),
+            HostProblem::ForeignFolder => formatter
+                .write_str("the working folder of the run is not the one GitVane created for it"),
+            HostProblem::PathUnusable => {
+                formatter.write_str("the path of the repository cannot be used")
+            }
+            HostProblem::Refused(reason) => write!(formatter, "{reason}"),
+            HostProblem::StepFailed => {
+                formatter.write_str("a step of GitVane on this computer failed")
+            }
         }
     }
 }

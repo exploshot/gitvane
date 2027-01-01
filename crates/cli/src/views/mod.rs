@@ -151,6 +151,10 @@ pub fn error(code: &str, class: ErrorClass, message: &str) -> String {
     }
 }
 
+pub fn told(sentence: &str) -> String {
+    format!("{} {}\n", copy::ERROR_LEAD, sanitize(sentence))
+}
+
 pub fn render_table<const C: usize>(
     title: &str,
     headers: [&str; C],

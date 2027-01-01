@@ -230,7 +230,7 @@ impl ReleaseStartModel {
         self.preview
             .iter()
             .flat_map(|(preview, _)| &preview.blocks)
-            .map(|block| block.reason.to_string())
+            .map(|block| texts::outcomes::release_rejection(&block.reason))
             .collect()
     }
 
@@ -239,7 +239,7 @@ impl ReleaseStartModel {
             .preview
             .iter()
             .flat_map(|(preview, _)| &preview.notices)
-            .map(|notice| notice.reason.to_string())
+            .map(|notice| texts::outcomes::release_rejection(&notice.reason))
             .collect();
         if !lines.is_empty() {
             let hint = if self.tags_server_commit() {

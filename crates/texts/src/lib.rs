@@ -9,11 +9,12 @@ mod language;
 pub mod outcomes;
 mod pattern;
 pub mod preview;
+pub mod sentences;
 
 pub mod copy {
     include!(concat!(env!("OUT_DIR"), "/texts.rs"));
 }
 
-pub use generate::{build, build_table, generate};
+pub use generate::{build, build_german, build_table, generate};
 pub use language::{Caption, Entry, Label, Language, Number, Text, language, set_language};
 pub use pattern::{ATTRIBUTES, Message, Part, parse};

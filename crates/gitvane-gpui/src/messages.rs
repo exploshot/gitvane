@@ -186,6 +186,8 @@ pub fn failure_detail(error: &Error) -> String {
         copy::AGENT_RUNS_RERUN_FLOW_OWNED.to_owned()
     } else if let Error::SwitchMutationRefused { reason, .. } = error {
         copy::switch_refusal_detail(reason)
+    } else if let Some(sentence) = texts::sentences::of(error) {
+        sentence
     } else {
         error.to_string()
     }
@@ -225,7 +227,7 @@ pub fn failure_note(error: &Error) -> String {
             output_note(copy::HOOK_REFUSED.as_str(), stderr)
         }
         refused if refused.code() == PUSH_REJECTED_CODE => {
-            let reason = escape_control(&plain_line(&refused.to_string()));
+            let reason = escape_control(&plain_line(&failure_detail(refused)));
             copy::push_refused(copy::as_sentence(&reason))
         }
         Error::SubtreeMutationRefused { reason, .. } if language() == Language::English => {

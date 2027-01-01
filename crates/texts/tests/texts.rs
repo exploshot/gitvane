@@ -1,9 +1,12 @@
 use std::fs;
 use std::path::Path;
 
-use shared_errors::{ErrorClass, canonical_error_code};
+use shared_errors::{
+    Error, ErrorClass, HostFailureCause, HostOperation, HostPredicate, MicroVmStage,
+    ReleaseRejection, canonical_error_code,
+};
 use texts::errors::{error_note, slug};
-use texts::{Entry, Label, Language, Text, generate, parse, set_language};
+use texts::{Entry, Label, Language, Text, generate, outcomes, parse, sentences, set_language};
 
 const LOCALE_ROOTS: [&str; 3] = ["locales", "../cli/locales", "../gitvane-gpui/locales"];
 const NOTES_FILE: &str = "locales/errors/de.ftl";
@@ -88,9 +91,25 @@ fn a_wrong_translation_or_file_is_refused() {
 #[test]
 fn a_text_follows_the_language() {
     let text = Text::new(&ENTRY);
+    let missing = Error::MergeConflict { head_oid: "1".into(), paths: vec!["a".into()] };
+    let moved = ReleaseRejection::Moved { ref_name: "main".into() };
+    let step = MicroVmStage::Mount;
+    let link = HostFailureCause::new(HostOperation::Scan, step, HostPredicate::GitDataLink)
+        .at_path(b"docs");
     assert_eq!(text.as_str(), "Hello");
+    assert_eq!(sentences::of(&missing), None);
+    assert_eq!(outcomes::release_rejection(&moved), moved.to_string());
+    assert_eq!(outcomes::host_failure(&link), link.to_string());
     set_language(Language::German);
     assert_eq!(text.to_owned(), "Hallo");
+    let conflict = sentences::of(&missing).unwrap();
+    assert!(conflict.starts_with("Der Merge hält wegen Konflikten in a an."), "{conflict}");
+    let full = sentences::of(&Error::Validation { reason: "the disk is full".into() });
+    assert_eq!(full.as_deref(), Some("Die Festplatte ist voll."));
+    let moved = outcomes::release_rejection(&moved);
+    assert_eq!(moved, "main wurde seit der Freigabe verschoben.");
+    let link = outcomes::host_failure(&link);
+    assert!(link.ends_with("Der Link `docs` zeigt in die Git-Daten des Runs."), "{link}");
     set_language(Language::English);
 }
 

@@ -170,8 +170,7 @@ fn a_changed_uasset_shows_its_thumbnail_and_table_in_the_diff() {
     repository_mount::wait_until(window, "uasset preview never rendered", |window| {
         support::bounds(window, UASSET_COMPARE_SELECTOR.to_owned()).is_some()
     });
-    assert!(
-        support::bounds(window, UASSET_TABLE_SELECTOR.to_owned()).is_some(),
-        "the asset metadata table never rendered"
-    );
+    repository_mount::wait_until(window, "the asset metadata table never rendered", |window| {
+        support::bounds(window, UASSET_TABLE_SELECTOR.to_owned()).is_some()
+    });
 }

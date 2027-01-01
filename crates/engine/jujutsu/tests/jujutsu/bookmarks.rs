@@ -122,6 +122,39 @@ fn a_bookmark_that_exists_moved_or_has_no_git_name_stays_as_it_is() {
 }
 
 #[test]
+fn a_followed_bookmark_takes_a_name_below_its_old_one_and_follows_nothing_more() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First");
+    fixture.bookmark("a..b", &first);
+    let first = first.id().hex();
+    let root = fixture.root();
+    create(root, "topic", &first).unwrap();
+    let remote = root.join(".git/refs/remotes/origin");
+    std::fs::create_dir_all(&remote).unwrap();
+    std::fs::write(remote.join("topic"), format!("{first}\n")).unwrap();
+    let exchange = || {
+        let repository = JujutsuRepository::open_to_write(root, None).unwrap();
+        repository.exchange_references(JujutsuExchange::Everything).unwrap().1
+    };
+    assert_eq!(exchange(), ["a..b"]);
+    let (name, remote) = ("topic".to_owned(), "origin".to_owned());
+    write(root, JujutsuBookmarkChange::Track { name, remote }).unwrap();
+
+    let (from, to) = ("topic".to_owned(), "topic/x".to_owned());
+    write(root, JujutsuBookmarkChange::Rename { from, to }).unwrap();
+    let held = [("a..b".to_owned(), first.clone()), ("topic/x".to_owned(), first.clone())];
+    assert_eq!(bookmarks(root), held);
+    let reference = root.join(".git/refs/heads/topic/x");
+    assert_eq!(std::fs::read_to_string(reference).unwrap().trim(), first);
+    let index = tempfile::tempdir().unwrap();
+    let references =
+        JujutsuRepository::open(root, index.path()).unwrap().references(&|| Ok(())).unwrap();
+    assert!(references.iter().any(|found| found.branch.full_name == "refs/remotes/origin/topic"));
+    assert!(references.iter().all(|found| found.branch.upstream.is_none()));
+}
+
+#[test]
 fn a_branch_moved_in_git_leaves_its_old_commit_named_in_the_history() {
     let mut fixture = Fixture::beside_git();
     fixture.write(NOTE, "one\n");

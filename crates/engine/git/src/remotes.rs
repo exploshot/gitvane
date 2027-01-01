@@ -1908,7 +1908,10 @@ fn fetch_remote_inner(
     }
     refuse_checked_out_fetch_destination(&repo, &refspecs)?;
     if cancelled() {
-        return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
+        return Ok((
+            FetchOutcome { remote_name, updates: Vec::new(), not_in_git: Vec::new() },
+            false,
+        ));
     }
     let configured_remote = match repo.find_remote(&remote_name) {
         _ if direct => None,
@@ -1994,7 +1997,10 @@ fn fetch_remote_inner(
         if let Err(err) = transferred {
             if interrupted.get() || cancelled() {
                 session.release()?;
-                return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
+                return Ok((
+                    FetchOutcome { remote_name, updates: updates.take(), not_in_git: Vec::new() },
+                    false,
+                ));
             }
             return Err(session.error(OP_FETCH, err));
         }
@@ -2002,7 +2008,10 @@ fn fetch_remote_inner(
         session.authenticated()?;
     }
     if cancelled() {
-        return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
+        return Ok((
+            FetchOutcome { remote_name, updates: updates.take(), not_in_git: Vec::new() },
+            false,
+        ));
     }
     if let Some(checkpoint) = checkpoint {
         let loaded: Vec<String> = remote
@@ -2073,7 +2082,7 @@ fn fetch_remote_inner(
     if history == History::Full && repo.is_shallow() {
         return Err(Error::HistoryStillCut);
     }
-    Ok((FetchOutcome { remote_name, updates: recorded }, true))
+    Ok((FetchOutcome { remote_name, updates: recorded, not_in_git: Vec::new() }, true))
 }
 
 fn fetches_private_refs(refspecs: &[String]) -> bool {

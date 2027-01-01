@@ -539,7 +539,9 @@ impl CommandPlan {
         }))?;
         let report =
             CommandReport::info(copy::fetch_done(&outcome.remote_name, outcome.updates.len()));
-        Ok(CommandReport { fetched: true, ..report })
+        let details = Vec::from_iter(not_in_git(&outcome.not_in_git));
+        let tone = if details.is_empty() { report.tone } else { MessageSeverity::Warning };
+        Ok(CommandReport { tone, details, fetched: true, ..report })
     }
 
     fn push_report(&self, outcome: PushOutcome) -> Result<CommandReport> {
@@ -573,10 +575,15 @@ fn pull_detail_lines(outcome: &PullOutcome) -> Vec<String> {
         outcome.upstream_ref.as_deref().map(copy::pull_upstream),
         outcome.previous_oid.as_deref().map(|oid| copy::pull_previous(&short_oid(oid))),
         outcome.target_oid.as_deref().map(|oid| copy::pull_target(&short_oid(oid))),
+        not_in_git(&outcome.not_in_git),
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+fn not_in_git(branches: &[String]) -> Option<String> {
+    (!branches.is_empty()).then(|| texts::copy::jujutsu_not_in_git(branches.join(", ")))
 }
 
 pub fn push_warning_lines(warnings: &[PushWarning]) -> Vec<String> {
@@ -584,6 +591,9 @@ pub fn push_warning_lines(warnings: &[PushWarning]) -> Vec<String> {
         .iter()
         .map(|warning| match warning {
             PushWarning::TrackingRefStale => copy::PUSH_TRACKING_REF_STALE.to_owned(),
+            PushWarning::BranchesNotInGit { branches } => {
+                texts::copy::jujutsu_not_in_git(branches.join(", "))
+            }
             PushWarning::IgnoredHook { path } => copy::push_ignored_hook(path),
             PushWarning::LocksUnchecked { host, reason } => {
                 texts::outcomes::locks_unchecked(host.as_deref(), reason)
@@ -657,7 +667,8 @@ impl CommandPlan {
             .local_changes
             .as_ref()
             .is_some_and(shared_types::SwitchReturnOutcome::keeps_stash);
-        let tone = if stash_kept { MessageSeverity::Warning } else { report.tone };
+        let warns = stash_kept || !outcome.not_in_git.is_empty();
+        let tone = if warns { MessageSeverity::Warning } else { report.tone };
         Ok(CommandReport { tone, details: pull_detail_lines(outcome), fetched, ..report })
     }
 }

@@ -66,4 +66,6 @@ pub struct PullOutcome {
     pub status: PullStatus,
     pub refusal_reason: Option<PullRefusalReason>,
     pub rebase: Option<RebaseExecution>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_in_git: Vec<String>,
 }

@@ -999,7 +999,7 @@ pub fn list_undo_steps(repo_path: &str) -> Result<UndoStepsListing, Error> {
         }
     }
     entries.sort_by_key(|step| Reverse(step.created_at_ms));
-    Ok(UndoStepsListing { entries, unreadable_entries })
+    Ok(UndoStepsListing { entries, unreadable_entries, stop: None })
 }
 
 pub(crate) fn delete_all_undo_steps(

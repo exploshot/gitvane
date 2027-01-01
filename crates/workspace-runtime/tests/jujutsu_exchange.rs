@@ -6,8 +6,9 @@ use git2::Oid;
 use jj_lib::object_id::ObjectId as _;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{
-    AmendedAuthor, BranchCreateRequest, FetchRequest, PullPolicy, PullRequest, PullStatus,
-    PushRefspecRequest, UndoKind, UndoRequest, UndoStep, UndoStepStatus,
+    AmendedAuthor, BranchCreateRequest, BranchDeleteRequest, BranchUpstreamRequest, FetchRequest,
+    PullPolicy, PullRequest, PullStatus, PushRefspecRequest, UndoKind, UndoRequest, UndoStep,
+    UndoStepStatus,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -17,6 +18,7 @@ const NOTE: &str = "note";
 const ORIGIN: &str = "origin";
 const TOPIC: &str = "topic";
 const TOPIC_REFERENCE: &str = "refs/heads/topic";
+const TRACKED_MAIN: &str = "refs/remotes/origin/main";
 const TRACKED_TOPIC: &str = "refs/remotes/origin/topic";
 
 struct Exchanged {
@@ -37,7 +39,13 @@ impl Exchanged {
         let directory = tempfile::tempdir().unwrap();
         let remote = git2::Repository::init_bare(directory.path()).unwrap();
         let git = git2::Repository::open(fixture.root()).unwrap();
-        git.remote(ORIGIN, directory.path().to_str().unwrap()).unwrap();
+        let trunk = git.head().unwrap().peel_to_commit().unwrap().parent_id(0).unwrap();
+        git.remote(ORIGIN, directory.path().to_str().unwrap())
+            .unwrap()
+            .push(&[format!("{trunk}:refs/heads/main")], None)
+            .unwrap();
+        git.reference(TRACKED_MAIN, trunk, true, ORIGIN).unwrap();
+        git.reference_symbolic("refs/remotes/origin/HEAD", TRACKED_MAIN, true, ORIGIN).unwrap();
         let opened = Opened::new(fixture.root());
         let exchanged = Self { opened, git, remote, _fixture: fixture, _directory: directory };
         exchanged.create("@-").await;
@@ -113,6 +121,12 @@ impl Exchanged {
             .unwrap()
     }
 
+    async fn undo(&self, step: &UndoStep) -> UndoStep {
+        let request = undo_request(step);
+        let undone = self.opened.write(MutationOperation::Undo { request }).await.unwrap();
+        undone.into_undo().unwrap().step
+    }
+
     async fn head_branch(&self) -> Option<String> {
         let ReadResult::Branches(branches) =
             self.opened.read(ReadOperation::Branches {}).await.unwrap()
@@ -123,11 +137,23 @@ impl Exchanged {
     }
 }
 
+fn undo_request(step: &UndoStep) -> UndoRequest {
+    UndoRequest {
+        entry_id: Some(step.entry_id.clone()),
+        expected_entry_oid: Some(step.expected_entry_oid.clone()),
+        confirm_published: false,
+    }
+}
+
 fn in_jujutsu(root: &Path) -> Vec<(String, String)> {
     let index = tempfile::tempdir().unwrap();
     let repository = engine_jujutsu::JujutsuRepository::open(root, index.path()).unwrap();
     let references = repository.references(&|| Ok(())).unwrap();
-    references.into_iter().map(|found| (found.branch.full_name, found.branch.target_sha)).collect()
+    references
+        .into_iter()
+        .map(|found| (found.branch.full_name, found.branch.target_sha))
+        .filter(|(name, _)| name.ends_with(TOPIC))
+        .collect()
 }
 
 #[tokio::test]
@@ -146,6 +172,34 @@ async fn a_rewritten_branch_replaces_only_the_remote_commit_seen_last() {
     exchanged.amend("Once more").await;
     let refused = exchanged.push().await;
     assert!(matches!(refused, Err(Error::PushOverwriteRefused { .. })), "{refused:?}");
+    assert_eq!(exchanged.topic(&exchanged.remote), theirs);
+}
+
+#[tokio::test]
+async fn a_branch_behind_the_remote_replaces_nothing_there() {
+    let exchanged = Exchanged::new().await;
+    let first = exchanged.push().await.unwrap();
+    let theirs = exchanged.someone_pushes("theirs\n");
+    exchanged.fetch().await;
+    assert_eq!(exchanged.topic(&exchanged.git), theirs);
+    exchanged.undo(&exchanged.step(UndoStepStatus::Applied).await).await;
+    assert_eq!(exchanged.topic(&exchanged.git), first);
+    let refused = exchanged.push().await;
+    assert!(matches!(refused, Err(Error::PushNonFastForward { .. })), "{refused:?}");
+
+    let request =
+        BranchDeleteRequest { branch_name: TOPIC.to_owned(), force: true, expected_tip_oid: None };
+    exchanged.opened.write(MutationOperation::DeleteBranch { request }).await.unwrap();
+    exchanged.create("@--").await;
+    let refused = exchanged.push().await;
+    assert!(matches!(refused, Err(Error::PushNonFastForward { .. })), "{refused:?}");
+    let request = BranchUpstreamRequest {
+        branch_name: TOPIC.to_owned(),
+        upstream_ref: TRACKED_TOPIC.to_owned(),
+        automatic: false,
+    };
+    exchanged.opened.write(MutationOperation::SetBranchUpstream { request }).await.unwrap();
+    assert_eq!(exchanged.topic(&exchanged.git), theirs);
     assert_eq!(exchanged.topic(&exchanged.remote), theirs);
 }
 
@@ -200,6 +254,8 @@ async fn a_pull_moves_an_untouched_folder_and_a_deleted_remote_branch_hides_no_c
     assert_eq!(exchanged.topic(&exchanged.git), theirs);
 
     exchanged.remote.find_reference(TOPIC_REFERENCE).unwrap().delete().unwrap();
+    assert_eq!(pulled().await, PullStatus::UpToDate);
+    assert_eq!(in_jujutsu(root), both);
     exchanged.fetch().await;
     assert!(in_jujutsu(root).is_empty());
     assert!(exchanged.git.find_reference(TOPIC_REFERENCE).is_err());
@@ -212,22 +268,15 @@ async fn undo_takes_back_an_edited_commit_and_leaves_the_remote_commit_alone() {
     let first = exchanged.push().await.unwrap();
     let again = exchanged.amend("Again").await;
     let tracked = || exchanged.git.refname_to_id(TRACKED_TOPIC).unwrap();
-    let request = |step: &UndoStep| UndoRequest {
-        entry_id: Some(step.entry_id.clone()),
-        expected_entry_oid: Some(step.expected_entry_oid.clone()),
-        confirm_published: false,
-    };
     for branch in [first, first] {
         let step = exchanged.step(UndoStepStatus::Applied).await;
         assert_eq!(step.kind, UndoKind::Operation);
-        let request = request(&step);
-        let undone = exchanged.opened.write(MutationOperation::Undo { request }).await.unwrap();
-        assert_eq!(undone.into_undo().unwrap().step, step);
+        assert_eq!(exchanged.undo(&step).await, step);
         assert_eq!((exchanged.topic(&exchanged.git), tracked()), (branch, first));
     }
     assert_ne!(exchanged.opened.resolve("@").await.unwrap(), first.to_string());
     for branch in [first, again] {
-        let request = request(&exchanged.step(UndoStepStatus::Undone).await);
+        let request = undo_request(&exchanged.step(UndoStepStatus::Undone).await);
         exchanged.opened.write(MutationOperation::Redo { request }).await.unwrap();
         assert_eq!((exchanged.topic(&exchanged.git), tracked()), (branch, first));
     }

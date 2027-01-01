@@ -323,6 +323,7 @@ fn pull_branch_with_conflict_policy(
         status: PullStatus::UpToDate,
         refusal_reason: None,
         rebase: None,
+        not_in_git: Vec::new(),
     };
     if cancelled() {
         outcome.status = PullStatus::Cancelled;

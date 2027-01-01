@@ -3,11 +3,13 @@ use std::path::Path;
 
 use jj_lib::commit::Commit;
 use jj_lib::default_backend_factories::default_backend_factories;
-use jj_lib::git;
+use jj_lib::git::{self, GitRefKind};
 use jj_lib::git_backend::GitBackend;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
-use jj_lib::ref_name::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, RemoteRefSymbol, WorkspaceNameBuf};
+use jj_lib::ref_name::{
+    REMOTE_NAME_FOR_LOCAL_GIT_REPO, RemoteName, RemoteRefSymbol, WorkspaceNameBuf,
+};
 use jj_lib::repo::{MutableRepo, Repo as _};
 use jj_lib::working_copy::{LockedWorkingCopy, SnapshotStats, UntrackedReason};
 use jj_lib::workspace::WorkingCopyFreshness;
@@ -17,7 +19,7 @@ use shared_types::CommitIdentity;
 use crate::beside_git::unreadable_git;
 use crate::bookmarks::{JujutsuBookmarkChange, export_references, import_references};
 use crate::history::HEAD_REVISION;
-use crate::operations::{IMPORTED_REFERENCES, restore};
+use crate::operations::{IMPORTED_HEAD, IMPORTED_REFERENCES, restore};
 use crate::read::{contained, refused, unreadable};
 use crate::references::REMOTE_BOOKMARKS;
 use crate::repository::{at_latest_operation, loaded};
@@ -131,7 +133,7 @@ impl JujutsuRepository {
         if let Some(git) = git {
             git.require_idle()?;
             self.take_over_git_head(locked).await?;
-            self.take_over_git_references().await?;
+            self.take_over_git_references(|_, _| true).await?;
         }
         let (folder, seen) = self.snapshot(locked).await?;
         let left_out = too_large(seen);
@@ -207,7 +209,7 @@ impl JujutsuRepository {
             transaction.repo_mut().rebase_descendants().await.map_err(unreadable)?;
             locked.reset(&working_copy).await.map_err(unreadable)?;
         }
-        self.repo = transaction.commit("import git head").await.map_err(unreadable)?;
+        self.repo = transaction.commit(IMPORTED_HEAD).await.map_err(unreadable)?;
         Ok(())
     }
 
@@ -255,9 +257,12 @@ impl JujutsuRepository {
         Ok(())
     }
 
-    async fn take_over_git_references(&mut self) -> Result<(), Error> {
+    pub(crate) async fn take_over_git_references(
+        &mut self,
+        wanted: impl Fn(GitRefKind, RemoteRefSymbol<'_>) -> bool,
+    ) -> Result<(), Error> {
         let mut transaction = self.repo.start_transaction();
-        import_references(transaction.repo_mut()).await?;
+        import_references(transaction.repo_mut(), wanted).await?;
         if transaction.repo().has_changes() {
             transaction.repo_mut().rebase_descendants().await.map_err(unreadable)?;
             self.repo = transaction.commit(IMPORTED_REFERENCES).await.map_err(unreadable)?;
@@ -312,19 +317,24 @@ impl JujutsuRepository {
     }
 
     pub(crate) fn is_default_branch(&self, symbol: RemoteRefSymbol<'_>) -> Result<bool, Error> {
+        let default = self.default_branch(symbol.remote)?;
+        Ok(default.is_some_and(|default| default == symbol.name.as_str()))
+    }
+
+    pub(crate) fn default_branch(&self, remote: &RemoteName) -> Result<Option<String>, Error> {
         let Some(backend) = self.repo.store().backend_impl::<GitBackend>() else {
-            return Ok(false);
+            return Ok(None);
         };
-        let remote = format!("{REMOTE_BOOKMARKS}{}/", symbol.remote.as_str());
+        let remote = format!("{REMOTE_BOOKMARKS}{}/", remote.as_str());
         let git = backend.git_repo();
         let head = git
             .try_find_reference(format!("{remote}{HEAD_REVISION}").as_str())
             .map_err(unreadable_git)?;
-        let Some(head) = head else {
-            return Ok(false);
-        };
-        let branch = format!("{remote}{}", symbol.name.as_str());
-        Ok(head.target().try_name().is_some_and(|name| name.as_bstr() == branch))
+        Ok(head.and_then(|head| {
+            let target = head.target();
+            let name = std::str::from_utf8(target.try_name()?.as_bstr()).ok()?;
+            name.strip_prefix(&remote).map(str::to_owned)
+        }))
     }
 }
 

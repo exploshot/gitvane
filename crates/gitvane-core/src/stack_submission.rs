@@ -1047,7 +1047,9 @@ fn locks_unchecked_line(warning: &PushWarning) -> Option<String> {
         PushWarning::LocksUnchecked { host, reason } => {
             Some(texts::outcomes::locks_unchecked(host.as_deref(), reason))
         }
-        PushWarning::IgnoredHook { .. } | PushWarning::TrackingRefStale => None,
+        PushWarning::IgnoredHook { .. }
+        | PushWarning::TrackingRefStale
+        | PushWarning::BranchesNotInGit { .. } => None,
     }
 }
 

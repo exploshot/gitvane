@@ -5,7 +5,7 @@ use engine_jujutsu::{
     JujutsuBookmarkChange, JujutsuChange, JujutsuChanged, JujutsuRepository, JujutsuSteps,
 };
 use jj_lib::object_id::ObjectId as _;
-use shared_errors::{Error, UndoRejection};
+use shared_errors::{Error, UndoRejection, UndoStop};
 use shared_types::CommitIdentity;
 
 const NOTE: &str = "note";
@@ -121,16 +121,28 @@ fn an_edit_made_since_is_recorded_and_undone_only_as_its_own_step() {
 }
 
 #[test]
-fn undo_stops_before_it_would_delete_a_branch_git_made() {
-    let mut fixture = Fixture::beside_git();
-    fixture.write(NOTE, "one\n");
-    let first = fixture.commit("First").id().hex();
-    let root = fixture.root();
-    let branch = root.join(".git/refs/heads/topic");
-    std::fs::write(&branch, format!("{first}\n")).unwrap();
-    write(root, &JujutsuChange::Describe { message: "Described".to_owned() }).unwrap();
-    assert_eq!(steps(root).undo.len(), 1);
-    undo(root).unwrap();
-    assert!(matches!(undo(root), Err(Error::Undo { reason: UndoRejection::NothingToUndo })));
-    assert_eq!(std::fs::read_to_string(branch).unwrap().trim(), first);
+fn undo_stops_before_it_would_drop_what_git_made() {
+    for (reference, named_before) in
+        [(".git/refs/heads/topic", false), (".git/refs/heads/topic", true), (GIT_HEAD, false)]
+    {
+        let mut fixture = Fixture::beside_git();
+        fixture.write(NOTE, "one\n");
+        let first = fixture.commit("First");
+        let side = fixture.commit_on(&[&first], &[&first]).id().hex();
+        let root = fixture.root();
+        if named_before {
+            let (name, revision) = ("topic".to_owned(), first.id().hex());
+            let create = JujutsuBookmarkChange::Create { name, revision };
+            write(root, &JujutsuChange::Bookmark(create)).unwrap();
+        }
+        let reference = root.join(reference);
+        std::fs::write(&reference, format!("{side}\n")).unwrap();
+        write(root, &JujutsuChange::Describe { message: "Described".to_owned() }).unwrap();
+        let listed = steps(root);
+        assert_eq!((listed.undo.len(), listed.stop), (1, Some(UndoStop::MadeWithGit)));
+        undo(root).unwrap();
+        let stopped = UndoRejection::Stopped { reason: UndoStop::MadeWithGit };
+        assert!(matches!(undo(root), Err(Error::Undo { reason }) if reason == stopped));
+        assert_eq!(std::fs::read_to_string(reference).unwrap().trim(), side);
+    }
 }

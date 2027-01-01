@@ -7,8 +7,9 @@ use shared_types::{
 
 pub fn fetch(outcome: &FetchOutcome) -> String {
     let title = copy::transport_fetched(sanitize(&outcome.remote_name));
+    let left = not_in_git(&outcome.not_in_git);
     if outcome.updates.is_empty() {
-        return format!("{title}\n{}\n", copy::TRANSPORT_NO_UPDATES);
+        return format!("{title}\n{}\n{left}", copy::TRANSPORT_NO_UPDATES);
     }
     let rows = outcome
         .updates
@@ -18,7 +19,14 @@ pub fn fetch(outcome: &FetchOutcome) -> String {
         })
         .collect();
     let headers = [copy::COMMON_REF.as_str(), copy::COMMON_OLD.as_str(), copy::COMMON_NEW.as_str()];
-    render_table(&title, headers, rows)
+    format!("{}{left}", render_table(&title, headers, rows))
+}
+
+fn not_in_git(branches: &[String]) -> String {
+    if branches.is_empty() {
+        return String::new();
+    }
+    format!("{}\n", copy::jujutsu_not_in_git(sanitize(&branches.join(", "))))
 }
 
 pub fn pull(outcome: &PullOutcome) -> String {
@@ -41,7 +49,7 @@ pub fn pull(outcome: &PullOutcome) -> String {
     if let Some(changes) = &outcome.local_changes {
         lines.push(super::switch::local_changes(changes).trim_end().to_owned());
     }
-    format!("{}\n", lines.join("\n"))
+    format!("{}\n{}", lines.join("\n"), not_in_git(&outcome.not_in_git))
 }
 
 fn status_word(status: PullStatus) -> &'static str {
@@ -145,7 +153,9 @@ pub fn unchecked_locks(items: &[PushWarning]) -> Option<String> {
         PushWarning::LocksUnchecked { host, reason } => {
             Some(sanitize(&texts::outcomes::locks_unchecked(host.as_deref(), reason)))
         }
-        PushWarning::IgnoredHook { .. } | PushWarning::TrackingRefStale => None,
+        PushWarning::IgnoredHook { .. }
+        | PushWarning::TrackingRefStale
+        | PushWarning::BranchesNotInGit { .. } => None,
     })
 }
 
@@ -156,6 +166,7 @@ fn warnings(items: &[PushWarning]) -> String {
             PushWarning::IgnoredHook { path } => {
                 format!("{}\n", copy::transport_ignored_hook(sanitize(path)))
             }
+            PushWarning::BranchesNotInGit { branches } => not_in_git(branches),
             PushWarning::TrackingRefStale => {
                 format!("{}\n", copy::TRANSPORT_TRACKING_STALE)
             }

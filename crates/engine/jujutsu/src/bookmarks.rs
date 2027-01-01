@@ -1,20 +1,21 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::pin::pin;
 
 use futures_util::StreamExt as _;
 use jj_lib::backend::CommitId;
 use jj_lib::commit::Commit;
-use jj_lib::git::{self, GitExportStats, GitImportOptions};
+use jj_lib::evolution::walk_predecessors;
+use jj_lib::git::{self, GitExportStats, GitImportOptions, GitRefKind};
 use jj_lib::index::Index;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::RefTarget;
-use jj_lib::ref_name::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, RefName, RemoteName};
+use jj_lib::ref_name::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, RefName, RemoteName, RemoteRefSymbol};
 use jj_lib::repo::{MutableRepo, Repo as _};
-use jj_lib::revset::ResolvedRevsetExpression;
 use shared_errors::{Error, JujutsuRefusal};
 
 use crate::JujutsuRepository;
 use crate::change::TRUNKS;
-use crate::operations::IMPORTED_REFERENCES;
+use crate::operations::EXCHANGED_REFERENCES;
 use crate::read::{contained, refused, unreadable};
 use crate::references::BOOKMARKS;
 
@@ -75,6 +76,8 @@ impl JujutsuBookmarkChange {
                     return Err(refused(JujutsuRefusal::BookmarkConflicted, from));
                 }
                 require_free(changed, to)?;
+                untrack(changed, from);
+                changed.set_local_bookmark_target(RefName::new(from), RefTarget::absent());
                 put(changed, to, target, beside_git)?;
                 put(changed, from, RefTarget::absent(), beside_git)?;
                 format!("rename bookmark {from} to {to}")
@@ -82,20 +85,7 @@ impl JujutsuBookmarkChange {
             Self::Delete { name, expected } => {
                 let before = present(changed, name)?;
                 require_expected(name, &before, expected.as_deref())?;
-                let followed: Vec<_> = changed
-                    .view()
-                    .all_remote_bookmarks()
-                    .filter(|(symbol, remote)| {
-                        symbol.name.as_str() == name
-                            && symbol.remote != REMOTE_NAME_FOR_LOCAL_GIT_REPO
-                            && remote.is_tracked()
-                    })
-                    .map(|(symbol, _)| symbol.remote.to_owned())
-                    .collect();
-                for remote in followed {
-                    let symbol = RefName::new(name).to_remote_symbol(&remote);
-                    changed.untrack_remote_bookmark(symbol);
-                }
+                untrack(changed, name);
                 put(changed, name, RefTarget::absent(), beside_git)?;
                 format!("delete bookmark {name}")
             }
@@ -112,8 +102,15 @@ impl JujutsuBookmarkChange {
 }
 
 impl JujutsuRepository {
-    pub fn exchange_references(mut self, exchange: JujutsuExchange<'_>) -> Result<Self, Error> {
-        contained(async {
+    pub fn exchange_references(
+        mut self,
+        exchange: JujutsuExchange<'_>,
+    ) -> Result<(Self, Vec<String>), Error> {
+        let unexported = contained(async {
+            self.take_over_git_references(|kind, symbol| {
+                kind == GitRefKind::Bookmark && symbol.remote == REMOTE_NAME_FOR_LOCAL_GIT_REPO
+            })
+            .await?;
             let mut transaction = self.repo.start_transaction();
             let changed = transaction.repo_mut();
             if let JujutsuExchange::Released { remote, name } = exchange {
@@ -122,18 +119,18 @@ impl JujutsuRepository {
                     changed.untrack_remote_bookmark(symbol);
                 }
             }
-            import_references(changed).await?;
+            import_references(changed, |_, _| true).await?;
             if let JujutsuExchange::Joined { remote, name } = exchange {
                 join(changed, remote, name).await?;
             }
             changed.rebase_descendants().await.map_err(unreadable)?;
-            export_references(changed)?;
+            let unexported = export_references(changed)?;
             if transaction.repo().has_changes() {
-                self.repo = transaction.commit(IMPORTED_REFERENCES).await.map_err(unreadable)?;
+                self.repo = transaction.commit(EXCHANGED_REFERENCES).await.map_err(unreadable)?;
             }
-            Ok(())
+            Ok(unexported)
         })?;
-        Ok(self)
+        Ok((self, unexported))
     }
 
     pub fn expected_before_push(
@@ -161,15 +158,34 @@ impl JujutsuRepository {
             let destination = short(destination);
             let symbol = RefName::new(destination).to_remote_symbol(RemoteName::new(remote));
             let held = view.get_remote_bookmark(symbol);
+            let (true, Some(theirs), Some(default)) =
+                (held.is_tracked(), held.target.as_normal(), self.default_branch(symbol.remote)?)
+            else {
+                return Ok(None);
+            };
             if destination != source
-                || !held.is_tracked()
                 || TRUNKS.contains(&destination)
-                || self.is_default_branch(symbol)?
+                || default == destination
+                || !self.only_rewrites(theirs, &tip).await?
             {
                 return Ok(None);
             }
-            Ok(held.target.as_normal().map(|id| id.hex()))
+            Ok(Some(theirs.hex()))
         })
+    }
+
+    async fn only_rewrites(&self, theirs: &CommitId, own: &CommitId) -> Result<bool, Error> {
+        let dropped = self.missing_from(vec![own.clone()], theirs).await?;
+        if dropped.is_empty() {
+            return Ok(false);
+        }
+        let sent = self.missing_from(vec![theirs.clone()], own).await?;
+        let mut replaced = HashSet::new();
+        let mut versions = pin!(walk_predecessors(&self.repo, &sent));
+        while let Some(version) = versions.next().await {
+            replaced.insert(version.map_err(unreadable)?.commit.id().clone());
+        }
+        Ok(dropped.iter().all(|id| replaced.contains(id)))
     }
 
     async fn require_finished(&self, tip: &CommitId, remote: &str) -> Result<(), Error> {
@@ -180,13 +196,8 @@ impl JujutsuRepository {
                 there.extend(held.target.present_adds().cloned());
             }
         }
-        let sent = ResolvedRevsetExpression::commits(there)
-            .range(&ResolvedRevsetExpression::commit(tip.clone()))
-            .evaluate(self.repo.as_ref())
-            .map_err(unreadable)?;
-        let mut ids = sent.stream();
-        while let Some(id) = ids.next().await {
-            let commit = self.commit(&id.map_err(unreadable)?).await?;
+        for id in self.missing_from(there, tip).await? {
+            let commit = self.commit(&id).await?;
             if commit.has_conflict() {
                 return Err(refused(JujutsuRefusal::CommitConflicted, commit.id().hex()));
             }
@@ -216,13 +227,32 @@ async fn join(changed: &mut MutableRepo, remote: &str, name: &str) -> Result<(),
     Ok(())
 }
 
-pub(crate) async fn import_references(changed: &mut MutableRepo) -> Result<(), Error> {
+fn untrack(changed: &mut MutableRepo, name: &str) {
+    let followed: Vec<_> = changed
+        .view()
+        .all_remote_bookmarks()
+        .filter(|(symbol, remote)| {
+            symbol.name.as_str() == name
+                && symbol.remote != REMOTE_NAME_FOR_LOCAL_GIT_REPO
+                && remote.is_tracked()
+        })
+        .map(|(symbol, _)| symbol.remote.to_owned())
+        .collect();
+    for remote in followed {
+        changed.untrack_remote_bookmark(RefName::new(name).to_remote_symbol(&remote));
+    }
+}
+
+pub(crate) async fn import_references(
+    changed: &mut MutableRepo,
+    wanted: impl Fn(GitRefKind, RemoteRefSymbol<'_>) -> bool,
+) -> Result<(), Error> {
     let options = GitImportOptions {
         abandon_unreachable_commits: false,
         record_synthetic_predecessors: false,
         remote_auto_track_bookmarks: HashMap::new(),
     };
-    git::import_refs(changed, &options).await.map_err(unreadable)?;
+    git::import_some_refs(changed, &options, wanted).await.map_err(unreadable)?;
     Ok(())
 }
 

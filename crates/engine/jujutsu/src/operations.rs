@@ -6,12 +6,14 @@ use jj_lib::operation::Operation;
 use jj_lib::ref_name::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, WorkspaceName};
 use jj_lib::repo::{MutableRepo, Repo as _, RepoLoader};
 use jj_lib::view::View;
-use shared_errors::{Error, JujutsuRefusal, UndoRejection};
+use shared_errors::{Error, JujutsuRefusal, UndoRejection, UndoStop};
 
 use crate::read::{contained, refused, unreadable};
 use crate::{Checkpoint, JujutsuRepository};
 
+pub(crate) const IMPORTED_HEAD: &str = "import git head";
 pub(crate) const IMPORTED_REFERENCES: &str = "import git refs";
+pub(crate) const EXCHANGED_REFERENCES: &str = "exchange bookmarks with the Git remote";
 const UNDONE: &str = "undo: restore to operation ";
 const REDONE: &str = "redo: restore to operation ";
 const MAX_STEPS: usize = 50;
@@ -30,6 +32,7 @@ pub struct JujutsuStep {
 pub struct JujutsuSteps {
     pub latest: String,
     pub undo: Vec<JujutsuStep>,
+    pub stop: Option<UndoStop>,
     pub redo: Option<JujutsuStep>,
 }
 
@@ -46,20 +49,26 @@ impl JujutsuRepository {
             let (loader, name) = (self.repo.loader(), self.workspace.workspace_name());
             let latest = self.repo.operation().clone();
             let redo = match step(loader, name, latest.clone(), true).await? {
-                Some(found) => Some(self.shown(&found, true).await?),
-                None => None,
+                Ok(found) => Some(self.shown(&found, true).await?),
+                Err(_) => None,
             };
             let mut undo = Vec::new();
             let mut next = latest;
+            let mut stop = None;
             while undo.len() < MAX_STEPS {
                 checkpoint()?;
-                let Some(found) = step(loader, name, next, false).await? else {
-                    break;
+                let found = match step(loader, name, next, false).await? {
+                    Ok(found) => found,
+                    Err(UndoRejection::Stopped { reason }) => {
+                        stop = Some(reason);
+                        break;
+                    }
+                    Err(_) => break,
                 };
                 undo.push(self.shown(&found, false).await?);
                 next = found.restored;
             }
-            Ok(JujutsuSteps { latest: self.operation(), undo, redo })
+            Ok(JujutsuSteps { latest: self.operation(), undo, stop, redo })
         })
     }
 
@@ -98,9 +107,8 @@ pub(crate) async fn restore(
         return Err(rejected(UndoRejection::EntryChanged));
     }
     let nothing = if redo { UndoRejection::NothingToRedo } else { UndoRejection::NothingToUndo };
-    let found = step(base.loader(), name, base.operation().clone(), redo)
-        .await?
-        .ok_or_else(|| rejected(nothing.clone()))?;
+    let found =
+        step(base.loader(), name, base.operation().clone(), redo).await?.map_err(rejected)?;
     let current = base.view().store_view();
     let then = found.then.store_view();
     let mut remote_views = current.remote_views.clone();
@@ -113,7 +121,15 @@ pub(crate) async fn restore(
             }
         }
     }
+    let now = found.now.store_view();
+    let tags_arrived = found.target.metadata().description == EXCHANGED_REFERENCES;
+    let local_tags = if tags_arrived || now.local_tags == then.local_tags {
+        current.local_tags.clone()
+    } else {
+        then.local_tags.clone()
+    };
     changed.set_view(op_store::View {
+        local_tags,
         remote_views,
         git_refs: current.git_refs.clone(),
         git_heads: current.git_heads.clone(),
@@ -139,27 +155,42 @@ async fn step(
     name: &WorkspaceName,
     latest: Operation,
     redo: bool,
-) -> Result<Option<Step>, Error> {
+) -> Result<Result<Step, UndoRejection>, Error> {
+    let stopped = |reason| Ok(Err(UndoRejection::Stopped { reason }));
     let prefix = if redo { REDONE } else { UNDONE };
     let target = followed(loader, latest, prefix).await?;
     let metadata = target.metadata();
     let elsewhere = metadata.workspace_name.as_deref().is_some_and(|workspace| workspace != name);
-    if elsewhere || (redo && !metadata.description.starts_with(UNDONE)) {
-        return Ok(None);
+    if redo && !metadata.description.starts_with(UNDONE) {
+        return Ok(Err(UndoRejection::NothingToRedo));
+    }
+    if elsewhere {
+        return stopped(UndoStop::OtherWorkspace);
     }
     let parents = target.parents().await.map_err(unreadable)?;
-    let [parent] = parents.as_slice() else {
-        return Ok(None);
+    let parent = match parents.as_slice() {
+        [] => return Ok(Err(UndoRejection::NothingToUndo)),
+        [parent] => parent,
+        _ => return stopped(UndoStop::JoinedOperations),
     };
     let restored = followed(loader, parent.clone(), prefix).await?;
     let now = target.view().await.map_err(unreadable)?;
     let then = restored.view().await.map_err(unreadable)?;
-    let deletes_what_git_made = metadata.description == IMPORTED_REFERENCES
-        && now.local_bookmarks().any(|(name, _)| then.get_local_bookmark(name).is_absent());
-    if then.get_wc_commit_id(name).is_none() || deletes_what_git_made {
-        return Ok(None);
+    let drops_what_git_made = match metadata.description.as_str() {
+        IMPORTED_HEAD => true,
+        IMPORTED_REFERENCES => {
+            now.local_bookmarks().ne(then.local_bookmarks())
+                || now.local_tags().ne(then.local_tags())
+        }
+        _ => false,
+    };
+    if drops_what_git_made {
+        return stopped(UndoStop::MadeWithGit);
     }
-    Ok(Some(Step { target, now, restored, then }))
+    if then.get_wc_commit_id(name).is_none() {
+        return Ok(Err(UndoRejection::NothingToUndo));
+    }
+    Ok(Ok(Step { target, now, restored, then }))
 }
 
 async fn followed(

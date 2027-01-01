@@ -1982,6 +1982,8 @@ pub struct FetchRequest {
 pub struct FetchOutcome {
     pub remote_name: String,
     pub updates: Vec<RefUpdate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_in_git: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -2109,6 +2111,7 @@ pub struct PushOutcome {
 pub enum PushWarning {
     IgnoredHook { path: String },
     TrackingRefStale,
+    BranchesNotInGit { branches: Vec<String> },
     LocksUnchecked { host: Option<String>, reason: String },
 }
 

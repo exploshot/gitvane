@@ -977,6 +977,7 @@ ipc_refusal!(
 ipc_refusal!(IpcUndoRefusal, UndoRejection {
     NothingToUndo,
     NothingToRedo,
+    Stopped { .. },
     RefMoved { .. },
     OperationInProgress,
     LocalChanges { .. },

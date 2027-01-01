@@ -238,17 +238,14 @@ fn chosen(
     redo: bool,
 ) -> Result<UndoStep, Error> {
     let rejected = |reason| Error::Undo { reason };
-    let (step, nothing) = if redo {
-        (steps.redo.as_ref(), UndoRejection::NothingToRedo)
-    } else {
-        (steps.undo.first(), UndoRejection::NothingToUndo)
-    };
-    let step = step.ok_or_else(|| rejected(nothing))?;
+    let path = path_of(root)?;
+    let step = if redo { steps.redo.as_ref() } else { steps.undo.first() };
+    let step = step.ok_or_else(|| rejected(listed(steps, path).nothing_left(redo)))?;
     let other = request.entry_id.as_ref().is_some_and(|id| *id != step.operation);
     if other || request.expected_entry_oid.as_ref() != Some(&steps.latest) {
         return Err(rejected(UndoRejection::EntryChanged));
     }
-    Ok(undo_step(steps, step, path_of(root)?, redo))
+    Ok(undo_step(steps, step, path, redo))
 }
 
 fn undo_step(steps: &JujutsuSteps, step: &JujutsuStep, path: &str, redo: bool) -> UndoStep {
@@ -276,7 +273,7 @@ fn listed(steps: &JujutsuSteps, path: &str) -> UndoStepsListing {
         entries.push(entry);
     }
     entries.extend(steps.redo.iter().map(|step| undo_step(steps, step, path, true)));
-    UndoStepsListing { entries, unreadable_entries: Vec::new() }
+    UndoStepsListing { entries, unreadable_entries: Vec::new(), stop: steps.stop }
 }
 
 fn bookmark(change: JujutsuBookmarkChange) -> Option<JujutsuChange> {

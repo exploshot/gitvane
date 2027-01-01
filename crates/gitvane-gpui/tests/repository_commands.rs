@@ -129,11 +129,16 @@ fn outcomes_that_do_not_match_the_request_are_rejected() {
     let mismatched = TransportResult::Fetch(FetchOutcome {
         remote_name: "origin".to_owned(),
         updates: Vec::new(),
+        not_in_git: Vec::new(),
     });
     assert!(push.report(mismatched).is_err());
     commands.finish();
     let fetch = commands.run(CommandKind::Fetch, &remotes(), Some(BRANCH)).unwrap();
-    let foreign = FetchOutcome { remote_name: "upstream".to_owned(), updates: Vec::new() };
+    let foreign = FetchOutcome {
+        remote_name: "upstream".to_owned(),
+        updates: Vec::new(),
+        not_in_git: Vec::new(),
+    };
     assert!(fetch.report(TransportResult::Fetch(foreign)).is_err());
     let updated = FetchOutcome {
         remote_name: "origin".to_owned(),
@@ -142,9 +147,11 @@ fn outcomes_that_do_not_match_the_request_are_rejected() {
             old_oid: OTHER_OID.to_owned(),
             new_oid: OID.to_owned(),
         }],
+        not_in_git: vec!["a..b".to_owned()],
     };
     let report = fetch.report(TransportResult::Fetch(updated)).unwrap();
-    assert_eq!(report.tone, MessageSeverity::Info);
+    assert_eq!(report.tone, MessageSeverity::Warning);
+    assert!(report.details.iter().any(|line| line.contains("a..b")));
     assert_eq!(report.summary, "Fetched origin: 1 reference update");
 }
 

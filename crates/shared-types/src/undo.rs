@@ -66,6 +66,18 @@ pub struct UndoRefEffect {
 pub struct UndoStepsListing {
     pub entries: Vec<UndoStep>,
     pub unreadable_entries: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<shared_errors::UndoStop>,
+}
+
+impl UndoStepsListing {
+    pub fn nothing_left(&self, redo: bool) -> shared_errors::UndoRejection {
+        match self.stop {
+            _ if redo => shared_errors::UndoRejection::NothingToRedo,
+            Some(reason) => shared_errors::UndoRejection::Stopped { reason },
+            None => shared_errors::UndoRejection::NothingToUndo,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -40,6 +40,7 @@ fn pull_contract_requires_explicit_policy_and_preserves_every_outcome_field() {
         status: PullStatus::Refused,
         refusal_reason: None,
         rebase: None,
+        not_in_git: Vec::new(),
     };
     let value = serde_json::to_value(outcome).unwrap();
     let mut keys: Vec<_> = value.as_object().unwrap().keys().map(String::as_str).collect();

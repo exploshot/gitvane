@@ -42,11 +42,7 @@ impl UndoModel {
                 }
             })
             .max_by_key(|step| if redo { step.changed_at_ms } else { step.created_at_ms })
-            .ok_or(if redo {
-                UndoRejection::NothingToRedo
-            } else {
-                UndoRejection::NothingToUndo
-            })?;
+            .ok_or_else(|| listing.nothing_left(redo))?;
         if let Some(blocker) = listing.entries.iter().find(|entry| {
             matches!(entry.status, UndoStepStatus::Pending | UndoStepStatus::Interrupted)
                 && entry.created_at_ms >= step.created_at_ms

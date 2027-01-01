@@ -51,10 +51,7 @@ pub async fn run(
             .max_by_key(|step| step.created_at_ms),
     };
     if chosen.is_none() && id.is_none() {
-        return Err(Error::Undo {
-            reason: if redo { UndoRejection::NothingToRedo } else { UndoRejection::NothingToUndo },
-        }
-        .into());
+        return Err(Error::Undo { reason: steps.nothing_left(redo) }.into());
     }
     let mut request = UndoRequest {
         entry_id: match chosen {

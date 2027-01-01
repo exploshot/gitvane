@@ -18,6 +18,9 @@ pub fn render(listing: &UndoStepsListing) -> String {
         ];
         render_table(&copy::UNDO_TITLE, headers, rows)
     };
+    if let Some(reason) = listing.stop {
+        text.push_str(&format!("{}\n", texts::errors::shown_reason(reason)));
+    }
     if !listing.unreadable_entries.is_empty() {
         let line = copy::undo_unreadable(listing.unreadable_entries.len());
         text.push_str(&format!("{line}\n"));

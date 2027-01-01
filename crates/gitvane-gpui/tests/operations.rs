@@ -1123,7 +1123,7 @@ fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
         step.status = shared_types::UndoStepStatus::Undone;
         view.0.listing = Some(Ok(shared_types::UndoStepsListing {
             entries: vec![step.clone()],
-            unreadable_entries: Vec::new(),
+            ..Default::default()
         }));
         assert_eq!(
             view.0.tooltip(true),
@@ -1146,7 +1146,7 @@ fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
         assert_eq!(copy::undo_step(&step, false), "Undo: Create branch");
         view.0.listing = Some(Ok(shared_types::UndoStepsListing {
             entries: vec![original],
-            unreadable_entries: Vec::new(),
+            ..Default::default()
         }));
         cx.notify();
     });

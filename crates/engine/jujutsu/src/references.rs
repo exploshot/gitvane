@@ -157,17 +157,25 @@ impl JujutsuRepository {
         if from == to {
             return Ok(0);
         }
-        let range = ResolvedRevsetExpression::commit(from.clone())
-            .range(&ResolvedRevsetExpression::commit(to.clone()))
+        let ids = self.missing_from(vec![from.clone()], to).await?;
+        u32::try_from(ids.len()).map_err(unreadable)
+    }
+
+    pub(crate) async fn missing_from(
+        &self,
+        known: Vec<CommitId>,
+        tip: &CommitId,
+    ) -> Result<Vec<CommitId>, Error> {
+        let range = ResolvedRevsetExpression::commits(known)
+            .range(&ResolvedRevsetExpression::commit(tip.clone()))
             .evaluate(self.repo.as_ref())
             .map_err(unreadable)?;
         let mut ids = range.stream();
-        let mut count = 0;
+        let mut missing = Vec::new();
         while let Some(id) = ids.next().await {
-            id.map_err(unreadable)?;
-            count += 1;
+            missing.push(id.map_err(unreadable)?);
         }
-        Ok(count)
+        Ok(missing)
     }
 }
 

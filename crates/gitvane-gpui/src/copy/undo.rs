@@ -107,6 +107,7 @@ pub fn undo_rejection(reason: &UndoRejection) -> String {
             super::undo_nothing_to_undo(UNDO_RETENTION_DAYS, UNDO_MAX_STEPS)
         }
         UndoRejection::NothingToRedo => super::UNDO_NOTHING_TO_REDO.to_owned(),
+        UndoRejection::Stopped { reason } => texts::errors::shown_reason(reason),
         UndoRejection::RefMoved { name, expected, actual } => {
             ref_moved(name, expected.as_deref(), actual.as_deref())
         }

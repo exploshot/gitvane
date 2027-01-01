@@ -109,29 +109,40 @@ impl Exchange {
             Self::Fetched => {
                 if !matches!(&result, TransportResult::Fetch(fetched) if fetched.updates.is_empty())
                 {
-                    follow(JujutsuExchange::Everything)?;
+                    let (_, unexported) = follow(JujutsuExchange::Everything)?;
+                    if let TransportResult::Fetch(fetched) = &mut result {
+                        fetched.not_in_git = unexported;
+                    }
                 }
             }
             Self::Pushed { remote, name } => {
                 let followed = follow(JujutsuExchange::Joined { remote: &remote, name: &name });
-                if let (
-                    Err(error),
-                    TransportResult::Push(PushOutcome { warnings, .. })
-                    | TransportResult::PushRefspec(PushOutcome { warnings, .. }),
-                ) = (followed, &mut result)
+                let warning = match followed {
+                    Ok((_, branches)) => not_in_git(branches),
+                    Err(error) => {
+                        tracing::warn!(%error, "the pushed branch is not recorded in Jujutsu");
+                        Some(PushWarning::TrackingRefStale)
+                    }
+                };
+                if let TransportResult::Push(PushOutcome { warnings, .. })
+                | TransportResult::PushRefspec(PushOutcome { warnings, .. }) = &mut result
                 {
-                    tracing::warn!(%error, "the pushed branch is not recorded in Jujutsu");
-                    warnings.push(PushWarning::TrackingRefStale);
+                    warnings.extend(warning);
                 }
             }
             Self::Deleted { remote, name } => {
-                follow(JujutsuExchange::Released { remote: &remote, name: &name })?;
+                let released = JujutsuExchange::Released { remote: &remote, name: &name };
+                let (_, branches) = follow(released)?;
+                if let TransportResult::DeleteRemoteBranch(deleted) = &mut result {
+                    deleted.warnings.extend(not_in_git(branches));
+                }
             }
             Self::Pulled(pull) => {
                 let joined = JujutsuExchange::Joined { remote: &pull.remote, name: &pull.name };
-                let repository = follow(joined)?;
+                let (repository, not_in_git) = follow(joined)?;
                 let checkpoint = || checkpoint(TransportCheckpointPhase::BeforeDispatch);
-                result = TransportResult::Pull(pull.finished(root, &repository, &checkpoint)?);
+                let outcome = pull.finished(root, &repository, &checkpoint)?;
+                result = TransportResult::Pull(PullOutcome { not_in_git, ..outcome });
             }
         }
         Ok(result)
@@ -187,6 +198,10 @@ impl Pull {
     }
 }
 
+fn not_in_git(branches: Vec<String>) -> Option<PushWarning> {
+    (!branches.is_empty()).then_some(PushWarning::BranchesNotInGit { branches })
+}
+
 fn follows_git(root: &Path) -> Result<bool, Error> {
     let opened = colocated(root).and_then(|found| match found {
         Some(_) => JujutsuRepository::open_to_write(root, None).map(|_| true),
@@ -216,7 +231,7 @@ fn expected_before_push(
     publication.enter_for(TransportCheckpointPhase::PushBeforeUpload)?;
     let expected = JujutsuRepository::open_to_write(root, None)
         .and_then(|repository| repository.exchange_references(JujutsuExchange::Everything))
-        .and_then(|repository| repository.expected_before_push(source, remote, destination));
+        .and_then(|(repository, _)| repository.expected_before_push(source, remote, destination));
     publication.finish()?;
     expected
 }
@@ -257,7 +272,7 @@ fn pull(
         request: FetchRequest {
             remote_name: remote.clone(),
             refspecs,
-            prune: true,
+            prune: false,
             download_tags: true,
         },
     };
@@ -280,6 +295,7 @@ fn unstarted(branch_name: Option<String>) -> PullOutcome {
         status: PullStatus::Refused,
         refusal_reason: None,
         rebase: None,
+        not_in_git: Vec::new(),
     }
 }
 

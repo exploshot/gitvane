@@ -337,7 +337,7 @@ pub struct RepositoryData {
 }
 
 impl RepositoryData {
-    pub fn history_only() -> Self {
+    pub fn without_git() -> Self {
         Self {
             trunk: Listing::Pending,
             common_directory: None,
@@ -1439,7 +1439,7 @@ pub enum RepositoryKind {
 }
 
 impl RepositoryKind {
-    pub fn history_only(self) -> bool {
+    pub fn is_lore(self) -> bool {
         self == Self::Lore
     }
 

@@ -530,7 +530,7 @@ impl RepositoryView {
             WorkingTarget::Current => self.path.clone(),
             WorkingTarget::Inspected => self.shown_path(),
         };
-        let lore = self.kind() == RepositoryKind::Lore;
+        let lore = self.kind().is_lore();
         let model = self.working_model_mut(target);
         let only = model.counts_for(named);
         let listed = if lore { model.unstaged_files() } else { Vec::new() };

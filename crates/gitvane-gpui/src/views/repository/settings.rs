@@ -150,7 +150,7 @@ impl RepositoryView {
         }
         self.settings.open(tab);
         match tab {
-            RepositorySettingsTab::General if self.kind().history_only() => {}
+            RepositorySettingsTab::General if self.kind().is_lore() => {}
             RepositorySettingsTab::General => {
                 self.load_lfs_address(cx);
                 let reading = self.runtime.repository_settings(self.path.clone());

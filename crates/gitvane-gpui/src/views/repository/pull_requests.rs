@@ -272,7 +272,7 @@ impl RepositoryView {
     }
 
     pub(super) fn resolve_picture_origin(&mut self, cx: &mut Context<Self>) {
-        if self.kind().history_only() {
+        if self.kind().is_lore() {
             return;
         }
         let generation = self.graph.begin_picture_origin();

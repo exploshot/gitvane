@@ -66,7 +66,7 @@ impl RepositoryView {
                 Some(copy::COMMIT_SUGGESTION_NOTHING_STAGED.into())
             }
         };
-        let refused = self.kind().history_only().then_some(copy::LORE_REFUSAL);
+        let refused = self.kind().is_lore().then_some(copy::LORE_REFUSAL);
         CommitSuggestionUi {
             disabled_reason: refused.map(SharedString::from).or(disabled_reason),
             show_settings_link: refused.is_none()

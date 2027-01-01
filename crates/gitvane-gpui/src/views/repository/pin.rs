@@ -16,7 +16,7 @@ impl RepositoryView {
             Ok(saved) => {
                 self.open_summary_sent = saved.open_summary.clone();
                 self.open_preview = saved.open_summary;
-                if saved.pinned_ref.is_none() && !self.kind().history_only() {
+                if saved.pinned_ref.is_none() && !self.kind().is_lore() {
                     self.load_history_preview(saved.seed_filter.clone(), cx);
                 }
                 if self.graph.pinned_ref().is_none() {

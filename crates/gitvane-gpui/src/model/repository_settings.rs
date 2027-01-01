@@ -79,7 +79,7 @@ impl RepositorySettingsTab {
         [Self::General, Self::Integrations, Self::Rules, Self::Access, Self::Agents];
 
     pub fn offered(kind: RepositoryKind) -> &'static [Self] {
-        match kind.history_only() {
+        match kind.is_lore() {
             true => &[Self::General],
             false => &Self::ALL,
         }
@@ -785,7 +785,7 @@ impl RepositorySettingsModel {
             copy::COMMON_REPOSITORY_PATH.as_str(),
             context.path,
         );
-        if context.kind.history_only() {
+        if context.kind.is_lore() {
             return Some(RepositorySettingsBody::Rows(vec![path]));
         }
         let Some(settings) = self.settings else {

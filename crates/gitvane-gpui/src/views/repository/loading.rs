@@ -22,7 +22,7 @@ impl RepositoryView {
         self.reload_everything = true;
         self.working_unread = false;
         self.start_reload(cx);
-        if self.kind().history_only() {
+        if self.kind().is_lore() {
             self.restart_history(cx);
         }
     }
@@ -170,7 +170,7 @@ impl RepositoryView {
                     let wanted = self.stack.wanted_stack_id();
                     self.load_stacks(wanted, cx);
                 }
-                if !self.open_deferred && !self.kind().history_only() {
+                if !self.open_deferred && !self.kind().is_lore() {
                     if opening || (unread && head_moved) {
                         self.refresh_working(cx);
                     }
@@ -213,7 +213,7 @@ impl RepositoryView {
                 } else if self.selection_checks.take_deferred() {
                     self.check_selection(cx);
                 }
-                self.reorder_due = !self.open_deferred && !self.kind().history_only();
+                self.reorder_due = !self.open_deferred && !self.kind().is_lore();
                 self.open_probe.mark(REPOSITORY_REFS_LOADED_EVENT);
                 if opening {
                     cx.emit(RepositoryEvent::WorkingTreeChanged);
@@ -265,7 +265,7 @@ impl RepositoryView {
         if matches!(self.state, RepositoryState::Ready(_)) && !self.graph.in_flight() {
             self.finish_first_page(cx);
         }
-        if !self.open_deferred && !self.kind().history_only() {
+        if !self.open_deferred && !self.kind().is_lore() {
             self.load_branch_protection(cx);
             self.load_divergence(cx);
         }
@@ -517,7 +517,7 @@ impl RepositoryView {
             return;
         }
         let opening = std::mem::take(&mut self.open_deferred);
-        if opening && self.kind().history_only() {
+        if opening && self.kind().is_lore() {
             self.load_identity(cx);
             if !std::mem::take(&mut self.working_early) {
                 self.refresh_working(cx);
@@ -556,7 +556,7 @@ impl RepositoryView {
             .revealing
             .take()
             .or_else(|| self.graph_selected.clone().filter(|_| self.graph.origin() > 0))
-            .filter(|_| !self.kind().history_only());
+            .filter(|_| !self.kind().is_lore());
         self.graph.begin_reload();
         match target {
             Some(revision) => self.reveal_window(&revision, None, cx),
@@ -743,7 +743,7 @@ impl RepositoryView {
 
     fn check_selection(&mut self, cx: &mut Context<Self>) {
         let selected = self.graph_members.members().to_vec();
-        if selected.is_empty() || self.kind().history_only() {
+        if selected.is_empty() || self.kind().is_lore() {
             return;
         }
         let generation = self.selection_checks.begin();

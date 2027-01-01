@@ -78,7 +78,7 @@ impl RepositoryView {
             )
             .into_any_element()
         });
-        let actions = match self.kind().history_only() {
+        let actions = match self.kind().is_lore() {
             true => Vec::new(),
             false => [menu.into_any_element()].into_iter().chain(compare).collect(),
         };
@@ -225,7 +225,7 @@ impl RepositoryView {
             })
         };
         let history = self.shown_slot() == DiffSlot::History;
-        let git_reads = !self.kind().history_only();
+        let git_reads = !self.kind().is_lore();
         let hunk_action = (history && git_reads).then(|| self.hunk_action(cx)).flatten();
         let line_action = history.then(|| self.line_action(cx)).flatten();
         let revision_file = self.revision_file();
@@ -444,7 +444,7 @@ impl RepositoryView {
             return;
         }
         let action = (subview == RepositorySubview::Stacks).then_some(WriteAction::Stack);
-        let refused = self.kind().history_only() && subview != RepositorySubview::History
+        let refused = self.kind().is_lore() && subview != RepositorySubview::History
             || self.kind().refusal_for(action).is_some();
         if refused || !self.close_panels(cx) {
             return;
@@ -565,7 +565,7 @@ impl RepositoryView {
                 segment.reason = Some(reason.clone());
             }
         }
-        if self.kind().history_only() {
+        if self.kind().is_lore() {
             segments.truncate(1);
         }
         segments
@@ -612,7 +612,7 @@ impl RepositoryView {
 
     fn view_tabs(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let segments = self.view_segments(cx);
-        if !compact || self.kind().history_only() {
+        if !compact || self.kind().is_lore() {
             return segmented_control(segments);
         }
         let (active, rest) = segments.into_iter().partition::<Vec<_>, _>(|segment| segment.active);
@@ -667,7 +667,7 @@ impl RepositoryView {
         let repository_panel = self
             .switcher_open(SwitcherMenu::Repository)
             .then(|| self.switcher_panel(SwitcherMenu::Repository, cx));
-        let history_only = self.kind().history_only();
+        let lore = self.kind().is_lore();
         let refused = self.kind().refusal(WriteAction::Branch);
         let repository = self.switcher_trigger(
             (SwitcherMenu::Repository, true),
@@ -727,7 +727,7 @@ impl RepositoryView {
             theme::GRAPH_MENU_WIDTH_PX,
             cx,
         );
-        let undo = (!history_only && (state.is_none() || space.command_text())).then(|| {
+        let undo = (!lore && (state.is_none() || space.command_text())).then(|| {
             crate::organisms::undo_controls(
                 &self.undo,
                 self.undo_unavailable_reason().map(|text| text.as_str()),
@@ -740,7 +740,7 @@ impl RepositoryView {
             .min_w_0()
             .children(self.parent_link(cx))
             .child(shrinking(repository, &self.repository_label, space))
-            .children((!history_only).then(|| shrinking(branch, &branch_name, space)))
+            .children((!lore).then(|| shrinking(branch, &branch_name, space)))
             .child(toolbar_divider())
             .child(self.view_tabs(space.compact(), cx).flex_shrink_0())
             .children(undo)
@@ -826,7 +826,7 @@ impl RepositoryView {
                         )
                         .hint(copy::HISTORY_FIND_PLACEHOLDER),
                     )
-                    .when(!self.kind().history_only(), |pills| {
+                    .when(!self.kind().is_lore(), |pills| {
                         pills
                             .child(
                                 mode_pill(

@@ -1524,7 +1524,7 @@ impl RepositoryView {
             self.repository_pull_requests.open_count(),
             &self.filter,
         ));
-        if self.kind().history_only() {
+        if self.kind().is_lore() {
             arranged.retain(|section| section.row_count() > 0);
         }
         arranged
@@ -1714,9 +1714,7 @@ impl RepositoryView {
                 | RepositoryShortcut::Stage
                 | RepositoryShortcut::Unstage
         );
-        if !matches!(self.state, RepositoryState::Ready(_))
-            || (self.kind().history_only() && !offered)
-        {
+        if !matches!(self.state, RepositoryState::Ready(_)) || (self.kind().is_lore() && !offered) {
             return;
         }
         if let Some(reason) = self.kind().refusal_for(shortcut.write_action()) {
@@ -1746,7 +1744,7 @@ impl RepositoryView {
 
     pub fn open_surface(&mut self, surface: RepositorySurface, cx: &mut Context<Self>) {
         if !matches!(self.state, RepositoryState::Ready(_))
-            || (self.kind().history_only() && surface != RepositorySurface::Settings)
+            || (self.kind().is_lore() && surface != RepositorySurface::Settings)
         {
             return;
         }

@@ -316,7 +316,7 @@ pub fn repository_toolbar_actions(
         }))
         .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
         .child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
-        .when(!state.kind.history_only(), |bar| {
+        .when(!state.kind.is_lore(), |bar| {
             bar.child(menu_split(
                 ToolbarMenu::Branch,
                 toolbar_button(ToolbarAction::Branch, state, handlers.toolbar)

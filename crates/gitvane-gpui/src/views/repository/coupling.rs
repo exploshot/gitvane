@@ -25,7 +25,7 @@ impl RepositoryView {
     }
 
     fn analyze_coupling(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
-        if self.kind().history_only() || paths == self.coupling_paths {
+        if self.kind().is_lore() || paths == self.coupling_paths {
             return;
         }
         self.coupling_paths = paths.clone();

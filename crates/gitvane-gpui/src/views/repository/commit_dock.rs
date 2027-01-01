@@ -221,7 +221,7 @@ impl RepositoryView {
         let blocking = refusal.filter(|_| unfinished.is_none());
         let stash_refused = self.kind().refusal(WriteAction::Stash);
         let amend = self.composer.amend();
-        let lore = self.kind().history_only();
+        let lore = self.kind().is_lore();
         let split_available = unfinished.is_none()
             && self.shown().has_changes()
             && !(stored || mutating || amend || lore);

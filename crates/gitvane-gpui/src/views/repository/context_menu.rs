@@ -161,7 +161,7 @@ impl RepositoryView {
             });
         let opened = target.is_ok();
         self.open_context_menu(target, position, cx);
-        if opened && !self.kind().history_only() {
+        if opened && !self.kind().is_lore() {
             self.inspect_commit_target(sha.to_owned(), cx);
         }
     }

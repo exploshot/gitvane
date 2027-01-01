@@ -128,7 +128,7 @@ impl RepositoryView {
 
     pub(super) fn load_attached_tracker_bindings(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let backend = self.integrations.backend.clone();
-        if let Some(backend) = backend.filter(|_| !self.kind().history_only()) {
+        if let Some(backend) = backend.filter(|_| !self.kind().is_lore()) {
             self.load_tracker_bindings(&backend, refresh, cx);
         }
     }

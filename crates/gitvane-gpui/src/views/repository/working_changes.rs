@@ -45,7 +45,7 @@ impl RepositoryView {
     }
 
     pub(super) fn load_commit_prefix(&mut self, cx: &mut Context<Self>) {
-        if self.kind().history_only() {
+        if self.kind().is_lore() {
             return;
         }
         let generation = self.insight_loads.begin();
@@ -648,7 +648,7 @@ impl RepositoryView {
                 _ => self.operation_action(action, cx),
             };
         }
-        let action = if self.composer.push_after() && !self.kind().history_only() {
+        let action = if self.composer.push_after() && !self.kind().is_lore() {
             ComposerAction::CommitAndPush
         } else {
             ComposerAction::Commit
@@ -843,7 +843,7 @@ impl RepositoryView {
                     cx.stop_propagation();
                 }
             }));
-        let open_discards = (!self.kind().history_only()).then(|| {
+        let open_discards = (!self.kind().is_lore()).then(|| {
             let entity = entity.clone();
             icon_button(
                 WORKING_DISCARDS_OPEN_ID,

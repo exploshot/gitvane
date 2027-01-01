@@ -235,8 +235,8 @@ impl OpenRepository {
         }
     }
 
-    fn history_only(&self, cx: &App) -> bool {
-        self.view().is_some_and(|view| view.read(cx).kind().history_only())
+    fn is_lore(&self, cx: &App) -> bool {
+        self.view().is_some_and(|view| view.read(cx).kind().is_lore())
     }
 
     fn review_key(&self) -> Option<(String, u64)> {
@@ -1335,7 +1335,7 @@ impl AppShell {
     }
 
     fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
-        let open = self.tabs.active().filter(|tab| !tab.history_only(cx));
+        let open = self.tabs.active().filter(|tab| !tab.is_lore(cx));
         let open = open.and_then(|_| self.open_path()).map(Path::to_path_buf);
         let resolved = match (&self.repository_runtime, open.as_deref()) {
             (Some(_), Some(path)) if is_remote_path(path) => Ok(RepositoryTarget::Remote),
@@ -1355,7 +1355,7 @@ impl AppShell {
             .tabs
             .tabs()
             .iter()
-            .filter(|tab| !tab.history_only(cx))
+            .filter(|tab| !tab.is_lore(cx))
             .filter_map(|tab| tab.path())
             .filter(|path| !is_remote_path(path))
             .map(Path::to_path_buf)
@@ -1678,7 +1678,7 @@ impl AppShell {
         let mut failures = Vec::new();
         let loads: Vec<_> = self
             .repository_tabs()
-            .filter(|(open, _)| open.view().is_some() && !open.history_only(cx))
+            .filter(|(open, _)| open.view().is_some() && !open.is_lore(cx))
             .filter(|(open, path)| {
                 if path.to_str().is_some_and(is_remote_endpoint) {
                     return seen.insert(path.to_path_buf());

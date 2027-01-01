@@ -448,9 +448,8 @@ impl AppShell {
         let Some(spaces) = &self.spaces else {
             return;
         };
-        let viewed = self
-            .shown_repository()
-            .filter(|(open, _)| open.view().is_some() && !open.history_only(cx));
+        let viewed =
+            self.shown_repository().filter(|(open, _)| open.view().is_some() && !open.is_lore(cx));
         let open = viewed.and_then(|(_, path)| path.to_str());
         let open = open.filter(|path| !is_remote_endpoint(path)).map(str::to_owned);
         spaces.update(cx, |spaces, cx| spaces.set_open_repository(open, cx));
@@ -462,13 +461,13 @@ impl AppShell {
         };
         let choices = self
             .repository_tabs()
-            .filter(|(tab, _)| !tab.history_only(cx))
+            .filter(|(tab, _)| !tab.is_lore(cx))
             .map(|(tab, path)| RepositoryChoice {
                 path: path.to_path_buf(),
                 label: tab.label.to_string(),
             })
             .collect();
-        let shown = self.shown_repository().filter(|(tab, _)| !tab.history_only(cx));
+        let shown = self.shown_repository().filter(|(tab, _)| !tab.is_lore(cx));
         let active = shown.map(|(_, path)| path.to_path_buf());
         agents.update(cx, |view, cx| view.set_repositories(choices, active.as_deref(), cx));
     }

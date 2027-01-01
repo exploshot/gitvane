@@ -1088,7 +1088,7 @@ fn offered(kind: RepositoryKind, command: ContextCommand) -> bool {
     if matches!(command, C::EditCommit | C::MoveBranchHere) {
         return kind == RepositoryKind::Jujutsu;
     }
-    !kind.history_only()
+    !kind.is_lore()
         || matches!(command, C::SelectCommit | C::CopySha | C::CopyPath | C::OpenDiff)
         || matches!(command, C::StageFile | C::UnstageFile | C::RestoreFile)
         || command == C::OpenSettings

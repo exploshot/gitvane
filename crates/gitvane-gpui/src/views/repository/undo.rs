@@ -13,7 +13,7 @@ use crate::model::{Listing, UndoConfirmation, WriteAction, undo_request};
 
 impl RepositoryView {
     pub(super) fn load_undo_steps(&mut self, cx: &mut Context<Self>) {
-        if self.kind().history_only() || !self.undo.read.request() {
+        if self.kind().is_lore() || !self.undo.read.request() {
             return;
         }
         let view = cx.weak_entity();

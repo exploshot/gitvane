@@ -79,7 +79,7 @@ impl RepositoryView {
     }
 
     fn load_period_dependencies(&mut self, today: i64, cx: &mut Context<Self>) {
-        if self.kind().history_only() {
+        if self.kind().is_lore() {
             return;
         }
         let running = self.flights.contains_key(&LoadKind::PeriodDependencies);

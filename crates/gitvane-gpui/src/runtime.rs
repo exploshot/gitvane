@@ -2037,7 +2037,7 @@ impl RepositoryRuntime {
             session.invalidate_reads()?;
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
             if session.repository_scope().lore_repository(&path)?.is_some() {
-                return Ok(RepositoryData::history_only());
+                return Ok(RepositoryData::without_git());
             }
             let branches = async {
                 let branches = read_retried(

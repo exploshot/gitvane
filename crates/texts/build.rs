@@ -11,8 +11,11 @@ const MANIFEST_VARIABLE: &str = "CARGO_MANIFEST_DIR";
 const OUTPUT_VARIABLE: &str = "OUT_DIR";
 const LOCALES_FOLDER: &str = "locales";
 const TEXTS_FILE: &str = "texts.rs";
-const ERRORS_SOURCE: &str = "errors/de.ftl";
-const ERRORS_FILE: &str = "errors.rs";
+const TABLES: [(&str, &str); 3] = [
+    ("errors/de.ftl", "errors.rs"),
+    ("words/en.ftl", "english_words.rs"),
+    ("words/de.ftl", "german_words.rs"),
+];
 const SENTENCES_SOURCE: &str = "sentences/de.ftl";
 const SENTENCES_FILE: &str = "sentences.rs";
 
@@ -21,7 +24,9 @@ fn main() -> Result<(), Error> {
     println!("cargo:rerun-if-changed={LOCALES_FOLDER}");
     let locales = folder(MANIFEST_VARIABLE)?.join(LOCALES_FOLDER);
     let output = folder(OUTPUT_VARIABLE)?;
-    generate::build_table(&locales.join(ERRORS_SOURCE), &output.join(ERRORS_FILE))?;
+    for (source, table) in TABLES {
+        generate::build_table(&locales.join(source), &output.join(table))?;
+    }
     generate::build_german(&locales.join(SENTENCES_SOURCE), &output.join(SENTENCES_FILE))?;
     generate::build(&locales, &output.join(TEXTS_FILE))
 }

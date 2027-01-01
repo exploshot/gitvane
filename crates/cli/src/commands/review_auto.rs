@@ -254,7 +254,7 @@ async fn status(store: &SqlStore, common: &Path) -> Result<Output, Failure> {
     lines.push(format!("agents\t{}", report.agent_choice));
     for entry in &report.not_reviewed {
         let reason = match (&entry.skipped, &entry.failed) {
-            (Some(skip), _) => format!("skipped {skip:?}"),
+            (Some(skip), _) => format!("skipped {}", texts::words(&skip)),
             (None, Some(code)) => format!("failed {}", views::sanitize(code)),
             (None, None) => continue,
         };

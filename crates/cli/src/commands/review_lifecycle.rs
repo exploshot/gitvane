@@ -245,7 +245,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
             let text = outcome
                 .outcomes
                 .iter()
-                .map(|item| views::sanitize(&format!("{item:?}")))
+                .map(|item| views::sanitize(&texts::words(&item)))
                 .collect::<Vec<_>>()
                 .join("\n");
             Output::new("review.draft.reconcile", &outcome, text)

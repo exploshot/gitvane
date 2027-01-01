@@ -299,7 +299,7 @@ fn operations_text(title: &str, operations: &[StackOperation]) -> String {
                 [
                     sanitize(operation.id.as_str()),
                     sanitize(operation.stack_id.as_str()),
-                    sanitize(&format!("{:?}", operation.state)),
+                    views::stack::state_label(&operation.state),
                 ]
             })
             .collect(),
@@ -410,7 +410,7 @@ pub async fn branches(local: &Local, stack_id: String) -> Result<Output, Failure
         rows.iter()
             .map(|row| match row.unavailable {
                 Some(reason) => {
-                    let unavailable = format!("{reason:?}");
+                    let unavailable = texts::words(&reason);
                     [sanitize(&row.branch_name), unavailable.clone(), unavailable]
                 }
                 None => [sanitize(&row.branch_name), row.ahead.to_string(), row.behind.to_string()],
@@ -620,7 +620,7 @@ pub async fn detect_merge(
         )
     })
     .await?;
-    let text = format!("{}\n", copy::stack_detection(format!("{detection:?}")));
+    let text = format!("{}\n", copy::stack_detection(texts::words(&detection)));
     Output::new(DETECT_MERGE_COMMAND, &RecoveryResult::DetectMerge(detection), text)
 }
 
@@ -687,7 +687,7 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
         let line = copy::stack_reparent(
             sanitize(&edge.child_branch),
             sanitize(&args.upstream_branch),
-            format!("{detection:?}"),
+            texts::words(&detection),
         );
         let text = format!("{line}\n{}\n", copy::confirmation_token(&token));
         return Output::new(

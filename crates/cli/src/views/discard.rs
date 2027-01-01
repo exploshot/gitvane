@@ -34,7 +34,7 @@ pub fn render(listing: &DiscardListing) -> String {
 fn row(entry: &DiscardSummary) -> [String; 5] {
     [
         sanitize(&entry.id),
-        format!("{:?}", entry.operation),
+        texts::words(&entry.operation),
         entry.created_at.to_string(),
         entry.paths.len().to_string(),
         entry.byte_size.to_string(),

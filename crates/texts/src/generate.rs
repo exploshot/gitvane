@@ -34,7 +34,7 @@ fn table(source: &str) -> Result<String, Error> {
         };
         rows.push_str(&format!("({key:?}, {text:?}),\n"));
     }
-    Ok(format!("const GERMAN_NOTES: &[(&str, &str)] = &[\n{rows}];\n"))
+    Ok(format!("pub(super) const NOTES: &[(&str, &str)] = &[\n{rows}];\n"))
 }
 
 fn file(path: &Path, error: &std::io::Error) -> Error {

@@ -24,8 +24,8 @@ pub fn shown_reason(reason: impl ToString) -> String {
 
 pub(crate) fn german_note(sentence: &str) -> Option<&'static str> {
     let slug = slug(sentence);
-    let found = GERMAN_NOTES.binary_search_by_key(&slug.as_str(), |(key, _)| *key).ok()?;
-    Some(GERMAN_NOTES[found].1)
+    let found = NOTES.binary_search_by_key(&slug.as_str(), |(key, _)| *key).ok()?;
+    Some(NOTES[found].1)
 }
 
 pub fn slug(sentence: &str) -> String {

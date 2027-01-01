@@ -246,7 +246,7 @@ pub async fn run(command: RemoteHostCommand) -> Result<Output, Failure> {
             })?;
             let mut text = format!("{}\n", listing.path);
             for entry in &listing.entries {
-                text.push_str(&format!("{:?}\t{}\n", entry.kind, entry.name));
+                text.push_str(&format!("{}\t{}\n", texts::words(&entry.kind), entry.name));
             }
             Output::new(DIRECTORY_COMMAND, &listing, text)
         }

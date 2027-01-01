@@ -743,7 +743,7 @@ fn preview_text(result: &TrackerIssueOutcome) -> String {
             format!("{}\n", copy::issue_sign_in(connection_id))
         }
         TrackerIssueOutcome::Unavailable { issue_id, reason, .. } => {
-            format!("{}\n", copy::issue_unavailable(issue_id, format!("{reason:?}")))
+            format!("{}\n", copy::issue_unavailable(issue_id, texts::words(&reason)))
         }
     }
 }
@@ -760,7 +760,7 @@ fn source_text(result: &TrackerIssueOutcome) -> String {
             format!("{}\n", copy::issue_sign_in(connection_id))
         }
         TrackerIssueOutcome::Unavailable { connection_id, issue_id, reason } => {
-            let reason = format!("{reason:?}");
+            let reason = texts::words(&reason);
             format!("{connection_id}  {}\n", copy::issue_unavailable(issue_id, reason))
         }
     }
@@ -772,14 +772,14 @@ fn issue_list_text(result: &TrackerIssueListOutcome) -> String {
             issues.iter().map(issue_line).collect::<String>()
         }
         TrackerIssueListOutcome::Stale { issues, reason, .. } => {
-            let mut text = format!("{}\n", copy::issue_list_stale(format!("{reason:?}")));
+            let mut text = format!("{}\n", copy::issue_list_stale(texts::words(&reason)));
             for issue in issues {
                 text.push_str(&issue_line(issue));
             }
             text
         }
         TrackerIssueListOutcome::Unavailable { reason, .. } => {
-            format!("{}\n", copy::issue_list_unavailable(format!("{reason:?}")))
+            format!("{}\n", copy::issue_list_unavailable(texts::words(&reason)))
         }
         TrackerIssueListOutcome::MissingMapping { .. } => {
             format!("{}\n", copy::ISSUE_NO_MAPPING)
@@ -1381,7 +1381,9 @@ where
     let text = result
         .items
         .iter()
-        .map(|issue| format!("#{}  {:?}  {}\n", issue.number, issue.state, issue.title))
+        .map(|issue| {
+            format!("#{}  {}  {}\n", issue.number, texts::words(&issue.state), issue.title)
+        })
         .collect::<String>();
     Output::new("issue.provider.list", &result, text)
 }

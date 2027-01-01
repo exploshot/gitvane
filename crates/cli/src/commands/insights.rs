@@ -568,9 +568,9 @@ fn render(report: MessageInsights) -> Result<Output, Failure> {
         MessageAvailability::Available => line(copy::insights_messages(
             report.sampled_commits,
             report.conventional_percent,
-            format!("{:?}", report.subject_limit),
-            format!("{:?}", report.suggested_type),
-            format!("{:?}", report.suggested_scope),
+            texts::words(&report.subject_limit),
+            texts::words(&report.suggested_type),
+            texts::words(&report.suggested_scope),
         )),
     };
     Output::new(COMMAND, &report, text)

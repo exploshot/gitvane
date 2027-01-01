@@ -314,7 +314,7 @@ pub async fn run_with_context(
                 )
                 .await?;
             let text = match &progress {
-                Some(value) => format!("{:?}\n", value.phase),
+                Some(value) => format!("{}\n", texts::words(&value.phase)),
                 None => format!("{}\n", copy::REVIEW_PROGRESS_UNAVAILABLE),
             };
             Output::new("review.analysis.progress", &progress, text)

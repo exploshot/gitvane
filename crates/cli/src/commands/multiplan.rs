@@ -407,9 +407,9 @@ fn standing_lines(analysis: &MultiplanAnalysis, standings: &[MultiplanStanding])
         .filter_map(|standing| {
             let waits_on: Vec<String> = standing.waits_on.iter().filter_map(|id| key(id)).collect();
             Some(format!(
-                "{}\t{:?}\t{}\n",
+                "{}\t{}\t{}\n",
                 key(&standing.pr_id)?,
-                standing.state,
+                texts::words(&standing.state),
                 waits_on.join(", ")
             ))
         })
@@ -610,7 +610,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 multiplan_actions::next(&store, &multiplan_id, current.as_deref(), limit).await?;
             let text = ranked
                 .iter()
-                .map(|pr| format!("{}\t{:?}\n", pr.key, pr.bucket))
+                .map(|pr| format!("{}\t{}\n", pr.key, texts::words(&pr.bucket)))
                 .collect::<String>();
             Output::new(MULTIPLAN_NEXT, &ranked, text)
         }

@@ -57,7 +57,7 @@ pub async fn run(command: Option<SplitCommand>, target: &Target) -> Result<Outpu
                     Some(old) => format!("{} -> {}", sanitize(old), sanitize(&block.path)),
                     None => sanitize(&block.path),
                 };
-                let kind = format!("{:?}", block.kind);
+                let kind = texts::words(&block.kind);
                 text.push_str(&format!(
                     "{:>5}  {kind:<10}  {:>4}  {:>5}  {:>6}  {:>6}  {path}\n",
                     block.number,

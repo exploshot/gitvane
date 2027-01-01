@@ -253,7 +253,7 @@ pub fn saved_views(page: &SavedPrViewPage) -> String {
                 view.sort_order.to_string(),
                 sanitize(&view.name),
                 sanitize(&view.id),
-                format!("{:?}", view.origin),
+                texts::words(&view.origin),
             ]
         })
         .collect();
@@ -374,7 +374,7 @@ pub fn branch_review(resolution: &ResolveRemoteBranchReviewResolution) -> String
             copy::pr_branch_review(review.number, sanitize(&review.full_path))
         }
         ResolveRemoteBranchReviewResolution::Unavailable { reason } => {
-            copy::pr_review_unavailable(format!("{reason:?}"))
+            copy::pr_review_unavailable(texts::words(&reason))
         }
     };
     format!("{verdict}\n")

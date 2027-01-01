@@ -353,7 +353,7 @@ pub async fn respond_to_dispatch(
 }
 
 fn dispatch_output(run: &AgentRun) -> Result<Output, Failure> {
-    Output::new(DISPATCH_COMMAND, run, format!("{}\t{:?}", run.run_id, run.state))
+    Output::new(DISPATCH_COMMAND, run, format!("{}\t{}", run.run_id, texts::words(&run.state)))
 }
 
 fn settled_dispatch_output(run: &AgentRun) -> Result<Output, Failure> {

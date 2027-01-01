@@ -5,11 +5,15 @@ use shared_errors::{
     Error, ErrorClass, HostFailureCause, HostOperation, HostPredicate, MicroVmStage,
     ReleaseRejection, canonical_error_code,
 };
+use shared_types::branch_integration::BranchIntegrationBlockReason;
 use texts::errors::{error_note, slug};
-use texts::{Entry, Label, Language, Text, generate, outcomes, parse, sentences, set_language};
+use texts::{
+    Entry, Label, Language, Text, generate, outcomes, parse, sentences, set_language, words,
+};
 
 const LOCALE_ROOTS: [&str; 3] = ["locales", "../cli/locales", "../gitvane-gpui/locales"];
 const NOTES_FILE: &str = "locales/errors/de.ftl";
+const WORD_FILES: [&str; 2] = ["locales/words/de.ftl", "locales/words/en.ftl"];
 const FEWEST_NOTES: usize = 800;
 const SENTENCE_SOURCES: [&str; 9] = [
     "agents",
@@ -91,6 +95,10 @@ fn a_wrong_translation_or_file_is_refused() {
 #[test]
 fn a_text_follows_the_language() {
     let text = Text::new(&ENTRY);
+    let moved_away = BranchIntegrationBlockReason::CheckedOutElsewhere {
+        branch_ref: "refs/heads/a".into(),
+        path: "/A \"B\"".into(),
+    };
     let missing = Error::MergeConflict { head_oid: "1".into(), paths: vec!["a".into()] };
     let moved = ReleaseRejection::Moved { ref_name: "main".into() };
     let step = MicroVmStage::Mount;
@@ -98,10 +106,13 @@ fn a_text_follows_the_language() {
         .at_path(b"docs");
     assert_eq!(text.as_str(), "Hello");
     assert_eq!(sentences::of(&missing), None);
+    let elsewhere = r#"checked out elsewhere (branch ref: "refs/heads/a", path: "/A \"B\"")"#;
+    assert_eq!(words(&Some(&moved_away)), elsewhere);
     assert_eq!(outcomes::release_rejection(&moved), moved.to_string());
     assert_eq!(outcomes::host_failure(&link), link.to_string());
     set_language(Language::German);
     assert_eq!(text.to_owned(), "Hallo");
+    assert!(words(&[moved_away]).starts_with("[woanders ausgecheckt ("));
     let conflict = sentences::of(&missing).unwrap();
     assert!(conflict.starts_with("Der Merge hält wegen Konflikten in a an."), "{conflict}");
     let full = sentences::of(&Error::Validation { reason: "the disk is full".into() });
@@ -180,6 +191,16 @@ fn every_german_note_belongs_to_an_error_code_or_a_sentence_in_the_source() {
         .filter(|key| !sentences.contains(&format!("{key}-")))
         .collect();
     assert!(unknown.is_empty(), "{unknown:?}");
+    for file in WORD_FILES {
+        let words = parse(&fs::read_to_string(root.join(file)).unwrap()).unwrap();
+        assert!(!words.is_empty(), "{file}");
+        let unknown: Vec<_> = words
+            .keys()
+            .filter(|key| !sentences.contains(&format!("-{}-", key.replace('-', ""))))
+            .filter(|key| !sentences.contains(&format!("-{key}-")))
+            .collect();
+        assert!(unknown.is_empty(), "{unknown:?}");
+    }
 }
 
 #[test]

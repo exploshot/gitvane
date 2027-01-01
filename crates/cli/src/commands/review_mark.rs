@@ -73,7 +73,7 @@ pub async fn run_with_context(
             let text = marks
                 .current
                 .iter()
-                .map(|mark| views::sanitize(&format!("{:?}", mark.node_id)))
+                .map(|mark| views::sanitize(&texts::words(&mark.node_id)))
                 .collect::<Vec<_>>()
                 .join("\n");
             Output::new("review.mark.list", &marks, text)

@@ -861,12 +861,12 @@ async fn run_pr_configuration(
     };
     if export && let Some(settings) = service.settings(identity.clone())? {
         let outcome = service.export_configuration(&path, settings.proposal).await?;
-        return Output::new(name, &outcome, format!("{outcome:?}\n"));
+        return Output::new(name, &outcome, format!("{}\n", texts::words(&outcome)));
     }
     if !export && let Some((expected_proposal_digest, approval)) = approval {
         service.approve(identity.clone(), expected_proposal_digest.clone(), approval)?;
         let settings = service.settings(identity)?;
-        let text = format!("{settings:?}\n{}", host_warning(settings.as_ref()));
+        let text = format!("{}\n{}", texts::words(&settings), host_warning(settings.as_ref()));
         return Output::new(name, &settings, text);
     }
     let source = service.read_configuration(&path, &identity, detection_only).await?;
@@ -888,7 +888,7 @@ async fn run_pr_configuration(
                 PreviewExportOutcome::Unavailable(*reason)
             }
         };
-        return Output::new(name, &outcome, format!("{outcome:?}\n"));
+        return Output::new(name, &outcome, format!("{}\n", texts::words(&outcome)));
     }
     let settings = service.settings(identity)?;
     let view = ConfigurationView { source, settings };
@@ -898,7 +898,8 @@ async fn run_pr_configuration(
         (None, _) => None,
     };
     let recipe = proposal.map_or_else(String::new, recipe_text);
-    let text = format!("{:?}\n{recipe}{}", view.source, host_warning(view.settings.as_ref()));
+    let text =
+        format!("{}\n{recipe}{}", texts::words(&view.source), host_warning(view.settings.as_ref()));
     Output::new(name, &view, text)
 }
 
@@ -938,7 +939,7 @@ fn session_output(
             let text = if logs {
                 String::from_utf8_lossy(&session.logs).into_owned()
             } else {
-                format!("{} {:?}\n", session.generation, session.phase)
+                format!("{} {}\n", session.generation, texts::words(&session.phase))
             };
             let class = session_exit_class(&session, command == STOP);
             let output = Output::new(command, &PreviewSessionOutcome::Session(session), text)?;
@@ -1533,8 +1534,10 @@ pub fn output(outcome: PreviewMappingOutcome) -> Result<Output, Failure> {
                         for file in files {
                             let path = escaped_path(&file.path);
                             text.push_str(&format!(
-                                "{}  {:?}  {}\n",
-                                path, file.status, file.rendered_instances
+                                "{}  {}  {}\n",
+                                path,
+                                texts::words(&file.status),
+                                file.rendered_instances
                             ));
                         }
                     }
@@ -2068,7 +2071,7 @@ fn route_output(
         .iter()
         .any(|session| session.availability == PreviewRouteAvailability::Unavailable);
     let report = PreviewRouteReport { path: path.to_owned(), sessions };
-    let output = Output::new(ROUTE, &report, format!("{report:?}\n"))?;
+    let output = Output::new(ROUTE, &report, format!("{}\n", texts::words(&report)))?;
     let output = if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output };
     Ok(if causes.is_empty() { output } else { output.with_warning(Some(causes.join("; "))) })
 }

@@ -1215,9 +1215,9 @@ fn settings_text(settings: &SettingsScopes) -> String {
     let application = copy::repo_settings_line(
         settings.app.review_order.version,
         scan,
-        format!("{:?}", settings.app.branch_integration.default_operation),
-        format!("{:?}", settings.app.worktrees),
-        format!("{:?}", settings.signing.global),
+        texts::words(&settings.app.branch_integration.default_operation),
+        texts::words(&settings.app.worktrees),
+        texts::words(&settings.signing.global),
     );
     let repository = copy::repo_settings_repository(structural_merge_state(&settings.repository));
     let agents = copy::repo_settings_agents(

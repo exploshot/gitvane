@@ -378,7 +378,11 @@ async fn run_with_services(
                     .await?;
             }
             let mode = service.gui_mailbox_mode().await?;
-            Output::new(MODE_COMMAND, &mode, format!("{}\t{:?}", field(&human.0), mode))
+            Output::new(
+                MODE_COMMAND,
+                &mode,
+                format!("{}\t{}", field(&human.0), texts::words(&mode)),
+            )
         }
         BusCommand::Release { delivery_id } => {
             let delivery_id = BusDeliveryId(delivery_id);
@@ -419,7 +423,11 @@ async fn run_with_services(
                 mode,
             )
             .await?;
-            Output::new(MAILBOX_MODE_COMMAND, &mode, format!("{}\t{:?}", field(&principal.0), mode))
+            Output::new(
+                MAILBOX_MODE_COMMAND,
+                &mode,
+                format!("{}\t{}", field(&principal.0), texts::words(&mode)),
+            )
         }
         BusCommand::Conversation { run_id, before_seq } => {
             let run_id = AgentRunId::try_from(run_id)?;
@@ -470,7 +478,12 @@ fn mailboxes_text(mailboxes: &[BusMailbox]) -> String {
     mailboxes
         .iter()
         .map(|mailbox| {
-            format!("{}\t{:?}\t{:?}", field(&mailbox.principal_id.0), mailbox.kind, mailbox.mode)
+            format!(
+                "{}\t{}\t{}",
+                field(&mailbox.principal_id.0),
+                texts::words(&mailbox.kind),
+                texts::words(&mailbox.mode)
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -481,11 +494,11 @@ fn held_text(page: &BusPage) -> String {
         .iter()
         .map(|delivery| {
             format!(
-                "{}\t{}\t{}\t{:?}",
+                "{}\t{}\t{}\t{}",
                 field(&delivery.id.0),
                 field(&delivery.sender.0),
                 field(&delivery.thread_id.0),
-                delivery.state
+                texts::words(&delivery.state)
             )
         })
         .collect::<Vec<_>>()
@@ -507,11 +520,11 @@ pub(crate) fn field(value: &str) -> String {
 
 fn message_text(message: &BusMessage) -> String {
     format!(
-        "{}\t{}\t{}\t{:?}",
+        "{}\t{}\t{}\t{}",
         field(&message.id.0),
         field(&message.sender.0),
         field(&message.thread_id.0),
-        message.kind
+        texts::words(&message.kind)
     )
 }
 
@@ -530,10 +543,10 @@ fn inbox_text(page: &BusConversationPage) -> String {
         .map(|entry| {
             let state = if let Some(delivery) = &entry.delivery {
                 format!(
-                    "{}:{}={:?}",
+                    "{}:{}={}",
                     field(&delivery.id.0),
                     field(&delivery.recipient.0),
-                    delivery.state
+                    texts::words(&delivery.state)
                 )
             } else {
                 entry
@@ -541,10 +554,10 @@ fn inbox_text(page: &BusConversationPage) -> String {
                     .iter()
                     .map(|receipt| {
                         format!(
-                            "{}:{}={:?}",
+                            "{}:{}={}",
                             field(&receipt.id.0),
                             field(&receipt.recipient.0),
-                            receipt.state
+                            texts::words(&receipt.state)
                         )
                     })
                     .collect::<Vec<_>>()
@@ -562,15 +575,15 @@ fn inbox_text(page: &BusConversationPage) -> String {
 
 fn delivery_text(delivery: &BusDelivery) -> String {
     format!(
-        "{}\t{}\t{}\t{:?}\tclaim={}",
+        "{}\t{}\t{}\t{}\tclaim={}",
         field(&delivery.id.0),
         field(&delivery.message.sender.0),
         field(&delivery.recipient.0),
-        delivery.state,
+        texts::words(&delivery.state),
         delivery.claim_generation
     )
 }
 
 fn receipt_text(receipt: &BusReceipt) -> String {
-    format!("{}\t{:?}", field(&receipt.delivery_id.0), receipt.state)
+    format!("{}\t{}", field(&receipt.delivery_id.0), texts::words(&receipt.state))
 }

@@ -126,7 +126,7 @@ fn inspection_text(inspection: &EngineInspection) -> String {
             keyspace.name,
             &keyspace.prefix_hex,
             keyspace.value_format,
-            format!("{:?}", keyspace.durability),
+            texts::words(&keyspace.durability),
             keyspace.records,
         );
         text.push_str(&format!("{line}\n"));

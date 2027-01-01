@@ -203,7 +203,7 @@ async fn run_bus_mailboxes_enforce_repository_and_principal_admission() {
         false,
     );
     assert!(human.status.success());
-    assert!(String::from_utf8(human.stdout).expect("mailbox mode text").contains("Hold"));
+    assert!(String::from_utf8(human.stdout).expect("mailbox mode text").contains("hold"));
     let mailboxes = scoped_json_success(
         &root,
         &repository.path,
@@ -276,7 +276,7 @@ fn bus_inbox_pages_read_ack_and_human_output_show_principals_and_state() {
     let human_text = String::from_utf8(human.stdout).expect("human output");
     assert!(human_text.contains(delivery_id));
     assert!(human_text.contains(first["principalId"].as_str().expect("principal")));
-    assert!(human_text.contains("Acked"));
+    assert!(human_text.contains("confirmed"));
 }
 
 #[test]

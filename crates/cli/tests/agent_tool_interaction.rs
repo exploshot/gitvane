@@ -52,7 +52,7 @@ async fn approval_scope_round_trips_through_shared_service() {
     .unwrap();
     assert_eq!(set.command, "agent.tool.scope");
     assert_eq!(set.result, serde_json::to_value(ToolApprovalScope::PerRun).unwrap());
-    assert!(set.text.contains("PerRun"));
+    assert!(set.text.contains("per run"));
     let get = run_with_service(ToolCommand::Scope { set: None }, path, &service).await.unwrap();
     assert_eq!(get.result, set.result);
 }
@@ -159,7 +159,7 @@ async fn tool_calls_return_typed_denial_audit_for_admitted_run() {
     assert_eq!(output.result, serde_json::to_value(vec![record]).unwrap());
     assert!(output.text.contains(RUN_ID));
     assert!(output.text.contains(AUDIT_TOOL));
-    assert!(output.text.contains("Denied"));
+    assert!(output.text.contains("denied"));
 }
 
 #[tokio::test]

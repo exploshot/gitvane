@@ -447,7 +447,8 @@ pub(super) fn execution_output(
     command: &'static str,
     execution: &FlowExecution,
 ) -> Result<Output, Failure> {
-    let mut text = format!("{}\t{:?}\tr{}", execution.id, execution.state, execution.revision);
+    let mut text =
+        format!("{}\t{}\tr{}", execution.id, texts::words(&execution.state), execution.revision);
     if command == FLOW_RUN_STATUS
         && execution.state == FlowExecutionState::Unavailable
         && let Some(node) = execution.nodes.iter().find(|node| {
@@ -586,7 +587,12 @@ fn execution_list_output(executions: Vec<FlowExecution>) -> Result<Output, Failu
     let text = executions
         .iter()
         .map(|execution| {
-            format!("{}\t{:?}\tr{}\n", execution.id, execution.state, execution.revision)
+            format!(
+                "{}\t{}\tr{}\n",
+                execution.id,
+                texts::words(&execution.state),
+                execution.revision
+            )
         })
         .collect::<String>();
     Output::new(FLOW_RUN_LIST, &executions, text)
@@ -700,7 +706,7 @@ async fn preview_release(
     };
     let mut text = String::new();
     for step in &preview.plan.steps {
-        text.push_str(&format!("{}\t{:?}\n", step.node_id, step.action));
+        text.push_str(&format!("{}\t{}\n", step.node_id, texts::words(&step.action)));
     }
     for list in &preview.commits {
         for commit in &list.commits {

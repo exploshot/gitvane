@@ -266,7 +266,11 @@ fn render(state: &BisectState) -> String {
         text.push_str(&format!("{}\n", copy::bisect_steps(steps)));
     }
     for mark in &state.marks {
-        text.push_str(&format!("{:?} {}\n", mark.verdict, short_sha(&sanitize(&mark.commit_oid))));
+        text.push_str(&format!(
+            "{} {}\n",
+            texts::words(&mark.verdict),
+            short_sha(&sanitize(&mark.commit_oid))
+        ));
     }
     let result = match &state.phase {
         BisectPhase::Testing => copy::BISECT_TESTING.to_owned(),

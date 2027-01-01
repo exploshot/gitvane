@@ -1095,7 +1095,13 @@ async fn attach(
 }
 
 fn step_line(step: &AgentRunStep) -> String {
-    format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
+    format!(
+        "{}\t{}\t{}\t{}",
+        step.sequence,
+        texts::words(&step.kind),
+        texts::words(&step.state),
+        step.revision
+    )
 }
 
 #[derive(Serialize)]
@@ -1163,7 +1169,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
                     None => copy::AGENT_STATS_AMOUNT_NOT_REPORTED.to_owned(),
                 };
                 [
-                    format!("{:?}", row.kind),
+                    texts::words(&row.kind),
                     copy::agent_stats_runs(row.run_count),
                     copy::agent_stats_completed(row.completed_count),
                     copy::agent_stats_failed(row.failed_count),
@@ -1191,7 +1197,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
 }
 
 fn agent_tool_line(row: &AgentToolRunStats) -> String {
-    let agent = row.agent.map(|agent| format!("{agent:?}"));
+    let agent = row.agent.map(|agent| agent.to_string());
     let named = |name: Option<String>| match name {
         Some(name) => name.escape_debug().to_string(),
         None => copy::AGENT_STATS_NOT_REPORTED.to_owned(),
@@ -1272,12 +1278,12 @@ fn changes_output(changes: &AgentRunChanges) -> Result<Output, Failure> {
                 } else {
                     format!("+{} -{}", count(file.added), count(file.removed))
                 };
-                text.push_str(&format!("\n{:?}\t{lines}\t{}", file.status, file.path));
+                text.push_str(&format!("\n{}\t{lines}\t{}", texts::words(&file.status), file.path));
             }
             text
         }
         AgentRunChanges::NoLongerAvailable { reason } => {
-            copy::agent_changes_gone(format!("{reason:?}"))
+            copy::agent_changes_gone(texts::words(&reason))
         }
         AgentRunChanges::NotReadInTime => copy::AGENT_CHANGES_NOT_READ.to_owned(),
     };
@@ -1290,7 +1296,13 @@ fn replay_output(replay: &shared_types::agent_runtime::AgentRunReplay) -> Result
         .iter()
         .take(MAX_HUMAN_ROWS)
         .map(|event| {
-            format!("{}\t{}\t{:?}\t{}", event.sequence, event.run_id, event.state, event.revision)
+            format!(
+                "{}\t{}\t{}\t{}",
+                event.sequence,
+                event.run_id,
+                texts::words(&event.state),
+                event.revision
+            )
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -1651,22 +1663,22 @@ fn run_line(run: &AgentRun, repository_choice: Option<Option<RepositoryAgentChoi
             shared_types::agent_runtime::RunFailure::RunnerHostRejected { cause } => {
                 texts::outcomes::host_failure(cause)
             }
-            other => format!("{other:?}"),
+            other => texts::words(&other),
         };
         format!("{FAILURE_LABEL}{}", views::sanitize(&reason))
     });
     let waiting = waiting_reason(run, repository_choice)
         .map_or_else(String::new, |reason| format!("{WAITING_LABEL}{reason}"));
     format!(
-        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}{}",
+        "{}\t{}\t{}\t{}\t{}\t{}{}{}",
         run.run_id,
-        run.kind,
-        run.state,
+        texts::words(&run.kind),
+        texts::words(&run.state),
         run.revision,
         run.worktree_path.as_deref().map_or_else(String::new, field),
-        run.disposition,
+        texts::words(&run.disposition),
         failure,
-        waiting,
+        waiting
     )
 }
 
@@ -1761,11 +1773,11 @@ fn debug_output<T: Serialize + std::fmt::Debug>(
     name: &'static str,
     value: &T,
 ) -> Result<Output, Failure> {
-    bounded_output(name, value, field(&format!("{value:?}")))
+    bounded_output(name, value, field(&texts::words(value)))
 }
 
 fn session_output(session: &SessionDescription) -> Result<Output, Failure> {
-    let text = format!("{}\t{:?}", session.run_id, session.state);
+    let text = format!("{}\t{}", session.run_id, texts::words(&session.state));
     bounded_output(SESSION_COMMAND, session, text)
 }
 
@@ -1923,7 +1935,7 @@ fn detail_text(detail: &AgentRunDetail) -> String {
                 lines.push(format!("{CLI_STDERR_TAIL_LABEL}\t{}", field(stderr_tail.as_str())));
             }
             if let Some(reason) = relay_reason {
-                lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
+                lines.push(format!("{RELAY_END_LABEL}\t{}", texts::words(&reason)));
             }
         }
         Some(shared_types::agent_runtime::RunFailure::ModelAccountRefused { refusal }) => {
@@ -1944,7 +1956,7 @@ fn detail_text(detail: &AgentRunDetail) -> String {
         Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
             lines.push(INBOX_RELAY_EXITED_LABEL.to_owned());
             if let Some(reason) = reason {
-                lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
+                lines.push(format!("{RELAY_END_LABEL}\t{}", texts::words(&reason)));
             }
         }
         _ => {}
@@ -1978,10 +1990,10 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             None => "unknown".to_owned(),
         };
         format!(
-            "{EGRESS_DENIED_LABEL}\t{}\t{}\t{:?}\t{}\t{}\t{}",
+            "{EGRESS_DENIED_LABEL}\t{}\t{}\t{}\t{}\t{}\t{}",
             field(&denial.host),
             port,
-            denial.reason,
+            texts::words(&denial.reason),
             denial.count,
             denial.first_seen_at_ms,
             denial.last_seen_at_ms
@@ -2020,7 +2032,7 @@ fn model_text(snapshot: &ModelProviderSnapshot) -> String {
     ));
     lines.extend(snapshot.accounts.iter().take(MAX_HUMAN_ROWS).map(|account| {
         format!(
-            "{}\t{}\t{:?}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}",
             field(&account.id),
             field(&account.label),
             account.tool,

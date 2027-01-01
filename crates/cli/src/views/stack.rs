@@ -38,7 +38,7 @@ pub fn overlaps(report: &WorktreeOverlapReport) -> String {
         let unavailable = report
             .unavailable
             .iter()
-            .map(|entry| [sanitize(&entry.owner), format!("{:?}", entry.reason)])
+            .map(|entry| [sanitize(&entry.owner), texts::words(&entry.reason)])
             .collect();
         text.push_str(&render_table(
             &copy::STACK_OVERLAPS_UNAVAILABLE,
@@ -169,7 +169,7 @@ pub fn remote_candidates(readout: &RemoteStackReadout) -> String {
         rows,
     );
     if let Some(gap) = &readout.gap {
-        let gap = copy::stack_remote_candidates_gap(format!("{gap:?}"));
+        let gap = copy::stack_remote_candidates_gap(texts::words(&gap));
         text.push_str(&format!("{gap}\n"));
     }
     text
@@ -332,7 +332,7 @@ pub fn bind_provider_preview(preview: &StackProviderBindPreview, token: &str) ->
                 [
                     sanitize(&node.branch_name),
                     binding.change_request_number.to_string(),
-                    format!("{:?}", binding.state).to_lowercase(),
+                    texts::words(&binding.state),
                 ]
             })
         })
@@ -465,14 +465,11 @@ pub fn leaving(branch_name: &str) -> String {
     copy::stack_leaves(sanitize(branch_name))
 }
 
-fn state_label(state: &StackOperationState) -> String {
+pub fn state_label(state: &StackOperationState) -> String {
     match state {
-        StackOperationState::Planned => "planned".to_owned(),
-        StackOperationState::Running => "running".to_owned(),
         StackOperationState::Paused { pauses } => format!("paused ({} pause(s))", pauses.len()),
-        StackOperationState::Completed => "completed".to_owned(),
-        StackOperationState::Aborted => "aborted".to_owned(),
         StackOperationState::Failed { detail } => format!("failed: {}", sanitize(detail)),
+        other => texts::words(other),
     }
 }
 
@@ -505,8 +502,8 @@ fn operation_line(operation: &StackOperation, state: &str) -> String {
 
 fn restore_point_status_label(status: &StackRestorePointStatus) -> String {
     match status {
-        StackRestorePointStatus::Restorable => "restorable".to_owned(),
-        StackRestorePointStatus::Refused { reason } => format!("refused: {reason:?}"),
+        StackRestorePointStatus::Restorable => texts::words(status),
+        StackRestorePointStatus::Refused { reason } => format!("refused: {}", texts::words(reason)),
     }
 }
 

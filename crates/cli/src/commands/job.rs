@@ -32,8 +32,10 @@ pub enum JobCommand {
 
 fn text(progress: &JobProgress) -> String {
     match progress.total_units {
-        Some(total) => format!("{:?} {}/{}\n", progress.phase, progress.completed_units, total),
-        None => format!("{:?} {}\n", progress.phase, progress.completed_units),
+        Some(total) => {
+            format!("{} {}/{}\n", texts::words(&progress.phase), progress.completed_units, total)
+        }
+        None => format!("{} {}\n", texts::words(&progress.phase), progress.completed_units),
     }
 }
 

@@ -134,7 +134,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             expect_variant!(result, LiveResult::CloneProgress(page), PROGRESS_COMMAND);
             let mut text = format!("{}\n", copy::clone_job(page.start.job_id.as_str()));
             for update in &page.updates {
-                text.push_str(&format!("{update:?}\n"));
+                text.push_str(&format!("{}\n", texts::words(&update)));
             }
             Ok(Output::new(PROGRESS_COMMAND, &page, text)?.with_warning(warning))
         }
@@ -237,8 +237,10 @@ fn progress_channel_closed() -> Failure {
 
 fn progress_output(progress: &CloneProgressUpdate) -> Result<Output, Failure> {
     let text = match progress.total_units {
-        Some(total) => format!("{:?}: {}/{}\n", progress.stage, progress.completed_units, total),
-        None => format!("{:?}: {}\n", progress.stage, progress.completed_units),
+        Some(total) => {
+            format!("{}: {}/{}\n", texts::words(&progress.stage), progress.completed_units, total)
+        }
+        None => format!("{}: {}\n", texts::words(&progress.stage), progress.completed_units),
     };
     Output::new(PROGRESS_COMMAND, progress, text)
 }

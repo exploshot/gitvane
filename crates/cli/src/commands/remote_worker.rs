@@ -155,9 +155,9 @@ async fn follow(
         if !page.frames.is_empty() {
             for frame in &page.frames {
                 collected.text.push_str(&format!(
-                    "{}\t{:?}\n",
+                    "{}\t{}\n",
                     frame.sequence().value(),
-                    frame.update()
+                    texts::words(&frame.update())
                 ));
             }
             let delivered = page.delivered;

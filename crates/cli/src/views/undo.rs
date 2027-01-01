@@ -28,8 +28,8 @@ pub fn render(listing: &UndoStepsListing) -> String {
 fn row(step: &UndoStep) -> [String; 6] {
     [
         sanitize(&step.entry_id),
-        format!("{:?}", step.kind),
-        format!("{:?}", step.status),
+        texts::words(&step.kind),
+        texts::words(&step.status),
         step.created_at_ms.to_string(),
         sanitize(&step.label),
         effect(step),

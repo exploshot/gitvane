@@ -70,7 +70,7 @@ pub async fn run(
         })) if !yes => {
             super::history::require_terminal(CONFIRM_REQUIRED)?;
             let mut stderr = io::stderr().lock();
-            writeln!(stderr, "{remotes:?}").map_err(prompt_error)?;
+            writeln!(stderr, "{}", views::sanitize(&remotes.join(", "))).map_err(prompt_error)?;
             write!(stderr, "{} ", copy::ASK_UNDO_PUBLISHED).map_err(prompt_error)?;
             stderr.flush().map_err(prompt_error)?;
             drop(stderr);
@@ -85,8 +85,8 @@ pub async fn run(
         _ => return Err(Error::Ipc { detail: command.to_owned() }.into()),
     };
     let mut text = format!(
-        "{command}: {:?} ({}) {}",
-        outcome.step.kind,
+        "{command}: {} ({}) {}",
+        texts::words(&outcome.step.kind),
         outcome.step.entry_id,
         views::sanitize(&outcome.step.label)
     )

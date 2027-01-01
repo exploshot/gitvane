@@ -354,8 +354,8 @@ fn model_root() -> Result<std::path::PathBuf, Failure> {
 
 fn login_text(status: &ModelProviderLoginStatus) -> String {
     match status.account_id.as_deref() {
-        Some(id) => format!("{id}  {:?}\n", status.phase),
-        None => format!("{:?}\n", status.phase),
+        Some(id) => format!("{id}  {}\n", texts::words(&status.phase)),
+        None => format!("{}\n", texts::words(&status.phase)),
     }
 }
 
@@ -651,7 +651,7 @@ fn sign_in_places(
     vm_sign_ins: Option<usize>,
 ) -> String {
     let host = on_this_computer
-        .map(|state| format!("  {}", copy::account_this_computer(format!("{state:?}"))));
+        .map(|state| format!("  {}", copy::account_this_computer(texts::words(&state))));
     let machine = vm_sign_ins.map(|count| format!("  {}", copy::account_virtual_machine(count)));
     host.into_iter().chain(machine).collect()
 }
@@ -740,11 +740,16 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                     };
                     let places = sign_in_places(account.on_this_computer, account.vm_sign_ins);
                     format!(
-                        "{}  {}  {:?}{places}{email}{model}{automatic}{limit}\n",
-                        account.id, account.label, account.availability
+                        "{}  {}  {}{places}{email}{model}{automatic}{limit}\n",
+                        account.id,
+                        account.label,
+                        texts::words(&account.availability)
                     )
                 })
-                .chain(std::iter::once(format!("Antigravity  {:?}\n", snapshot.antigravity)))
+                .chain(std::iter::once(format!(
+                    "Antigravity  {}\n",
+                    texts::words(&snapshot.antigravity)
+                )))
                 .collect::<String>();
             Output::new("account.model.list", &snapshot, text)
         }
@@ -966,7 +971,8 @@ pub enum OAuthCommand {
 crate::value_enum! { pub enum ScopeArg => ProviderScopeProfile { Full, ReadOnly, } }
 
 fn sign_in_text(status: &ProviderSignInStatus) -> String {
-    let mut text = format!("{}  {:?}  {:?}\n", status.attempt_id, status.kind, status.state);
+    let mut text =
+        format!("{}  {}  {}\n", status.attempt_id, status.kind, texts::words(&status.state));
     if let (Some(url), Some(code)) = (&status.verification_url, &status.user_code) {
         text.push_str(&format!("{}\n", copy::account_open_enter_code(url, code)));
     }

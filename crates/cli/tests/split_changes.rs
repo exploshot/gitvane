@@ -24,7 +24,7 @@ fn split_list_and_create_accept_a_file_plan_and_preserve_every_working_file() {
     assert!(text.contains("Fingerprint:"));
     assert!(text.contains(common::TRACKED));
     let row = text.lines().find(|line| line.ends_with(common::TRACKED)).unwrap();
-    assert_eq!(row.find("Hunk"), Some(7));
+    assert_eq!(row.find("hunk"), Some(7));
     assert_eq!(row.as_bytes()[17], b' ');
     let plan = json!({"fingerprint": listing["fingerprint"], "commits": [{"message": "part one", "blocks": [1]}]});
     let directory = tempfile::tempdir().unwrap();

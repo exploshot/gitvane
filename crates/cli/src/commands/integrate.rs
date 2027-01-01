@@ -214,11 +214,11 @@ fn preview_text(preview: &BranchIntegrationPreview, now: i64) -> String {
     let mut text = format!("{title}\n");
     for candidate in &preview.candidates {
         let merge = match &candidate.blocked_reason {
-            Some(reason) => copy::integrate_blocked(format!("{reason:?}")),
+            Some(reason) => copy::integrate_blocked(texts::words(&reason)),
             None => copy::INTEGRATE_AVAILABLE.to_owned(),
         };
         let rebase = match &candidate.rebase_reason {
-            Some(reason) => copy::integrate_blocked(format!("{reason:?}")),
+            Some(reason) => copy::integrate_blocked(texts::words(&reason)),
             None => copy::INTEGRATE_AVAILABLE.to_owned(),
         };
         let rebase = match candidate
@@ -317,7 +317,7 @@ fn session_text(
         SessionConflictState::Unavailable => copy::INTEGRATE_SESSION_UNAVAILABLE,
     };
     let line = copy::integrate_session(
-        format!("{:?}", session.request.operation),
+        texts::words(&session.request.operation),
         views::sanitize(&session.request.source_ref),
         views::sanitize(&session.request.target_ref),
         views::sanitize(&session.worktree_path),

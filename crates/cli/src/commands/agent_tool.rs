@@ -252,7 +252,7 @@ pub async fn run_with_service(
                 None => service.get_tool_approval_scope().await,
             }
             .map_err(safe_error)?;
-            output(SCOPE_COMMAND, &scope, format!("{scope:?}"))
+            output(SCOPE_COMMAND, &scope, texts::words(&scope))
         }
         ToolCommand::Approvals { take_back, take_back_repository, take_back_all } => {
             let selection = if take_back_all {
@@ -348,9 +348,9 @@ fn field(value: &str) -> String {
 }
 
 fn status_text(status: &ToolingConfigurationStatus) -> String {
-    let mut lines = vec![format!("scope\t{:?}", status.approval_scope)];
+    let mut lines = vec![format!("scope\t{}", texts::words(&status.approval_scope))];
     if let Some(tools) = &status.approved_tools {
-        lines.push(format!("approved\t{tools:?}"));
+        lines.push(format!("approved\t{}", texts::words(&tools)));
     }
     lines.extend(status.servers.iter().take(MAX_HUMAN_ROWS).map(|server| {
         format!(
@@ -375,10 +375,10 @@ fn approvals_text(rows: &[SavedToolApproval]) -> Result<String, Error> {
                 None => field(&row.origin_repository_identity),
             };
             let line = format!(
-                "{}\t{}\t{:?}\t{repository}",
+                "{}\t{}\t{}\t{repository}",
                 row.id,
                 row.approval.tool().wire_name(),
-                row.approval.scope()
+                texts::words(&row.approval.scope())
             );
             let line = match row.approval.run_id() {
                 Some(run) => format!("{line}\t{run}"),
@@ -406,12 +406,12 @@ fn calls_text(calls: &[ToolCallRecord]) -> String {
         .take(MAX_HUMAN_ROWS)
         .map(|call| {
             format!(
-                "{}\t{}\t{}\t{}\t{:?}",
+                "{}\t{}\t{}\t{}\t{}",
                 call.run_id(),
                 call.sequence(),
                 field(call.server()),
                 field(call.tool()),
-                call.decision()
+                texts::words(&call.decision())
             )
         })
         .collect::<Vec<_>>()
@@ -437,27 +437,24 @@ fn waiting_text(call: &WaitingToolCall) -> String {
 
 fn preview_text(preview: &RunToolGrantPreview) -> String {
     let mut lines = vec![format!(
-        "{}\t{}\t{:?}\t{}",
+        "{}\t{}\t{}\t{}",
         preview.run_id(),
         preview.fence(),
-        preview.role_template().role(),
+        texts::words(&preview.role_template().role()),
         field(preview.server())
     )];
-    lines.extend(
-        preview
-            .policy_decisions()
-            .iter()
-            .map(|decision| format!("{:?}\t{:?}", decision.tool, decision.decision)),
-    );
+    lines.extend(preview.policy_decisions().iter().map(|decision| {
+        format!("{}\t{}", texts::words(&decision.tool), texts::words(&decision.decision))
+    }));
     lines.join("\n")
 }
 
 fn grant_text(grant: &RunToolGrant) -> String {
     format!(
-        "{}\t{}\t{:?}\t{}",
+        "{}\t{}\t{}\t{}",
         grant.run_id(),
         grant.fence(),
-        grant.approved_tools(),
+        texts::words(&grant.approved_tools()),
         grant.expires_at_ms()
     )
 }

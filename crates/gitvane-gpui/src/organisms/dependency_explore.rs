@@ -25,7 +25,8 @@ fn tree_row(
     row: &TreeRowView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
-    let mark = row.family.is_none().then(|| dependency_tree_mark(position, row.status));
+    let mark = (row.family.is_none() && row.more.is_none())
+        .then(|| dependency_tree_mark(position, row.status));
     let content = layout::row(layout::NORMAL).items_stretch().children(dependency_tree_cells(
         row,
         mark,

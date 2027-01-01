@@ -43,6 +43,7 @@ pub struct TreeRowView {
     pub guides: Vec<bool>,
     pub last: bool,
     pub family: Option<usize>,
+    pub more: Option<usize>,
     pub depth: usize,
     pub name: String,
     pub version: String,
@@ -63,6 +64,7 @@ pub(super) struct BranchTotals {
 }
 
 const FAMILY_STEP: usize = usize::MAX;
+const MORE_STEP: usize = usize::MAX - 1;
 
 pub(super) fn family_split(
     tree: &DependencyTreeView,
@@ -443,7 +445,13 @@ struct Pending {
     path: Vec<usize>,
     guides: Vec<bool>,
     last: bool,
-    family: Option<usize>,
+    folded: Option<Fold>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Fold {
+    Family(usize),
+    More(usize),
 }
 
 pub(super) fn child_guides(depth: usize, guides: &[bool], last: bool) -> Vec<bool> {
@@ -461,16 +469,16 @@ pub(super) fn tree_rows(
     let mut rows = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let root =
-        |&root: &usize| Pending { path: vec![root], guides: Vec::new(), last: true, family: None };
+        |&root: &usize| Pending { path: vec![root], guides: Vec::new(), last: true, folded: None };
     let mut stack: Vec<_> = roots.iter().rev().map(root).collect();
-    while let Some(Pending { path, guides, last, family }) = stack.pop() {
+    while let Some(Pending { path, guides, last, folded }) = stack.pop() {
         if rows.len() >= limit {
             return Ok((rows, true));
         }
         let depth = path.len() - 1;
         let open = expanded.contains(&path);
-        if let Some(count) = family {
-            let mut row = TreeRowView::family(count, open);
+        if let Some(folded) = folded {
+            let mut row = TreeRowView::folded(folded, open);
             (row.depth, row.guides, row.last, row.path) = (depth, guides, last, path);
             rows.push(row);
             continue;
@@ -483,43 +491,45 @@ pub(super) fn tree_rows(
         let open = expandable && open;
         let children = node.children.iter().map(|&child| child as usize);
         if open {
-            let (rest, members) = family_split(tree, children)?;
-            let nested = child_guides(depth, &guides, last);
-            if !members.is_empty() {
-                let key: Vec<_> = path.iter().copied().chain([FAMILY_STEP]).collect();
-                let unfolded = expanded.contains(&key);
-                if unfolded {
-                    for (position, &child) in members.iter().enumerate().rev() {
-                        stack.push(Pending {
-                            path: path.iter().copied().chain([child]).collect(),
-                            guides: nested.clone(),
-                            last: position + 1 == members.len(),
-                            family: None,
-                        });
-                    }
+            let (mut rest, members) = family_split(tree, children)?;
+            let mut troubled = std::collections::HashSet::new();
+            for &child in &rest {
+                if cached_totals(totals, tree, child, resolved)?.problems > 0 {
+                    troubled.insert(child);
                 }
-                stack.push(Pending {
-                    path: key,
-                    guides: nested.clone(),
-                    last: !unfolded,
-                    family: Some(members.len()),
-                });
             }
-            for (position, &child) in rest.iter().enumerate().rev() {
-                stack.push(Pending {
-                    path: path.iter().copied().chain([child]).collect(),
-                    guides: nested.clone(),
-                    last: position + 1 == rest.len() && members.is_empty(),
-                    family: None,
-                });
+            rest.sort_by_key(|child| !troubled.contains(child));
+            let nested = child_guides(depth, &guides, last);
+            let step = |step: usize| path.iter().copied().chain([step]).collect::<Vec<_>>();
+            let pending = |path: Vec<usize>, last: bool, folded: Option<Fold>| Pending {
+                path,
+                guides: nested.clone(),
+                last,
+                folded,
+            };
+            let family_key = step(FAMILY_STEP);
+            let unfolded = expanded.contains(&family_key);
+            let more_key = step(MORE_STEP);
+            let all = expanded.contains(&more_key);
+            let hidden = rest.len().saturating_sub(theme::DEPENDENCY_TREE_CHILDREN_SHOWN);
+            let shown = if all { rest.len() } else { rest.len() - hidden };
+            let mut items = Vec::new();
+            items.extend(rest.iter().take(shown).map(|&child| (step(child), None)));
+            if hidden > 0 {
+                items.push((more_key, Some(Fold::More(hidden))));
+            }
+            if !members.is_empty() {
+                items.push((family_key, Some(Fold::Family(members.len()))));
+                if unfolded {
+                    items.extend(members.iter().map(|&child| (step(child), None)));
+                }
+            }
+            let count = items.len();
+            for (position, (key, folded)) in items.into_iter().enumerate().rev() {
+                stack.push(pending(key, position + 1 == count, folded));
             }
         }
-        let branch = match totals.entry(index) {
-            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                *entry.insert(branch_totals(tree, index, resolved)?)
-            }
-        };
+        let branch = cached_totals(totals, tree, index, resolved)?;
         let mut row = TreeRowView::new(node, (status, advisories), branch);
         (row.depth, row.guides, row.last, row.path) = (depth, guides, last, path);
         row.reference = reference;
@@ -528,6 +538,20 @@ pub(super) fn tree_rows(
         rows.push(row);
     }
     Ok((rows, false))
+}
+
+fn cached_totals(
+    totals: &mut BTreeMap<usize, BranchTotals>,
+    tree: &DependencyTreeView,
+    index: usize,
+    resolved: &[(DependencyStatus, u32)],
+) -> Result<BranchTotals, TreeInvalid> {
+    Ok(match totals.entry(index) {
+        std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            *entry.insert(branch_totals(tree, index, resolved)?)
+        }
+    })
 }
 
 fn branch_totals(
@@ -588,6 +612,7 @@ impl TreeRowView {
             guides: Vec::new(),
             last: true,
             family: None,
+            more: None,
             depth: 0,
             name: shared_types::text_safety::bounded_line(
                 &node.identity.name,
@@ -610,7 +635,11 @@ impl TreeRowView {
         }
     }
 
-    pub(super) fn family(count: usize, expanded: bool) -> Self {
+    fn folded(folded: Fold, expanded: bool) -> Self {
+        let (family, more) = match folded {
+            Fold::Family(count) => (Some(count), None),
+            Fold::More(count) => (None, Some(count)),
+        };
         Self {
             path: Vec::new(),
             reference: false,
@@ -618,7 +647,8 @@ impl TreeRowView {
             members: 0,
             guides: Vec::new(),
             last: true,
-            family: Some(count),
+            family,
+            more,
             depth: 0,
             name: String::new(),
             version: String::new(),

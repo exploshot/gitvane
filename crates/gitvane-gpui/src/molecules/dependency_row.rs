@@ -353,9 +353,11 @@ fn guide(continues: bool, connector: Option<bool>) -> Div {
 
 fn tree_name(tree: &TreeRowView) -> Div {
     let palette = theme::palette();
-    let name = match tree.family {
-        Some(count) => copy::dependency_family_windows(count),
-        None => tree.name.clone(),
+    let name = match (tree.family, tree.more) {
+        (Some(count), _) => copy::dependency_family_windows(count),
+        (None, Some(_)) if tree.expanded => copy::DEPENDENCY_TREE_FEWER.to_string(),
+        (None, Some(count)) => copy::dependency_tree_more(count),
+        (None, None) => tree.name.clone(),
     };
     let note = if tree.reference {
         Some((copy::DEPENDENCY_SHOWN_ABOVE.to_string(), palette.accent))

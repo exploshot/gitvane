@@ -908,8 +908,8 @@ impl ReadResult {
                             && git_engine::is_canonical_oid(&entry.oid)
                     })
             }
-            (Self::FileAtRevision(archive), ReadOperation::ArchiveTree { .. }) => {
-                archive.len() <= git_engine::MAX_ARCHIVE_BYTES
+            (Self::Archive(archive), ReadOperation::ArchiveTree { .. }) => {
+                archive.bytes.len() <= git_engine::MAX_ARCHIVE_BYTES
             }
             (Self::Describe(_), ReadOperation::Describe { .. }) => true,
             (Self::GrepTree(report), ReadOperation::GrepTree { .. }) => {
@@ -1002,6 +1002,7 @@ impl ReadResult {
                 | Self::WorkingFile(_)
                 | Self::FileHistory(_)
                 | Self::FileAtRevision(_)
+                | Self::Archive(_)
                 | Self::FileBlame(_)
                 | Self::Stashes(_)
                 | Self::StashShowConfig(_)

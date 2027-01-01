@@ -321,6 +321,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::GraphHeatRange(_)
             | ReadResult::FileHistory(_)
             | ReadResult::FileAtRevision(_)
+            | ReadResult::Archive(_)
             | ReadResult::ListFiles(_)
             | ReadResult::ReadObject(_)
             | ReadResult::BundleVerify(_)

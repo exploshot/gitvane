@@ -107,10 +107,11 @@ pub async fn run(target: &Target, args: ArchiveArgs) -> Result<Output, Failure> 
         }
         Target::Remote(_) => {
             let read = ReadOperation::ArchiveTree { revision: revision.clone(), format };
-            let bytes = target.read(read).await?.into_file_at_revision()?;
+            let archive = target.read(read).await?.into_archive()?;
+            kept_unknown = archive.kept_unknown;
             write_atomically(Path::new(&output), |mut file| {
                 Ok(file
-                    .write_all(&bytes)
+                    .write_all(&archive.bytes)
                     .map_err(|error| write_error(Path::new(&output), error.to_string()))?)
             })?
         }

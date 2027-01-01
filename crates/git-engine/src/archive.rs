@@ -216,13 +216,23 @@ fn encode<W: Write>(
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedTree {
+    pub bytes: Vec<u8>,
+    #[serde(default)]
+    pub kept_unknown: Vec<String>,
+}
+
 pub fn archive_tree(
     repo_path: &str,
     revision: &str,
     format: ArchiveFormat,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Vec<u8>, Error> {
-    Ok(encode(repo_path, revision, format, &REPLY_BOUNDS, checkpoint, Vec::new())?.0)
+) -> Result<ArchivedTree, Error> {
+    let (bytes, kept_unknown) =
+        encode(repo_path, revision, format, &REPLY_BOUNDS, checkpoint, Vec::new())?;
+    Ok(ArchivedTree { bytes, kept_unknown })
 }
 
 pub fn archive_tree_into<W: Write>(

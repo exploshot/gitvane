@@ -645,6 +645,7 @@ pub enum ReadResult {
     WorkingFile(WorkingFileRead),
     FileHistory(Vec<FileHistoryEntry>),
     FileAtRevision(Vec<u8>),
+    Archive(git_engine::ArchivedTree),
     ListFiles(Vec<String>),
     ReadObject(git_engine::ObjectRead),
     BundleVerify(shared_types::BundleReport),
@@ -1052,6 +1053,7 @@ impl ReadResult {
         into_working_file => WorkingFile: WorkingFileRead,
         into_file_history => FileHistory: Vec<FileHistoryEntry>,
         into_file_at_revision => FileAtRevision: Vec<u8>,
+        into_archive => Archive: git_engine::ArchivedTree,
         into_list_files => ListFiles: Vec<String>,
         into_read_object => ReadObject: git_engine::ObjectRead,
         into_bundle_verify => BundleVerify: shared_types::BundleReport,
@@ -1218,10 +1220,8 @@ impl ReadResult {
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
                 | (Self::FileHistory(_), ReadOperation::FileHistory { .. })
-                | (
-                    Self::FileAtRevision(_),
-                    ReadOperation::FileAtRevision { .. } | ReadOperation::ArchiveTree { .. },
-                )
+                | (Self::FileAtRevision(_), ReadOperation::FileAtRevision { .. })
+                | (Self::Archive(_), ReadOperation::ArchiveTree { .. })
                 | (Self::ListFiles(_), ReadOperation::ListFiles { .. })
                 | (Self::ReadObject(_), ReadOperation::ReadObject { .. })
                 | (Self::BundleVerify(_), ReadOperation::BundleVerify { .. })
@@ -2470,9 +2470,9 @@ fn dispatch_read(
                 recursive,
             )?))
         }
-        ReadOperation::ArchiveTree { revision, format } => Ok(ReadResult::FileAtRevision(
-            git_engine::archive_tree(path, &revision, format, checkpoint)?,
-        )),
+        ReadOperation::ArchiveTree { revision, format } => {
+            Ok(ReadResult::Archive(git_engine::archive_tree(path, &revision, format, checkpoint)?))
+        }
         ReadOperation::Describe { spec } => {
             Ok(ReadResult::Describe(git_engine::describe(path, &spec, checkpoint)?))
         }

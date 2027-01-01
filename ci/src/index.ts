@@ -166,10 +166,13 @@ const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
 const CARGO_CLIPPY_VOLUME = `${CARGO_CACHE_PREFIX}-fast-clippy`
 const CARGO_GUEST_PINS_VOLUME = `${CARGO_CACHE_PREFIX}-guest-pins`
+const CARGO_GIT_CREDENTIAL_VOLUME = `${CARGO_CACHE_PREFIX}-git-credential`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const RUSTC_TOKENS_PATH = '/var/cache/ngg-rustc-tokens'
 const RUSTC_TOKENS_VOLUME = 'ngg-rustc-tokens'
+// both CI shards share one engine and cache slot
+const MUSL_SHARD_RUSTC_TOKENS_VOLUME = `${RUSTC_TOKENS_VOLUME}-musl`
 const RUSTC_TOKENS_WRAPPER = '/src/tools/ci/rustc_tokens.py'
 const HEAVY_RUSTC_WRAPPER = '/src/tools/ci/release_rustc.py'
 const HEAVY_RUSTC_LOCK_PATH = '/tmp/ngg-heavy-rustc.lock'
@@ -795,9 +798,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.muslClippyBody(source, runId, cargoJobs)
   }
 
-  private async muslClippyBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
+  private async muslClippyBody(source: Directory, runId: string = '', cargoJobs: number = 0, rustcTokens?: number): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
-    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_CHECK_CACHE}`, jobs), runId)
+    const lint = this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_CHECK_CACHE}`, jobs)
+    return this.withRustcTokens(this.withLaneRunId(lint, runId), rustcTokens, MUSL_SHARD_RUSTC_TOKENS_VOLUME)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--keep-going', '--target', MUSL_LINT_TARGET, ...CLIPPY_DENY_WARNINGS])
       .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--message-format=json', '--', '-D', 'warnings'])
       .stdout()
@@ -822,11 +826,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.muslDaemonTestsBody(source, runId, cargoJobs)
   }
 
-  private async muslDaemonTestsBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
+  private async muslDaemonTestsBody(source: Directory, runId: string = '', cargoJobs: number = 0, rustcTokens?: number): Promise<string> {
     const target = await this.nativeMuslTarget()
     const capacity = await this.engineCapacity(source)
     const jobs = sizeGate(capacity, cargoJobs).cargoJobs
-    return this.withLaneRunId(this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs), runId)
+    const tests = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs)
+    return this.withRustcTokens(this.withLaneRunId(tests, runId), rustcTokens, MUSL_SHARD_RUSTC_TOKENS_VOLUME)
       .withEnvVariable('CARGO_PROFILE_TEST_OPT_LEVEL', MUSL_DAEMON_TEST_OPT_LEVEL)
       .withEnvVariable('CARGO_PROFILE_TEST_DEBUG', MUSL_DAEMON_TEST_DEBUG)
       .withEnvVariable('CARGO_PROFILE_TEST_STRIP', MUSL_DAEMON_TEST_STRIP)
@@ -973,10 +978,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs)))
   }
 
-  private withRustcTokens(container: Container, tokens: number | undefined): Container {
+  private withRustcTokens(container: Container, tokens: number | undefined, volume: string = RUSTC_TOKENS_VOLUME): Container {
     if (tokens === undefined) return container
     return container
-      .withMountedCache(RUSTC_TOKENS_PATH, dag.cacheVolume(this.cargoTargetVolume(RUSTC_TOKENS_VOLUME)))
+      .withMountedCache(RUSTC_TOKENS_PATH, dag.cacheVolume(this.cargoTargetVolume(volume)))
       .withEnvVariable('NGG_RUSTC_TOKEN_DIRECTORY', RUSTC_TOKENS_PATH)
       .withEnvVariable('NGG_RUSTC_TOKENS', String(tokens))
       .withEnvVariable('RUSTC_WRAPPER', RUSTC_TOKENS_WRAPPER)
@@ -1026,14 +1031,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.gitCredentialAttributesBody(source, runId, cargoJobs)
   }
 
-  private async gitCredentialAttributesBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
+  private async gitCredentialAttributesBody(source: Directory, runId: string = '', cargoJobs: number = 0, rustcTokens?: number): Promise<string> {
     const command = [
       `PATH=${GIT_CREDENTIAL_PREFIX}/bin:$PATH`,
       'export PATH',
       `test "$(git --version)" = "git version ${GIT_CREDENTIAL_VERSION}"`,
       `exec ${[...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_integration', '--no-fail-fast', '--', `${GIT_CREDENTIAL_TEST}::`].join(' ')}`,
     ].join('; ')
-    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))), runId)
+    const rust = this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs), CARGO_GIT_CREDENTIAL_VOLUME)
+    return this.withRustcTokens(this.withLaneRunId(this.withGnuGateLinker(rust), runId), rustcTokens, MUSL_SHARD_RUSTC_TOKENS_VOLUME)
       .withDirectory(GIT_CREDENTIAL_PREFIX, this.gitCredentialBinary())
       .withExec(['sh', '-ec', command])
       .stdout()
@@ -1600,7 +1606,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || cargoLaneGates.length > 0)]])
     const sizedLaneNames = laneNames.filter(name => !ADMISSION_LANE_NAMES.has(name))
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, sizedLaneNames, CARGO_LANE_NAMES, concurrentRustProcesses)
-    const sharesCompiler = tests ? laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : cargoLaneGates.length > 0
+    const withoutRustLane = !laneNames.includes(RUST_LANE)
+    const sharesCompiler = tests ? withoutRustLane || laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : cargoLaneGates.length > 0
     const sideBySideTokens = sharesCompiler && !outside && (tests || macosSdk !== undefined) ? sizeRustcTokens(capacity, sizing, SIDE_BY_SIDE_CARGO_PROCESSES) : undefined
     const rustcTokens = sideBySideTokens ?? (sharesCompiler ? sizeRustcTokens(capacity, sizing) : undefined)
     const sharesTokens = rustcTokens !== undefined
@@ -1672,7 +1679,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         { name: 'workspace', run: workspaceRust },
         { name: 'acceptance', run: () => rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() },
       ]
-      const besideLanes = sideBySideTokens === undefined ? [] : volumeLanes.filter(({ name }) => name === 'guestPinsBoth')
+      const besideLanes = sideBySideTokens === undefined ? [] : volumeLanes.filter(({ name }) => name !== 'clippy')
       const inTurn = (lanes: typeof volumeLanes) => () => verifyLanes(timedTasks(lanes.map(({ name, run }) => ({ name, run: () => runLint(run) }))), { maxConcurrent: 1, reportAll: true, timeoutMs })
       const rustTasks = [
         { name: 'shards', run: () => this.runPreparedTestShards(prepared, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs, runShards, shardConcurrency) },
@@ -1691,9 +1698,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
       rust: () => verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true, timeoutMs }),
-      muslClippy: () => this.muslClippyBody(source, runId, sizing.cargoJobs),
-      muslDaemonTests: () => this.muslDaemonTestsBody(source, runId, sizing.cargoJobs),
-      gitCredentialAttributes: () => this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs),
+      muslClippy: () => this.muslClippyBody(source, runId, sizing.cargoJobs, rustcTokens),
+      muslDaemonTests: () => this.muslDaemonTestsBody(source, runId, sizing.cargoJobs, rustcTokens),
+      gitCredentialAttributes: () => this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs, rustcTokens),
       ciTests: () => this.ciTests(source, runId, sizing.cargoJobs, changedPaths),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
     }

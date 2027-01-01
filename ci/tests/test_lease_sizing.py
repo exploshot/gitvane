@@ -262,7 +262,7 @@ class LeaseSizingTests(unittest.TestCase):
     def test_rust_concurrency_counts_shards_workspace_and_ci_tools(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         body = method_body(source, 'verifyBody')
-        self.assertIn('tests ? laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : cargoLaneGates.length > 0', body)
+        self.assertIn('tests ? withoutRustLane || laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : cargoLaneGates.length > 0', body)
         self.assertIn('sharesCompiler ? sizeRustcTokens(capacity, sizing) : undefined', body)
         self.assertIn('laneConcurrency === AUTO_SIZING ? laneNames.length : sizing.laneConcurrency', body)
         self.assertIn('maxConcurrent: maxLanes, reportAll: reportAll || sharesTokens', body)
@@ -296,8 +296,16 @@ class LeaseSizingTests(unittest.TestCase):
         body = method_body(source, 'verifyBody')
         self.assertIn('(tests || macosSdk !== undefined) ? sizeRustcTokens(capacity, sizing, SIDE_BY_SIDE_CARGO_PROCESSES)', body)
         self.assertIn('sharesTokens && sideBySideTokens === undefined ? GUEST_PINS_CONCURRENT_BUILDS : 1', body)
-        self.assertIn("volumeLanes.filter(({ name }) => name === 'guestPinsBoth')", body)
+        self.assertIn("volumeLanes.filter(({ name }) => name !== 'clippy')", body)
         self.assertIn('maxConcurrent: rustTasks.length', body)
+
+    def test_musl_shard_lanes_share_their_own_rustc_tokens(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        body = method_body(source, 'verifyBody')
+        for name in ('muslClippy', 'muslDaemonTests', 'gitCredentialAttributes'):
+            with self.subTest(lane=name):
+                self.assertIn(f'{name}: () => this.{name}Body(source, runId, sizing.cargoJobs, rustcTokens)', body)
+                self.assertIn('rustcTokens, MUSL_SHARD_RUSTC_TOKENS_VOLUME)', method_body(source, f'{name}Body'))
 
     def test_leased_engine_requires_memory_before_any_engine_call(self):
         gate = load('lease_required_gate', 'tools/ci/gate.py')

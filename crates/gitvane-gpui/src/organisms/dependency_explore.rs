@@ -4,20 +4,18 @@ use gpui::{AnyElement, Div, SharedString, div, px};
 
 use super::dependency_package_facts::{listed_section, section};
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ChipSize, ScrollRegion, action_press, action_press_if,
-    button, dialog_panel, meta_text, mono_text, muted_text, outline_chip, pressable, skeleton_line,
-    text_action,
+    ActionHandler, ButtonKind, ScrollRegion, action_press, action_press_if, button, dialog_panel,
+    meta_text, mono_text, muted_text, pressable, skeleton_line, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_PART_FIX, DEPENDENCIES_PART_LOCATION, DEPENDENCIES_PART_TREE,
     DEPENDENCIES_PART_USAGE, dependencies_part_id,
 };
-use crate::model::StatusNote;
 use crate::model::{
     BumpPlanView, DependencyAction, ExploreView, FixView, TreeRowView, UsageGroupView, UsagesView,
 };
-use crate::molecules::dependency_status_pills;
+use crate::molecules::{dependency_tree_cells, dependency_tree_mark};
 use crate::theme;
 
 const FIX_CHOICES_ID: &str = "dependency-fix-choices";
@@ -27,28 +25,13 @@ fn tree_row(
     row: &TreeRowView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
-    let palette = theme::palette();
-    let content = layout::inline(layout::NORMAL)
-        .child(crate::molecules::dependency_tree_fold(row))
-        .child(mono_text(SharedString::from(row.name.clone()), palette.text))
-        .child(meta_text(SharedString::from(row.version.clone())))
-        .child(dependency_status_pills(row.status, &StatusNote::None, None))
-        .children((row.advisories > 0).then(|| {
-            outline_chip(
-                SharedString::from(copy::dependency_tree_advisories(row.advisories)),
-                BadgeTone::Danger,
-                ChipSize::Compact,
-            )
-        }))
-        .children(
-            row.license
-                .clone()
-                .map(|license| outline_chip(license, BadgeTone::Neutral, ChipSize::Compact)),
-        );
-    let content = layout::column(layout::COMPACT)
-        .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * row.depth as f32))
-        .child(content)
-        .child(meta_text(SharedString::from(row.branch.clone())).whitespace_nowrap());
+    let mark = row.family.is_none().then(|| dependency_tree_mark(position, row.status));
+    let content = layout::row(layout::NORMAL).items_stretch().children(dependency_tree_cells(
+        row,
+        mark,
+        Div::into_any_element,
+        true,
+    ));
     if !row.expandable {
         return content.into_any_element();
     }
@@ -220,7 +203,12 @@ pub fn dependency_explore_sections(
         .tree
         .iter()
         .enumerate()
-        .map(|(position, row)| tree_row(position, row, on_action))
+        .skip(1)
+        .map(|(position, row)| {
+            let mut row = row.clone();
+            row.depth -= 1;
+            tree_row(position, &row, on_action)
+        })
         .chain(
             explore
                 .tree_truncated

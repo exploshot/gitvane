@@ -233,7 +233,6 @@ dependency-fix-choose = Version wählen, die die Lücke schließt
 dependency-view-table = Tabelle
 dependency-view-tree = Baum
 dependency-tree-loading = Abhängigkeitsbaum wird geladen…
-dependency-column-license = Lizenz
 dependency-delta-base-had = Im Basis-Ref in Version { $version } vorhanden
 dependency-footer-count = {$shown} von {$total} Paketen
 dependency-config-unreadable = Eine vorhandene Konfigurationsdatei konnte nicht sicher gelesen werden und bleibt unverändert: {$cause}
@@ -243,11 +242,16 @@ dependency-update-pill = { $kind }-Update
 dependency-status-days-left = noch { $days } T
 dependency-usage-more = und {$count} weitere
 dependency-bump-applied = {$name} im Manifest von {$from} auf {$to} aktualisiert
-dependency-tree-advisories = {$count ->
-    [one] {$count} Sicherheitsmeldung
-   *[other] {$count} Sicherheitsmeldungen
+dependency-only-problems = Nur mit Problemen
+dependency-problems-inside = { $count ->
+    [one] { $count } Problem darin
+   *[other] { $count } Probleme darin
 }
-dependency-branch-totals = Branch: {$advisories} Sicherheitsmeldungen · {$licensed} mit Lizenz · {$unknown} mit unbekannter Lizenz
+dependency-shown-above = steht schon weiter oben
+dependency-family-windows = { $count ->
+    [one] { $count } Paket nur für Windows
+   *[other] { $count } Pakete nur für Windows
+}
 dependency-project-count = {$packages} Pakete · {$manifests} Manifeste
 dependency-delta-changelog-title = Changelog-Unterschied Basis → Head
 dependency-release-batch = { $failed } (Paket { $batch } von { $batches })

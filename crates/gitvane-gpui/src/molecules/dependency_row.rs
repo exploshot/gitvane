@@ -5,7 +5,8 @@ use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, MouseButton, Role, SharedString, Stateful, div, px, rgb,
+    AnyElement, Div, ElementId, FontWeight, MouseButton, Role, SharedString, Stateful, div, px,
+    relative, rgb,
 };
 
 use shared_types::{Ecosystem, PolicyKind};
@@ -162,12 +163,19 @@ fn version_text(text: Option<&str>, color: u32) -> Div {
     }
 }
 
-fn status_mark(key: PackageId, status: DependencyStatus, note: &StatusNote) -> Div {
+fn status_mark(key: impl std::fmt::Display, status: DependencyStatus, note: &StatusNote) -> Div {
     if status.is_fine() {
         let key = key.to_string();
         div().child(dependency_status_icon(DEPENDENCY_SURFACE_ROW, &key, status))
     } else {
         dependency_status_pills(status, note, None)
+    }
+}
+
+fn row_mark(row: &DependencyInventoryRowView) -> Div {
+    match severity_badge(row.severity, None) {
+        Some(pill) => div().flex().child(pill),
+        None => status_mark(row.key, row.status, &row.status_note),
     }
 }
 
@@ -240,10 +248,7 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
         }
         DependencyColumn::Status => frame
             .debug_selector(|| DEPENDENCY_STATUS_COLUMN_SELECTOR.to_owned())
-            .child(match severity_badge(row.severity, None) {
-                Some(pill) => div().flex().child(pill),
-                None => status_mark(row.key, row.status, &row.status_note),
-            }),
+            .child(row_mark(row)),
     }
 }
 
@@ -330,14 +335,99 @@ fn hosted_row(
     )
 }
 
-pub fn dependency_tree_fold(row: &TreeRowView) -> Div {
+fn guide(continues: bool, connector: Option<bool>) -> Div {
+    let line = rgb(theme::palette().border);
+    let half = px(theme::DEPENDENCY_TREE_GUIDE_PX / 2.0);
+    let stem = move |drawn: bool| {
+        div().flex_none().w(half).border_color(line).when(drawn, |stem| stem.border_r_1())
+    };
+    let frame = v_flex().flex_none().w(px(theme::DEPENDENCY_TREE_GUIDE_PX));
+    let Some(last) = connector else {
+        return frame.child(stem(continues).flex_1());
+    };
+    let branch = div().flex_1().border_color(line).border_b_1();
+    frame
+        .child(layout::row(px(0.0)).flex_1().child(stem(true)).child(branch))
+        .child(layout::row(px(0.0)).flex_1().child(stem(!last)))
+}
+
+fn tree_name(tree: &TreeRowView) -> Div {
     let palette = theme::palette();
-    let glyph = if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
-    div()
+    let name = match tree.family {
+        Some(count) => copy::dependency_family_windows(count),
+        None => tree.name.clone(),
+    };
+    let note = if tree.reference {
+        Some((copy::DEPENDENCY_SHOWN_ABOVE.to_string(), palette.accent))
+    } else {
+        (!tree.expanded && tree.inside > 0)
+            .then(|| (copy::dependency_problems_inside(tree.inside), palette.warning))
+    };
+    layout::inline(layout::NORMAL)
+        .flex_wrap()
+        .min_w_0()
+        .child(div().min_w_0().child(SharedString::from(name)))
+        .children(note.map(|(note, color)| {
+            div()
+                .text_size(px(theme::sized(theme::TEXT_DETAIL_PX)))
+                .text_color(rgb(color))
+                .child(SharedString::from(note))
+        }))
+}
+
+pub fn dependency_tree_cells(
+    tree: &TreeRowView,
+    mark: Option<Div>,
+    fold: impl FnOnce(Div) -> AnyElement,
+    compact: bool,
+) -> Vec<AnyElement> {
+    let palette = theme::palette();
+    let glyph = if tree.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+    let chevron =
+        div().flex_none().self_center().w(px(IconSize::Chip.px())).children(
+            tree.expandable.then(|| icon_sized(glyph, IconSize::Chip, palette.text_muted)),
+        );
+    let lead = layout::row(px(0.0))
         .flex_none()
-        .w(px(IconSize::Chip.px()))
-        .children(row.expandable.then(|| icon_sized(glyph, IconSize::Chip, palette.text_muted)))
-        .children(row.reference.then(|| meta_text(symbols::DEPENDENCY_TREE_REFERENCE)))
+        .children(tree.guides.iter().map(|&continues| guide(continues, None)))
+        .children((tree.depth > 0).then(|| guide(false, Some(tree.last))))
+        .child(fold(chevron));
+    let version = (!tree.version.is_empty())
+        .then(|| version_text(Some(&tree.version), palette.text_secondary));
+    let license = tree.license.clone().map(|license| meta_text(SharedString::from(license)));
+    let mark = mark.filter(|_| !tree.reference || tree.advisories > 0);
+    let name = tree_name(tree).py(px(theme::SPACE_4_PX));
+    let cells = if compact {
+        vec![
+            v_flex().flex_1().min_w_0().child(name).children(version).children(license),
+            fixed_column(theme::DEPENDENCY_COLUMN_STATUS_PX).self_center().children(mark),
+        ]
+    } else {
+        vec![
+            name.flex_1(),
+            fixed_column(theme::DEPENDENCY_COLUMN_VERSION_PX).self_center().children(version),
+            fixed_column(theme::DEPENDENCY_COLUMN_MANIFEST_PX).self_center().children(license),
+            fixed_column(theme::DEPENDENCY_COLUMN_STATUS_PX).self_center().children(mark),
+        ]
+    };
+    std::iter::once(lead).chain(cells).map(IntoElement::into_any_element).collect()
+}
+
+pub fn dependency_tree_mark(position: usize, status: DependencyStatus) -> Div {
+    status_mark(position, status, &StatusNote::None)
+}
+
+pub fn dependency_family_row(
+    position: usize,
+    tree: &TreeRowView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Stateful<Div> {
+    let cells = dependency_tree_cells(tree, None, Div::into_any_element, false);
+    pressable(
+        row_frame().py_0().items_stretch().children(cells),
+        dependencies_part_id(INVENTORY_FOLD, position),
+        action_press(on_action, DependencyAction::ToggleInventoryTree(position)),
+    )
 }
 
 pub fn inventory_row(
@@ -350,36 +440,28 @@ pub fn inventory_row(
     let menu_action = tree.map_or(DependencyAction::OpenRowMenu(key), |(position, _)| {
         DependencyAction::OpenInventoryTreeMenu(position)
     });
+    let cells: Vec<AnyElement> = match tree {
+        None => {
+            inventory_specs(row.versions).map(|spec| cell(&spec, row).into_any_element()).collect()
+        }
+        Some((position, tree)) => {
+            let toggle = Rc::clone(on_action);
+            let fold = move |chevron: Div| {
+                let press = press(move |_, _, cx| {
+                    cx.stop_propagation();
+                    toggle(DependencyAction::ToggleInventoryTree(position), cx);
+                });
+                pressable(chevron, dependencies_part_id(INVENTORY_FOLD, position), press)
+                    .into_any_element()
+            };
+            dependency_tree_cells(tree, Some(row_mark(row)), fold, false)
+        }
+    };
     let body = row_frame()
+        .when(tree.is_some(), |body| body.py_0().items_stretch())
         .group(ROW_GROUP)
         .on_mouse_down(MouseButton::Right, move |_, _, cx| context(menu_action, cx))
-        .children(inventory_specs(row.versions).map(|spec| {
-            let column = spec.column;
-            let Some((position, tree)) = tree else { return cell(&spec, row) };
-            if column == DependencyColumn::Package {
-                let fold = dependency_tree_fold(tree);
-                let toggle = Rc::clone(on_action);
-                let fold = pressable(
-                    fold,
-                    dependencies_part_id(INVENTORY_FOLD, position),
-                    press(move |_, _, cx| {
-                        cx.stop_propagation();
-                        toggle(DependencyAction::ToggleInventoryTree(position), cx);
-                    }),
-                );
-                return column_frame(&spec).child(
-                    layout::inline(layout::COMPACT)
-                        .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * tree.depth as f32))
-                        .child(fold)
-                        .child(SharedString::from(tree.name.clone())),
-                );
-            }
-            if column == DependencyColumn::Manifest {
-                let license = if tree.expanded { &tree.license } else { &tree.branch_licenses };
-                return column_frame(&spec).children(license.clone().map(meta_text));
-            }
-            cell(&spec, row)
-        }))
+        .children(cells)
         .child(menu_trigger(key, row.selected, row.menu_open, menu_action, on_action));
     let pressed = pressable(
         body,
@@ -413,7 +495,6 @@ pub fn dependency_table_header(
     compare: bool,
     versions: bool,
     sort: DependencySort,
-    tree_mode: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let palette = theme::palette();
@@ -426,12 +507,8 @@ pub fn dependency_table_header(
         .border_b_1()
         .border_color(rgb(palette.border))
         .children(specs.into_iter().map(|spec| {
-            let sorted = (!tree_mode && sort.column == Some(spec.column)).then_some(sort.ascending);
-            let label = if tree_mode && spec.column == DependencyColumn::Manifest {
-                Caption::from(copy::DEPENDENCY_COLUMN_LICENSE)
-            } else {
-                spec.label
-            };
+            let sorted = (sort.column == Some(spec.column)).then_some(sort.ascending);
+            let label = spec.label;
             let marker = sorted.map(|ascending| {
                 let name = if ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_faint)
@@ -445,9 +522,6 @@ pub fn dependency_table_header(
                 .text_color(rgb(palette.text_faint))
                 .child(label)
                 .children(marker);
-            if tree_mode {
-                return cell.into_any_element();
-            }
             control(
                 cell,
                 dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),

@@ -233,7 +233,6 @@ dependency-fix-choose = Choose an advisory fixed version
 dependency-view-table = Table
 dependency-view-tree = Tree
 dependency-tree-loading = Loading dependency tree…
-dependency-column-license = Licence
 dependency-delta-base-had = Present in the base ref at {$version}
 dependency-footer-count = {$shown} of {$total} packages
 dependency-config-unreadable = An existing config file could not be read safely, so it is left alone: {$cause}
@@ -243,11 +242,16 @@ dependency-update-pill = {$kind} update
 dependency-status-days-left = {$days} d left
 dependency-usage-more = and {$count} more
 dependency-bump-applied = Updated {$name} from {$from} to {$to} in the manifest
-dependency-tree-advisories = {$count ->
-    [one] {$count} advisory
-   *[other] {$count} advisories
+dependency-only-problems = Only with problems
+dependency-problems-inside = { $count ->
+    [one] { $count } problem inside
+   *[other] { $count } problems inside
 }
-dependency-branch-totals = Branch: {$advisories} advisories · {$licensed} licensed · {$unknown} unknown licences
+dependency-shown-above = already shown above
+dependency-family-windows = { $count ->
+    [one] { $count } package only for Windows
+   *[other] { $count } packages only for Windows
+}
 dependency-project-count = {$packages} packages · {$manifests} manifests
 dependency-delta-changelog-title = Changelog delta base → head
 dependency-release-batch = { $failed } (batch { $batch } of { $batches })

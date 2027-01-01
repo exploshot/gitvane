@@ -6,21 +6,23 @@ use gpui::{AnyElement, Div, ListState, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, action_click, action_press, badge, icon_button,
-    measured_list, meta_text, muted_text, resize_list, secondary_button, skeleton_block,
+    measured_list, meta_text, muted_text, resize_list, secondary_button, skeleton_block, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
-    DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_DETAIL_SELECTOR,
-    DEPENDENCY_SURFACE_ROW, dependencies_part_id, dependency_row_selector,
+    DEPENDENCIES_ONLY_PROBLEMS_ID, DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID,
+    DEPENDENCY_DETAIL_SELECTOR, DEPENDENCY_SURFACE_ROW, dependencies_part_id,
+    dependency_row_selector,
 };
 use crate::model::{
     DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyLineView,
     DependencyRowView,
 };
 use crate::molecules::{
-    choice_segments, dependency_delta_row, dependency_group_row, dependency_status_icon,
-    dependency_table_header, empty_state, inventory_row, share_bar,
+    choice_segments, dependency_delta_row, dependency_family_row, dependency_group_row,
+    dependency_status_icon, dependency_table_header, empty_state, inventory_row, labelled_row,
+    share_bar,
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
@@ -105,24 +107,28 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL.as_str(),
         ),
         DependencyInventoryBody::Delta { lines, .. } => table_body(
-            dependency_table_header(true, false, props.view.sort, false, on_action),
+            dependency_table_header(true, false, props.view.sort, on_action),
             props.scroll,
             lines,
             on_action,
         ),
-        DependencyInventoryBody::Rows { lines, .. } => table_body(
-            dependency_table_header(
-                false,
-                props.view.versions,
-                props.view.sort,
-                props.view.tree_mode,
-                on_action,
-            ),
-            props.scroll,
-            lines,
-            on_action,
-        ),
+        DependencyInventoryBody::Rows { lines, .. } => {
+            table_body(rows_header(props.view, on_action), props.scroll, lines, on_action)
+        }
     }
+}
+
+fn rows_header(view: &DependencyInventoryView, on_action: &ActionHandler<DependencyAction>) -> Div {
+    if !view.tree_mode {
+        return dependency_table_header(false, view.versions, view.sort, on_action);
+    }
+    bar(theme::SPACE_4_PX).children(view.only_problems.map(|only| {
+        let press = action_press(on_action, DependencyAction::ToggleOnlyProblems);
+        labelled_row(
+            copy::DEPENDENCY_ONLY_PROBLEMS,
+            toggle(DEPENDENCIES_ONLY_PROBLEMS_ID, only, press),
+        )
+    }))
 }
 
 fn line_element(
@@ -132,6 +138,9 @@ fn line_element(
     match line {
         DependencyLineView::Tree { position, row, tree } => {
             inventory_row(row, Some((*position, tree)), on_action).into_any_element()
+        }
+        DependencyLineView::Family { position, tree } => {
+            dependency_family_row(*position, tree, on_action).into_any_element()
         }
         DependencyLineView::Message(text) => h_flex()
             .h(px(theme::sized(theme::ROW_H_PX)))

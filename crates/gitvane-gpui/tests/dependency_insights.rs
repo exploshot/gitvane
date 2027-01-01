@@ -862,14 +862,14 @@ fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
     );
     let rows = state.view(true).tree;
     assert_eq!(rows.len(), 3);
-    assert_eq!(rows[0].branch, copy::dependency_branch_totals(6, 3, 1));
-    assert_eq!(rows[1].branch, copy::dependency_branch_totals(4, 2, 0));
+    assert_eq!((rows[0].inside, rows[0].members), (3, 3));
+    assert_eq!((rows[1].inside, rows[1].members), (1, 1));
     assert!(state.toggle(1).is_none());
     assert!(state.toggle(3).is_none());
     let expanded = state.view(true).tree;
     assert_eq!(expanded.len(), 5);
     assert_eq!(expanded[2].name, expanded[4].name);
-    assert!(!expanded[2].reference && !expanded[4].reference);
+    assert!(!expanded[2].reference && expanded[4].reference);
     tree.nodes[3].children.push(99);
     assert_eq!(
         state
@@ -996,7 +996,6 @@ fn inventory_tree_folds_and_filters_keep_matching_ancestors() {
     let mut model = forest_model(&[&[1], &[], &[]], vec![0, 2]);
     let folded = forest_rows(&model);
     assert_eq!(folded.len(), 2);
-    assert_eq!(folded[0].1.branch_licenses.as_deref(), Some("Apache-2.0, MIT"));
     model.toggle_inventory_tree(folded[0].0);
     model.toggle_inventory_tree(folded[0].0);
     assert_eq!(forest_rows(&model), folded);

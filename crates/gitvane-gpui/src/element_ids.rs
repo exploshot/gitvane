@@ -1499,6 +1499,7 @@ pub const DEPENDENCIES_SIDEBAR_SELECTOR: &str = "dependencies-sidebar";
 pub const DEPENDENCIES_SIDEBAR_TOGGLE_ID: &str = "dependencies-sidebar-toggle";
 pub const DEPENDENCIES_GROUP_SWITCH_ID: &str = "dependencies-group-switch";
 pub const DEPENDENCIES_COMPARE_SWITCH_ID: &str = "dependencies-compare-switch";
+pub const DEPENDENCIES_ONLY_PROBLEMS_ID: &str = "dependencies-only-problems";
 pub const DEPENDENCIES_SCAN_MANIFESTS_ID: &str = "dependencies-scan-manifests";
 pub const DEPENDENCIES_REFRESH_ADVISORIES_ID: &str = "dependencies-refresh-advisories";
 pub const DEPENDENCIES_CONFIG_OPEN_ID: &str = "dependencies-config-open";

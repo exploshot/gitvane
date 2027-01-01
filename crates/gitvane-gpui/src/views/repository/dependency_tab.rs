@@ -676,6 +676,9 @@ impl RepositoryView {
                 }
             }
             DependencyAction::ToggleSidebar => self.history_deps_mut().toggle_sidebar(),
+            DependencyAction::ToggleOnlyProblems => {
+                self.edit_filters(|m| m.toggle_only_problems(), cx)
+            }
             DependencyAction::ToggleGroupByRisk => self.history_deps_mut().toggle_group_by_risk(),
             DependencyAction::ScanManifests => self.load_dependency_inventory(cx),
             DependencyAction::SortBy(column) => self.edit_filters(|m| m.sort_by(column), cx),

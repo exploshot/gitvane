@@ -107,6 +107,7 @@ pub enum DependencyAction {
     SwapRefs,
     ToggleSidebar,
     SetTreeMode(bool),
+    ToggleOnlyProblems,
     ToggleInventoryTree(usize),
     SelectInventoryTree(usize),
     OpenInventoryTreeMenu(usize),
@@ -1812,6 +1813,10 @@ pub enum DependencyLineView {
         row: Box<DependencyInventoryRowView>,
         tree: Box<super::dependency_explore::TreeRowView>,
     },
+    Family {
+        position: usize,
+        tree: Box<super::dependency_explore::TreeRowView>,
+    },
     Message(String),
     Group(DependencyGroupView),
     Row(Box<DependencyInventoryRowView>),
@@ -1859,6 +1864,7 @@ pub struct DependencyInventoryView {
     pub manifests: usize,
     pub packages: usize,
     pub versions: bool,
+    pub only_problems: Option<bool>,
     pub risk: Vec<(&'static str, usize, BadgeTone)>,
     pub unchecked_reason: Option<&'static str>,
 }
@@ -3297,6 +3303,7 @@ impl DependencyInsightsModel {
             tree_mode: self.tree_mode(),
             filtered: state.filtered(),
             sort: state.sort,
+            only_problems: self.only_problems(),
             ..DependencyInventoryView::default()
         };
         if state.compare && state.matching {

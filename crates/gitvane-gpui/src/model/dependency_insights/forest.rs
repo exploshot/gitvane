@@ -1,5 +1,7 @@
 use super::*;
-use crate::model::dependency_explore::{BranchMembers, TreeInvalid, TreeRowView};
+use crate::model::dependency_explore::{
+    BranchMembers, TreeInvalid, TreeRowView, child_guides, family_split,
+};
 use shared_types::DependencyTreeView;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +11,7 @@ type IdentityPath = Vec<DependencyIdentity>;
 #[derive(Debug, Default)]
 pub(super) struct ForestState {
     pub enabled: bool,
+    pub(super) all: bool,
     pub(super) trees: BTreeMap<String, ManifestTree>,
     filter: Option<(Vec<FacetValue>, String)>,
     pub(super) cursor: Option<(String, IdentityPath)>,
@@ -24,6 +27,7 @@ pub(super) struct ManifestTree {
     requested: bool,
     expanded: Arc<HashSet<IdentityPath>>,
     collapsed: Arc<HashSet<IdentityPath>>,
+    families: Arc<HashSet<IdentityPath>>,
     projection: ForestProjection,
     dirty: bool,
     cancelled: Arc<AtomicBool>,
@@ -31,14 +35,13 @@ pub(super) struct ManifestTree {
 }
 
 impl ManifestTree {
-    fn open(&self, path: &IdentityPath, filtered: bool) -> bool {
-        if filtered { !self.collapsed.contains(path) } else { self.expanded.contains(path) }
+    fn open(&self, path: &IdentityPath, auto: bool) -> bool {
+        if auto { !self.collapsed.contains(path) } else { self.expanded.contains(path) }
     }
 
-    fn set_open(&mut self, path: IdentityPath, filtered: bool, open: bool) {
-        let toggles =
-            Arc::make_mut(if filtered { &mut self.collapsed } else { &mut self.expanded });
-        if open == filtered {
+    fn set_open(&mut self, path: IdentityPath, auto: bool, open: bool) {
+        let toggles = Arc::make_mut(if auto { &mut self.collapsed } else { &mut self.expanded });
+        if open == auto {
             toggles.remove(&path);
         } else {
             toggles.insert(path);
@@ -69,6 +72,7 @@ pub struct ForestProjection {
 enum ForestLine {
     Message(String),
     Package { key: usize, row: Box<TreeRowView> },
+    Family { parent: IdentityPath, row: Box<TreeRowView> },
 }
 
 impl ForestProjection {
@@ -138,6 +142,21 @@ impl ForestState {
 impl DependencyInsightsModel {
     pub fn tree_mode(&self) -> bool {
         self.inventory.forest.enabled && !self.inventory.compare
+    }
+
+    pub fn toggle_only_problems(&mut self) {
+        let forest = &mut self.inventory.forest;
+        forest.all = !forest.all;
+        forest.trees.values_mut().for_each(ManifestTree::invalidate);
+        self.close_menu();
+    }
+
+    pub(super) fn only_problems(&self) -> Option<bool> {
+        let any = self
+            .inventory
+            .data()
+            .is_some_and(|data| data.facts.iter().any(|facts| !facts.findings.is_empty()));
+        (self.tree_mode() && any).then_some(!self.inventory.forest.all)
     }
 
     pub fn set_tree_mode(&mut self, enabled: bool) {
@@ -220,6 +239,7 @@ impl DependencyInsightsModel {
         let query = self.inventory.normalised_query();
         let facets = self.inventory.facets.clone();
         let filtered = self.inventory.filtered();
+        let only = !filtered && self.only_problems() == Some(true);
         let forest = &mut self.inventory.forest;
         let typing = forest.filter.as_ref().is_some_and(|(_, old_query)| *old_query != query);
         if forest
@@ -245,7 +265,11 @@ impl DependencyInsightsModel {
                 facets.clone(),
                 query.clone(),
             );
-            let (expanded, collapsed) = (entry.expanded.clone(), entry.collapsed.clone());
+            let opened = Opened {
+                expanded: entry.expanded.clone(),
+                collapsed: entry.collapsed.clone(),
+                families: entry.families.clone(),
+            };
             entry.dirty = false;
             entry.cancelled = Arc::default();
             let cancelled = Arc::clone(&entry.cancelled);
@@ -268,8 +292,8 @@ impl DependencyInsightsModel {
                 project_manifest(
                     &prepared,
                     filtered.then_some(filter),
-                    &expanded,
-                    &collapsed,
+                    only,
+                    &opened,
                     &cancelled,
                     None,
                 )
@@ -371,6 +395,9 @@ impl DependencyInsightsModel {
                 };
                 match line {
                     ForestLine::Message(text) => DependencyLineView::Message(text.clone()),
+                    ForestLine::Family { row, .. } => {
+                        DependencyLineView::Family { position, tree: row.clone() }
+                    }
                     ForestLine::Package { key, row: tree } => {
                         let projection = &forest.trees[manifest].projection;
                         let Some(prepared) = projection.prepared.as_ref() else {
@@ -387,16 +414,6 @@ impl DependencyInsightsModel {
                         };
                         let mut row = inventory_row_view(*key, node, facts, &self.inventory);
                         row.selected = current == Some(position);
-                        if !tree.expanded {
-                            let Ok(count) = usize::try_from(tree.branch_advisories) else {
-                                return DependencyLineView::Message(
-                                    copy::DEPENDENCY_TREE_INVALID.to_owned(),
-                                );
-                            };
-                            row.advisories = count;
-                            row.severity = tree.branch_severity;
-                            row.advisories_unchecked |= tree.branch_unchecked;
-                        }
                         row.menu_open = self.tree_mode()
                             && self.inventory.menu.is_some()
                             && forest.menu.as_ref().is_some_and(|(owner, path)| {
@@ -423,32 +440,49 @@ impl DependencyInsightsModel {
     pub fn toggle_inventory_tree(&mut self, position: usize) {
         let pending_filtered = self.inventory.filtered();
         let forest = &mut self.inventory.forest;
-        let Some((manifest, ForestLine::Package { row, .. })) = forest.line(position) else {
+        let Some((manifest, line)) = forest.line(position) else {
             return;
         };
-        if !row.expandable {
-            return;
-        }
         let manifest = manifest.clone();
-        let path = row.path.clone();
+        let line = line.clone();
         let Some(entry) = self.inventory.forest.trees.get_mut(&manifest) else { return };
         let Some(prepared) = entry.projection.prepared.clone() else { return };
-        let Some(path) = prepared.identity_path(&path) else { return };
         let filtered = entry.projection.filtered;
-        let open = entry.open(&path, filtered);
-        entry.set_open(path.clone(), filtered, !open);
-        if pending_filtered != filtered {
-            entry.set_open(path, pending_filtered, !open);
+        match line {
+            ForestLine::Message(_) => return,
+            ForestLine::Family { parent, .. } => {
+                let families = Arc::make_mut(&mut entry.families);
+                if !families.remove(&parent) {
+                    families.insert(parent);
+                }
+            }
+            ForestLine::Package { row, .. } => {
+                if !row.expandable {
+                    return;
+                }
+                let Some(path) = prepared.identity_path(&row.path) else { return };
+                let auto = filtered || row.inside > 0;
+                let open = entry.open(&path, auto);
+                entry.set_open(path.clone(), auto, !open);
+                if pending_filtered != filtered {
+                    entry.set_open(path, pending_filtered || row.inside > 0, !open);
+                }
+            }
         }
         entry.invalidate();
-        let projection = &entry.projection;
+        let opened = Opened {
+            expanded: entry.expanded.clone(),
+            collapsed: entry.collapsed.clone(),
+            families: entry.families.clone(),
+        };
+        let retained = Arc::clone(&entry.projection.retained);
         match project_manifest(
             &prepared,
             None,
-            &entry.expanded,
-            &entry.collapsed,
+            false,
+            &opened,
             &AtomicBool::new(false),
-            Some((filtered, Arc::clone(&projection.retained))),
+            Some((filtered, retained)),
         ) {
             Ok(Some(projection)) => entry.projection = projection,
             Ok(None) => {}
@@ -507,6 +541,14 @@ impl DependencyInsightsModel {
 
     pub(super) fn reveal_forest_package(&mut self, key: usize) {
         self.inventory.forest.reveal = true;
+        let clean = self
+            .inventory
+            .data()
+            .and_then(|data| data.facts.get(key))
+            .is_some_and(|facts| facts.findings.is_empty());
+        if clean && self.only_problems() == Some(true) {
+            self.toggle_only_problems();
+        }
         let target = self.inventory.forest.trees.iter().find_map(|(manifest, entry)| {
             let tree = entry.tree.as_ref().or(entry.projection.prepared.as_ref())?;
             let identity = &self.inventory.data()?.nodes.get(key)?.identity;
@@ -557,7 +599,7 @@ impl DependencyInsightsModel {
         };
         let entry = forest.trees.get(manifest)?;
         let path = entry.projection.prepared.as_ref()?.identity_path(&row.path)?;
-        let open = entry.open(&path, entry.projection.filtered);
+        let open = entry.open(&path, entry.projection.filtered || row.inside > 0);
         if row.expandable && open != expand {
             self.toggle_inventory_tree(position);
             return None;
@@ -629,26 +671,18 @@ impl PreparedTree {
                     Some(&child) => descendants[child as usize].clone(),
                     None => BranchMembers::default(),
                 };
-            let mut severity = facts[keys[index]].severity;
-            let mut unchecked = facts[keys[index]].unchecked;
             for &child in children {
                 let child = child as usize;
                 for &member in &descendants[child].nodes {
                     members.insert(member, &tree, &resolved).map_err(|TreeInvalid| invalid())?;
                 }
-                let row = &rows[tree.nodes.len() - child - 1];
-                severity = severity.max(row.branch_severity);
-                unchecked |= row.branch_unchecked;
                 uses[child] -= 1;
                 if uses[child] == 0 {
                     descendants[child] = BranchMembers::default();
                 }
             }
             members.insert(index, &tree, &resolved).map_err(|TreeInvalid| invalid())?;
-            let mut row = TreeRowView::new(&tree.nodes[index], resolved[index], members.totals());
-            row.branch_severity = severity;
-            row.branch_unchecked = unchecked;
-            rows.push(row);
+            rows.push(TreeRowView::new(&tree.nodes[index], resolved[index], members.totals()));
             descendants[index] = members;
         }
         drop(descendants);
@@ -673,11 +707,24 @@ impl PreparedTree {
     }
 }
 
+struct Opened {
+    expanded: Arc<HashSet<IdentityPath>>,
+    collapsed: Arc<HashSet<IdentityPath>>,
+    families: Arc<HashSet<IdentityPath>>,
+}
+
+struct Pending {
+    path: Vec<usize>,
+    guides: Vec<bool>,
+    last: bool,
+    family: Option<usize>,
+}
+
 fn project_manifest(
     prepared: &Arc<PreparedTree>,
     filter: Option<FacetFilter<'_>>,
-    expanded: &HashSet<IdentityPath>,
-    collapsed: &HashSet<IdentityPath>,
+    only_problems: bool,
+    opened: &Opened,
     cancelled: &AtomicBool,
     retained_rows: Option<(bool, Arc<Vec<bool>>)>,
 ) -> Result<Option<ForestProjection>> {
@@ -690,6 +737,12 @@ fn project_manifest(
         Some((_, retained)) => retained,
         None => Arc::new(vec![true; tree.nodes.len()]),
     };
+    if only_problems && filter.is_none() {
+        let retained = Arc::make_mut(&mut retained);
+        for (index, row) in prepared.rows.iter().enumerate() {
+            retained[index] = row.advisories > 0 || row.inside > 0;
+        }
+    }
     if let Some(filter) = &filter {
         let retained = Arc::make_mut(&mut retained);
         for index in (0..tree.nodes.len()).rev() {
@@ -708,35 +761,73 @@ fn project_manifest(
         lines: vec![ForestLine::Message(tree.manifest.clone())],
         ..ForestProjection::default()
     };
-    let mut stack: Vec<_> = tree.roots.iter().rev().map(|&root| vec![root as usize]).collect();
-    while let Some(path) = stack.pop() {
+    let mut stack = Vec::new();
+    let roots = tree.roots.iter().map(|&root| root as usize);
+    for root in roots.rev().filter(|&root| retained.get(root) == Some(&true)) {
+        stack.push(Pending { path: vec![root], guides: Vec::new(), last: true, family: None });
+    }
+    while let Some(Pending { path, guides, last, family }) = stack.pop() {
         if cancelled.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let index = *path.last().ok_or_else(invalid)?;
-        if !*retained.get(index).ok_or_else(invalid)? {
+        let depth = path.len() - 1;
+        if let Some(count) = family {
+            let parent = prepared.identity_path(&path).ok_or_else(invalid)?;
+            let open = opened.families.contains(&parent);
+            let mut row = TreeRowView::family(count, open);
+            (row.depth, row.guides, row.last) = (depth + 1, guides, last);
+            projection.lines.push(ForestLine::Family { parent, row: Box::new(row) });
             continue;
         }
+        let index = *path.last().ok_or_else(invalid)?;
         let mut row = prepared.rows.get(index).ok_or_else(invalid)?.clone();
-        let children = &tree.nodes[index].children;
+        let (rest, members) = family_split(
+            tree,
+            tree.nodes[index]
+                .children
+                .iter()
+                .map(|&child| child as usize)
+                .filter(|&child| retained.get(child) == Some(&true)),
+        )
+        .map_err(|TreeInvalid| invalid())?;
         row.reference = row.path != path;
-        row.expandable = !row.reference && children.iter().any(|&child| retained[child as usize]);
+        row.expandable = !row.reference && !(rest.is_empty() && members.is_empty());
         let identity_path = prepared.identity_path(&path).ok_or_else(invalid)?;
+        let auto = filtered || row.inside > 0;
         row.expanded = row.expandable
-            && if filtered {
-                !collapsed.contains(&identity_path)
+            && if auto {
+                !opened.collapsed.contains(&identity_path)
             } else {
-                expanded.contains(&identity_path)
+                opened.expanded.contains(&identity_path)
             };
-        row.depth = path.len() - 1;
+        (row.depth, row.last) = (depth, last);
         if row.expanded {
-            stack.extend(
-                children
-                    .iter()
-                    .rev()
-                    .map(|&child| path.iter().copied().chain([child as usize]).collect()),
-            );
+            let nested = child_guides(depth, &guides, last);
+            let child = |child: usize, last: bool| Pending {
+                path: path.iter().copied().chain([child]).collect(),
+                guides: nested.clone(),
+                last,
+                family: None,
+            };
+            if !members.is_empty() {
+                let open = opened.families.contains(&identity_path);
+                if open {
+                    for (position, &member) in members.iter().enumerate().rev() {
+                        stack.push(child(member, position + 1 == members.len()));
+                    }
+                }
+                stack.push(Pending {
+                    path: path.clone(),
+                    guides: nested.clone(),
+                    last: !open,
+                    family: Some(members.len()),
+                });
+            }
+            for (position, &next) in rest.iter().enumerate().rev() {
+                stack.push(child(next, position + 1 == rest.len() && members.is_empty()));
+            }
         }
+        row.guides = guides;
         row.path = path;
         row.status = facts.get(prepared.keys[index]).ok_or_else(invalid)?.status;
         let position = projection.lines.len();

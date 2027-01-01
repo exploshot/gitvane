@@ -98,7 +98,11 @@ impl Declarations {
             .filter_map(move |(_, tokens)| tokens.get(token))
     }
 
-    fn versions(&self, ecosystem: Ecosystem, token: &str) -> BTreeSet<&Option<String>> {
+    fn versions<'a>(
+        &'a self,
+        ecosystem: Ecosystem,
+        token: &'a str,
+    ) -> BTreeSet<&'a Option<String>> {
         self.declared(ecosystem, token).flatten().collect()
     }
 

@@ -183,8 +183,12 @@ impl Fixture {
     }
 
     pub fn commit(&mut self, revision: &Hash) {
+        self.anchor("anchor-current", revision);
+    }
+
+    pub fn anchor(&mut self, name: &str, revision: &Hash) {
         let digits: String = INSTANCE.iter().map(|byte| format!("{byte:02x}")).collect();
-        let mut key = *blake3::hash(format!("urcanchor-current{digits}").as_bytes()).as_bytes();
+        let mut key = *blake3::hash(format!("urc{name}{digits}").as_bytes()).as_bytes();
         key[2] = 0;
         let mut entry = PARTITION.to_vec();
         entry.extend(key);

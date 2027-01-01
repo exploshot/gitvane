@@ -14,6 +14,11 @@ pub enum LoreRefusal {
     HelperNotInstalled,
     LinkInPath,
     PathRefused,
+    NothingChanged,
+    StagingUnfinished,
+    DiscardUnfinished,
+    CommitWritten,
+    CommitUnsettled,
 }
 
 impl std::fmt::Display for LoreRefusal {
@@ -37,6 +42,17 @@ impl std::fmt::Display for LoreRefusal {
             }
             Self::LinkInPath => "this path leads through a link, so Lore did not touch it",
             Self::PathRefused => "Lore does not take a path with such a name",
+            Self::NothingChanged => "the work was cut short and nothing changed",
+            Self::StagingUnfinished => {
+                "the work was cut short after it changed what is staged, so look at the staged files"
+            }
+            Self::DiscardUnfinished => {
+                "the discard was cut short, so some files may already be reset"
+            }
+            Self::CommitWritten => "the work was cut short, but your changes are committed as",
+            Self::CommitUnsettled => {
+                "the commit was cut short while it was saved; commit again before you stage anything else, then Lore finishes it or drops it"
+            }
         })
     }
 }

@@ -146,6 +146,9 @@ pub fn of(error: &Error) -> Option<String> {
         Error::Lore { refusal: LoreRefusal::PathRefused, detail } => {
             german::lore_path_refused(detail)
         }
+        Error::Lore { refusal: LoreRefusal::CommitWritten, detail } => {
+            german::lore_commit_written(detail)
+        }
         Error::SigningFailed { detail, program, .. } => german::signing_failed(program, detail),
         Error::ProgramMissing { configured_by, program, .. } => {
             german::program_missing(program, configured_by)

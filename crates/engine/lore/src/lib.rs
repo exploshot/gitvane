@@ -1,3 +1,4 @@
+mod position;
 mod read;
 mod repository;
 mod revision;
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, LoreRefusal};
 
+pub use crate::position::{LorePosition, LoreWork};
 use crate::read::{Budget, absent, too_large, unreadable};
 use crate::repository::Repository;
 pub use crate::repository::configured_author;

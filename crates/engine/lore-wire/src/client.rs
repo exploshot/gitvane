@@ -68,7 +68,7 @@ impl LoreHelper<'_> {
             match replies.recv_timeout(POLL_INTERVAL) {
                 Ok(reply) => return reply,
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(refused(LoreRefusal::Failed, "the helper's answer was lost"));
+                    return Err(refused(LoreRefusal::Stopped, "the helper's answer was lost"));
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -111,12 +111,17 @@ fn listen(output: ChildStdout, complaints: ChildStderr) -> Receiver<Result<LoreR
                 return Err(refused(LoreRefusal::TooLarge, "the helper answered too much"));
             }
             if !reply.is_empty() {
-                return decode(&reply);
+                return decode(&reply).map_err(|error| {
+                    refused(LoreRefusal::Stopped, format!("the helper's answer broke off: {error}"))
+                });
             }
             let said = complaint.join().map_err(|_| {
                 refused(LoreRefusal::Failed, "the helper's messages could not be read")
             })??;
-            Err(refused(LoreRefusal::Failed, format!("the helper ended without an answer: {said}")))
+            Err(refused(
+                LoreRefusal::Stopped,
+                format!("the helper ended without an answer: {said}"),
+            ))
         });
         drop(sender.send(reply));
     });

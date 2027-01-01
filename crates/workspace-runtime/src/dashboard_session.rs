@@ -605,6 +605,7 @@ impl DashboardSession {
         let asked = Arc::clone(&stop);
         let outcome = self.run_checked(path, operation, None, Some(stop), before_effect).await;
         match outcome {
+            Err(error @ Error::Lore { .. }) => Err(error),
             Err(_) if asked.load(Ordering::Acquire) => Err(stopped_by_user(name)),
             outcome => outcome,
         }

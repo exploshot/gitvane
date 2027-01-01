@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use engine_git::StagePathspecOutcome;
+use engine_lore::{LorePosition, LoreWork};
 use engine_lore_wire::{HELPER_PROGRAM, LoreCall, LoreHelper, LoreOutcome, LoreRequest, refused};
 use shared_errors::{DiscardRejection, Error, LoreRefusal};
 use shared_types::{
@@ -69,7 +70,7 @@ impl LoreRepository {
         data_dir: &Path,
         stop: &dyn Fn() -> bool,
     ) -> Result<MutationResult, Error> {
-        let change = |call| match self.call(call, data_dir, stop)? {
+        let change = |call| match self.change(call, data_dir, stop)? {
             LoreOutcome::Changed => Ok(()),
             _ => Err(refused(LoreRefusal::Failed, UNEXPECTED_ANSWER)),
         };
@@ -108,7 +109,7 @@ impl LoreRepository {
                     return Err(invalid(NO_DATES));
                 }
                 let call = LoreCall::Commit { message, author: written_author(author) };
-                match self.call(call, data_dir, stop)? {
+                match self.change(call, data_dir, stop)? {
                     LoreOutcome::Committed { revision, .. } => {
                         Ok(MutationResult::CreateCommit(CommitOutcome {
                             commit_oid: revision,
@@ -130,6 +131,27 @@ impl LoreRepository {
         match engine_lore::configured_author(self.root())? {
             Some(author) => Ok(Some(read_author(&author))),
             None => engine_git::commit_identity_outside_repositories(environment),
+        }
+    }
+
+    fn change(
+        &self,
+        call: LoreCall,
+        data_dir: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<LoreOutcome, Error> {
+        let work = match call {
+            LoreCall::Commit { .. } => LoreWork::Commit,
+            LoreCall::Discard { .. } => LoreWork::Discard,
+            _ => LoreWork::Staging,
+        };
+        let before = LorePosition::read(self.root(), &|| Ok(()))?;
+        match self.call(call, data_dir, stop) {
+            Err(Error::Lore { refusal: LoreRefusal::Stopped, detail }) => {
+                let after = LorePosition::read(self.root(), &|| Ok(()))?;
+                Err(before.cut_short(work, after, detail))
+            }
+            outcome => outcome,
         }
     }
 

@@ -120,3 +120,4 @@ jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioni
 jujutsu-git-paused = Git steckt hier mitten in einer Aktion ({ $action }). Schließe sie zuerst mit Git ab oder brich sie ab.
 lore-link-in-path = { $path } führt über einen Link. GitVane hat dort nichts geändert.
 lore-path-refused = Lore nimmt den Pfad { $path } wegen seines Namens nicht an.
+lore-commit-written = Die Arbeit wurde abgebrochen, deine Änderungen sind aber als { $revision } committet.

@@ -50,8 +50,11 @@ fn a_helper_that_says_nothing_or_is_missing_is_a_refusal_with_the_reason() {
     let folder = TempDir::new().unwrap();
     let helper = program(&folder, "echo 'no luck' >&2\nexit 3");
     let (kind, detail) = refusal(run(&helper, folder.path(), MANY_SECONDS, MANY_SECONDS));
-    assert_eq!(kind, LoreRefusal::Failed);
+    assert_eq!(kind, LoreRefusal::Stopped);
     assert!(detail.contains("no luck"), "{detail}");
+    let helper = program(&folder, "read request\nprintf '{\"Done\":'");
+    let (kind, _) = refusal(run(&helper, folder.path(), MANY_SECONDS, MANY_SECONDS));
+    assert_eq!(kind, LoreRefusal::Stopped);
     let missing = folder.path().join("missing");
     let (kind, _) = refusal(run(&missing, folder.path(), MANY_SECONDS, MANY_SECONDS));
     assert_eq!(kind, LoreRefusal::HelperUnavailable);

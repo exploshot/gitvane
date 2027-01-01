@@ -15,6 +15,7 @@ const SHARED_STORE_SWITCHES: [&str; 2] = ["use_shared_store", "use_global_store"
 const ANCHOR_SALT: &str = "urc";
 const ANCHOR_CURRENT: &str = "anchor-current";
 const ANCHOR_STAGED: &str = "anchor-staged";
+const ANCHOR_COMMITTING: &str = "anchor-committing";
 const UNTYPED_KEY: u8 = 0;
 const KEY_TYPE_BYTE: usize = 2;
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
@@ -82,6 +83,10 @@ impl<'a> Repository<'a> {
 
     pub(crate) fn staged(&self) -> Result<Option<Hash>, Error> {
         self.anchor(ANCHOR_STAGED)
+    }
+
+    pub(crate) fn committing(&self) -> Result<Option<Hash>, Error> {
+        self.anchor(ANCHOR_COMMITTING)
     }
 
     fn anchor(&self, name: &str) -> Result<Option<Hash>, Error> {

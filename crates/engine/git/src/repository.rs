@@ -967,7 +967,68 @@ fn discover_repository(
         }
         None => git2::RepositoryOpenFlags::empty(),
     };
-    Repository::open_ext(start, flags, ceilings).map_err(|error| discovery_git_error(start, error))
+    let found = Repository::open_ext(start, flags, &ceilings);
+    let stop = match &found {
+        Ok(repository) => Some(match repository.workdir() {
+            Some(root) => root,
+            None => repository.path(),
+        }),
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(_) => return found.map_err(|error| discovery_git_error(start, error)),
+    };
+    if let Some(hidden) = discover_hidden(start, stop, &ceilings)? {
+        return Ok(hidden);
+    }
+    found.map_err(|error| discovery_git_error(start, error))
+}
+
+fn discover_hidden(
+    start: &Path,
+    stop: Option<&Path>,
+    ceilings: &[&OsStr],
+) -> Result<Option<Repository>, Error> {
+    let canonical =
+        |path: &Path| path.canonicalize().map_err(|error| repository_directory_error(path, error));
+    if !start.exists() {
+        return Ok(None);
+    }
+    let stop = stop.map(canonical).transpose()?;
+    let start = canonical(start)?;
+    for folder in start.ancestors() {
+        if stop.as_deref() == Some(folder)
+            || folder != start && ceilings.contains(&folder.as_os_str())
+        {
+            break;
+        }
+        if let Some(git_directory) = engine_shared::hidden_git_directory(folder)? {
+            return open_hidden(folder, &git_directory).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+fn hidden_repository(
+    folder: &Path,
+    error: git2::Error,
+    explained: impl FnOnce(git2::Error) -> Error,
+) -> Result<Repository, Error> {
+    if error.code() == ErrorCode::NotFound
+        && let Some(git_directory) = engine_shared::hidden_git_directory(folder)?
+    {
+        return open_hidden(folder, &git_directory);
+    }
+    Err(explained(error))
+}
+
+fn open_hidden(folder: &Path, git_directory: &Path) -> Result<Repository, Error> {
+    let opened = Repository::open(git_directory).and_then(|mut repository| {
+        repository.set_workdir(folder, false)?;
+        Ok(repository)
+    });
+    opened.map_err(|error| match error.code() {
+        ErrorCode::Owner => foreign_owner(folder, &error),
+        _ => git_err(OPEN_OPERATION, error),
+    })
 }
 
 fn foreign_owner(start: &Path, error: &git2::Error) -> Error {
@@ -1264,7 +1325,11 @@ pub(crate) fn open_for_configuration(path: &Path) -> Result<Option<Repository>, 
     };
     match Repository::open(git_directory) {
         Ok(repository) => Ok(Some(repository)),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            engine_shared::hidden_git_directory(git_directory)?
+                .map(|hidden| open_hidden(git_directory, &hidden))
+                .transpose()
+        }
         Err(error) => Err(git_err(OPEN_OPERATION, error)),
     }
 }
@@ -1299,13 +1364,15 @@ fn open_repository_at_inner(path: &Path) -> Result<Repository, Error> {
         Some(git_dir) => git_dir.as_path(),
         None => path,
     };
-    let mut repository = Repository::open(open_path).map_err(|error| {
+    let explained = |error| {
         let git_entry = match selection.and_then(|selection| selection.git_dir.as_ref()) {
             Some(git_dir) => git_dir.clone(),
             None => path.join(GIT_DIRECTORY_ENTRY),
         };
         repository_open_error(path, open_path, &git_entry, error)
-    })?;
+    };
+    let mut repository = Repository::open(open_path)
+        .or_else(|error| hidden_repository(open_path, error, explained))?;
     if selection.is_some_and(|selection| selection.git_dir.is_some()) {
         repository.set_workdir(path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;
     }
@@ -1633,7 +1700,8 @@ fn pinned_gitdir(
         selection.root == binding.resolved_workdir
             && selection.git_dir.as_deref() == Some(metadata.gitdir())
     });
-    if selected {
+    let hidden = engine_shared::hidden_git_directory(&binding.resolved_workdir)?;
+    if selected || hidden.as_deref() == Some(metadata.gitdir()) {
         let gitdir = std::fs::File::open(metadata.gitdir())
             .map_err(|error| repository_directory_error(metadata.gitdir(), error))?;
         if file_identity(&gitdir)? != metadata.gitdir_identity {
@@ -1715,7 +1783,7 @@ pub(crate) fn open_repository_directory(
     path: &Path,
     operation: &'static str,
 ) -> Result<Repository, Error> {
-    let repository = Repository::open(path).map_err(|error| {
+    let explained = |error: git2::Error| {
         if error.code() == ErrorCode::Owner {
             foreign_owner(path, &error)
         } else if error.code() == ErrorCode::NotFound {
@@ -1723,7 +1791,9 @@ pub(crate) fn open_repository_directory(
         } else {
             git_err(operation, error)
         }
-    })?;
+    };
+    let repository =
+        Repository::open(path).or_else(|error| hidden_repository(path, error, explained))?;
     validate_repository_binding(&repository, path)?;
     Ok(repository)
 }
@@ -2090,7 +2160,8 @@ pub(crate) fn enabled_by_default(
 }
 
 pub(crate) fn open_repository_path(path: &Path) -> Result<Repository, Error> {
-    Repository::open(path).map_err(|_| path_unavailable(path))
+    Repository::open(path)
+        .or_else(|error| hidden_repository(path, error, |_| path_unavailable(path)))
 }
 
 fn path_unavailable(path: &Path) -> Error {

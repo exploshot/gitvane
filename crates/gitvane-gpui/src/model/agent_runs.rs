@@ -63,8 +63,6 @@ pub const CONSOLE_MAX_LINES: usize = 2000;
 pub(super) const SHORT_RUN_ID_CHARS: usize = 8;
 const VERDICT_SEPARATOR: &str = ": ";
 
-const GIT_DIRECTORY: &str = ".git";
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AgentsScope {
     #[default]
@@ -1039,8 +1037,7 @@ impl AgentRunsModel {
 
     fn repository_name(&self, run: &AgentRun) -> String {
         let common = Path::new(&run.repository_id);
-        let folder = if common.ends_with(GIT_DIRECTORY) { common.parent() } else { Some(common) };
-        match folder.and_then(Path::file_name) {
+        match shared_types::folder_of_git_directory(common).file_name() {
             Some(name) => escape_control(&name.to_string_lossy()),
             None => escape_control(&run.repository_id),
         }

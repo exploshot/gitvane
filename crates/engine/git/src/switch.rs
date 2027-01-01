@@ -337,10 +337,11 @@ fn require_seen_head(
 }
 
 pub fn require_expected_head(
-    repo_path: &str,
+    (head, branch): (Option<String>, Option<String>),
     request: &SwitchWithChangesRequest,
 ) -> Result<(), Error> {
-    require_seen_head(&head_state(&open_repository(repo_path)?)?, request)
+    let head = head.as_deref().map(crate::validation::validated_oid).transpose()?;
+    require_seen_head(&(head, branch), request)
 }
 
 pub fn switch_with_changes(

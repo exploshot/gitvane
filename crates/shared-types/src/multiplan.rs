@@ -75,11 +75,9 @@ fn invalid_repository() -> Error {
 }
 
 fn checkout_path(git_directory: &str) -> &str {
-    let path = Path::new(git_directory);
-    let is_git_directory = path.file_name().is_some_and(|name| name == GIT_DIRECTORY_NAME);
-    match path.parent().and_then(Path::to_str) {
-        Some(parent) if is_git_directory && !parent.is_empty() => parent,
-        _ => git_directory,
+    match crate::folder_of_git_directory(Path::new(git_directory)).to_str() {
+        Some(folder) => folder,
+        None => git_directory,
     }
 }
 

@@ -114,6 +114,8 @@ pub use repository_insights::{
     RepositoryPrInsightsState, SizeReviewRounds,
 };
 pub mod forge_repository;
+mod git_folder;
+pub use git_folder::folder_of_git_directory;
 pub mod remote_catalog;
 pub mod remote_clone;
 pub mod remote_codec;

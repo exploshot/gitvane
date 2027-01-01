@@ -258,10 +258,10 @@ pub use commit::{
 };
 pub use commit_graph::{
     CommitGraphBuild, CommitGraphRefSnapshot, CommitGraphSeedTip, INITIAL_COMMIT_GRAPH_NODES,
-    MAX_COMMIT_GRAPH_NODES, capture_commit_graph_refs, capture_commit_graph_refs_bounded,
+    MAX_COMMIT_GRAPH_NODES, OwnTips, capture_commit_graph_refs, capture_commit_graph_refs_bounded,
     capture_commit_graph_refs_filtered, capture_commit_graph_refs_for_log, get_commit_graph,
     get_commit_graph_from_snapshot, get_commit_graph_from_snapshot_with_cache,
-    get_initial_commit_graph_from_snapshot_with_cache,
+    get_initial_commit_graph_from_snapshot_with_cache, with_own_tips,
 };
 pub use commit_writer::{COMMIT_IDENTITY_MISSING, EMPTY_INDEX};
 pub use conflict_leftovers::{

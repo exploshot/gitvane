@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::io::{ErrorKind, Read};
@@ -424,46 +425,34 @@ fn capture_commit_graph_refs_internal(
     seed_filter: Option<&GraphSeedFilter>,
     reference_limit: usize,
 ) -> Result<CommitGraphRefSnapshot, Error> {
-    let [snapshot] = capture_ref_views(repo_path, [seed_filter], &[], reference_limit)?;
+    let [snapshot] = capture_ref_views(repo_path, [seed_filter], reference_limit)?;
     Ok(snapshot)
 }
 
 pub(crate) fn capture_unfiltered_and_selected_refs(
     repo_path: &str,
     seed_filter: Option<&GraphSeedFilter>,
-    unnamed_heads: &[String],
 ) -> Result<(CommitGraphRefSnapshot, CommitGraphRefSnapshot), Error> {
     if seed_filter.is_none() {
-        let all = capture_refs_with_unnamed_heads(repo_path, None, unnamed_heads)?;
+        let all = capture_commit_graph_refs(repo_path)?;
         return Ok((all.clone(), all));
     }
     let filters = [None, seed_filter];
-    let [all, selected] =
-        capture_ref_views(repo_path, filters, unnamed_heads, UNBOUNDED_REFERENCE_SCAN)?;
+    let [all, selected] = capture_ref_views(repo_path, filters, UNBOUNDED_REFERENCE_SCAN)?;
     Ok((all, selected))
-}
-
-pub(crate) fn capture_refs_with_unnamed_heads(
-    repo_path: &str,
-    seed_filter: Option<&GraphSeedFilter>,
-    unnamed_heads: &[String],
-) -> Result<CommitGraphRefSnapshot, Error> {
-    let [snapshot] =
-        capture_ref_views(repo_path, [seed_filter], unnamed_heads, UNBOUNDED_REFERENCE_SCAN)?;
-    Ok(snapshot)
 }
 
 fn capture_ref_views<const N: usize>(
     repo_path: &str,
     filters: [Option<&GraphSeedFilter>; N],
-    unnamed_heads: &[String],
     reference_limit: usize,
 ) -> Result<[CommitGraphRefSnapshot; N], Error> {
     for filter in filters {
         validate_seed_filter(filter)?;
     }
     let repo = open_repository(repo_path)?;
-    let views = collect_seed_tip_views(&repo, &filters, unnamed_heads, reference_limit)?;
+    let own = OWN_TIPS.with_borrow(Clone::clone);
+    let views = collect_seed_tip_views(&repo, &filters, &own, reference_limit)?;
     let snapshots = views
         .into_iter()
         .zip(filters)
@@ -475,7 +464,11 @@ fn capture_ref_views<const N: usize>(
                     target_oid: seed_tip.target_oid.to_string(),
                 })
                 .collect();
-            snapshot_from_repo(&repo, tips, filter.cloned())
+            let mut snapshot = snapshot_from_repo(&repo, tips, filter.cloned())?;
+            if own.branches.is_some() {
+                snapshot.head_ref_name = None;
+            }
+            Ok(snapshot)
         })
         .collect::<Result<Vec<_>, Error>>()?;
     snapshots.try_into().map_err(|_| Error::Validation { reason: VIEW_COUNT_DETAIL.to_string() })
@@ -575,6 +568,31 @@ fn snapshot_from_repo(
     })
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct OwnTips {
+    pub branches: Option<Vec<(String, String)>>,
+    pub unnamed: Vec<String>,
+}
+
+thread_local! {
+    static OWN_TIPS: RefCell<OwnTips> = const {
+        RefCell::new(OwnTips { branches: None, unnamed: Vec::new() })
+    };
+}
+
+struct RestoreOwnTips(OwnTips);
+
+impl Drop for RestoreOwnTips {
+    fn drop(&mut self) {
+        OWN_TIPS.set(std::mem::take(&mut self.0));
+    }
+}
+
+pub fn with_own_tips<T>(tips: OwnTips, run: impl FnOnce() -> T) -> T {
+    let _restore = RestoreOwnTips(OWN_TIPS.replace(tips));
+    run()
+}
+
 struct SeedTip {
     name: String,
     target_oid: Oid,
@@ -630,7 +648,7 @@ fn solo_oid_seed(repo: &Repository, revision: &str) -> Result<Vec<SeedTip>, Erro
 fn collect_seed_tip_views(
     repo: &Repository,
     filters: &[Option<&GraphSeedFilter>],
-    unnamed_heads: &[String],
+    own: &OwnTips,
     reference_limit: usize,
 ) -> Result<Vec<Vec<SeedTip>>, Error> {
     let mut views = filters.iter().map(|_| Vec::new()).collect::<Vec<_>>();
@@ -652,7 +670,18 @@ fn collect_seed_tip_views(
     }
     if selections.iter().any(Option::is_some) {
         let mut sink = SeedSink { views: &mut views, selections: &selections };
-        collect_repository_head_seed(repo, HEAD_REF_NAME, &mut sink, "head")?;
+        let commit = |id: &String| {
+            crate::validation::parse_repository_oid(repo, id)
+                .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))
+        };
+        match &own.branches {
+            Some(branches) => {
+                for (name, id) in branches {
+                    sink.collect_commit(name, name, commit(id)?)?;
+                }
+            }
+            None => collect_repository_head_seed(repo, HEAD_REF_NAME, &mut sink, "head")?,
+        }
 
         let references = repo.references().map_err(|err| git_err("references", err))?;
         let mut counted = 0usize;
@@ -665,7 +694,8 @@ fn collect_seed_tip_views(
                 break;
             }
             counted += 1;
-            if reference.is_branch() || reference.is_remote() || reference.is_tag() {
+            let branch = reference.is_branch() && own.branches.is_none();
+            if branch || reference.is_remote() || reference.is_tag() {
                 let name =
                     reference.name().map_err(|err| git_err(REFERENCE_NAME_OPERATION, err))?;
                 let resolved = reference
@@ -677,11 +707,9 @@ fn collect_seed_tip_views(
             }
         }
         collect_worktree_head_seeds(repo, &mut sink)?;
-        for head in unnamed_heads {
-            let oid = crate::validation::parse_repository_oid(repo, head)
-                .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        for head in &own.unnamed {
             let name = format!("{UNNAMED_SEED_PREFIX}{head}");
-            sink.collect_commit(&name, &name, oid)?;
+            sink.collect_commit(&name, &name, commit(head)?)?;
         }
     }
     for (view, (filter, selection)) in views.iter_mut().zip(filters.iter().zip(&selections)) {

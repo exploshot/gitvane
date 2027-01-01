@@ -6,7 +6,7 @@ use engine_jujutsu::{
 };
 use jj_lib::object_id::ObjectId as _;
 use shared_errors::{Error, UndoRejection, UndoStop};
-use shared_types::CommitIdentity;
+use shared_types::{CommitIdentity, UndoKind};
 
 const NOTE: &str = "note";
 const OPERATIONS: &str = ".jj/repo/op_store/operations";
@@ -110,14 +110,43 @@ fn an_edit_made_since_is_recorded_and_undone_only_as_its_own_step() {
     assert!(matches!(refused, Err(Error::Undo { reason: UndoRejection::EntryChanged })));
     assert_eq!(note(root), "unsaved\n");
     let recorded = steps(root);
-    assert!(recorded.undo[0].saves_folder && recorded.undo[0].moves_files);
+    assert!(recorded.undo[0].kind == UndoKind::SavedFolder && recorded.undo[0].moves_files);
     undo(root).unwrap();
     assert_eq!(note(root), "one\n");
     let undone = steps(root);
     assert_eq!(undone.undo[0].operation, recorded.undo[1].operation);
-    assert!(undone.redo.unwrap().saves_folder);
+    assert!(undone.redo.unwrap().kind == UndoKind::SavedFolder);
     redo(root).unwrap();
     assert_eq!(note(root), "unsaved\n");
+}
+
+#[test]
+fn a_step_of_gitvane_has_its_own_kind_and_any_other_keeps_the_text_of_jujutsu() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First").id().hex();
+    let root = fixture.root();
+    let (old, new) = ("old".to_owned(), "new".to_owned());
+    for change in [
+        JujutsuBookmarkChange::Create { name: old.clone(), revision: first.clone() },
+        JujutsuBookmarkChange::Rename { from: old, to: new.clone() },
+        JujutsuBookmarkChange::Delete { name: new, expected: None },
+    ] {
+        write(root, &JujutsuChange::Bookmark(change)).unwrap();
+    }
+    write(root, &JujutsuChange::Edit { revision: first.clone() }).unwrap();
+    let undo = steps(root).undo;
+    let worded = undo.iter().map(|step| (step.kind, step.label.as_str())).collect::<Vec<_>>();
+    assert_eq!(
+        worded[..5],
+        [
+            (UndoKind::EditCommit, &first[..12]),
+            (UndoKind::DeleteBranch, "new"),
+            (UndoKind::RenameBranch, "old → new"),
+            (UndoKind::CreateBranch, "old"),
+            (UndoKind::Operation, "First"),
+        ]
+    );
 }
 
 #[test]

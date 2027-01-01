@@ -3,8 +3,6 @@ use shared_types::RepositoryAgentChoice;
 use super::*;
 use crate::automatic_review::is_automatic_review;
 
-const GIT_DIRECTORY: &str = ".git";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRunRepository {
     pub id: String,
@@ -21,11 +19,7 @@ pub struct AgentRunOverview {
 
 pub fn repository_folder(repository_id: &str) -> Option<PathBuf> {
     let common = Path::new(repository_id);
-    let folder = match common.file_name() {
-        Some(name) if name == GIT_DIRECTORY => common.parent()?,
-        _ => common,
-    };
-    common.is_dir().then(|| folder.to_path_buf())
+    common.is_dir().then(|| shared_types::folder_of_git_directory(common).to_path_buf())
 }
 
 impl RunServices {

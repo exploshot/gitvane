@@ -1582,13 +1582,11 @@ impl Local {
             .to_str()
             .ok_or_else(|| Error::RepositoryPathUnavailable { path: self.path.clone() })?;
         let admission = self.admission()?;
-        let captured = engine_git::capture_commit_history_snapshot_trusting(
-            repository,
-            seed_filter,
-            &workspace_runtime::jujutsu::unnamed_heads(&self.path)?,
-            |_, _| Ok(false),
-            || self.scope.validate_repository_admission(&admission),
-        )?;
+        let captured = workspace_runtime::jujutsu::with_own_tips(&self.path, || {
+            engine_git::capture_commit_history_snapshot(repository, seed_filter, || {
+                self.scope.validate_repository_admission(&admission)
+            })
+        })?;
         if captured.identity() != snapshot {
             return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
         }

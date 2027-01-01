@@ -20,7 +20,7 @@ use shared_types::CommitIdentity;
 use crate::beside_git::unreadable_git;
 use crate::bookmarks::{JujutsuBookmarkChange, export_references, import_references};
 use crate::history::HEAD_REVISION;
-use crate::operations::{IMPORTED_HEAD, IMPORTED_REFERENCES, restore};
+use crate::operations::{IMPORTED_HEAD, IMPORTED_REFERENCES, NEW_COMMIT, restore};
 use crate::read::{contained, refused, unreadable};
 use crate::references::REMOTE_BOOKMARKS;
 use crate::repository::{at_latest_operation, loaded};
@@ -409,7 +409,7 @@ async fn apply(
                 changed.set_local_bookmark_target(RefName::new(bookmark), target);
             }
             let commit = changed.check_out(name.clone(), target).await.map_err(unreadable)?;
-            (commit, "new empty commit".to_owned())
+            (commit, NEW_COMMIT.to_owned())
         }
         JujutsuChange::Edit { .. } => {
             changed.edit(name.clone(), target).await.map_err(unreadable)?;

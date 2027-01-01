@@ -27,6 +27,11 @@ pub fn undo_kind(kind: UndoKind) -> &'static str {
         UndoKind::CherryPick => "Cherry-pick",
         UndoKind::Revert => "Revert",
         UndoKind::HistoryEdit => super::UNDO_KIND_HISTORY_EDIT.as_str(),
+        UndoKind::EditCommit => super::UNDO_KIND_EDIT_COMMIT.as_str(),
+        UndoKind::MoveBranch => super::COMMON_MOVE_BRANCH_FORWARD.as_str(),
+        UndoKind::TrackBranch => super::UNDO_KIND_TRACK_BRANCH.as_str(),
+        UndoKind::ExchangeBranches => super::UNDO_KIND_EXCHANGE_BRANCHES.as_str(),
+        UndoKind::RemoveWorktree => super::MENU_REMOVE_WORKTREE.as_str(),
         UndoKind::Operation => super::UNDO_KIND_OPERATION.as_str(),
         UndoKind::SavedFolder => super::UNDO_KIND_SAVED_FOLDER.as_str(),
     }

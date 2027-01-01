@@ -5,6 +5,7 @@ use crate::jujutsu_repository::{Opened, commit_request, load};
 use git2::Oid;
 use jj_lib::backend::CommitId;
 use jj_lib::merge::Merge;
+use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::RefName;
 use pollster::block_on;
 use shared_errors::{Error, JujutsuRefusal};
@@ -30,21 +31,29 @@ struct Exchanged {
     opened: Opened,
     git: git2::Repository,
     remote: git2::Repository,
-    _fixture: Fixture,
+    fixture: Fixture,
     _directory: tempfile::TempDir,
 }
 
 impl Exchanged {
     async fn new() -> Self {
-        let mut fixture = Fixture::beside_git();
-        for content in ["one\n", "two\n"] {
+        Self::over(Fixture::beside_git()).await
+    }
+
+    async fn over(mut fixture: Fixture) -> Self {
+        let [trunk, _] = ["one\n", "two\n"].map(|content| {
             fixture.write(NOTE, content);
-            fixture.commit(content);
-        }
+            fixture.commit(content).id().hex()
+        });
+        let trunk = Oid::from_str(&trunk).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let remote = git2::Repository::init_bare(directory.path()).unwrap();
-        let git = git2::Repository::open(fixture.root()).unwrap();
-        let trunk = git.head().unwrap().peel_to_commit().unwrap().parent_id(0).unwrap();
+        let hidden = engine_shared::hidden_git_directory(fixture.root()).unwrap();
+        let git = git2::Repository::open(match &hidden {
+            Some(directory) => directory.as_path(),
+            None => fixture.root(),
+        })
+        .unwrap();
         git.remote(ORIGIN, directory.path().to_str().unwrap())
             .unwrap()
             .push(&[format!("{trunk}:refs/heads/main")], None)
@@ -53,7 +62,7 @@ impl Exchanged {
         git.reference(TRACKED_MAIN, trunk, true, ORIGIN).unwrap();
         git.reference_symbolic(REMOTE_HEAD, TRACKED_MAIN, true, ORIGIN).unwrap();
         let opened = Opened::new(fixture.root());
-        let exchanged = Self { opened, git, remote, _fixture: fixture, _directory: directory };
+        let exchanged = Self { opened, git, remote, fixture, _directory: directory };
         exchanged.create("@-").await;
         exchanged
     }
@@ -314,16 +323,29 @@ async fn a_pull_moves_an_untouched_folder_and_a_deleted_remote_branch_hides_no_c
 }
 
 #[tokio::test]
+async fn a_repository_without_a_visible_git_folder_pushes_and_follows_its_remote() {
+    let exchanged = Exchanged::over(Fixture::without_visible_git()).await;
+    exchanged.push().await.unwrap();
+    let again = exchanged.amend("Again").await;
+    assert_eq!(exchanged.push().await.unwrap(), again);
+    assert_eq!(exchanged.head_branch().await.as_deref(), Some(TOPIC));
+    let theirs = exchanged.someone_pushes("theirs\n");
+    exchanged.fetch().await;
+    let both = [TOPIC_REFERENCE, TRACKED_TOPIC].map(|name| (name.to_owned(), theirs.to_string()));
+    assert_eq!(in_jujutsu(exchanged.fixture.root()), both);
+}
+
+#[tokio::test]
 async fn undo_takes_back_an_edited_commit_and_leaves_the_remote_commit_alone() {
     let exchanged = Exchanged::new().await;
     let first = exchanged.push().await.unwrap();
     let again = exchanged.amend("Again").await;
     let tracked = || exchanged.git.refname_to_id(TRACKED_TOPIC).unwrap();
-    for branch in [first, first] {
+    for kind in [UndoKind::Amend, UndoKind::EditCommit] {
         let step = exchanged.step(UndoStepStatus::Applied).await;
-        assert_eq!(step.kind, UndoKind::Operation);
+        assert_eq!(step.kind, kind);
         assert_eq!(exchanged.undo(&step).await, step);
-        assert_eq!((exchanged.topic(&exchanged.git), tracked()), (branch, first));
+        assert_eq!((exchanged.topic(&exchanged.git), tracked()), (first, first));
     }
     assert_ne!(exchanged.opened.resolve("@").await.unwrap(), first.to_string());
     for branch in [first, again] {

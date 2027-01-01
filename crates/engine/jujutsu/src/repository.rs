@@ -61,6 +61,10 @@ impl JujutsuRepository {
         Ok(backend.git_repo_path().canonicalize().map_err(unreadable)? == git_directory)
     }
 
+    pub fn keeps_git_hidden(&self) -> Result<bool, Error> {
+        Ok(self.visible_git()?.is_none())
+    }
+
     pub fn workspace(&self) -> &str {
         self.workspace.workspace_name().as_str()
     }

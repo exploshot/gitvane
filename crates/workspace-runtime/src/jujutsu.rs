@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use engine_git::GitEnvironmentPolicy;
+use engine_git::{GitEnvironmentPolicy, OwnTips};
 use engine_jujutsu::{
     Checkpoint, JujutsuBookmarkChange, JujutsuChange, JujutsuChanged, JujutsuChangedFile,
     JujutsuComparison, JujutsuPart, JujutsuRepository, JujutsuRewrite, JujutsuSplit, JujutsuStep,
-    JujutsuSteps, MAX_FILE_BYTES,
+    JujutsuSteps, MAX_FILE_BYTES, WORKING_COPY_REVISION,
 };
 use engine_shared::JUJUTSU_DIRECTORY;
 use shared_errors::{Error, JujutsuRefusal, UndoRejection};
@@ -16,9 +16,9 @@ use shared_types::split_changes::SplitOutcome;
 use shared_types::{
     AmendedAuthor, BranchFastForwardOutcome, BranchRef, CheckoutOutcome, CommitIdentity,
     CommitMarks, CommitNode, CommitOutcome, CommitRequest, DestructiveOperation, DiffFile,
-    DiffFileStats, DiffTarget, RebaseExecution, RepositoryStatus, SwitchChangesChoice,
-    SwitchWithChangesOutcome, UndoKind, UndoOutcome, UndoRequest, UndoStep, UndoStepStatus,
-    UndoStepsListing,
+    DiffFileStats, DiffTarget, OperationConsequence, RebaseExecution, RefKind, RepositoryStatus,
+    SwitchChangesChoice, SwitchWithChangesOutcome, UndoOutcome, UndoRequest, UndoStep,
+    UndoStepStatus, UndoStepsListing,
 };
 use store::jujutsu_index::JujutsuIndex;
 use texts::copy;
@@ -33,6 +33,8 @@ use crate::repository_scope::RepositoryAdmission;
 pub(crate) const LOCAL_BRANCHES: &str = "refs/heads/";
 pub(crate) const REMOTE_BRANCHES: &str = "refs/remotes/";
 const PARENT_SUFFIX: char = '-';
+const ANCESTOR_MARKS: [char; 2] = ['~', '^'];
+const HEAD: &str = "HEAD";
 const BYTES_PER_MEGABYTE: usize = 1024 * 1024;
 
 static INDEX_HOME: OnceLock<DataDirectory> = OnceLock::new();
@@ -90,24 +92,30 @@ pub(crate) fn write(
         Err(error) => return Err(error),
     }
     let root = admission.canonical();
-    let seen = colocated(root)?.ok_or(Error::JujutsuRepository)?;
+    let repository = colocated(root)?.ok_or(Error::JujutsuRepository)?;
+    let seen = JujutsuReads::new(root, repository, checkpoint)?;
     let (change, rest) = prepared(path_of(root)?, operation.guarded(), checkpoint)?;
     let change = change.ok_or(Error::JujutsuRepository)?;
     if let MutationOperation::SwitchWithChanges { request } = operation.guarded() {
-        engine_git::require_expected_head(repository_str(admission)?, request)?;
+        engine_git::require_expected_head(
+            seen.head_state(request.expected_branch.is_some())?,
+            request,
+        )?;
     }
     let previous = match operation.guarded() {
         MutationOperation::FastForwardBranch { request } => {
-            Some(engine_git::resolve_revision(path_of(root)?, &request.branch_name)?)
+            let revision = request.branch_name.clone();
+            let found = seen.commit_id(&revision)?;
+            Some(found.ok_or(Error::RevisionNotFound { revision })?)
         }
         _ => None,
     };
     let step = match operation.guarded() {
         MutationOperation::Undo { request } => {
-            Some(chosen(&seen.undo_steps(checkpoint)?, root, request, false)?)
+            Some(chosen(&seen.repository.undo_steps(checkpoint)?, root, request, false)?)
         }
         MutationOperation::Redo { request } => {
-            Some(chosen(&seen.undo_steps(checkpoint)?, root, request, true)?)
+            Some(chosen(&seen.repository.undo_steps(checkpoint)?, root, request, true)?)
         }
         _ => None,
     };
@@ -350,8 +358,8 @@ fn undo_step(steps: &JujutsuSteps, step: &JujutsuStep, path: &str, redo: bool) -
         moves_files: step.moves_files,
         entry_id: step.operation.clone(),
         expected_entry_oid: steps.latest.clone(),
-        kind: if step.saves_folder { UndoKind::SavedFolder } else { UndoKind::Operation },
-        label: if step.saves_folder { String::new() } else { step.label.clone() },
+        kind: step.kind,
+        label: step.label.clone(),
         worktree_path: path.to_owned(),
         created_at_ms: step.changed_at_ms,
         changed_at_ms: step.changed_at_ms,
@@ -388,6 +396,7 @@ enum Answer {
 struct JujutsuReads<'a> {
     path: &'a str,
     repository: JujutsuRepository,
+    hidden: bool,
     checkpoint: Checkpoint<'a>,
 }
 
@@ -407,12 +416,36 @@ pub(crate) fn path_of(root: &Path) -> Result<&str, Error> {
     root.to_str().ok_or_else(|| Error::RepositoryPathUnavailable { path: root.to_path_buf() })
 }
 
-pub(crate) fn with_jujutsu_branches(
+pub(crate) fn branches(
+    repository: &JujutsuRepository,
+    path: &str,
+    checkpoint: Checkpoint<'_>,
+) -> Result<Vec<BranchRef>, Error> {
+    if !repository.keeps_git_hidden()? {
+        let mut branches = engine_git::list_branches_with_checkpoint(path, checkpoint)?;
+        with_jujutsu_branches(repository, &mut branches, checkpoint)?;
+        return Ok(branches);
+    }
+    let current = current_branch(repository)?;
+    let known = repository.references(checkpoint)?;
+    let mut branches = known.into_iter().map(|found| found.branch).collect::<Vec<_>>();
+    for branch in &mut branches {
+        branch.is_head = current.as_ref() == Some(&branch.full_name);
+    }
+    branches.sort_by(BranchRef::listing_order);
+    Ok(branches)
+}
+
+fn current_branch(repository: &JujutsuRepository) -> Result<Option<String>, Error> {
+    Ok(repository.current_bookmark()?.map(|name| format!("{LOCAL_BRANCHES}{name}")))
+}
+
+fn with_jujutsu_branches(
     repository: &JujutsuRepository,
     branches: &mut [BranchRef],
     checkpoint: Checkpoint<'_>,
 ) -> Result<(), Error> {
-    let current = repository.current_bookmark()?.map(|name| format!("{LOCAL_BRANCHES}{name}"));
+    let current = current_branch(repository)?;
     let known = repository.references(checkpoint)?;
     for branch in branches {
         branch.is_head = current.as_ref() == Some(&branch.full_name);
@@ -429,11 +462,11 @@ pub(crate) fn with_jujutsu_branches(
     Ok(())
 }
 
-pub fn unnamed_heads(root: &Path) -> Result<Vec<String>, Error> {
-    Ok(match colocated(root)? {
-        Some(repository) => repository.heads_without_reference()?,
-        None => Vec::new(),
-    })
+pub fn with_own_tips<T>(root: &Path, run: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    match colocated(root)? {
+        Some(repository) => JujutsuReads::new(root, repository, &|| Ok(()))?.with_own_tips(run),
+        None => run(),
+    }
 }
 
 pub(crate) fn status(
@@ -463,7 +496,7 @@ pub(crate) fn read(
     let Some(repository) = colocated(root)? else {
         return git(operation);
     };
-    let reads = JujutsuReads { path: path_of(root)?, repository, checkpoint };
+    let reads = JujutsuReads::new(root, repository, checkpoint)?;
     match reads.answer(operation)? {
         Answer::Own(result) => Ok(result),
         Answer::Git(operation) => reads.completed(operation, git),
@@ -486,11 +519,24 @@ fn differs_from_git(operation: &ReadOperation) -> bool {
                 | ReadOperation::Branches {}
                 | ReadOperation::BranchRefs {}
                 | ReadOperation::ListUndoSteps {}
+                | ReadOperation::ResolveHeadState {}
+                | ReadOperation::ResolveHeadCommit {}
                 | ReadOperation::HistoryReorderPreflight { .. }
                 | ReadOperation::DestructivePreview {
                     operation: DestructiveOperation::DropCommit { .. }
                 }
         )
+        || starts_at_the_tips(operation)
+}
+
+fn starts_at_the_tips(operation: &ReadOperation) -> bool {
+    match operation {
+        ReadOperation::GraphPage { request } => request.cursor.is_none(),
+        ReadOperation::CommitGraph { .. }
+        | ReadOperation::FirstWindowPreview { .. }
+        | ReadOperation::IssuePrefixSources {} => true,
+        _ => false,
+    }
 }
 
 fn target_of(operation: &ReadOperation) -> Option<&DiffTarget> {
@@ -508,7 +554,50 @@ fn in_folder(target: &DiffTarget) -> bool {
     matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
 }
 
-impl JujutsuReads<'_> {
+impl<'a> JujutsuReads<'a> {
+    fn new(
+        root: &'a Path,
+        repository: JujutsuRepository,
+        checkpoint: Checkpoint<'a>,
+    ) -> Result<Self, Error> {
+        let hidden = repository.keeps_git_hidden()?;
+        Ok(Self { path: path_of(root)?, repository, hidden, checkpoint })
+    }
+
+    fn with_own_tips<T>(&self, run: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let unnamed = self.repository.heads_without_reference()?;
+        let branches = if self.hidden {
+            let known = branches(&self.repository, self.path, self.checkpoint)?;
+            let local = known.into_iter().filter(|branch| branch.kind == RefKind::LocalBranch);
+            let head = self.head()?.map(|id| (HEAD.to_owned(), id));
+            Some(local.map(|branch| (branch.full_name, branch.target_sha)).chain(head).collect())
+        } else {
+            None
+        };
+        engine_git::with_own_tips(OwnTips { branches, unnamed }, run)
+    }
+
+    fn head(&self) -> Result<Option<String>, Error> {
+        self.commit_id(HEAD)
+    }
+
+    fn head_state(&self, on_branch: bool) -> Result<(Option<String>, Option<String>), Error> {
+        let current = if on_branch { self.repository.current_bookmark()? } else { None };
+        let Some(name) = current else {
+            return Ok((self.head()?, None));
+        };
+        let target = self.repository.revision(&name)?.commit.sha;
+        Ok((Some(target), Some(name)))
+    }
+
+    fn start(&self, revision: Option<String>) -> Result<Option<String>, Error> {
+        match revision {
+            Some(revision) => self.for_git(revision).map(Some),
+            None if self.hidden => self.head(),
+            None => Ok(None),
+        }
+    }
+
     fn answer(&self, operation: ReadOperation) -> Result<Answer, Error> {
         if let Some(target) = target_of(&operation) {
             return if self.compares_itself(target)? {
@@ -522,6 +611,16 @@ impl JujutsuReads<'_> {
                 let steps = self.repository.undo_steps(self.checkpoint)?;
                 Answer::Own(ReadResult::ListUndoSteps(listed(&steps, self.path)))
             }
+            ReadOperation::ResolveHeadState {} => {
+                Answer::Own(ReadResult::ResolveHeadState(self.head_state(false)?))
+            }
+            ReadOperation::ResolveHeadCommit {} => {
+                Answer::Own(ReadResult::ResolveHeadCommit(self.head()?))
+            }
+            ReadOperation::Branches {} | ReadOperation::BranchRefs {} if self.hidden => {
+                let branches = branches(&self.repository, self.path, self.checkpoint)?;
+                Answer::Own(ReadResult::Branches(branches))
+            }
             ReadOperation::ResolveRevision { revision } => match self.commit_id(&revision)? {
                 Some(id) => Answer::Own(ReadResult::ResolveRevision(id)),
                 None => Answer::Git(ReadOperation::ResolveRevision { revision }),
@@ -531,11 +630,11 @@ impl JujutsuReads<'_> {
                 Answer::Git(ReadOperation::RevealCommit { snapshot, revision })
             }
             ReadOperation::FileHistory { path, revision } => {
-                let revision = revision.map(|revision| self.for_git(revision)).transpose()?;
+                let revision = self.start(revision)?;
                 Answer::Git(ReadOperation::FileHistory { path, revision })
             }
             ReadOperation::FileBlame { path, revision } => {
-                let revision = revision.map(|revision| self.for_git(revision)).transpose()?;
+                let revision = self.start(revision)?;
                 Answer::Git(ReadOperation::FileBlame { path, revision })
             }
             ReadOperation::FileAtRevision { path, revision } => {
@@ -559,7 +658,7 @@ impl JujutsuReads<'_> {
                     && request.cursor.is_none()
                     && request.seed_filter.is_none();
                 if starts_here {
-                    positive_refs.extend(self.commit_id(engine_jujutsu::WORKING_COPY_REVISION)?);
+                    positive_refs.extend(self.commit_id(WORKING_COPY_REVISION)?);
                 }
                 Answer::Git(ReadOperation::LogPage {
                     request,
@@ -569,6 +668,16 @@ impl JujutsuReads<'_> {
                     oneline,
                     cursor_budget_bytes,
                 })
+            }
+            ReadOperation::DestructivePreview {
+                operation: operation @ DestructiveOperation::DropCommit { .. },
+            } if self.hidden => {
+                let mut preview = OperationConsequence::unchanged(operation);
+                if let DestructiveOperation::DropCommit { commit_oid } = &preview.operation {
+                    let dropped = self.repository.revision(commit_oid)?.commit;
+                    preview.discarded_commits.push(dropped);
+                }
+                Answer::Own(ReadResult::DestructivePreview(preview))
             }
             ReadOperation::HistoryReorderPreflight { .. } => {
                 Answer::Own(ReadResult::HistoryReorderPreflight(self.movable()?))
@@ -588,7 +697,11 @@ impl JujutsuReads<'_> {
             }
             _ => None,
         };
-        let mut result = git(operation)?;
+        let mut result = if starts_at_the_tips(&operation) {
+            self.with_own_tips(|| git(operation))?
+        } else {
+            git(operation)?
+        };
         match &mut result {
             ReadResult::DiffPath(files) if files.is_empty() => {
                 if let Some((target, path)) = asked {
@@ -635,7 +748,7 @@ impl JujutsuReads<'_> {
 
     fn commit_id(&self, revision: &str) -> Result<Option<String>, Error> {
         let name = revision.trim_end_matches(PARENT_SUFFIX);
-        let here = name == engine_jujutsu::WORKING_COPY_REVISION;
+        let here = name == WORKING_COPY_REVISION;
         if !here && let Some(id) = self.commit_git_names(revision)? {
             return Ok(Some(id));
         }
@@ -658,6 +771,11 @@ impl JujutsuReads<'_> {
     }
 
     fn commit_git_names(&self, name: &str) -> Result<Option<String>, Error> {
+        let here = if self.hidden { self.own_name(name)? } else { None };
+        let name = match &here {
+            Some(own) => own.as_str(),
+            None => name,
+        };
         match engine_git::resolve_revision(self.path, name) {
             Ok(id) => Ok(Some(id)),
             Err(
@@ -666,6 +784,23 @@ impl JujutsuReads<'_> {
                 | Error::RevisionInvalid { .. }
                 | Error::RevisionAmbiguous { .. },
             ) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn own_name(&self, name: &str) -> Result<Option<String>, Error> {
+        let (base, further) = match name.find(ANCESTOR_MARKS) {
+            Some(at) => name.split_at(at),
+            None => (name, ""),
+        };
+        let prefixes = [LOCAL_BRANCHES, REMOTE_BRANCHES];
+        let base = match prefixes.iter().find_map(|prefix| base.strip_prefix(prefix)) {
+            Some(short) => short,
+            None => base,
+        };
+        match self.repository.revision(base) {
+            Ok(found) => Ok(Some(format!("{}{further}", found.commit.sha))),
+            Err(Error::RevisionNotFound { .. }) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -716,7 +851,7 @@ impl JujutsuReads<'_> {
                 }
             }
             ReadOperation::DiffPath { target, path, ignore_whitespace } => {
-                if in_folder(&target) && self.repository.is_one_plain_change()? {
+                if !self.hidden && in_folder(&target) && self.repository.is_one_plain_change()? {
                     return Ok(Answer::Git(ReadOperation::DiffPath {
                         target,
                         path,

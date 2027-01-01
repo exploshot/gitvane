@@ -1864,18 +1864,18 @@ impl HistoryIndexService {
             .to_str()
             .ok_or_else(|| invalid("history repository path is not UTF-8"))?;
         let canonical_repo = admission.repository_key();
-        let unnamed_heads = crate::jujutsu::unnamed_heads(canonical_repo)?;
-        let snapshot = engine_git::capture_commit_history_snapshot_trusting(
-            path,
-            filter.as_ref(),
-            &unnamed_heads,
-            |repository_id, identity| {
-                let key = history_store_key(canonical_repo, repository_id, filter.clone())?;
-                Ok(store::get_commit_index_status(&self.db, &key)?
-                    .is_some_and(|status| status.snapshot == identity))
-            },
-            || admission.checkpoint(),
-        )?;
+        let snapshot = crate::jujutsu::with_own_tips(canonical_repo, || {
+            engine_git::capture_commit_history_snapshot_trusting(
+                path,
+                filter.as_ref(),
+                |repository_id, identity| {
+                    let key = history_store_key(canonical_repo, repository_id, filter.clone())?;
+                    Ok(store::get_commit_index_status(&self.db, &key)?
+                        .is_some_and(|status| status.snapshot == identity))
+                },
+                || admission.checkpoint(),
+            )
+        })?;
         trace_history(SNAPSHOT_CAPTURED_EVENT, attempt_started, None);
         self.validate(&admission)?;
         self.start_snapshot(repo, filter, snapshot, admission, retry_failed)

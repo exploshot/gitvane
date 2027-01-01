@@ -11,9 +11,7 @@ use shared_types::{
     PullStatus, PushOutcome, PushWarning,
 };
 
-use crate::jujutsu::{
-    LOCAL_BRANCHES, REMOTE_BRANCHES, colocated, execution, path_of, with_jujutsu_branches,
-};
+use crate::jujutsu::{LOCAL_BRANCHES, REMOTE_BRANCHES, branches, colocated, execution, path_of};
 use crate::repository_scope::RepositoryAdmission;
 use crate::transport::{LazyPublication, TransportOperation, TransportResult};
 
@@ -371,8 +369,7 @@ fn pull(
         return answered(Some(name), PullRefusalReason::HeadChanged);
     }
     let checkpoint = || Ok(());
-    let mut branches = engine_git::list_branches_with_checkpoint(path, &checkpoint)?;
-    with_jujutsu_branches(&repository, &mut branches, &checkpoint)?;
+    let branches = branches(&repository, path, &checkpoint)?;
     let full_name = format!("{LOCAL_BRANCHES}{name}");
     let own = branches.iter().find(|branch| branch.full_name == full_name);
     let before = own.map(|branch| branch.target_sha.clone());

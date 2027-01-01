@@ -18,7 +18,10 @@ use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoade
 use pollster::block_on;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::split_changes::{SplitCommit, SplitCommitRequest, SplitPlan};
-use shared_types::{CommitRequest, DiffTarget, Signature, WorkingTreeStatus};
+use shared_types::{
+    CommitRequest, DestructiveOperation, DiffTarget, HistoryEdit, Signature, SwitchChangesChoice,
+    SwitchWithChangesRequest, WorkingTreeStatus,
+};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
@@ -435,8 +438,64 @@ async fn one_file_too_large_to_compare_leaves_the_others_readable() {
     assert_eq!((note.unread_reason(), note.hunks.len()), (None, 1));
 }
 
-#[test]
-fn a_repository_without_a_visible_git_folder_starts_no_git_history() {
-    let fixture = Fixture::without_visible_git();
-    assert!(workspace_runtime::jujutsu::unnamed_heads(fixture.root()).is_err());
+#[tokio::test]
+async fn a_repository_without_a_visible_git_folder_shows_its_own_branches_and_head() {
+    let mut fixture = Fixture::without_visible_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First");
+    fixture.write(NOTE, "two\n");
+    let second = fixture.commit("Second");
+    fixture.bookmark("older", &first);
+    fixture.bookmark("main", &second);
+    fixture.write(NOTE, "three\n");
+    let (first, second) = (first.id().hex(), second.id().hex());
+    let inside = fixture.root().join("inside");
+    std::fs::create_dir(&inside).unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    assert_eq!(engine_git::discover_repository_root(&inside, false).unwrap(), root);
+    let opened = Opened::new(fixture.root());
+
+    let preview = ReadOperation::FirstWindowPreview { seed_filter: None };
+    let page = opened.read(preview).await.unwrap().into_first_window_preview().unwrap();
+    let shown = page.nodes.iter().map(|node| node.sha.as_str()).collect::<Vec<_>>();
+    assert_eq!(shown[1..], [&second, &first]);
+    for (name, id) in [("refs/heads/main", &second), ("refs/heads/older", &first)] {
+        assert!(
+            page.refs.iter().any(|found| found.full_name == name && found.target_sha == *id),
+            "{name}"
+        );
+    }
+    for (name, id) in [("HEAD", &second), ("@-", &second), ("main", &second), ("older", &first)] {
+        assert_eq!(&opened.resolve(name).await.unwrap(), id, "{name}");
+    }
+    for name in ["refs/heads/older", "main~1", "HEAD^"] {
+        assert_eq!(opened.resolve(name).await.unwrap(), first, "{name}");
+    }
+    let target = DiffTarget::WorkdirToIndex;
+    let files = opened.read(ReadOperation::Diff { target }).await.unwrap().into_diff().unwrap();
+    let lines = files.iter().flat_map(|file| &file.hunks).flat_map(|hunk| &hunk.lines);
+    let lines = lines.map(|line| line.content.as_str()).collect::<Vec<_>>();
+    assert_eq!(lines, ["two\n", "three\n"]);
+
+    let switch = |expected: &str| MutationOperation::SwitchWithChanges {
+        request: SwitchWithChangesRequest {
+            target: "older".to_owned(),
+            choice: SwitchChangesChoice::Unspecified,
+            include_untracked: false,
+            expected_head_oid: Some(expected.to_owned()),
+            expected_branch: Some("main".to_owned()),
+        },
+    };
+    let stale = opened.write(switch(&first)).await;
+    assert!(matches!(stale, Err(Error::SwitchMutationRefused { .. })));
+    let operation = DestructiveOperation::DropCommit { commit_oid: second.clone() };
+    let preview = opened.read(ReadOperation::DestructivePreview { operation }).await.unwrap();
+    let preview = preview.into_preview_destructive_operation().unwrap();
+    assert_eq!(preview.discarded_commits[0].sha, second);
+    assert!(preview.blockers.is_empty());
+    opened.write(switch(&second)).await.unwrap();
+    assert_eq!(opened.resolve("HEAD").await.unwrap(), first);
+    let edit = HistoryEdit::Drop { commit_oid: second };
+    opened.write(MutationOperation::HistoryEdit { edit }).await.unwrap();
+    assert_eq!(opened.resolve("main").await.unwrap(), first);
 }

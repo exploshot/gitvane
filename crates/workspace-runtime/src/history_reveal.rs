@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
@@ -280,9 +279,7 @@ pub fn first_window_preview(
     path: &str,
     seed_filter: Option<&GraphSeedFilter>,
 ) -> Result<GraphPage> {
-    let unnamed_heads = crate::jujutsu::unnamed_heads(Path::new(path))?;
-    let (nodes, refs) =
-        engine_git::capture_first_window_preview(path, seed_filter, &unnamed_heads)?;
+    let (nodes, refs) = engine_git::capture_first_window_preview(path, seed_filter)?;
     let mut layout = engine_shared::IncrementalGraphLayout::default();
     let (mut rows, resolved) = layout.push_batch(0, &nodes, &|_| Ok(true))?;
     crate::history_index::attach_resolved_edges(&nodes, &mut rows, resolved)?;

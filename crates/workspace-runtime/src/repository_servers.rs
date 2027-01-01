@@ -29,7 +29,6 @@ const SCRIPT_SUFFIXES: [&str; 14] = [
     ".yaml", ".yml",
 ];
 const FILE_SCHEME: &str = "file:";
-const GIT_FOLDER_NAME: &str = ".git";
 const MAX_SERVER_NAME_BYTES: usize = 40;
 const MAX_URL_BYTES: usize = 2048;
 const MAX_SERVER_FILE_BYTES: usize = 64 * 1024;
@@ -214,9 +213,7 @@ fn attached_path(word: &str) -> Option<&str> {
 }
 
 fn repository_folders(common: &Path, worktree: &Path) -> Vec<PathBuf> {
-    let checkout = common.parent().filter(|_| common.ends_with(GIT_FOLDER_NAME));
-    let folders: Vec<&Path> =
-        [Some(worktree), Some(common), checkout].into_iter().flatten().collect();
+    let folders = [worktree, common, shared_types::folder_of_git_directory(common)];
     folders
         .iter()
         .map(|folder| folder.to_path_buf())

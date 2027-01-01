@@ -22,6 +22,11 @@ pub enum UndoKind {
     CherryPick,
     Revert,
     HistoryEdit,
+    EditCommit,
+    MoveBranch,
+    TrackBranch,
+    ExchangeBranches,
+    RemoveWorktree,
     Operation,
     SavedFolder,
 }

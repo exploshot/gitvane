@@ -7,6 +7,7 @@ use jj_lib::ref_name::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, WorkspaceName};
 use jj_lib::repo::{MutableRepo, Repo as _, RepoLoader};
 use jj_lib::view::View;
 use shared_errors::{Error, JujutsuRefusal, UndoRejection, UndoStop};
+use shared_types::UndoKind;
 
 use crate::read::{contained, refused, unreadable};
 use crate::{Checkpoint, JujutsuRepository};
@@ -14,16 +15,35 @@ use crate::{Checkpoint, JujutsuRepository};
 pub(crate) const IMPORTED_HEAD: &str = "import git head";
 pub(crate) const IMPORTED_REFERENCES: &str = "import git refs";
 pub(crate) const EXCHANGED_REFERENCES: &str = "exchange bookmarks with the Git remote";
+pub(crate) const NEW_COMMIT: &str = "new empty commit";
 const UNDONE: &str = "undo: restore to operation ";
 const REDONE: &str = "redo: restore to operation ";
+const OWN_WORDS: [(&str, &str, UndoKind); 15] = [
+    (EXCHANGED_REFERENCES, "", UndoKind::ExchangeBranches),
+    (IMPORTED_REFERENCES, "", UndoKind::ExchangeBranches),
+    (NEW_COMMIT, "", UndoKind::Checkout),
+    ("commit ", "", UndoKind::Commit),
+    ("describe commit ", "", UndoKind::Amend),
+    ("edit commit ", "", UndoKind::EditCommit),
+    ("abandon commit ", "", UndoKind::HistoryEdit),
+    ("move commit ", "", UndoKind::HistoryEdit),
+    ("split commit ", "", UndoKind::HistoryEdit),
+    ("rebase ", " commits", UndoKind::HistoryEdit),
+    ("create bookmark ", "", UndoKind::CreateBranch),
+    ("delete bookmark ", "", UndoKind::DeleteBranch),
+    ("point bookmark ", " to another commit", UndoKind::MoveBranch),
+    ("track remote bookmark ", "", UndoKind::TrackBranch),
+    ("forget workspace ", "", UndoKind::RemoveWorktree),
+];
+const RENAMED: (&str, &str) = ("rename bookmark ", " to ");
 const MAX_STEPS: usize = 50;
 const SHORT_ID_CHARACTERS: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JujutsuStep {
     pub operation: String,
+    pub kind: UndoKind,
     pub label: String,
-    pub saves_folder: bool,
     pub moves_files: bool,
     pub changed_at_ms: i64,
 }
@@ -85,10 +105,15 @@ impl JujutsuRepository {
             .windows(2)
             .all(|pair| pair[0].tree_ids_and_labels() == pair[1].tree_ids_and_labels());
         let metadata = named.metadata();
+        let (kind, label) = if metadata.is_snapshot {
+            (UndoKind::SavedFolder, String::new())
+        } else {
+            worded(&shortened(&metadata.description))
+        };
         Ok(JujutsuStep {
             operation: step.target.id().hex(),
-            label: shortened(&metadata.description),
-            saves_folder: metadata.is_snapshot,
+            kind,
+            label,
             moves_files: !same,
             changed_at_ms: step.target.metadata().time.end.timestamp.0,
         })
@@ -240,6 +265,21 @@ async fn origin(loader: &RepoLoader, mut operation: Operation) -> Result<Operati
         }
     }
     Ok(operation)
+}
+
+fn worded(description: &str) -> (UndoKind, String) {
+    let one_word = |text: &str| !text.contains(' ');
+    for (before, after, kind) in OWN_WORDS {
+        let named = description.strip_prefix(before).and_then(|rest| rest.strip_suffix(after));
+        if let Some(named) = named.filter(|named| one_word(named)) {
+            return (kind, named.to_owned());
+        }
+    }
+    let renamed = description.strip_prefix(RENAMED.0).and_then(|rest| rest.split_once(RENAMED.1));
+    match renamed.filter(|(from, to)| one_word(from) && one_word(to)) {
+        Some((from, to)) => (UndoKind::RenameBranch, format!("{from} → {to}")),
+        None => (UndoKind::Operation, description.to_owned()),
+    }
 }
 
 fn shortened(description: &str) -> String {

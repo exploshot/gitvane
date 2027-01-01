@@ -105,7 +105,6 @@ const CUT_MARK: char = '…';
 const MAX_DIFF_REPLY_BYTES: usize = 256 * 1024;
 const REPLY_UNENCODABLE: &str = "companion reply could not be encoded";
 const MAX_DIFF_LINE_CHARACTERS: usize = 1_000;
-const GIT_DIRECTORY: &str = ".git";
 const MAX_WORKTREES: usize = 100;
 const MAX_APPROVALS: usize = 50;
 const RUN_PAGE: u32 = 50;
@@ -992,10 +991,8 @@ impl CompanionHost {
     fn without_private_data(&self, run: &AgentRun, text: &str) -> Result<String> {
         let mut roots = Vec::new();
         for repository in self.repositories()? {
-            if repository.common.file_name().is_some_and(|name| name == GIT_DIRECTORY) {
-                roots.extend(repository.common.parent().map(Path::to_path_buf));
-            }
-            roots.extend([repository.path, repository.common]);
+            let folder = shared_types::folder_of_git_directory(&repository.common).to_path_buf();
+            roots.extend([folder, repository.path, repository.common]);
         }
         let known = roots.iter().filter_map(|root| root.to_str());
         let paths = HostPaths::for_roots(known.chain(run.worktree_path.as_deref()))?;

@@ -12,8 +12,10 @@ pub fn folder_denied(path: impl AsRef<std::path::Path>) -> String {
     super::rows_folder_denied_other(super::home_relative(opened_folder(path.as_ref())))
 }
 fn opened_folder(path: &std::path::Path) -> &std::path::Path {
-    match path.ancestors().find(|part| part.ends_with(".git")).and_then(std::path::Path::parent) {
-        Some(folder) => folder,
+    let mut folders =
+        path.ancestors().map(|part| (part, shared_types::folder_of_git_directory(part)));
+    match folders.find(|(part, folder)| part != folder) {
+        Some((_, folder)) => folder,
         None => path,
     }
 }

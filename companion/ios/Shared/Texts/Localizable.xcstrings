@@ -5846,13 +5846,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieses Telefon darf Checks, Reviewer, Labels und Draft nicht ändern. Erlaube das am Computer: Einstellungen > Companion."
+            "value" : "Dieses Telefon darf Checks, Reviewer, Labels und Draft nicht ändern. Erlaube es in GitVane am Computer: Einstellungen > Companion."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This phone may not change checks, reviewers, labels or draft. Allow it on the computer: Settings, Phone companion."
+            "value" : "This phone may not change checks, reviewers, labels or draft. Allow it in GitVane on the computer: Settings, Phone companion."
           }
         }
       }
@@ -5982,7 +5982,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Speichern ging nicht durch. Lade neu, um den neuesten Pull Request zu holen. Dein Text bleibt erhalten."
+            "value" : "Das Speichern ging nicht durch. Lade neu, um den neuesten Stand zu holen. Dein Text bleibt erhalten."
           }
         },
         "en" : {
@@ -8614,13 +8614,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Am Computer: Einstellungen > Companion, „Kopplungscode anzeigen“. Der Code gilt einmal und nur zwei Minuten."
+            "value" : "In GitVane am Computer: Einstellungen > Companion, „Kopplungscode anzeigen“. Der Code gilt einmal und nur zwei Minuten."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On the computer: Settings, Phone companion, Show pairing code. The code works once and expires in two minutes."
+            "value" : "In GitVane on the computer: Settings, Phone companion, Show pairing code. The code works once and expires in two minutes."
           }
         }
       }

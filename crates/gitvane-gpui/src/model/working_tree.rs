@@ -609,6 +609,10 @@ impl WorkingTreeModel {
         self.jujutsu
     }
 
+    pub fn branch(&self) -> Option<&str> {
+        self.head.as_deref()
+    }
+
     pub fn unborn_branch(&self) -> Option<&str> {
         self.head.as_deref().filter(|_| self.head_sha.is_none())
     }

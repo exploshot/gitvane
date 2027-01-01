@@ -43,7 +43,8 @@ fn a_lore_repository_shows_history_and_names_the_missing_helper(cx: &mut TestApp
     });
     let refresh = toolbar_action_id(ToolbarAction::Refresh.slug()).to_string();
     let commit = toolbar_action_id(ToolbarAction::Commit.slug()).to_string();
-    for shown in [VIEW_HISTORY_ID.to_owned(), refresh, commit] {
+    let network = CommandKind::ALL.map(|kind| command_run_id(kind.slug()).to_string());
+    for shown in [VIEW_HISTORY_ID.to_owned(), refresh, commit].into_iter().chain(network) {
         assert!(support::bounds(window, shown.clone()).is_some(), "{shown}");
     }
     let hidden = [
@@ -53,8 +54,6 @@ fn a_lore_repository_shows_history_and_names_the_missing_helper(cx: &mut TestApp
         BRANCH_SWITCHER_ID.to_owned(),
         HISTORY_ACTIONS_ID.to_owned(),
         toolbar_action_id(ToolbarAction::Branch.slug()).to_string(),
-        command_run_id(CommandKind::Pull.slug()).to_string(),
-        command_run_id(CommandKind::Push.slug()).to_string(),
     ];
     for entry in hidden {
         assert!(support::bounds(window, entry.clone()).is_none(), "{entry}");

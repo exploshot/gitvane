@@ -278,7 +278,13 @@ pub fn repository_toolbar_actions(
     handlers: &ToolbarHandlers,
     remotes: AnyElement,
 ) -> Div {
-    let network = if state.space.compact() {
+    let lore = state.kind.is_lore();
+    let network = if lore {
+        CommandKind::ALL
+            .into_iter()
+            .map(|kind| command_run_button(kind, state, handlers.command).into_any_element())
+            .collect()
+    } else if state.space.compact() {
         vec![
             command_host(
                 TOOLBAR_COMPACT_COMMANDS_ID,
@@ -316,7 +322,7 @@ pub fn repository_toolbar_actions(
         }))
         .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
         .child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
-        .when(!state.kind.is_lore(), |bar| {
+        .when(!lore, |bar| {
             bar.child(menu_split(
                 ToolbarMenu::Branch,
                 toolbar_button(ToolbarAction::Branch, state, handlers.toolbar)
@@ -324,11 +330,11 @@ pub fn repository_toolbar_actions(
                 state,
                 handlers.menu,
             ))
-            .child(toolbar_divider())
-            .children(network)
-            .children(cancel_pull_button(state, handlers))
-            .child(remotes)
         })
+        .child(toolbar_divider())
+        .children(network)
+        .children(cancel_pull_button(state, handlers))
+        .when(!lore, |bar| bar.child(remotes))
         .child(toolbar_button(ToolbarAction::Settings, state, handlers.toolbar))
 }
 

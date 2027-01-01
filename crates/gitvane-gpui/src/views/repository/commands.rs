@@ -29,7 +29,7 @@ use crate::jobs::{
 };
 use crate::model::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, PushQuestion,
-    command_unavailable, repository_name,
+    RepositoryData, command_unavailable, repository_name,
 };
 use crate::organisms::RemoteHandler;
 use crate::runtime::RepositoryRuntime;
@@ -225,10 +225,17 @@ impl RepositoryView {
         })
     }
 
+    pub(super) fn branch_name<'a>(&'a self, data: &'a RepositoryData) -> Option<&'a str> {
+        match self.kind().is_lore() {
+            true => self.working.branch(),
+            false => data.current_branch(),
+        }
+    }
+
     pub(super) fn command_context(&self) -> Option<(Vec<RemoteEntry>, Option<String>)> {
         match &self.state {
             RepositoryState::Ready(data) => {
-                Some((data.remotes.clone(), data.current_branch().map(str::to_owned)))
+                Some((data.remotes.clone(), self.branch_name(data).map(str::to_owned)))
             }
             _ => None,
         }
@@ -240,7 +247,13 @@ impl RepositoryView {
         };
         match action {
             CommandAction::Run(kind) => {
-                match self.commands.run(kind, &remotes, branch.as_deref()) {
+                let planned = match (kind, &branch, remotes.as_slice()) {
+                    (CommandKind::Push, Some(branch), [only]) if self.kind().is_lore() => {
+                        self.commands.push_to(&only.name, &remotes, branch)
+                    }
+                    _ => self.commands.run(kind, &remotes, branch.as_deref()),
+                };
+                match planned {
                     Ok(plan) => self.spawn_command(vec![plan], None, cx),
                     Err(refusal) => self.refuse_command(refusal, cx),
                 }
@@ -578,6 +591,9 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
+                if self.ask_about_lore_server(&error, path, plan, cx) {
+                    return false;
+                }
                 if plan.kind == CommandKind::Push
                     && self.ask_about_lfs_push(
                         &error,

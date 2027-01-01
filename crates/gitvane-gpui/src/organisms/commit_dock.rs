@@ -8,7 +8,8 @@ use shared_types::commit_suggestion::CommitSuggestionHintKind;
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, SurfaceVariant, TextInput, TooltipExt,
     action_press, action_press_if, avatar, button, control, hinted_icon_button, icon, icon_button,
-    meta_text, muted_text, press_if, pressable, surface, text_action, toggle, underline_tab,
+    info_hint, meta_text, muted_text, press_if, pressable, surface, text_action, toggle,
+    underline_tab,
 };
 use crate::copy;
 use crate::element_ids::*;
@@ -69,6 +70,7 @@ pub struct CommitDock {
     pub remaining: i64,
     pub committing: bool,
     pub jujutsu: bool,
+    pub commits_edits: bool,
     pub amend: bool,
     pub amend_available: bool,
     pub amend_moved: bool,
@@ -208,7 +210,10 @@ fn tab_row(props: &CommitDock, on: &ActionHandler<DockAction>) -> Div {
             ))
             .child(suggestion_button(props, on))
     });
-    tabs.children(tools).child(fold_button(false, on))
+    let staged_now = (props.commits_edits && props.tab == DockTab::Commit).then(|| {
+        info_hint(LORE_STAGED_NOW_ID, copy::LORE_STAGED_NOW, &[copy::LORE_STAGED_NOW_ABOUT])
+    });
+    tabs.children(staged_now).children(tools).child(fold_button(false, on))
 }
 
 fn dismiss(

@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use chrono::Local;
+use gitvane_core::lore_server::host_to_confirm;
 use gitvane_core::remote_reopen::SessionClone;
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::prelude::*;
@@ -475,6 +476,7 @@ impl DashboardView {
     ) {
         let subject = request.destination().final_segment().to_owned();
         let transport = request.url().transport();
+        let asked = request.clone();
         let started = self.runtime.start_clone(request, account);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
@@ -505,7 +507,13 @@ impl DashboardView {
                 let accounts = Some(accounts_action(this));
                 deliver_unsuccessful_clone(&messages, completion, accounts, transport, cx);
             }
-            Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
+            Err(error) => match host_to_confirm(&error) {
+                Some(host) => {
+                    let (host, request) = (host.to_owned(), Box::new(asked));
+                    ask_to_trust(&this, DashboardEvent::NewLoreServer { host, request }, cx)
+                }
+                None => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
+            },
         })
         .detach();
     }
@@ -584,6 +592,25 @@ impl DashboardView {
                 settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, None, cx);
                 Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx);
             }
+        })
+        .detach();
+    }
+
+    pub fn clone_from_new_server(
+        &mut self,
+        host: String,
+        request: RemoteCloneRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let confirming = self.runtime.confirm_lore_host(host);
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match confirming.await {
+            Ok(()) => {
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.clone_repository(request, None, cx));
+                }
+            }
+            Err(error) => Notice::failure(copy::LORE_SERVER_FAILED, &error).deliver(&messages, cx),
         })
         .detach();
     }
@@ -1270,6 +1297,7 @@ pub enum DashboardEvent {
     Opened(PathBuf),
     ForeignOwner { requested: PathBuf, refused: PathBuf, owner: String, trust: Option<PathBuf> },
     OpenedRemote { endpoint: PathBuf, reconnect: String },
+    NewLoreServer { host: String, request: Box<RemoteCloneRequest> },
     OpenClone,
     ConnectAccount,
     ShowPullRequests,

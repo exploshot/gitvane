@@ -173,7 +173,7 @@ use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::release_flow::ReleasePreview;
 use shared_types::remote_clone::{
-    CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
+    CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, CloneTransport, RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::GraphDateSelection;
@@ -304,6 +304,7 @@ const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const RUN_HOST_OPERATION: &str = "run_host";
+const LORE_SERVER_OPERATION: &str = "lore_server";
 const LFS_FILL_OPERATION: &str = "fill_lfs_pointers";
 const LFS_ADDRESS_OPERATION: &str = "confirmed_lfs_address";
 const WATCH_OPERATION: &str = "repository_watch";
@@ -849,6 +850,13 @@ async fn diff_of_file(
     engine_git::select_diff_file(files, &file)
 }
 
+async fn confirm_lore_host(store: Arc<store::SqlStore>, host: String) -> Result<()> {
+    run_blocking(LORE_SERVER_OPERATION, move || {
+        gitvane_core::lore_server::confirm_host(&store, &host).map(drop)
+    })
+    .await
+}
+
 pub(crate) async fn transport_on(
     session: &DashboardSession,
     path: PathBuf,
@@ -856,6 +864,18 @@ pub(crate) async fn transport_on(
     unattended: bool,
     job: Option<JobId>,
 ) -> Result<CredentialSettlement<TransportResult>> {
+    if let Some(lore) = session.repository_scope().lore_repository(&path)? {
+        if unattended {
+            return Err(lore.refusal());
+        }
+        let (store, asked) = (session.store(), lore.clone());
+        let server = run_blocking(LORE_SERVER_OPERATION, move || {
+            gitvane_core::lore_server::server_of(&store, &asked)
+        })
+        .await?;
+        let result = session.lore_transport(lore, operation, server, job).await;
+        return Ok(CredentialSettlement { result, warning: None });
+    }
     let credentials = session_credentials(session, &path, unattended)?;
     let operation = with_configured_refspecs(session, &path, operation).await?;
     Ok(session
@@ -921,7 +941,15 @@ impl LocalClones {
             ),
             None => None,
         };
-        let registry = match &chosen {
+        let lore = match request.url().transport() {
+            CloneTransport::Lore => {
+                let server =
+                    gitvane_core::lore_server::server_at(&self.store, request.url().as_str())?;
+                Some(self.registry.with_lore_server(server))
+            }
+            _ => None,
+        };
+        let registry = match lore.as_ref().or(chosen.as_ref()) {
             Some(chosen) => chosen,
             None => &self.registry,
         };
@@ -1013,6 +1041,15 @@ impl DashboardRuntime {
             clones
                 .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
                 .start(request, account.as_deref())
+        })
+    }
+
+    pub fn confirm_lore_host(&self, host: String) -> RuntimeFuture<()> {
+        let clones = self.clones.clone();
+        self.run(async move {
+            let clones =
+                clones.ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?;
+            confirm_lore_host(Arc::clone(&clones.store), host).await
         })
     }
 
@@ -2037,7 +2074,10 @@ impl RepositoryRuntime {
             session.invalidate_reads()?;
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
             if session.repository_scope().lore_repository(&path)?.is_some() {
-                return Ok(RepositoryData::without_git());
+                let read = ReadOperation::Remotes {};
+                let remotes =
+                    read_retried(&session, &path, read, ReadResult::into_list_remotes).await?;
+                return Ok(RepositoryData::of_lore(remotes));
             }
             let branches = async {
                 let branches = read_retried(
@@ -2298,6 +2338,10 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move {
             transport_on(&session, path, operation, unattended, job).await
         })
+    }
+
+    pub fn confirm_lore_host(&self, host: String) -> RuntimeFuture<()> {
+        self.on_session(move |session| confirm_lore_host(session.store(), host))
     }
 
     pub fn cancel_job(&self, job: JobId) -> RuntimeFuture<JobProgress> {

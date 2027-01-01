@@ -189,6 +189,23 @@ impl<Answer: Clone + 'static> LfsConsent<Answer> {
         Self::with_text(text, answer, on_decide, cx)
     }
 
+    pub fn for_lore_server(
+        host: &str,
+        answer: Answer,
+        on_decide: ActionHandler<Option<Answer>>,
+        cx: &mut App,
+    ) -> Self {
+        let text = ConsentText {
+            title: copy::LORE_SERVER_TITLE,
+            body: copy::lore_server_body(sanitize(host)),
+            once: copy::LORE_SERVER_ONCE,
+            cancel: copy::LORE_SERVER_CANCEL,
+            accept: copy::LORE_SERVER_ACCEPT,
+            files: Vec::new(),
+        };
+        Self::with_text(text, answer, on_decide, cx)
+    }
+
     fn with_text(
         text: ConsentText,
         answer: Answer,

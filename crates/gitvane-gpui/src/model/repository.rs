@@ -337,13 +337,13 @@ pub struct RepositoryData {
 }
 
 impl RepositoryData {
-    pub fn without_git() -> Self {
+    pub fn of_lore(remotes: Vec<RemoteEntry>) -> Self {
         Self {
             trunk: Listing::Pending,
             common_directory: None,
             branches: Vec::new(),
             tags: Listing::Listed(Vec::new()),
-            remotes: Vec::new(),
+            remotes,
             fetch_status: Listing::Pending,
             stashes: Vec::new(),
             worktrees: Listing::Listed(Vec::new()),
@@ -1432,7 +1432,7 @@ const JUJUTSU_OPEN: &[WriteAction] = &[
     WriteAction::Rewrite,
     WriteAction::Workspace,
 ];
-const LORE_OPEN: &[WriteAction] = &[WriteAction::Commit, WriteAction::Stage];
+const LORE_OPEN: &[WriteAction] = &[WriteAction::Commit, WriteAction::Stage, WriteAction::Pull];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryKind {

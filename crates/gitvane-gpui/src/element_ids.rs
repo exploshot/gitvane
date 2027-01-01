@@ -2845,6 +2845,7 @@ pub const RELEASE_RESOLVE_ID: &str = "release-resolve";
 pub const RELEASE_PULL_REQUEST_ID: &str = "release-pull-request";
 pub const FLOW_STEP_EDIT_ID: &str = "flow-step-edit";
 
+pub const LORE_STAGED_NOW_ID: &str = "lore-staged-now";
 pub const COMPOSER_SPLIT_ID: &str = "composer-split";
 pub const SPLIT_MODAL_SELECTOR: &str = "split-modal";
 pub const SPLIT_EMPTY_SELECTOR: &str = "split-empty";

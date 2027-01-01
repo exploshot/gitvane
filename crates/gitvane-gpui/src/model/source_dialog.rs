@@ -292,6 +292,7 @@ impl SourceForm {
             CloneTransport::Ssh => copy::CLONE_HINT_SSH,
             CloneTransport::Https => copy::CLONE_HINT_HTTPS,
             CloneTransport::Local => return copy::CLONE_HINT_LOCAL.to_owned(),
+            CloneTransport::Lore => return copy::CLONE_HINT_LORE.to_owned(),
         };
         match detect_forge(&url, &[]) {
             Ok(target) => match target.kind {
@@ -680,7 +681,8 @@ pub fn cloned_remote_uri(
 }
 
 pub fn clone_offers_accounts(failure: CloneFailure, transport: CloneTransport) -> bool {
-    failure == CloneFailure::AuthenticationRejected && transport != CloneTransport::Ssh
+    failure == CloneFailure::AuthenticationRejected
+        && !matches!(transport, CloneTransport::Ssh | CloneTransport::Lore)
 }
 
 pub fn default_clone_folder(last_used: Option<&str>) -> Result<String> {

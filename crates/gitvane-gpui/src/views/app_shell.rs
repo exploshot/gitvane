@@ -335,6 +335,7 @@ pub struct AppShell {
     terminal: terminal::TerminalPanelState,
     lfs_questions: Vec<CheckoutQuestion>,
     lfs_consent: Option<LfsConsent<CheckoutQuestion>>,
+    lore_consent: Option<LfsConsent<(String, RemoteCloneRequest)>>,
     remote_lfs_fills: HashMap<PathBuf, lfs_questions::WaitingRemoteLfs>,
 }
 
@@ -453,6 +454,7 @@ impl AppShell {
             terminal: terminal::TerminalPanelState::new(cx),
             lfs_questions: Vec::new(),
             lfs_consent: None,
+            lore_consent: None,
             remote_lfs_fills: HashMap::new(),
         }
     }
@@ -477,6 +479,9 @@ impl AppShell {
                 if std::mem::take(&mut this.return_to_clone) {
                     this.return_to_clone_dialog(endpoint, cx);
                 }
+            }
+            DashboardEvent::NewLoreServer { host, request } => {
+                this.ask_about_lore_server(host.clone(), (**request).clone(), cx)
             }
             DashboardEvent::OpenClone => this.open_source_dialog(SourceKind::Clone, cx),
             DashboardEvent::ConnectAccount => {

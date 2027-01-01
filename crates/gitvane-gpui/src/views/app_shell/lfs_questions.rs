@@ -10,6 +10,7 @@ use gitvane_core::remote_lfs::{NamedFiles, named_files};
 use gpui::{App, Context};
 use shared_errors::{Error, LfsDownloadRefusal, Result};
 use shared_types::LeftLfsFile;
+use shared_types::remote_clone::RemoteCloneRequest;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::copy;
@@ -75,6 +76,31 @@ impl AppShell {
             None => self.lfs_questions.push(asked),
         }
         self.show_lfs_question(cx);
+    }
+
+    pub(super) fn ask_about_lore_server(
+        &mut self,
+        host: String,
+        request: RemoteCloneRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let dashboard = self.dashboard.clone();
+        let shell = cx.weak_entity();
+        let on_decide =
+            Rc::new(move |accepted: Option<(String, RemoteCloneRequest)>, cx: &mut App| {
+                if let Some(shell) = shell.upgrade() {
+                    shell.update(cx, |shell, cx| {
+                        shell.lore_consent = None;
+                        cx.notify();
+                    });
+                }
+                if let Some((host, request)) = accepted {
+                    dashboard.update(cx, |view, cx| view.clone_from_new_server(host, request, cx));
+                }
+            });
+        let answer = (host.clone(), request);
+        self.lore_consent = Some(LfsConsent::for_lore_server(&host, answer, on_decide, cx));
+        cx.notify();
     }
 
     fn show_lfs_question(&mut self, cx: &mut Context<Self>) {

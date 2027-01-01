@@ -1,3 +1,5 @@
+use shared_types::RepositoryCommandOptions;
+
 use super::*;
 use crate::jobs::is_endpoint_unsupported;
 use crate::messages::dismiss_group;
@@ -518,6 +520,7 @@ impl RepositoryView {
         }
         let opening = std::mem::take(&mut self.open_deferred);
         if opening && self.kind().is_lore() {
+            self.commands.set_options(RepositoryCommandOptions::default());
             self.load_identity(cx);
             if !std::mem::take(&mut self.working_early) {
                 self.refresh_working(cx);

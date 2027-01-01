@@ -32,8 +32,8 @@ use shared_types::{
     DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyNotice,
     DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
     DependencyTreeView, DependencyUnavailable, DependencyUnsupportedReason, Ecosystem,
-    PackageLicenseConcern, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState,
-    ResolvedVersion, WorkingFileRead, WorkingFileUnavailable,
+    LicenseConcern, PackageLicenseConcern, PackageSource, ReleaseAvailability, ReleaseState,
+    ResolutionState, ResolvedVersion, WorkingFileRead, WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
@@ -812,32 +812,40 @@ async fn judge_licenses<R, F>(
     annotate_licenses(diff, base, head, documents);
 }
 
-pub async fn judge_release_licenses<R, F>(
-    read: &R,
-    revision: &str,
-    fetch: &mut ReleaseFetch,
-) -> Result<()>
+pub async fn judge_release_licenses<R, F>(read: &R, revision: &str, fetch: &mut ReleaseFetch)
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    let ReleaseFetch::Fetched(fetched) = fetch else { return Ok(()) };
+    let ReleaseFetch::Fetched(fetched) = fetch else { return };
     if fetched.rows.iter().all(|row| row.license.is_none()) {
-        return Ok(());
+        return;
     }
-    let documents = license_documents(read, revision, is_license_source).await?;
+    let documents = license_documents(read, revision, is_license_source).await;
     let packages = fetched.rows.iter().filter_map(|row| {
         Some((&row.identity, row.resolved_version.as_str(), Some(row.license.as_deref()?)))
     });
-    fetched.license_concerns = package_concerns(packages, &documents).0;
-    Ok(())
+    fetched.license_concerns = match documents {
+        Ok(documents) => package_concerns(packages, &documents).0,
+        Err(error) => {
+            tracing::warn!(%error, "licence rules unread");
+            packages
+                .map(|(identity, version, _)| PackageLicenseConcern {
+                    identity: identity.clone(),
+                    version: version.to_owned(),
+                    concern: LicenseConcern::RulesUnread,
+                })
+                .collect()
+        }
+    };
 }
 
 fn fill_cached_licenses(
     cache: &store::StoreHandle,
     inventory: &mut DependencyInventory,
     direct: &[DependencyInsight],
-) -> Result<()> {
+) -> Result<Option<Error>> {
+    let mut unread = None;
     let now = u64::try_from(now_millis()? / 1000).map_err(|error| invalid(&error.to_string()))?;
     let transitive = transitive_rows(&inventory.nodes)?;
     let unlicensed = inventory
@@ -855,17 +863,24 @@ fn fill_cached_licenses(
         for row in listed {
             for kind in [Some(ecosystem.name()), timed].into_iter().flatten() {
                 let key = [kind, &node.identity.name, &row.declared.raw, &node.resolved_version];
-                let cached = store::get_registry_release_cache(
+                match store::get_registry_release_cache(
                     cache,
                     &key,
                     now,
                     RELEASE_CACHE_MAX_AGE_SECONDS,
-                )?;
-                node.license = node.license.take().or(cached.and_then(|releases| releases.license));
+                ) {
+                    Ok(cached) => {
+                        let held = cached.and_then(|releases| releases.license);
+                        node.license = node.license.take().or(held);
+                    }
+                    Err(error) => {
+                        unread.get_or_insert(error);
+                    }
+                }
             }
         }
     }
-    Ok(())
+    Ok(unread)
 }
 
 async fn license_documents<R, F>(
@@ -1091,8 +1106,11 @@ where
             let nodes = &mut base.inventory.nodes;
             withhold_unread(nodes, |node| &node.identity, &head.direct, &head.notices);
             if let Some(cache) = cache.filter(|_| online_scan_available(&settings)) {
-                fill_cached_licenses(&cache, &mut base.inventory, &base.direct)?;
-                fill_cached_licenses(&cache, &mut head.inventory, &head.direct)?;
+                let before = fill_cached_licenses(&cache, &mut base.inventory, &base.direct)?;
+                let after = fill_cached_licenses(&cache, &mut head.inventory, &head.direct)?;
+                if let Some(error) = before.or(after) {
+                    tracing::warn!(%error, "cached licences skipped");
+                }
             }
             let incomplete = base.incomplete.or(head.incomplete);
             let mut diff = diff_inventories(

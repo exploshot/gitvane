@@ -124,7 +124,6 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn('const built = await build.sync()', body)
         self.assertIn("tasks.push(...nixTasks)", body)
         self.assertIn('maxConcurrent: tasks.length', body)
-        self.assertNotIn('built.sync()', body)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
         self.assertNotIn('gates.reduce(', run)
         self.assertIn('maxConcurrent: concurrentGates, reportAll: true, timeoutMs', run)

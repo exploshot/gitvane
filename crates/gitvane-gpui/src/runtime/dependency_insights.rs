@@ -200,7 +200,7 @@ impl RepositoryRuntime {
             .await?;
             if let Some(revision) = judged {
                 let read = |operation| session.load(path.clone(), operation);
-                judge_release_licenses(&read, &revision, &mut fetch).await?;
+                judge_release_licenses(&read, &revision, &mut fetch).await;
             }
             Ok(fetch)
         })

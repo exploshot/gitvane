@@ -63,3 +63,53 @@ async fn missing_head_revision_is_an_unavailable_summary_not_an_error() {
     assert!(summary.insights.is_empty());
     assert_eq!(summary.files.len(), 1);
 }
+
+#[tokio::test]
+async fn unreadable_rule_files_leave_online_licences_unchecked_not_fitting() {
+    use gitvane_core::dependency_local::{
+        DependencyReleaseRow, FetchedReleases, ReleaseFetch, ReleaseStatus, judge_release_licenses,
+    };
+    use shared_types::{DependencyIdentity, Ecosystem, LicenseConcern, PackageSource};
+
+    let identity = DependencyIdentity {
+        ecosystem: Ecosystem::Npm,
+        name: "dependency".to_owned(),
+        alias_of: None,
+        source: PackageSource::Registry,
+        version: None,
+        manifest_path: "package.json".to_owned(),
+        workspace_root: String::new(),
+    };
+    let row = DependencyReleaseRow {
+        identity,
+        resolved_version: "1.0.0".to_owned(),
+        latest: "1.0.0".to_owned(),
+        wanted: None,
+        update: None,
+        status: ReleaseStatus::PolicyEvaluationFailed,
+        latest_release_day: None,
+        release_days: Default::default(),
+        license: Some("MIT".to_owned()),
+    };
+    let mut fetch = ReleaseFetch::Fetched(Box::new(FetchedReleases {
+        rows: vec![row],
+        failed: Default::default(),
+        first_failure: None,
+        no_stable_release: 0,
+        unchecked: 0,
+        uncached: Vec::new(),
+        policy_failure: None,
+        license_concerns: Vec::new(),
+        today: 0,
+        fetched_at_millis: 0,
+    }));
+    let read = |_operation: ReadOperation| async {
+        Err::<ReadResult, _>(Error::RevisionNotFound { revision: "head".to_owned() })
+    };
+    judge_release_licenses(&read, "head", &mut fetch).await;
+    let ReleaseFetch::Fetched(fetched) = fetch else {
+        panic!("releases were fetched");
+    };
+    let concerns: Vec<_> = fetched.license_concerns.iter().map(|known| &known.concern).collect();
+    assert_eq!(concerns, [&LicenseConcern::RulesUnread]);
+}

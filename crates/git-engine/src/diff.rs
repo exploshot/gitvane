@@ -611,15 +611,7 @@ pub fn get_worktree_wip_diff(
     worktree_path: &str,
     target_ref: &str,
 ) -> Result<Vec<DiffFile>, Error> {
-    get_worktree_wip_diff_with_checkpoint(worktree_path, target_ref, &|| Ok(()))
-}
-
-pub fn get_worktree_wip_diff_with_checkpoint(
-    worktree_path: &str,
-    target_ref: &str,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Vec<DiffFile>, Error> {
-    get_worktree_wip_diff_with_progress(worktree_path, target_ref, checkpoint, &|_, _| Ok(()))
+    get_worktree_wip_diff_with_progress(worktree_path, target_ref, &|| Ok(()), &|_, _| Ok(()))
 }
 
 pub fn get_worktree_wip_diff_with_progress(
@@ -781,15 +773,7 @@ pub fn list_diff_files(
     repo_path: &str,
     target: &DiffTarget,
 ) -> Result<Vec<DiffFileSummary>, Error> {
-    list_diff_files_filtered(repo_path, target, false)
-}
-
-pub fn list_diff_files_filtered(
-    repo_path: &str,
-    target: &DiffTarget,
-    tracked_only: bool,
-) -> Result<Vec<DiffFileSummary>, Error> {
-    list_diff_files_filtered_with_checkpoint(repo_path, target, tracked_only, &|| Ok(()))
+    list_diff_files_filtered_with_checkpoint(repo_path, target, false, &|| Ok(()))
 }
 
 pub fn list_diff_files_filtered_with_checkpoint(
@@ -1177,7 +1161,7 @@ fn get_diff_path_validated(
         };
         let mut files = match selected {
             Some(index) => collect_diff_file_at(&diff, index, checkpoint)?,
-            None => collect_diff_files(&diff, checkpoint)?,
+            None => collect_diff_files_with_progress(&diff, checkpoint, &|_, _| Ok(()))?,
         };
         if let Some(snapshot) = snapshot {
             for (file_index, file) in files.iter_mut().enumerate() {
@@ -2000,13 +1984,6 @@ fn line_origin(origin: char) -> Option<DiffLineOrigin> {
         '-' => Some(DiffLineOrigin::Deletion),
         _ => None,
     }
-}
-
-fn collect_diff_files(
-    diff: &Diff<'_>,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Vec<DiffFile>, Error> {
-    collect_diff_files_with_progress(diff, checkpoint, &|_, _| Ok(()))
 }
 
 fn collect_diff_files_with_progress(

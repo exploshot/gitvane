@@ -327,21 +327,16 @@ pub(crate) fn signature_fields_are_valid(signature: &Signature) -> bool {
         && (-MAX_OFFSET_MINUTES..=MAX_OFFSET_MINUTES).contains(&signature.offset_minutes)
 }
 
-pub(crate) fn build_signature(
-    signature: &Signature,
-) -> Result<git2::Signature<'static>, git2::Error> {
+fn validated_signature(signature: &Signature) -> Result<git2::Signature<'static>, Error> {
+    if !signature_fields_are_valid(signature) {
+        return Err(commit_error(INVALID_SIGNATURE));
+    }
     git2::Signature::new(
         &signature.name,
         &signature.email,
         &git2::Time::new(signature.timestamp, signature.offset_minutes),
     )
-}
-
-fn validated_signature(signature: &Signature) -> Result<git2::Signature<'static>, Error> {
-    if !signature_fields_are_valid(signature) {
-        return Err(commit_error(INVALID_SIGNATURE));
-    }
-    build_signature(signature).map_err(|_| commit_error(INVALID_SIGNATURE))
+    .map_err(|_| commit_error(INVALID_SIGNATURE))
 }
 
 fn commit_error(detail: &str) -> Error {

@@ -840,19 +840,8 @@ pub fn open_managed_review_repository(
     request: &ManagedReviewRequest,
     sandbox_bytes: u64,
 ) -> Result<ManagedReviewLease> {
-    open_managed_review_repository_controlled(
-        root,
-        request,
-        &ManagedReviewControl::new().with_sandbox_quota(sandbox_bytes),
-    )
-}
-
-pub fn open_managed_review_repository_controlled(
-    root: &ManagedReviewRoot,
-    request: &ManagedReviewRequest,
-    control: &ManagedReviewControl,
-) -> Result<ManagedReviewLease> {
-    with_managed_review_repository_controlled(root, request, false, control, |path| {
+    let control = ManagedReviewControl::new().with_sandbox_quota(sandbox_bytes);
+    with_managed_review_repository_controlled(root, request, false, &control, |path| {
         let directory = open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
         lease(root, path.to_owned(), directory)
     })

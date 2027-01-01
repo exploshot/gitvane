@@ -2074,14 +2074,7 @@ pub(crate) fn core_symlinks_enabled(
     lookup_operation: &'static str,
 ) -> Result<bool, Error> {
     let config = repository.config().map_err(|error| git_err(config_operation, error))?;
-    core_symlinks_enabled_from_config(&config, lookup_operation)
-}
-
-fn core_symlinks_enabled_from_config(
-    config: &Config,
-    lookup_operation: &'static str,
-) -> Result<bool, Error> {
-    enabled_by_default(config, CORE_SYMLINKS_KEY, lookup_operation)
+    enabled_by_default(&config, CORE_SYMLINKS_KEY, lookup_operation)
 }
 
 pub(crate) fn enabled_by_default(

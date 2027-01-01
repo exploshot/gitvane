@@ -162,7 +162,11 @@ pub fn stage_branch_and_worktree_removal(
 
     require_clean_operation(&repository)?;
 
-    refuse_branch_claim(&repository, branch_name)?;
+    map_worktree_conflict(crate::ref_transaction::refuse_branch_deletion(
+        &repository,
+        branch_name,
+        |_| true,
+    ))?;
     let removed_worktree_path = match &bound_worktree {
         Some(worktree) => {
             stage_worktree_removal(repo_path, &worktree.path, 0, None, staged)?;
@@ -230,7 +234,11 @@ fn delete_locked_branch(
 ) -> Result<(), Error> {
     require_clean_operation(repository)?;
     let full_branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    refuse_checked_out_or_claimed_branch(repository, branch_name)?;
+    map_worktree_conflict(crate::ref_transaction::refuse_branch_deletion(
+        repository,
+        branch_name,
+        |_| false,
+    ))?;
 
     transaction.remove(&full_branch_ref)?;
     transaction.finish()
@@ -245,25 +253,6 @@ fn resolved_ref_name(reference: &Reference<'_>) -> Result<String, Error> {
 
 fn rejected(reason: BranchRemovalRejection) -> Error {
     Error::BranchRemoval { reason: Box::new(reason) }
-}
-
-fn refuse_checked_out_or_claimed_branch(
-    repository: &Repository,
-    branch_name: &str,
-) -> Result<(), Error> {
-    map_worktree_conflict(crate::ref_transaction::refuse_branch_deletion(
-        repository,
-        branch_name,
-        |_| false,
-    ))
-}
-
-fn refuse_branch_claim(repository: &Repository, branch_name: &str) -> Result<(), Error> {
-    map_worktree_conflict(crate::ref_transaction::refuse_branch_deletion(
-        repository,
-        branch_name,
-        |_| true,
-    ))
 }
 
 fn map_worktree_conflict(result: Result<(), Error>) -> Result<(), Error> {

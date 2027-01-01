@@ -384,14 +384,6 @@ pub(crate) fn reset_worktree_to(
     Ok(())
 }
 
-pub(crate) fn reset_merge(
-    repo: &Repository,
-    policy: GitEnvironmentPolicy,
-    tree: Oid,
-) -> Result<(), Error> {
-    reset_merge_over(repo, policy, tree, &BTreeSet::new())
-}
-
 pub(crate) fn reset_merge_over(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
@@ -499,7 +491,7 @@ pub(crate) fn reset_to(
             reset_worktree_to(repo, policy, target, AssumedUnchanged::Restore)?;
             reset_index_to(repo, policy, target)?;
         }
-        ResetKind::Merge => reset_merge(repo, policy, target)?,
+        ResetKind::Merge => reset_merge_over(repo, policy, target, &BTreeSet::new())?,
     }
     crate::operation_state::write_worktree_ref(
         repo,

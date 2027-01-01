@@ -471,7 +471,7 @@ impl LfsFetches {
                 Some(failure) => failure,
                 None => error,
             })?;
-            fetch_objects(&server, &missing, is_cancelled)
+            with_source(is_cancelled, |source, stopped| source.fetch(&server, &missing, stopped))
         });
         match fetched {
             Ok(failed) => self
@@ -543,14 +543,6 @@ pub(crate) fn repository_root(repo: &Repository) -> &Path {
         Some(root) => root,
         None => repo.path(),
     }
-}
-
-fn fetch_objects(
-    server: &Arc<LfsServer>,
-    missing: &[LfsObject],
-    is_cancelled: &dyn Fn() -> bool,
-) -> Result<FailedObjects, Error> {
-    with_source(is_cancelled, |source, stopped| source.fetch(server, missing, stopped))
 }
 
 pub(crate) fn with_source<T: Send>(

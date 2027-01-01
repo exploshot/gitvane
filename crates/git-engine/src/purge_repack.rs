@@ -943,10 +943,6 @@ fn state_oids(repo: &Repository, path: &Path) -> Result<Vec<Oid>, Error> {
     file_oids(repo, path, |line| line.split(|byte| !byte.is_ascii_hexdigit()).collect())
 }
 
-fn reflog_file_oids(repo: &Repository, path: &Path) -> Result<Vec<Oid>, Error> {
-    file_oids(repo, path, |line| line.split(|byte| *byte == b' ').take(REFLOG_OID_FIELDS).collect())
-}
-
 struct Reflog {
     name: Vec<u8>,
     file: Option<PathBuf>,
@@ -964,7 +960,9 @@ fn reflogs(repo: &Repository) -> Result<Vec<Reflog>, Error> {
             let name = path.strip_prefix(&root).map_err(|error| refused(error.to_string()))?;
             Ok(Reflog {
                 name: name.as_os_str().as_bytes().to_vec(),
-                oids: reflog_file_oids(repo, &path)?,
+                oids: file_oids(repo, &path, |line| {
+                    line.split(|byte| *byte == b' ').take(REFLOG_OID_FIELDS).collect()
+                })?,
                 file: Some(path),
             })
         })

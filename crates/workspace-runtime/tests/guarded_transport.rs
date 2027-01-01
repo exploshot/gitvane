@@ -124,124 +124,134 @@ impl Fixture {
     }
 }
 
-#[tokio::test]
-async fn fetch_succeeds_while_another_worktree_cleanup_is_held() {
-    for run_id in [None, Some(CLEANUP_RUN_ID)] {
-        let fixture = Fixture::new();
-        let branch = "cleanup-target";
-        let target = match run_id {
-            Some(run_id) => {
-                let target =
-                    fixture.local.path().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id);
-                std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-                fixture.local.worktree(branch, &target, None).unwrap();
-                target.canonicalize().unwrap()
-            }
-            None => {
-                git_engine::add_worktree(
-                    fixture.path.to_str().unwrap(),
-                    branch,
-                    branch,
-                    branch,
-                    git_engine::GitEnvironmentPolicy::ScrubInherited,
-                )
-                .unwrap();
-                fixture.path.join(branch).canonicalize().unwrap()
-            }
-        };
-        fixture
-            .scope
-            .grant_repository_identity(
-                repository_identity_from_directory(&target).unwrap(),
-                &target,
-                GrantSource::UserDialog,
+#[test]
+fn fetch_succeeds_while_another_worktree_cleanup_is_held() {
+    let cases = [None, Some(CLEANUP_RUN_ID)];
+    std::thread::scope(|scope| {
+        let running = cases.map(|run_id| {
+            scope.spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+                runtime.unwrap().block_on(fetch_beside_held_cleanup(run_id));
+            })
+        });
+        for case in running {
+            case.join().unwrap();
+        }
+    });
+}
+
+async fn fetch_beside_held_cleanup(run_id: Option<&str>) {
+    let fixture = Fixture::new();
+    let branch = "cleanup-target";
+    let target = match run_id {
+        Some(run_id) => {
+            let target =
+                fixture.local.path().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fixture.local.worktree(branch, &target, None).unwrap();
+            target.canonicalize().unwrap()
+        }
+        None => {
+            git_engine::add_worktree(
+                fixture.path.to_str().unwrap(),
+                branch,
+                branch,
+                branch,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .unwrap();
-        let cleanup = fixture
-            .gate
-            .acquire_for_operation(
-                Arc::new(fixture.scope.admit(&fixture.path).unwrap()),
-                &MutationOperation::CleanupBranch {
-                    candidate: git_engine::MergeCleanupCandidate {
-                        branch_name: branch.into(),
-                        tip_oid: fixture.initial.to_string(),
-                    },
-                    condition: git_engine::BranchCleanupCondition::Head,
+            fixture.path.join(branch).canonicalize().unwrap()
+        }
+    };
+    fixture
+        .scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&target).unwrap(),
+            &target,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let cleanup = fixture
+        .gate
+        .acquire_for_operation(
+            Arc::new(fixture.scope.admit(&fixture.path).unwrap()),
+            &MutationOperation::CleanupBranch {
+                candidate: git_engine::MergeCleanupCandidate {
+                    branch_name: branch.into(),
+                    tip_oid: fixture.initial.to_string(),
                 },
-            )
-            .unwrap();
-        execute_guarded_transport(
-            fixture.scope.clone(),
-            &fixture.scheduler,
-            fixture.credentials.clone(),
-            crate::memory_key_vault::memory_vault(),
-            fixture.gate.clone(),
-            workspace_runtime::transport::TransportRequest {
-                path: fixture.path.clone(),
-                operation: Fixture::fetch(),
-                job: None,
-                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
-                data_dir: fixture._root.path().join("data"),
+                condition: git_engine::BranchCleanupCondition::Head,
             },
         )
-        .await
         .unwrap();
-        assert_eq!(
-            fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(),
-            fixture.advanced
-        );
-        let local_ref_fetch = TransportOperation::Fetch {
-            request: FetchRequest {
-                remote_name: "origin".into(),
-                refspecs: vec![format!("+refs/heads/main:refs/heads/{branch}")],
-                prune: false,
-                download_tags: false,
-            },
-        };
+    execute_guarded_transport(
+        fixture.scope.clone(),
+        &fixture.scheduler,
+        fixture.credentials.clone(),
+        crate::memory_key_vault::memory_vault(),
+        fixture.gate.clone(),
+        workspace_runtime::transport::TransportRequest {
+            path: fixture.path.clone(),
+            operation: Fixture::fetch(),
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: fixture._root.path().join("data"),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), fixture.advanced);
+    let local_ref_fetch = TransportOperation::Fetch {
+        request: FetchRequest {
+            remote_name: "origin".into(),
+            refspecs: vec![format!("+refs/heads/main:refs/heads/{branch}")],
+            prune: false,
+            download_tags: false,
+        },
+    };
+    assert!(matches!(
+        fixture.gate.acquire_for_transport(
+            Arc::new(fixture.scope.admit(&fixture.path).unwrap()),
+            &local_ref_fetch,
+        ),
+        Err(Error::RepositoryScopeBusy)
+    ));
+    assert_eq!(
+        fixture.local.refname_to_id(&format!("refs/heads/{branch}")).unwrap(),
+        fixture.initial
+    );
+    let mutation_gate = LeaseMutationAdmission::new(
+        fixture.scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+    );
+    assert!(matches!(
+        mutation_gate.acquire_for_operation(
+            Arc::new(fixture.scope.admit(&target).unwrap()),
+            &MutationOperation::StageFile { path: "file.txt".into() },
+        ),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    if run_id.is_some() {
         assert!(matches!(
-            fixture.gate.acquire_for_transport(
+            mutation_gate.acquire_run_lease(
                 Arc::new(fixture.scope.admit(&fixture.path).unwrap()),
-                &local_ref_fetch,
-            ),
-            Err(Error::RepositoryScopeBusy)
-        ));
-        assert_eq!(
-            fixture.local.refname_to_id(&format!("refs/heads/{branch}")).unwrap(),
-            fixture.initial
-        );
-        let mutation_gate = LeaseMutationAdmission::new(
-            fixture.scope.clone(),
-            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
-        );
-        assert!(matches!(
-            mutation_gate.acquire_for_operation(
-                Arc::new(fixture.scope.admit(&target).unwrap()),
-                &MutationOperation::StageFile { path: "file.txt".into() },
+                "worker",
+                "task",
+                &target,
             ),
             Err(Error::WorktreeOccupiedByAgent { .. })
         ));
-        if run_id.is_some() {
-            assert!(matches!(
-                mutation_gate.acquire_run_lease(
-                    Arc::new(fixture.scope.admit(&fixture.path).unwrap()),
-                    "worker",
-                    "task",
-                    &target,
-                ),
-                Err(Error::WorktreeOccupiedByAgent { .. })
-            ));
-        }
-        cleanup.checkpoint().unwrap();
-        cleanup.release().unwrap();
-        mutation_gate
-            .acquire_for_operation(
-                Arc::new(fixture.scope.admit(&target).unwrap()),
-                &MutationOperation::StageFile { path: "file.txt".into() },
-            )
-            .unwrap()
-            .release()
-            .unwrap();
     }
+    cleanup.checkpoint().unwrap();
+    cleanup.release().unwrap();
+    mutation_gate
+        .acquire_for_operation(
+            Arc::new(fixture.scope.admit(&target).unwrap()),
+            &MutationOperation::StageFile { path: "file.txt".into() },
+        )
+        .unwrap()
+        .release()
+        .unwrap();
 }
 
 #[tokio::test]

@@ -17,6 +17,7 @@ const MAX_CONTENT_FRAGMENTS: u64 = 4096;
 const MAX_READ_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const LOOKUP_BYTES: usize = 4096;
 const BUCKET_HEADER_BYTES: usize = 16;
+const PACK_DIRECTORY: &str = "pack";
 const MUTABLE_ENTRY_BYTES: usize = 80;
 const MUTABLE_VERSIONS: [u32; 2] = [2, 3];
 const IMMUTABLE_ENTRY_BYTES: usize = 96;
@@ -164,7 +165,7 @@ impl<'a> Store<'a> {
             return Err(unreadable("a fragment is larger than the format allows"));
         }
         let payload = read::range(
-            &group.join(stored.pack_file.to_string()),
+            &group.join(PACK_DIRECTORY).join(stored.pack_file.to_string()),
             u64::from(stored.pack_offset),
             stored.size_payload as usize,
         )?;

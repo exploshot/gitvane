@@ -51,7 +51,7 @@ fn file_in_single_bytes(fixture: &mut Fixture, letter: [u8; 32], count: usize) -
 fn damage_packfiles(root: &Path) {
     let index = root.join(".lore/immutable/index");
     for group in std::fs::read_dir(index).unwrap() {
-        let pack = group.unwrap().path().join("1");
+        let pack = group.unwrap().path().join("pack/1");
         let length = std::fs::metadata(&pack).unwrap().len();
         std::fs::write(pack, vec![0xFF; usize::try_from(length).unwrap()]).unwrap();
     }

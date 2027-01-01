@@ -63,12 +63,12 @@ impl Fixture {
         if known.iter().any(|entry| entry.starts_with(&hash)) {
             return;
         }
-        let group = format!(".lore/immutable/index/{:02x}", hash[0]);
-        let pack = self.root().join(&group).join("1");
+        let path = format!(".lore/immutable/index/{:02x}/pack/1", hash[0]);
+        let pack = self.root().join(&path);
         let mut packed = if pack.exists() { std::fs::read(&pack).unwrap() } else { Vec::new() };
         let offset = u32::try_from(packed.len()).unwrap();
         packed.extend_from_slice(payload);
-        self.write(&format!("{group}/1"), &packed);
+        self.write(&path, &packed);
 
         let mut entry = hash.to_vec();
         entry.extend([0; 16]);

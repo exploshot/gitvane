@@ -471,16 +471,24 @@ struct FormatLogData {
     next_cursor: Option<GraphCursor>,
 }
 
-async fn formatted(target: &Target, request: LogRequest, form: Form) -> Result<Output, Failure> {
-    let LogRequest { limit, cursor, graph, mut filter, oneline, refs, paths } = request;
-    filter.paths = paths
+fn tree_paths(target: &Target, paths: &[String]) -> Result<Vec<String>, Failure> {
+    paths
         .iter()
-        .map(|path| target.repository_tree_path_argument(path))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|path| target.repository_tree_path_argument(path).map_err(Failure::from))
+        .collect()
+}
+
+struct Selected {
+    shas: Vec<String>,
+    next_cursor: Option<GraphCursor>,
+    notice: String,
+}
+
+async fn selected(target: &Target, options: WalkOptions) -> Result<Selected, Failure> {
+    let limit = options.limit;
     let mut shas = Vec::new();
     let mut next_cursor = None;
     let mut notice = String::new();
-    let options = WalkOptions { limit, cursor, graph, filter, oneline, refs, render_text: false };
     walk(target, options, |page, _| {
         shas.extend(page.nodes.into_iter().map(|node| node.sha));
         if let Some(reason) = page.truncation
@@ -492,6 +500,14 @@ async fn formatted(target: &Target, request: LogRequest, form: Form) -> Result<O
         Ok(())
     })
     .await?;
+    Ok(Selected { shas, next_cursor, notice })
+}
+
+async fn formatted(target: &Target, request: LogRequest, form: Form) -> Result<Output, Failure> {
+    let LogRequest { limit, cursor, graph, mut filter, oneline, refs, paths } = request;
+    filter.paths = tree_paths(target, &paths)?;
+    let options = WalkOptions { limit, cursor, graph, filter, oneline, refs, render_text: false };
+    let Selected { mut shas, next_cursor, notice } = selected(target, options).await?;
     if form.reverse {
         shas.reverse();
     }
@@ -516,10 +532,7 @@ async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure> {
     let LogRequest { limit, cursor, graph, mut filter, oneline, refs, paths } = request;
     if !paths.is_empty() {
         if graph || filter.author.is_some() || filter.since.is_some() || filter.until.is_some() {
-            filter.paths = paths
-                .iter()
-                .map(|path| target.repository_tree_path_argument(path))
-                .collect::<Result<Vec<_>, _>>()?;
+            filter.paths = tree_paths(target, &paths)?;
         } else {
             return path_history(target, limit, cursor, oneline, refs, paths).await;
         }
@@ -634,22 +647,35 @@ async fn path_history(
         }
         None => 0,
     };
-    let commits = histories_of(target, &positive, &paths).await?;
-    if commits.is_empty()
+    let mut known = histories_of(target, &positive, &paths).await?;
+    if known.is_empty()
         && let (Some(revision), Some(path)) = (positive.first(), paths.first())
     {
         return Err(
             Error::RevisionFileNotFound { revision: revision.clone(), path: path.clone() }.into()
         );
     }
-    let excluded = histories_of(target, &hidden, &paths).await?;
-    let mut commits = commits
-        .into_iter()
-        .filter_map(|(sha, entry)| (!excluded.contains_key(&sha)).then_some(entry))
-        .collect::<Vec<_>>();
-    commits.sort_by(|left, right| {
-        right.timestamp.cmp(&left.timestamp).then_with(|| left.sha.cmp(&right.sha))
-    });
+    let filter = git_engine::LogFilter {
+        paths: tree_paths(target, &paths)?,
+        ..git_engine::LogFilter::default()
+    };
+    let options = WalkOptions {
+        limit: None,
+        cursor: None,
+        graph: false,
+        filter,
+        oneline,
+        refs: selection.refs.clone(),
+        render_text: false,
+    };
+    let Selected { shas, notice, .. } = selected(target, options).await?;
+    let mut commits = Vec::with_capacity(shas.len());
+    for sha in shas {
+        commits.push(match known.remove(&sha) {
+            Some(entry) => entry,
+            None => entry_at(target, &paths, &sha).await?,
+        });
+    }
     if offset > commits.len() {
         return Err(cursor_rejected(PATH_CURSOR_KIND, PATH_CURSOR_OUT_OF_RANGE).into());
     }
@@ -688,10 +714,28 @@ async fn path_history(
         },
         text,
     )?;
+    let mut diagnostics = notice;
     if has_more {
-        return Ok(output.with_stderr(format!("{}\n", copy::LOG_MORE)));
+        diagnostics.push_str(&format!("{}\n", copy::LOG_MORE));
     }
-    Ok(output)
+    if diagnostics.is_empty() {
+        return Ok(output);
+    }
+    Ok(output.with_stderr(diagnostics))
+}
+
+async fn entry_at(
+    target: &Target,
+    paths: &[String],
+    sha: &str,
+) -> Result<shared_types::FileHistoryEntry, Failure> {
+    for path in tree_paths(target, paths)? {
+        let entries = path_history_entries(target, path, sha).await?;
+        if let Some(entry) = entries.into_iter().find(|entry| entry.sha == sha) {
+            return Ok(entry);
+        }
+    }
+    Err(result_mismatch(COMMAND))
 }
 
 async fn histories_of(

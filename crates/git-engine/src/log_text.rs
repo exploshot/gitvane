@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use jiff::fmt::strtime;
 use jiff::tz::{Offset, TimeZone};
 use shared_errors::Error;
-use shared_types::{BranchRef, compare_tags};
+use shared_types::BranchRef;
 use unicode_width::UnicodeWidthStr;
 
 use crate::branches::list_branch_refs_bounded;
@@ -467,17 +467,21 @@ impl<'a> ExportSubstitution<'a> {
                 self.branches.get_or_init(|| listed)
             }
         };
-        names.extend(
-            branches.iter().filter(|name| name.target_sha == sha).map(BranchRef::decoration),
-        );
+        let (current, mut others): (Vec<&BranchRef>, Vec<&BranchRef>) = branches
+            .iter()
+            .filter(|branch| branch.target_sha == sha)
+            .partition(|branch| branch.is_head);
+        names.extend(current.into_iter().map(BranchRef::decoration));
         let mut tags = self
             .tags()?
             .iter()
             .filter(|tag| tag.commit == *oid)
-            .map(|tag| String::from_utf8_lossy(&tag.short))
+            .map(|tag| &tag.short)
             .collect::<Vec<_>>();
-        tags.sort_by(|left, right| compare_tags(left, right));
-        names.extend(tags.iter().map(|tag| format!("tag: {tag}")));
+        tags.sort_by_key(|&name| std::cmp::Reverse(name));
+        names.extend(tags.iter().map(|tag| format!("tag: {}", String::from_utf8_lossy(tag))));
+        others.sort_by(|left, right| right.full_name.cmp(&left.full_name));
+        names.extend(others.into_iter().map(BranchRef::decoration));
         Ok(decorations.get_or_init(|| names.join(", ")))
     }
 

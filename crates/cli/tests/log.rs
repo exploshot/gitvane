@@ -960,3 +960,43 @@ fn log_and_show_format_templates_match_git() {
     assert!(refused.stdout.is_empty());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("%G?"));
 }
+
+#[test]
+fn log_decorations_are_ordered_like_git() {
+    let fixture = common::repository();
+    for arguments in [
+        vec!["branch", "alpha"],
+        vec!["branch", "zeta"],
+        vec!["tag", "v1"],
+        vec!["tag", "v2"],
+        vec!["update-ref", "refs/remotes/origin/main", "HEAD"],
+    ] {
+        git_in(&fixture.path, &arguments);
+    }
+    let arguments = ["log", "--format=%d|%D"];
+    let actual = gv_in(&fixture.path, arguments);
+    assert!(actual.status.success(), "{}", String::from_utf8_lossy(&actual.stderr));
+    let expected = test_support::git_command(&fixture.path).args(arguments).output().unwrap();
+    assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
+    assert!(String::from_utf8_lossy(&expected.stdout).contains("origin/main"));
+    assert_eq!(String::from_utf8_lossy(&actual.stdout), String::from_utf8_lossy(&expected.stdout));
+}
+
+#[test]
+fn path_logs_simplify_a_merge_history_like_git() {
+    let fixture = common::repository();
+    common::configure_identity(&fixture.repo);
+    let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    commit_file_at(&fixture.path, "feature.txt", "base\n", "base", SIDE_DATE);
+    git_in(&fixture.path, &["switch", "-c", "feature"]);
+    commit_file_at(&fixture.path, "feature.txt", "feature\n", "feature", MAIN_DATE);
+    git_in(&fixture.path, &["switch", &base]);
+    commit_file_at(&fixture.path, "main.txt", "main\n", "main", MAIN_DATE);
+    git_in(&fixture.path, &["merge", "--no-ff", "feature", "-m", "merge"]);
+    assert_eq!(git_log_shas(&fixture.path, &["--", "feature.txt"]).len(), 2);
+    for flags in
+        [vec!["--oneline", "--", "feature.txt"], vec!["--format=%h %s", "--", "feature.txt"]]
+    {
+        assert_git_log_text(&fixture.path, &flags);
+    }
+}

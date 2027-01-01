@@ -35,20 +35,18 @@ fn hold(scheduler: GitScheduler, kind: GitOperationKind, repository: Option<&str
     let repository = repository.map(PathBuf::from);
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
+    let sequence = workspace_runtime::jobs::issue_job_sequence().expect("job sequence");
+    let held_job =
+        workspace_runtime::jobs::named_job(&format!("test-held-job-{sequence}")).expect("test job");
     let handle = tokio::spawn(async move {
         scheduler
-            .run(
-                kind,
-                repository,
-                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
-                move |context| {
-                    context.checkpoint()?;
-                    entered.send(()).unwrap();
-                    wait.recv_timeout(DEADLINE * 3).unwrap();
-                    context.checkpoint()?;
-                    Ok(())
-                },
-            )
+            .run(kind, repository, Some(held_job), move |context| {
+                context.checkpoint()?;
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE * 3).unwrap();
+                context.checkpoint()?;
+                Ok(())
+            })
             .await
     });
     (handle, started, release)

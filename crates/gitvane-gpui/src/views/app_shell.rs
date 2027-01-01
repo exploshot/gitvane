@@ -1615,13 +1615,19 @@ impl AppShell {
     fn open_run_ticket(&mut self, event: &AgentTicketRequested, cx: &mut Context<Self>) {
         let (opened, key) = (event.repository.clone(), event.key.clone());
         if let Some(issue) = event.describe.clone() {
-            match (self.tab_view(&opened), &self.agents) {
-                (Some(view), _) => view.update(cx, |view, cx| view.describe_for_ticket(issue, cx)),
-                (None, Some(agents)) => {
-                    agents.update(cx, |view, cx| view.describe_ticket(&opened, &key, None, cx))
-                }
-                (None, None) => {}
+            if let Some(view) = self.tab_view(&opened) {
+                view.update(cx, |view, cx| view.describe_for_ticket(issue, cx));
+                return;
             }
+            if let Some(agents) = &self.agents {
+                agents.update(cx, |view, cx| view.describe_ticket(&opened, &key, None, cx));
+            }
+            self.open_checked_repository(event.repository.clone(), cx, move |shell, cx| {
+                shell.select_repository_agents(cx);
+                if let Some(view) = shell.tab_view(&opened) {
+                    view.update(cx, |view, cx| view.describe_for_ticket(issue, cx));
+                }
+            });
             return;
         }
         self.open_checked_repository(event.repository.clone(), cx, move |shell, cx| {

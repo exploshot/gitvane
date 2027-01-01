@@ -16,6 +16,7 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::RepositorySubview;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme::COMMIT_ROW_HEIGHT_PX;
 use gitvane_gpui::views::{AppShell, DashboardView, RepositoryView};
@@ -513,5 +514,39 @@ fn a_new_commit_moves_a_head_selection_to_the_new_head() {
     mounted.wait_until(
         |mounted| mounted.observe(|view| view.selected_commit() == Some(new_head.as_str())),
         "selection never followed the new head",
+    );
+}
+
+#[test]
+fn an_unreadable_installed_manifest_reaches_the_message_centre_on_first_open() {
+    let root = tempfile::tempdir().expect("directory");
+    let repository = root.path().join("repository");
+    git(root.path(), &["init", "--quiet", "--initial-branch", "main", "repository"]);
+    git(&repository, &["config", "user.name", "Ada"]);
+    git(&repository, &["config", "user.email", "ada@example.com"]);
+    let manifest = r#"{"dependencies":{"left":"1.0.0"}}"#;
+    let lock = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      left:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  left@1.0.0:\n    resolution: {integrity: sha512-left}\nsnapshots:\n  left@1.0.0: {}\n";
+    std::fs::write(repository.join("package.json"), manifest).expect("manifest");
+    std::fs::write(repository.join("pnpm-lock.yaml"), lock).expect("lockfile");
+    git(&repository, &["add", "package.json", "pnpm-lock.yaml"]);
+    git(&repository, &["commit", "--quiet", "-m", "dependencies"]);
+    let package = repository.join("node_modules/left");
+    std::fs::create_dir_all(&package).expect("package folder");
+    std::fs::write(package.join("package.json"), "{").expect("unreadable manifest");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    let view = mounted.repository();
+    view.update(mounted.cx, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));
+    mounted.wait_until(
+        |mounted| {
+            mounted.messages.read_with(&*mounted.cx, |messages, _| {
+                messages
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.summary.as_ref() == copy::DEPENDENCY_LICENSE_NOTICE.as_str())
+            })
+        },
+        "the notice of the late licence read never arrived",
     );
 }

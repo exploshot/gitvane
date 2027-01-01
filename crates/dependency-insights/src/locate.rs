@@ -11,8 +11,9 @@ use rustix::io::Errno;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::{DependencyLocation, license_within_cap};
 use shared_types::dependency_insights::{
-    DependencyIdentity, DependencyInsight, DependencyInventory, DependencyNotice, Ecosystem,
-    GO_MANIFEST, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_VERSION_BYTES, PackageSource, SourceSpan,
+    DependencyIdentity, DependencyInsight, DependencyInventory, DependencyNode, DependencyNotice,
+    Ecosystem, GO_MANIFEST, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_VERSION_BYTES, PackageSource,
+    SourceSpan,
 };
 
 use crate::npm::SHRINKWRAP_LOCK;
@@ -287,6 +288,13 @@ impl InstalledModules {
     }
 }
 
+pub fn awaits_installed_license(node: &DependencyNode) -> bool {
+    node.license.is_none()
+        && node.lockfile.is_some()
+        && node.identity.ecosystem == Ecosystem::Npm
+        && node.identity.source == PackageSource::Registry
+}
+
 pub fn local_node_licenses(
     inventory: &mut DependencyInventory,
     repository: &Path,
@@ -296,13 +304,10 @@ pub fn local_node_licenses(
     let mut budget = Budget { manifests: MAX_INSTALLED_MANIFESTS, bytes: MAX_INSTALLED_BYTES };
     let (mut failed, mut detail) = (0, String::new());
     for node in &mut inventory.nodes {
-        let Some(lockfile) = &node.lockfile else { continue };
-        if node.identity.ecosystem != Ecosystem::Npm
-            || node.identity.source != PackageSource::Registry
-            || node.license.is_some()
-        {
+        let Some(lockfile) = node.lockfile.as_ref().filter(|_| awaits_installed_license(node))
+        else {
             continue;
-        }
+        };
         checkpoint()?;
         let folder = directory(lockfile);
         let modules = match installed.entry(folder.to_owned()) {

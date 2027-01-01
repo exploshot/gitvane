@@ -36,6 +36,13 @@ use gitvane_core::dependency_policy::{PolicyChange, PolicyOutcome};
 const DEPENDENCY_NOTICE_GROUP: &str = "repository-dependency-notice";
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
 
+fn ready_notices(outcome: &DependencyInventoryOutcome) -> Option<Vec<Notice>> {
+    match outcome {
+        DependencyInventoryOutcome::Ready(read) => Some(read_notices(read)),
+        DependencyInventoryOutcome::Unavailable { .. } => None,
+    }
+}
+
 impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
         self.start_dependency_refresh(cx);
@@ -55,9 +62,7 @@ impl RepositoryView {
                     copy::DEPENDENCY_INVENTORY_FAILED,
                     |model, (shown, listed)| {
                         if model.inventory_admits(generation) {
-                            if let DependencyInventoryOutcome::Ready(read) = &shown.outcome {
-                                notices = Some(read_notices(read));
-                            }
+                            notices = ready_notices(&shown.outcome);
                             model.list_inventory(shown);
                             unmatched = Some(listed);
                         }
@@ -66,14 +71,7 @@ impl RepositoryView {
                     move |model| model.fail_inventory(generation),
                     cx,
                 );
-                if let Some(notices) = notices {
-                    view.sync_notices(
-                        DEPENDENCY_NOTICE_GROUP,
-                        MessageKind::DependencyReadNotice,
-                        &notices,
-                        cx,
-                    );
-                }
+                view.sync_dependency_read_notices(notices, cx);
                 if let Some(listed) = unmatched {
                     view.match_dependency_inventory(generation, listed, cx);
                 }
@@ -173,10 +171,14 @@ impl RepositoryView {
             move |view, outcome, cx| {
                 let mut rows = None;
                 let mut unresolved = None;
+                let mut notices = None;
                 view.settle_dependency_load(
                     outcome,
                     copy::DEPENDENCY_MATCHING_FAILED,
                     |model, matched| {
+                        if model.inventory_admits(generation) {
+                            notices = ready_notices(&matched.outcome);
+                        }
                         let (matched, failures) = model.apply_inventory(generation, matched);
                         rows = matched;
                         failures
@@ -190,6 +192,7 @@ impl RepositoryView {
                     },
                     cx,
                 );
+                view.sync_dependency_read_notices(notices, cx);
                 view.report_dependency_failure(unresolved, cx);
                 if let Some(rows) = rows {
                     view.settle_dependency_selection(cx);
@@ -197,6 +200,21 @@ impl RepositoryView {
                 }
             },
         );
+    }
+
+    fn sync_dependency_read_notices(
+        &mut self,
+        notices: Option<Vec<Notice>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(notices) = notices {
+            self.sync_notices(
+                DEPENDENCY_NOTICE_GROUP,
+                MessageKind::DependencyReadNotice,
+                &notices,
+                cx,
+            );
+        }
     }
 
     fn load_dependency_policies(&mut self, cx: &mut Context<Self>) {

@@ -9,6 +9,7 @@ use dependency_insights::compare::withhold_unread;
 use dependency_insights::inventory::diff_inventories;
 use dependency_insights::license_diff::{LicenseDocuments, annotate_licenses, package_concerns};
 use dependency_insights::license_source::{is_license_rule, is_license_source, license_sources};
+use dependency_insights::locate::awaits_installed_license;
 use dependency_insights::policy::{
     RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, parse_version, risk_group,
     update_kind,
@@ -36,8 +37,8 @@ use shared_types::{
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
-    UNREADABLE_DEPENDENCY_DOCUMENT, awaits_installed_license, fetch_dependency_inventory,
-    fetch_dependency_tree, list_documents, local_insight_licenses, origin_documents,
+    UNREADABLE_DEPENDENCY_DOCUMENT, fetch_dependency_inventory, fetch_dependency_tree,
+    list_documents, local_insight_licenses, origin_documents,
     stored_inventory as read_stored_inventory,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};

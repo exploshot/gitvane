@@ -11,8 +11,8 @@ use dependency_insights::inventory::{LockInventory, inventory_with_direct};
 use dependency_insights::license_diff::package_concerns;
 use dependency_insights::license_source::license_sources;
 use dependency_insights::locate::{
-    LicenseKey, apply_lockfile_licenses, local_cargo_licenses, local_cargo_row_licenses,
-    local_node_licenses, lockfile_location, span_location,
+    LicenseKey, apply_lockfile_licenses, awaits_installed_license, local_cargo_licenses,
+    local_cargo_row_licenses, local_node_licenses, lockfile_location, span_location,
 };
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
@@ -84,24 +84,22 @@ pub struct DependencyIndex {
     searched: Searched,
     revisions: Bounded<(String, String, Vec<Ecosystem>), RevisionIndex>,
     origins: Bounded<(String, String, Ecosystem), OriginSteps>,
-    installed: Mutex<BTreeMap<PathBuf, Arc<InstalledLicenses>>>,
+    installed: Mutex<BTreeMap<PathBuf, InstalledLicenses>>,
 }
 
 struct InstalledLicenses {
     locks: u64,
     licenses: BTreeMap<LicenseKey, String>,
-    notice: Option<DependencyNotice>,
 }
 
 fn license_key(node: &DependencyNode) -> Option<LicenseKey> {
-    let installable = node.identity.ecosystem == Ecosystem::Npm
-        && node.identity.source == PackageSource::Registry;
-    let lockfile = node.lockfile.clone().filter(|_| installable)?;
-    Some((lockfile, node.identity.name.clone(), node.resolved_version.clone()))
+    Some((node.lockfile.clone()?, node.identity.name.clone(), node.resolved_version.clone()))
 }
 
-pub fn awaits_installed_license(node: &DependencyNode) -> bool {
-    node.license.is_none() && license_key(node).is_some()
+fn fill_installed(nodes: &mut [DependencyNode], licenses: &BTreeMap<LicenseKey, String>) {
+    for node in nodes.iter_mut().filter(|node| awaits_installed_license(node)) {
+        node.license = license_key(node).and_then(|key| licenses.get(&key).cloned());
+    }
 }
 
 #[derive(Default)]
@@ -186,31 +184,24 @@ impl DependencyIndex {
         let mut hasher = DefaultHasher::new();
         lockfiles.hash(&mut hasher);
         let locks = hasher.finish();
-        let known =
-            locked(&self.installed)?.get(&root).filter(|known| known.locks == locks).cloned();
-        let known = match known {
-            Some(known) => known,
-            None if installed => {
-                let mut pending = read.inventory.clone();
-                pending.nodes.retain(awaits_installed_license);
-                let notice = local_node_licenses(&mut pending, &root, checkpoint)?;
-                let licenses = pending
+        let mut licenses = match locked(&self.installed)?.get(&root) {
+            Some(known) if known.locks == locks => known.licenses.clone(),
+            _ => BTreeMap::new(),
+        };
+        fill_installed(&mut read.inventory.nodes, &licenses);
+        if installed {
+            let mut pending = read.inventory.clone();
+            pending.nodes.retain(awaits_installed_license);
+            read.notices.extend(local_node_licenses(&mut pending, &root, checkpoint)?);
+            licenses.extend(
+                pending
                     .nodes
                     .iter()
-                    .filter_map(|node| Some((license_key(node)?, node.license.clone()?)))
-                    .collect();
-                let found = Arc::new(InstalledLicenses { locks, licenses, notice });
-                if !found.licenses.is_empty() || found.notice.is_some() {
-                    locked(&self.installed)?.insert(root, Arc::clone(&found));
-                }
-                found
-            }
-            None => return Ok(read),
-        };
-        for node in read.inventory.nodes.iter_mut().filter(|node| node.license.is_none()) {
-            node.license = license_key(node).and_then(|key| known.licenses.get(&key).cloned());
+                    .filter_map(|node| Some((license_key(node)?, node.license.clone()?))),
+            );
+            fill_installed(&mut read.inventory.nodes, &licenses);
+            locked(&self.installed)?.insert(root, InstalledLicenses { locks, licenses });
         }
-        read.notices.extend(known.notice.clone());
         Ok(read)
     }
 

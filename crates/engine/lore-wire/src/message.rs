@@ -1,3 +1,4 @@
+use std::io::{BufRead, Read};
 use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
@@ -8,6 +9,9 @@ use crate::refused;
 
 pub const HELPER_PROGRAM: &str = "gitvane-lore";
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
+const REQUEST_TOO_LARGE: &str = "the request names too much at once";
+const REPLY_TOO_LARGE: &str = "the answer holds too much at once";
 const PROTOCOL_VERSION: u16 = 1;
 const LINE_END: u8 = b'\n';
 
@@ -79,6 +83,22 @@ impl LoreRequest {
         }
         Err(refused(LoreRefusal::HelperUnavailable, "app and helper are of different versions"))
     }
+
+    pub fn line(&self) -> Result<Vec<u8>> {
+        line(self, MAX_REQUEST_BYTES, REQUEST_TOO_LARGE)
+    }
+
+    pub fn read(input: &mut impl BufRead) -> Result<Self> {
+        let mut line = Vec::new();
+        input
+            .take(MAX_REQUEST_BYTES as u64)
+            .read_until(LINE_END, &mut line)
+            .map_err(|error| refused(LoreRefusal::Failed, error.to_string()))?;
+        if line.len() == MAX_REQUEST_BYTES {
+            return Err(refused(LoreRefusal::TooLarge, REQUEST_TOO_LARGE));
+        }
+        decode(&line)
+    }
 }
 
 impl LoreReply {
@@ -90,6 +110,15 @@ impl LoreReply {
         }
     }
 
+    pub fn line(&self) -> Result<Vec<u8>> {
+        match line(self, MAX_REPLY_BYTES, REPLY_TOO_LARGE) {
+            Err(Error::Lore { refusal: refusal @ LoreRefusal::TooLarge, detail }) => {
+                line(&Self::Refused { refusal, detail }, MAX_REPLY_BYTES, REPLY_TOO_LARGE)
+            }
+            line => line,
+        }
+    }
+
     pub fn outcome(self) -> Result<LoreOutcome> {
         match self {
             Self::Done(outcome) => Ok(outcome),
@@ -98,16 +127,16 @@ impl LoreReply {
     }
 }
 
-pub fn encode(message: &impl Serialize) -> Result<Vec<u8>> {
+fn line(message: &impl Serialize, limit: usize, too_large: &str) -> Result<Vec<u8>> {
     let mut line = serde_json::to_vec(message)
         .map_err(|error| refused(LoreRefusal::Failed, error.to_string()))?;
-    if line.len() >= MAX_REQUEST_BYTES {
-        return Err(refused(LoreRefusal::TooLarge, "the request names too much at once"));
-    }
     line.push(LINE_END);
+    if line.len() >= limit {
+        return Err(refused(LoreRefusal::TooLarge, too_large));
+    }
     Ok(line)
 }
 
-pub fn decode<T: DeserializeOwned>(line: &[u8]) -> Result<T> {
+pub(crate) fn decode<T: DeserializeOwned>(line: &[u8]) -> Result<T> {
     serde_json::from_slice(line).map_err(|error| refused(LoreRefusal::Failed, error.to_string()))
 }

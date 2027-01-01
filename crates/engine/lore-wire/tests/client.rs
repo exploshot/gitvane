@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use engine_lore_wire::{LoreCall, LoreHelper, LoreOutcome, LoreRequest};
+use engine_lore_wire::{
+    LoreAction, LoreCall, LoreEntry, LoreHelper, LoreOutcome, LoreReply, LoreRequest,
+    LoreWorkingTree, MAX_REPLY_BYTES, MAX_REQUEST_BYTES,
+};
 use shared_errors::{Error, LoreRefusal, Result};
 use tempfile::TempDir;
 
@@ -67,4 +70,36 @@ fn the_deadline_closes_the_input_first_and_ends_a_deaf_helper_after_the_grace() 
     let (kind, detail) = refusal(run(&helper, folder.path(), SHORT, SHORT));
     assert_eq!(kind, LoreRefusal::Stopped);
     assert_ne!(detail, "asked");
+}
+
+fn status_of(path_bytes: usize) -> LoreReply {
+    let entry = LoreEntry {
+        path: "x".repeat(path_bytes),
+        moved_from: None,
+        action: LoreAction::Added,
+        folder: false,
+        staged: false,
+        conflicted: false,
+        size: 1,
+    };
+    let tree = LoreWorkingTree { branch: None, staged_revision: None, entries: vec![entry] };
+    LoreReply::of(Ok(LoreOutcome::Status(tree)))
+}
+
+#[test]
+fn request_and_reply_have_their_own_limit_and_too_much_is_an_answer() {
+    let long = status_of(MAX_REQUEST_BYTES);
+    let line = long.line().unwrap();
+    assert!(line.len() > MAX_REQUEST_BYTES);
+    assert_eq!(serde_json::from_slice::<LoreReply>(&line).unwrap(), long);
+    let line = status_of(MAX_REPLY_BYTES).line().unwrap();
+    let answer = serde_json::from_slice::<LoreReply>(&line).unwrap();
+    assert_eq!(refusal(answer.outcome()).0, LoreRefusal::TooLarge);
+
+    let call = LoreCall::Stage { paths: vec!["x".repeat(MAX_REQUEST_BYTES).into()] };
+    let request = LoreRequest::new("/".into(), call);
+    assert!(matches!(request.line(), Err(Error::Lore { refusal: LoreRefusal::TooLarge, .. })));
+    let line = serde_json::to_vec(&request).unwrap();
+    let read = LoreRequest::read(&mut line.as_slice());
+    assert!(matches!(read, Err(Error::Lore { refusal: LoreRefusal::TooLarge, .. })));
 }

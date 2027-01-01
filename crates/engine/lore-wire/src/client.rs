@@ -6,11 +6,10 @@ use std::time::{Duration, Instant};
 
 use shared_errors::{Error, LoreRefusal, Result};
 
-use crate::message::{LoreOutcome, LoreReply, LoreRequest, decode, encode};
+use crate::message::{LoreOutcome, LoreReply, LoreRequest, MAX_REPLY_BYTES, decode};
 use crate::{environment, refused};
 
-pub const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_COMPLAINT_BYTES: u64 = 4 * 1024;
+const MAX_COMPLAINT_BYTES: usize = 4 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 pub struct LoreHelper<'a> {
@@ -22,7 +21,7 @@ pub struct LoreHelper<'a> {
 
 impl LoreHelper<'_> {
     pub fn run(&self, request: &LoreRequest, stop: &dyn Fn() -> bool) -> Result<LoreOutcome> {
-        let line = encode(request)?;
+        let line = request.line()?;
         let mut child = self.start()?;
         let outcome = self.converse(&mut child, line, stop);
         let ended = end(&mut child, if outcome.is_ok() { self.grace } else { Duration::ZERO });
@@ -108,7 +107,7 @@ fn listen(output: ChildStdout, complaints: ChildStderr) -> Receiver<Result<LoreR
     std::thread::spawn(move || {
         let complaint = std::thread::spawn(move || complaint(complaints));
         let reply = read(output, MAX_REPLY_BYTES).and_then(|reply| {
-            if reply.len() as u64 == MAX_REPLY_BYTES {
+            if reply.len() == MAX_REPLY_BYTES {
                 return Err(refused(LoreRefusal::TooLarge, "the helper answered too much"));
             }
             if !reply.is_empty() {
@@ -124,9 +123,9 @@ fn listen(output: ChildStdout, complaints: ChildStderr) -> Receiver<Result<LoreR
     receiver
 }
 
-fn read(from: impl Read, limit: u64) -> Result<Vec<u8>> {
+fn read(from: impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    from.take(limit).read_to_end(&mut bytes).map_err(failed)?;
+    from.take(limit as u64).read_to_end(&mut bytes).map_err(failed)?;
     Ok(bytes)
 }
 

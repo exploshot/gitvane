@@ -84,3 +84,23 @@ fn a_finished_run_leaves_the_queue_after_a_day() {
     assert_eq!(queued(3_600), 1);
     assert_eq!(queued(86_400), 0);
 }
+
+#[test]
+fn every_agent_row_names_its_repository() {
+    let mut model = AgentRunsModel::default();
+    model.set_scope(AgentsScope::AllRepositories);
+    model.apply_run(run(7, RunState::Completed, None));
+    model.apply_run(run(8, RunState::Failed, None));
+    let mut elsewhere = run(9, RunState::WaitingForAccount, None);
+    elsewhere.repository_id = "/workspace/other/.git".to_owned();
+    model.apply_run(elsewhere);
+
+    let rows = model.rows(3_600);
+    let mut named: Vec<&str> = rows.iter().map(|row| row.repository.as_str()).collect();
+    named.sort_unstable();
+    assert_eq!(named, ["other", "repository", "repository"]);
+
+    let queued = agent_items(&SourceState::Ready(rows));
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].source, "repository");
+}

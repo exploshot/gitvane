@@ -56,7 +56,14 @@ impl DashboardView {
                 let detail = layout::inline(layout::NORMAL)
                     .child(badge(run.state_label, run.tone))
                     .children(run.progress.percent().map(progress_bar))
-                    .child(meta_text(SharedString::from(run.age.clone())));
+                    .child(
+                        meta_text(SharedString::from(copy::queue_meta(
+                            &run.repository,
+                            Some(&run.age),
+                        )))
+                        .min_w_0()
+                        .truncate(),
+                    );
                 activity_row(
                     RUN_SLUG,
                     index,

@@ -284,7 +284,7 @@ pub fn agent_items(state: &SourceState<Vec<RunRow>>) -> Vec<QueueItem> {
             Some(QueueItem {
                 kind,
                 text,
-                source: copy::ACTIVITY_RUNS.to_owned(),
+                source: run.repository.clone(),
                 age: Some(run.age.clone()),
                 action: copy::QUEUE_ACTION_RUNS.to_owned(),
                 target: QueueTarget::Agents(run.id),

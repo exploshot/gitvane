@@ -181,7 +181,7 @@ impl DashboardView {
                                     .child(SharedString::from(item.text.clone())),
                             ),
                     )
-                    .child(meta_text(SharedString::from(meta))),
+                    .child(meta_text(SharedString::from(meta)).min_w_0().truncate()),
             )
             .child(secondary_button(
                 SharedString::from(action_selector),

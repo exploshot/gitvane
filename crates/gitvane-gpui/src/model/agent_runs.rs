@@ -737,6 +737,7 @@ pub struct RunRow {
     pub progress: RunProgress,
     pub id: AgentRunId,
     pub title: String,
+    pub repository: String,
     pub state_label: &'static str,
     pub tone: BadgeTone,
     pub newly_completed: bool,
@@ -1001,7 +1002,7 @@ impl AgentRunsModel {
     }
 
     pub fn repository_label(&self, run: &AgentRun) -> Option<String> {
-        (self.scope != AgentsScope::Repository).then(|| self.repository_name(run)).flatten()
+        (self.scope != AgentsScope::Repository).then(|| self.repository_name(run))
     }
 
     pub fn repository_path(&self, run: &AgentRun) -> String {
@@ -1011,13 +1012,13 @@ impl AgentRunsModel {
         }
     }
 
-    fn repository_name(&self, run: &AgentRun) -> Option<String> {
+    fn repository_name(&self, run: &AgentRun) -> String {
         let common = Path::new(&run.repository_id);
-        let folder = match common.file_name() {
-            Some(name) if name == GIT_DIRECTORY => common.parent()?,
-            _ => common,
-        };
-        folder.file_name().map(|name| escape_control(&name.to_string_lossy()))
+        let folder = if common.ends_with(GIT_DIRECTORY) { common.parent() } else { Some(common) };
+        match folder.and_then(Path::file_name) {
+            Some(name) => escape_control(&name.to_string_lossy()),
+            None => escape_control(&run.repository_id),
+        }
     }
 
     pub fn needs_you_count(&self) -> usize {
@@ -1968,6 +1969,7 @@ impl AgentRunsModel {
                 progress: self.row_progress(run),
                 id: run.run_id,
                 title: run_title(run),
+                repository: self.repository_name(run),
                 state_label: run_state_label(run.state).as_str(),
                 tone: run_state_tone(run.state),
                 newly_completed: run.state == RunState::Completed
@@ -2135,7 +2137,7 @@ impl AgentRunsModel {
             self.earlier_run().map(|earlier| copy::agent_runs_earlier_changes(&short_id(earlier)));
         [
             Some((copy::AGENT_RUN_FACT_ID.as_str(), run.run_id.to_hex())),
-            self.repository_name(run).map(|name| (copy::AGENT_RUN_FACT_REPOSITORY, name)),
+            Some((copy::AGENT_RUN_FACT_REPOSITORY, self.repository_name(run))),
             worktree.map(|value| (copy::AGENT_RUN_FACT_WORKTREE, value)),
             flow.map(|value| (copy::AGENT_RUN_FACT_FLOW, value)),
             run.provider

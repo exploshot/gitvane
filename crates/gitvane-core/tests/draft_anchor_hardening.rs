@@ -23,10 +23,9 @@ use shared_types::provider::{
 use shared_types::{AnchorResolution, STACK_SCHEMA_VERSION};
 use store::{
     CommitOid, CredentialReference, DraftCommentRecord, OutboxState, ProviderAccountRecord,
-    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, RecordId, RepoRelativePath,
-    RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict, StackOperationRecord,
-    StackOperationStateRecord, StackProvenanceRecord, StackRecord, StoredDeployment,
-    StoredProviderKind, StoredStackOperationKind,
+    ProviderHost, ProviderRepositoryRecord, RecordId, RepoRelativePath, ReviewDraftRecord,
+    ReviewDraftVerdict, StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord,
+    StackRecord, StoredDeployment, StoredProviderKind, StoredStackOperationKind,
 };
 
 const HOST: &str = "git.example.test";
@@ -179,17 +178,15 @@ async fn cli_profile_match_distinguishes_ports() {
     .await;
 }
 
-#[tokio::test]
-async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
-    let root = tempfile::tempdir().expect("fixture root");
-    let sql = Arc::new(store::open_app_sql_store(root.path()).expect("fixture store"));
+async fn seed_draft_target(
+    sql: &store::SqlStore,
+    git_dir: &Path,
+    head: &str,
+) -> (RecordId, RecordId) {
     let local_id = RecordId::generate().expect("local repository id");
-    sql.seed_repository(RepositoryRecord {
-        last_opened_at: INITIAL_TIMESTAMP,
-        ..crate::record_seed::open_repository(local_id.clone(), root.path())
-    })
-    .await
-    .expect("local repository stored");
+    sql.seed_repository(crate::record_seed::open_repository(local_id.clone(), git_dir))
+        .await
+        .expect("local repository stored");
     let account = profile_account(&format!("https://{HOST}:443"));
     sql.upsert_provider_account(account.clone()).await.expect("account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
@@ -203,17 +200,21 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
     .await
     .expect("provider repository stored");
     let pull_request_id = RecordId::generate().expect("pull request id");
-    sql.upsert_pull_request(PullRequestRecord {
-        remote_pull_request_id: "request-1183".to_owned(),
-        fetched_at: INITIAL_TIMESTAMP,
-        ..crate::record_seed::open_pull_request(
-            pull_request_id.clone(),
-            provider_repository_id,
-            CommitOid::parse(HEAD_OID).expect("head oid"),
-        )
-    })
+    sql.upsert_pull_request(crate::record_seed::open_pull_request(
+        pull_request_id.clone(),
+        provider_repository_id,
+        CommitOid::parse(head).expect("head oid"),
+    ))
     .await
     .expect("pull request stored");
+    (local_id, pull_request_id)
+}
+
+#[tokio::test]
+async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let sql = Arc::new(store::open_app_sql_store(root.path()).expect("fixture store"));
+    let (local_id, pull_request_id) = seed_draft_target(&sql, root.path(), HEAD_OID).await;
     let draft_id = RecordId::generate().expect("draft id");
     let comment_id = RecordId::generate().expect("comment id");
     let draft = ReviewDraftRecord {
@@ -299,37 +300,8 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
         .expect("target commit");
 
     let sql = store::open_app_sql_store(root.path()).expect("fixture store");
-    let local_id = RecordId::generate().expect("local repository id");
-    sql.seed_repository(RepositoryRecord {
-        last_opened_at: INITIAL_TIMESTAMP,
-        ..crate::record_seed::open_repository(local_id.clone(), &repo_path)
-    })
-    .await
-    .expect("local repository stored");
-    let account = profile_account(&format!("https://{HOST}:443"));
-    sql.upsert_provider_account(account.clone()).await.expect("account stored");
-    let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.seed_provider_repository(ProviderRepositoryRecord {
-        id: provider_repository_id.clone(),
-        provider_account_id: account.id,
-        remote_repository_id: "repository-1379".to_owned(),
-        display_name: "repository".to_owned(),
-        full_path: "group/repository".to_owned(),
-    })
-    .await
-    .expect("provider repository stored");
-    let pull_request_id = RecordId::generate().expect("pull request id");
-    sql.upsert_pull_request(PullRequestRecord {
-        remote_pull_request_id: "request-1379".to_owned(),
-        fetched_at: INITIAL_TIMESTAMP,
-        ..crate::record_seed::open_pull_request(
-            pull_request_id.clone(),
-            provider_repository_id,
-            CommitOid::parse(&target_head.to_string()).expect("head oid"),
-        )
-    })
-    .await
-    .expect("pull request stored");
+    let (local_id, pull_request_id) =
+        seed_draft_target(&sql, &repo_path, &target_head.to_string()).await;
     let draft_id = RecordId::generate().expect("draft id");
     let comment_id = RecordId::generate().expect("comment id");
     sql.save_review_draft(
@@ -402,16 +374,16 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
     assert_eq!(comments[0].anchor_state, store::AnchorState::Stale);
 }
 
-#[tokio::test]
-async fn refused_stack_deletion_preserves_restore_ref() {
-    let root = tempfile::tempdir().expect("fixture root");
-    let repo_path = root.path().join("repo");
+async fn stack_with_restore_ref(
+    root: &Path,
+    state: StackOperationStateRecord,
+) -> (git2::Repository, Arc<store::SqlStore>, String, String, git2::Oid) {
+    let repo_path = root.join("repo");
     let repository = git2::Repository::init(&repo_path).expect("repository initialized");
     let signature = test_support::signature("fixture", "fixture@example.test");
     let commit_id =
         commit_blob_tree(&repository, Some("refs/heads/main"), &[], &[], "Fixture", &signature);
-    let sql =
-        Arc::new(store::open_app_sql_store(&root.path().join("state")).expect("fixture store"));
+    let sql = Arc::new(store::open_app_sql_store(&root.join("state")).expect("fixture store"));
     let repository_identity =
         git_engine::repository_identity(repo_path.to_str().expect("repository path"))
             .expect("repository identity")
@@ -440,7 +412,7 @@ async fn refused_stack_deletion_preserves_restore_ref() {
         stack_id: STACK_ID.to_owned(),
         repository_identity: repository_identity.clone(),
         kind: StoredStackOperationKind::Restack,
-        state: StackOperationStateRecord::Running,
+        state,
         steps: Vec::new(),
         merge_base_collapses: Vec::new(),
         created_at_unix_ms: INITIAL_TIMESTAMP,
@@ -454,6 +426,16 @@ async fn refused_stack_deletion_preserves_restore_ref() {
         operation_id.as_str()
     );
     repository.reference(&restore_ref, commit_id, false, "fixture").expect("restore ref");
+
+    (repository, sql, repository_identity, restore_ref, commit_id)
+}
+
+#[tokio::test]
+async fn refused_stack_deletion_preserves_restore_ref() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo_path = root.path().join("repo");
+    let (repository, sql, repository_identity, restore_ref, commit_id) =
+        stack_with_restore_ref(root.path(), StackOperationStateRecord::Running).await;
 
     let deletion_store = Arc::clone(&sql);
     let result = tokio::task::spawn_blocking(move || {
@@ -483,54 +465,9 @@ async fn refused_stack_deletion_preserves_restore_ref() {
 async fn failed_restore_ref_deletion_keeps_stack_available_for_retry() {
     let root = tempfile::tempdir().expect("fixture root");
     let repo_path = root.path().join("repo");
-    let repository = git2::Repository::init(&repo_path).expect("repository initialized");
-    let signature = test_support::signature("fixture", "fixture@example.test");
-    let commit_id =
-        commit_blob_tree(&repository, Some("refs/heads/main"), &[], &[], "Fixture", &signature);
-    let sql =
-        Arc::new(store::open_app_sql_store(&root.path().join("state")).expect("fixture store"));
-    let repository_identity =
-        git_engine::repository_identity(repo_path.to_str().expect("repository path"))
-            .expect("repository identity")
-            .to_str()
-            .expect("repository identity path")
-            .to_owned();
-    sql.write_stack(StackRecord {
-        id: STACK_ID.to_owned(),
-        repository_identity: repository_identity.clone(),
-        trunk_branch: "main".to_owned(),
-        display_name: None,
-        schema_version: STACK_SCHEMA_VERSION as i32,
-        provenance: StackProvenanceRecord::Native,
-        nodes: Vec::new(),
-        edges: Vec::new(),
-        native_chain_overrides: Vec::new(),
-        frozen_branches: Vec::new(),
-        created_at_unix_ms: INITIAL_TIMESTAMP,
-        updated_at_unix_ms: INITIAL_TIMESTAMP,
-    })
-    .await
-    .expect("stack stored");
-    let operation_id = RecordId::generate().expect("operation id");
-    sql.begin_stack_operation(StackOperationRecord {
-        id: operation_id.clone(),
-        stack_id: STACK_ID.to_owned(),
-        repository_identity: repository_identity.clone(),
-        kind: StoredStackOperationKind::Restack,
-        state: StackOperationStateRecord::Completed,
-        steps: Vec::new(),
-        merge_base_collapses: Vec::new(),
-        created_at_unix_ms: INITIAL_TIMESTAMP,
-        updated_at_unix_ms: INITIAL_TIMESTAMP,
-    })
-    .await
-    .expect("operation stored");
-    let restore_ref = format!(
-        "{}{}/feature",
-        git_engine::STACK_RESTACK_RESTORE_REF_PREFIX,
-        operation_id.as_str()
-    );
-    repository.reference(&restore_ref, commit_id, false, "fixture").expect("restore ref");
+    let (repository, sql, repository_identity, restore_ref, _) =
+        stack_with_restore_ref(root.path(), StackOperationStateRecord::Completed).await;
+
     let lock_path = repository.path().join(format!("{restore_ref}.lock"));
     create_dir_all(lock_path.parent().expect("lock parent")).expect("lock directory");
     File::create(&lock_path).expect("restore ref lock");

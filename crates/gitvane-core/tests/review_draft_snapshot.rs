@@ -387,52 +387,13 @@ async fn submission_snapshot(refusal: Option<(Error, OutboxState)>) {
 async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_request() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
-    let local_repository_id = RecordId::generate().expect("local repository id");
-    sql.seed_repository(RepositoryRecord {
-        last_opened_at: NOW,
-        ..crate::record_seed::open_repository(local_repository_id.clone(), directory.path())
-    })
-    .await
-    .expect("local repository stored");
-
-    let account_id = RecordId::generate().expect("account id");
-    sql.upsert_provider_account(ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: StoredProviderKind::GitHub,
-        deployment: StoredDeployment::Cloud,
-        host: ProviderHost::parse(HOST).expect("provider host"),
-        origin: providers::transport::origin::InstanceOrigin::parse(ORIGIN)
-            .expect("provider origin")
-            .canonical(),
-        remote_account_id: ACCOUNT_ID.to_owned(),
-        credential_reference: CredentialReference::parse(CREDENTIAL).expect("credential"),
-        login: Some("reviewer".to_owned()),
-    })
-    .await
-    .expect("provider account stored");
-    let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.seed_provider_repository(ProviderRepositoryRecord {
-        id: provider_repository_id.clone(),
-        provider_account_id: account_id,
-        remote_repository_id: REMOTE_REPOSITORY_ID.to_owned(),
-        display_name: "repository".to_owned(),
-        full_path: "group/repository".to_owned(),
-    })
-    .await
-    .expect("provider repository stored");
-
-    let pull_request_id = RecordId::generate().expect("pull request id");
-    let first_pull_request = PullRequestRecord {
-        remote_pull_request_id: "request-1050".to_owned(),
-        number: i32::try_from(PULL_REQUEST_NUMBER).expect("pull request number"),
-        fetched_at: NOW,
-        ..crate::record_seed::open_pull_request(
-            pull_request_id.clone(),
-            provider_repository_id,
-            CommitOid::parse(HEAD_OID).expect("head oid"),
-        )
-    };
-    sql.upsert_pull_request(first_pull_request.clone()).await.expect("first pull request stored");
+    let (local_repository_id, pull_request_id) =
+        seed_pull_request(&sql, directory.path(), HEAD_OID, None).await;
+    let first_pull_request = sql
+        .find_pull_request(pull_request_id.clone())
+        .await
+        .expect("record read")
+        .expect("first pull request");
     let other_pull_request_id = RecordId::generate().expect("other pull request id");
     let mut second_pull_request = first_pull_request;
     second_pull_request.id = other_pull_request_id.clone();

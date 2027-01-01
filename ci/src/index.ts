@@ -412,6 +412,16 @@ function withInstalledGpuiBinaries(cargo: string, binaries: string[], linkJobs: 
   ].join('\n')])
 }
 
+// only the last pass may use the link jobs, libraries need 2 GiB per job
+function releaseDaemonPasses(target: string, linkJobs: number, withDaemon: boolean): string {
+  const build = [...CARGO_SNAPSHOT, 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--target', target].join(' ')
+  return [
+    `${build} --lib`,
+    `${build} --bin verify_daemon_bundle`,
+    ...(withDaemon ? [`${build} --bin ${DAEMON_BINARY} --jobs ${linkJobs}`] : []),
+  ].join('\n')
+}
+
 function cliSchemaFromSource(output: string): string {
   return `sed -En '${CLI_SCHEMA_SOURCE_SED}' ${CLI_SCHEMA_SOURCE} > ${output}/${CLI_SCHEMA_FILE} && test -s ${output}/${CLI_SCHEMA_FILE}`
 }
@@ -744,9 +754,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const crossCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`
     const nativeContainer = this.muslContainer(source, nativeTarget, nativeCache, await this.probedCargoJobs(source), cross ? target : undefined)
-    const verifierBins = merged ? ['--bin', 'verify_daemon_bundle', '--bin', DAEMON_BINARY] : ['--bin', 'verify_daemon_bundle']
+    const { linkJobs } = await this.probedReleaseSizing(source)
     const nativeVerifier = (merged ? nativeContainer.with(withBuildCommit(buildCommit)) : nativeContainer)
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, ...verifierBins, '--target', nativeTarget])
+      .withExec(['sh', '-ec', releaseDaemonPasses(nativeTarget, linkJobs, merged)])
       .withExec(['install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL])
     const base = cross ? this.withCargoTargetCache(nativeVerifier, crossCache) : nativeVerifier
     let builder = base
@@ -782,10 +792,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private async nativeDaemonProbeArtifacts(source: Directory, nativeTarget: string, buildCommit: string): Promise<{ verifier: File, daemon: File }> {
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const built = `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}`
+    const { linkJobs } = await this.probedReleaseSizing(source)
     const container = this.muslContainer(source, nativeTarget, nativeCache, await this.probedCargoJobs(source))
       .with(withBuildCommit(buildCommit))
       .withExec(['sh', '-ec', [
-        `${CARGO_SNAPSHOT.join(' ')} build --locked --profile ${DAEMON_RELEASE_PROFILE} -p ${DAEMON_PACKAGE} --bin verify_daemon_bundle --bin ${DAEMON_BINARY} --target ${nativeTarget}`,
+        releaseDaemonPasses(nativeTarget, linkJobs, true),
         `install -D ${built}/verify_daemon_bundle ${DAEMON_VERIFY_TOOL}`,
         `install -D ${built}/${DAEMON_BINARY} ${DAEMON_NATIVE_PROBE_TOOL}`,
       ].join('\n')])

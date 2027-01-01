@@ -108,6 +108,17 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIn('this.macosDaemonBundleBody(', joined)
         self.assertIn('MACOS_PART_REVISION_MISMATCH', joined)
 
+    def test_only_the_daemon_program_pass_uses_the_link_jobs(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        passes = source[source.index('function releaseDaemonPasses('):]
+        passes = passes[:passes.index('\n}\n')]
+        self.assertEqual(passes.count('`${build} '), 3)
+        self.assertEqual(passes.count('--jobs'), 1)
+        self.assertLess(passes.index('--lib`'), passes.index('--bin verify_daemon_bundle`'))
+        self.assertLess(passes.index('--bin verify_daemon_bundle`'), passes.index('--jobs ${linkJobs}'))
+        for name in ('daemonBuildBody', 'nativeDaemonProbeArtifacts'):
+            self.assertIn('releaseDaemonPasses(nativeTarget, linkJobs,', method_body(source, name))
+
     def test_release_targets_request_a_broker_lease_even_with_a_pinned_engine(self):
         source = (ROOT / 'Makefile').read_text()
         preamble = source.split('override DAGGER_PREFLIGHT :=', 1)[0]

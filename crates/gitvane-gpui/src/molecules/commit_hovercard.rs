@@ -5,8 +5,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    AvatarSource, BadgeTone, IconName, ScrollRegion, avatar, badge, icon, press, pressable,
-    ref_chip,
+    AvatarSource, BadgeTone, IconName, ScrollRegion, avatar, badge, press, pressable, ref_chip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,7 +15,7 @@ use crate::element_ids::{
 use crate::model::{CommitCardView, issue_ranges};
 use crate::molecules::{
     IssueHover, IssueOpen, NO_ACTIONS, copy_button, hash_copy_button, hovercard_field,
-    hovercard_frame, hovercard_header, issue_click,
+    hovercard_frame, hovercard_header, hovercard_icon, issue_click,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -143,7 +142,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         .items_start()
         .gap(px(theme::SPACE_8_PX))
         .child(layout::flexible().child(card.summary.clone()))
-        .children(pinned.then(|| div().child(icon(IconName::Pin, palette.accent))))
+        .children(pinned.then(|| hovercard_icon(IconName::Pin, palette.accent)))
         .children(
             issue_key(&card.summary, issue_binding)
                 .map(|key| issue_pill(key, on_issue, on_issue_hover)),

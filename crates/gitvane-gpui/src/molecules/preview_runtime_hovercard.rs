@@ -2,11 +2,11 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Window, div, rgb};
 
-use crate::atoms::{IconName, IconSize, icon_sized, muted_text, press_if};
+use crate::atoms::{IconName, press_if};
 use crate::copy;
 use crate::element_ids::{REVIEW_PREVIEW_CARD_SELECTOR, REVIEW_PREVIEW_INSTALL_ID};
 use crate::model::PreviewRuntimeState;
-use crate::molecules::{hovercard_frame, hovercard_header};
+use crate::molecules::{hovercard_frame, hovercard_header, hovercard_icon, hovercard_note};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -36,7 +36,7 @@ pub fn preview_runtime_hovercard(
     let body = if installable {
         body.child(
             layout::row(layout::COMPACT)
-                .child(muted_text(copy::COMMON_MISSING))
+                .child(hovercard_note(copy::COMMON_MISSING))
                 .child(div().child(copy::REVIEW_PREVIEW_CARD_MISSING)),
         )
     } else {
@@ -46,9 +46,9 @@ pub fn preview_runtime_hovercard(
         REVIEW_PREVIEW_CARD_SELECTOR,
         hovercard_header()
             .flex()
-            .items_center()
+            .items_start()
             .gap_1()
-            .child(icon_sized(IconName::Eye, IconSize::Nav, palette.text_muted))
+            .child(hovercard_icon(IconName::Eye, palette.text_muted))
             .child(title),
         body,
         action,

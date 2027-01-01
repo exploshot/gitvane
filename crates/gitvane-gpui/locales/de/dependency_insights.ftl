@@ -163,7 +163,7 @@ dependency-card-fixes = { $count ->
 }
 dependency-card-fixed-in = behoben in { $versions }
 dependency-card-clean = Keine bekannte Lücke
-dependency-card-clean-date = Stand { $date }
+dependency-card-clean-date = · Stand { $date }
 dependency-card-reason-offline = Offline, keine Daten auf diesem Computer
 dependency-card-reason-version = Die Version ist nicht lesbar
 dependency-card-reason-package = Keine Daten zu diesem Paket

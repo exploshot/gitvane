@@ -16,7 +16,7 @@ use crate::model::{
     TokenReleaseLoad,
 };
 use crate::molecules::{
-    DetailsAction, dependency_card_border, dependency_hovercard, toned_hovercard_host,
+    DetailsAction, PanelWidth, dependency_card_border, dependency_hovercard, toned_hovercard_host,
 };
 use crate::runtime::{ReleaseSource, RepositoryRuntime};
 use crate::theme;
@@ -66,7 +66,8 @@ pub(crate) fn dependency_card_host<V: 'static>(
         })
     };
     let panel = dependency_hovercard(card, state.pinned(), on_close, details).into_any_element();
-    let width = theme::COMMIT_CARD_WIDTH_PX;
+    let width =
+        PanelWidth::Between(theme::DEPENDENCY_CARD_MIN_WIDTH_PX, theme::COMMIT_CARD_WIDTH_PX);
     let border = dependency_card_border(card);
     toned_hovercard_host(panel, width, state.anchor(), on_hover, None, border)
 }

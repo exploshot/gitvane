@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{ClickHandler, text_action};
+use crate::atoms::{ClickHandler, IconName, icon, text_action};
 use crate::copy;
 use crate::element_ids::HOVERCARD_FOOTER_SELECTOR;
 use crate::theme;
@@ -18,6 +18,7 @@ pub fn hovercard_frame(
         .id(id)
         .debug_selector(|| id.to_owned())
         .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
+        .line_height(px(theme::sized(theme::HOVERCARD_LINE_PX)))
         .child(header)
         .child(body.gap(px(theme::SPACE_12_PX)).p(px(theme::SPACE_14_PX)))
         .children(hovercard_footer(actions, browser))
@@ -34,12 +35,22 @@ pub fn hovercard_header() -> Div {
 }
 
 pub fn hovercard_field(label: impl Into<SharedString>) -> Div {
-    layout::column(px(theme::SPACE_4_PX)).child(
-        div()
-            .text_size(px(theme::sized(theme::TEXT_10_PX)))
-            .text_color(rgb(theme::palette().text_muted))
-            .child(label.into()),
-    )
+    layout::column(px(theme::SPACE_4_PX)).child(hovercard_note(label))
+}
+
+pub fn hovercard_note(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(rgb(theme::palette().text_muted))
+        .child(text.into())
+}
+
+pub fn hovercard_icon(glyph: IconName, color: u32) -> Div {
+    layout::inline(layout::COMPACT)
+        .flex_none()
+        .h(px(theme::sized(theme::HOVERCARD_LINE_PX)))
+        .child(icon(glyph, color))
 }
 
 type HovercardAction<L> = (&'static str, L, Option<ClickHandler>);

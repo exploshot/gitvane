@@ -10,8 +10,8 @@ use gpui::{App, Context, IntoElement, Render, TestAppContext, Window, div, px};
 use gitvane_gpui::atoms::{ActionHandler, BadgeTone, FocusRing, IconName};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    DEPENDENCY_STATUS_COLUMN_SELECTOR, DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR,
-    LABELLED_ROW_LABEL_SELECTOR,
+    DEPENDENCY_CARD_SELECTOR, DEPENDENCY_STATUS_COLUMN_SELECTOR,
+    DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR, LABELLED_ROW_LABEL_SELECTOR,
 };
 use gitvane_gpui::model::{
     AdvisoryVerdict, DependencyAction, DependencyCardView, DependencyColumn, DependencyDetailView,
@@ -19,7 +19,7 @@ use gitvane_gpui::model::{
     DependencyLineView, DependencyStatus, ExploreData, ExploreView, FacetGroup, NodeState,
     PackageFactsView, PackageId, PolicyField, RefSide, StatusNote,
 };
-use gitvane_gpui::molecules::{inventory_row, labelled_row};
+use gitvane_gpui::molecules::{dependency_hovercard, inventory_row, labelled_row};
 use gitvane_gpui::organisms::{PolicyHost, PolicyTyped, dependency_detail_pane};
 use gitvane_gpui::runtime::{ReleaseSource, RepositoryRuntime};
 use gitvane_gpui::theme;
@@ -1548,6 +1548,49 @@ fn a_long_label_and_its_value_never_lie_on_each_other() {
         value.left() >= label.right() || value.top() >= label.bottom(),
         "value {value:?} lies on label {label:?}"
     );
+}
+
+struct CardHost {
+    view: DependencyCardView,
+}
+
+impl Render for CardHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(theme::COMMIT_CARD_WIDTH_PX)).child(dependency_hovercard(
+            &self.view,
+            false,
+            |_, _, _| {},
+            None,
+        ))
+    }
+}
+
+fn card_height(fixes: usize) -> gpui::Pixels {
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let view = DependencyCardView {
+        name: "demo-package".to_owned(),
+        ecosystem: copy::ecosystem_label(Ecosystem::CratesIo),
+        manifest: None,
+        from: None,
+        version: "1.0.0".to_owned(),
+        step: None,
+        locked: None,
+        fixes: vec!["DEMO-1".to_owned(); fixes],
+        verdict: AdvisoryVerdict::Clean { since: None },
+        licence: None,
+        misfit: None,
+        released: None,
+    };
+    let (_, window) = cx.add_window_view(move |_, _| CardHost { view });
+    support::redraw(window);
+    support::bounds(window, DEPENDENCY_CARD_SELECTOR.to_owned()).expect("card").size.height
+}
+
+#[test]
+fn a_dependency_card_is_as_high_as_its_content() {
+    assert!(card_height(0) < card_height(3));
 }
 
 const PACKAGE_FACTS_HOST_FOCUS_ID: &str = "package-facts-host-focus";

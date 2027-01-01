@@ -32,6 +32,7 @@ pub enum DropdownAlign {
 pub enum PanelWidth {
     Fixed(f32),
     AtLeast(f32),
+    Between(f32, f32),
     Trigger,
 }
 
@@ -83,6 +84,15 @@ pub fn keyed_hover(hover: &IssueHover, key: &str) -> HoverHandler {
     Box::new(move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx))
 }
 
+fn sized_surface(surface: Div, width: PanelWidth) -> Div {
+    match width {
+        PanelWidth::Fixed(width_px) => surface.w(px(width_px)),
+        PanelWidth::AtLeast(width_px) => surface.min_w(px(width_px)),
+        PanelWidth::Between(min_px, max_px) => surface.min_w(px(min_px)).max_w(px(max_px)),
+        PanelWidth::Trigger => surface.min_w(px(theme::MENU_WIDTH_PX)),
+    }
+}
+
 pub fn hovercard_host(
     panel: AnyElement,
     width_px: f32,
@@ -90,12 +100,12 @@ pub fn hovercard_host(
     on_hover: HoverHandler,
     on_dismiss: Option<DismissHandler>,
 ) -> Deferred {
-    toned_hovercard_host(panel, width_px, pointer, on_hover, on_dismiss, None)
+    toned_hovercard_host(panel, width_px.into(), pointer, on_hover, on_dismiss, None)
 }
 
 pub fn toned_hovercard_host(
     panel: AnyElement,
-    width_px: f32,
+    width: PanelWidth,
     pointer: Point<Pixels>,
     on_hover: HoverHandler,
     on_dismiss: Option<DismissHandler>,
@@ -123,10 +133,9 @@ pub fn toned_hovercard_host(
                     bridge.on_mouse_down_out(move |_, _, cx| dismiss(cx))
                 })
                 .child(
-                    opaque_surface(SurfaceVariant::Island)
+                    sized_surface(opaque_surface(SurfaceVariant::Island), width)
                         .when_some(border, |surface, color| surface.border_color(rgb(color)))
                         .occlude()
-                        .w(px(width_px))
                         .child(panel),
                 ),
         ),
@@ -383,12 +392,7 @@ fn floating(
     width: PanelWidth,
     variant: SurfaceVariant,
 ) -> Deferred {
-    let surface = opaque_surface(variant).occlude();
-    let surface = match width {
-        PanelWidth::Fixed(width_px) => surface.w(px(width_px)),
-        PanelWidth::AtLeast(width_px) => surface.min_w(px(width_px)),
-        PanelWidth::Trigger => surface.min_w(px(theme::MENU_WIDTH_PX)),
-    };
+    let surface = sized_surface(opaque_surface(variant).occlude(), width);
     deferred(
         anchored()
             .anchor(anchor)

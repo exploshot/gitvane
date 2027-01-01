@@ -19,7 +19,7 @@ use crate::model::{
 };
 use crate::molecules::{
     CommentCard, CommentFold, CommentTime, DetailColumns, DropdownAlign, NO_ACTIONS, comment_card,
-    dropdown_host, hovercard_frame, hovercard_header, menu_row,
+    dropdown_host, hovercard_frame, hovercard_header, hovercard_note, menu_row,
 };
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -51,7 +51,7 @@ fn value_row(value: &CardValue) -> Div {
 fn list_field(label: impl Into<SharedString>, items: &[CardValue]) -> Div {
     let body = layout::row(layout::COMPACT).children(items.iter().map(value_row));
     let body = if items.iter().all(|item| item.chip) { body.flex_wrap() } else { body.flex_col() };
-    v_flex().child(muted_text(label)).child(body)
+    v_flex().child(hovercard_note(label)).child(body)
 }
 
 pub fn card_sections(card: &CardView) -> Div {

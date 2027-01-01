@@ -5,19 +5,21 @@ use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px, rgb};
 use gpui_base::v_flex;
 
-use crate::atoms::{ClickHandler, SharedClickHandler, badge, meta_text, text_action};
+use crate::atoms::{ClickHandler, SharedClickHandler, badge, text_action};
 use crate::copy;
 use crate::element_ids::{
     PR_HOVERCARD_BROWSER_ID, PR_HOVERCARD_ID, PR_HOVERCARD_NUMBER_ID, PR_HOVERCARD_OPEN_ID,
 };
 use crate::model::PullRequestRowView;
-use crate::molecules::{ci_status, hovercard_frame, hovercard_header, pull_request_summary};
+use crate::molecules::{
+    ci_status, hovercard_frame, hovercard_header, hovercard_note, pull_request_summary,
+};
 use crate::theme;
 
 fn review_status(row: &PullRequestRowView) -> Option<Div> {
     row.detail.decision.as_ref().map(|decision| {
         layout::inline(px(theme::SPACE_4_PX))
-            .child(meta_text(copy::COMMON_REVIEW))
+            .child(hovercard_note(copy::COMMON_REVIEW))
             .child(badge(decision.label.clone(), decision.tone))
     })
 }

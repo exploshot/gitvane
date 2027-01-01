@@ -4,8 +4,8 @@ use gpui::{App, ClickEvent, Div, ElementId, Role, SharedString, Stateful, Window
 use shared_types::{AdvisoryNotice, LicenseConcern};
 
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, TooltipExt, badge, icon, icon_button, mono_text,
-    muted_text, named, press, scroll_column, tinted_badge,
+    BadgeTone, IconButtonKind, IconName, ScrollRegion, TooltipExt, badge, icon, icon_button,
+    mono_text, muted_text, named, press, tinted_badge,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,7 +16,7 @@ use crate::model::{
     AdvisoryVerdict, CardMisfit, DependencyCardView, DependencyDetailRowView,
     DependencyFindingView, DependencyStatus, licence_reason, severity_style,
 };
-use crate::molecules::{hovercard_frame, hovercard_header};
+use crate::molecules::{hovercard_frame, hovercard_header, hovercard_icon, hovercard_note};
 use crate::symbols;
 use crate::theme::{self, ThemeStyle, Tint};
 use gpui_base::v_flex;
@@ -63,14 +63,18 @@ pub fn dependency_entry(row: &DependencyDetailRowView) -> Div {
 pub type DetailsAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn version_pill(version: &str, background: Tint, text: u32) -> Div {
-    mono_text(SharedString::from(version.to_owned()), text).px_2().radius_md().bg(background.rgba())
+    mono_text(SharedString::from(version.to_owned()), text)
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
+        .px_2()
+        .radius_md()
+        .bg(background.rgba())
 }
 
 fn version_change(from: &str, to: &str) -> Div {
     let palette = theme::palette();
     layout::inline(layout::NORMAL)
         .child(version_pill(from, palette.diff_deletion_bg, palette.diff_deletion_text))
-        .child(muted_text(symbols::ARROW))
+        .child(hovercard_note(symbols::ARROW))
         .child(version_pill(to, palette.diff_addition_bg, palette.diff_addition_text))
 }
 
@@ -79,19 +83,15 @@ fn card_line(
     color: u32,
     title: impl Into<SharedString>,
     note: Option<String>,
-    details: impl IntoIterator<Item = String>,
+    details: impl IntoIterator<Item = Div>,
 ) -> Div {
     let head = layout::inline(layout::COMPACT)
         .flex_wrap()
         .child(div().text_color(rgb(color)).child(title.into()))
-        .children(note.map(|note| muted_text(SharedString::from(note))));
-    layout::inline(layout::NORMAL).items_start().child(icon(glyph, color)).child(
-        layout::column(layout::COMPACT)
-            .flex_1()
-            .min_w_0()
-            .child(head)
-            .children(details.into_iter().map(|detail| muted_text(SharedString::from(detail)))),
-    )
+        .children(note.map(hovercard_note));
+    layout::row(layout::NORMAL)
+        .child(hovercard_icon(glyph, color))
+        .child(layout::column(layout::COMPACT).flex_1().min_w_0().child(head).children(details))
 }
 
 fn verdict_lines(view: &DependencyCardView) -> Vec<Div> {
@@ -102,7 +102,7 @@ fn verdict_lines(view: &DependencyCardView) -> Vec<Div> {
             palette.success,
             copy::dependency_card_fixes(view.fixes.len()),
             None,
-            view.fixes.clone(),
+            view.fixes.iter().cloned().map(hovercard_note),
         )
     });
     match &view.verdict {
@@ -120,8 +120,9 @@ fn verdict_lines(view: &DependencyCardView) -> Vec<Div> {
                 }
                 let color =
                     severity_style(card.band).map_or(palette.danger, |(_, tone)| tone.color());
-                let fixed = (!card.fixed_in.is_empty())
-                    .then(|| copy::dependency_card_fixed_in(card.fixed_in.join(", ")));
+                let fixed = (!card.fixed_in.is_empty()).then(|| {
+                    hovercard_note(copy::dependency_card_fixed_in(card.fixed_in.join(", ")))
+                });
                 card_line(IconName::ShieldX, color, card.id.clone(), None, fixed)
             })
             .chain(fixes)
@@ -141,7 +142,7 @@ fn verdict_lines(view: &DependencyCardView) -> Vec<Div> {
                 palette.text_muted,
                 copy::COMMON_NOT_CHECKED_YET.as_str(),
                 None,
-                [reason.as_str().to_owned()],
+                [hovercard_note(reason.as_str())],
             )])
             .collect(),
     }
@@ -164,14 +165,11 @@ fn misfit_lines(misfit: &CardMisfit) -> Div {
         .children(misfit.before.as_deref().map(|before| {
             layout::inline(layout::NORMAL)
                 .child(badge(SharedString::from(before.to_owned()), BadgeTone::Neutral))
-                .child(muted_text(symbols::ARROW))
+                .child(hovercard_note(symbols::ARROW))
         }))
         .child(badge(SharedString::from(misfit.after.clone()), BadgeTone::Warning));
-    card_line(IconName::TriangleAlert, palette.warning, title.as_str(), None, None).child(
-        layout::column(layout::COMPACT)
-            .child(pills)
-            .children(note.map(|note| muted_text(SharedString::from(note)))),
-    )
+    let reason = layout::column(layout::COMPACT).child(pills).children(note.map(hovercard_note));
+    card_line(IconName::TriangleAlert, palette.warning, title.as_str(), None, [reason])
 }
 
 fn decision_lines(view: &DependencyCardView) -> Vec<Div> {
@@ -189,8 +187,10 @@ fn decision_lines(view: &DependencyCardView) -> Vec<Div> {
 fn card_body(view: &DependencyCardView) -> impl IntoElement {
     let muted = theme::palette().text_muted;
     let fact = |glyph: IconName, text: String| card_line(glyph, muted, text, None, None);
-    let rows = scroll_column(DEPENDENCY_CARD_BODY_ID)
+    v_flex()
+        .max_h(px(theme::sized(theme::DEPENDENCY_CARD_BODY_MAX_HEIGHT_PX)))
         .gap(layout::NORMAL)
+        .scroll_y_fit(DEPENDENCY_CARD_BODY_ID)
         .children(view.from.as_deref().map(|from| version_change(from, &view.version)))
         .children(decision_lines(view))
         .children(
@@ -205,10 +205,11 @@ fn card_body(view: &DependencyCardView) -> impl IntoElement {
                 .map(|age| fact(IconName::Calendar, copy::dependency_card_released(age))),
         )
         .children(
-            view.locked.as_deref().map(|version| muted_text(copy::dependency_card_locked(version))),
+            view.locked
+                .as_deref()
+                .map(|version| hovercard_note(copy::dependency_card_locked(version))),
         )
-        .children(view.manifest.clone().map(|manifest| muted_text(SharedString::from(manifest))));
-    v_flex().h(px(theme::sized(theme::DEPENDENCY_CARD_BODY_HEIGHT_PX))).child(rows)
+        .children(view.manifest.clone().map(hovercard_note))
 }
 
 pub fn dependency_card_border(view: &DependencyCardView) -> Option<u32> {
@@ -233,11 +234,12 @@ pub fn dependency_hovercard(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_details: Option<DetailsAction>,
 ) -> impl IntoElement {
-    let mut title = layout::inline(layout::NORMAL)
+    let mut title = layout::row(layout::NORMAL)
+        .items_start()
         .min_w_0()
-        .child(icon(IconName::Package, theme::palette().text_muted))
-        .child(div().truncate().child(SharedString::from(view.name.clone())))
-        .child(muted_text(view.ecosystem));
+        .child(hovercard_icon(IconName::Package, theme::palette().text_muted))
+        .child(div().min_w_0().child(SharedString::from(view.name.clone())))
+        .child(hovercard_note(view.ecosystem).flex_none());
     if pinned {
         title = title.child(badge(copy::DEPENDENCY_PINNED, BadgeTone::Accent));
     }

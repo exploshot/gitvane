@@ -271,7 +271,11 @@ where
         }
     };
 
-    Ok(SubmoduleInspection { entry, checkout })
+    let update_disabled = matches!(entry.metadata, SubmoduleMetadata::Configured { .. })
+        && !matches!(entry.presence, SubmodulePresence::Refused { .. })
+        && update_disabled_at(&repository, &exact)?;
+
+    Ok(SubmoduleInspection { entry, checkout, update_disabled })
 }
 
 // Local metadata only; child clone/checkout is a later slice.
@@ -957,8 +961,11 @@ fn update_disabled(config: &Config, submodule: &Submodule<'_>, name: &str) -> Re
 }
 
 pub fn submodule_update_disabled(repo_path: &str, path: &str) -> Result<bool, Error> {
+    update_disabled_at(&open_repository(repo_path)?, path)
+}
+
+fn update_disabled_at(repository: &Repository, path: &str) -> Result<bool, Error> {
     let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
-    let repository = open_repository(repo_path)?;
     let config = repository.config().and_then(|mut config| config.snapshot()).map_err(failed)?;
     let submodule = match repository.find_submodule(path) {
         Ok(submodule) => submodule,

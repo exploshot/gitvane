@@ -316,7 +316,13 @@ async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result
                 let repository = local.repository_path()?;
                 git_engine::submodule_update_disabled(repository, &submodule_path)?
             }
-            Target::Remote(_) => false,
+            Target::Remote(_) => {
+                let read =
+                    ReadOperation::SubmoduleInspection { submodule_path: submodule_path.clone() };
+                let result = target.read(read).await?;
+                expect_read!(result, SubmoduleInspection(inspection), UPDATE_COMMAND);
+                inspection.update_disabled
+            }
         };
         if disabled {
             if init {

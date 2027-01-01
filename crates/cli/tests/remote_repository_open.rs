@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 use crate::common;
+use crate::subprojects::{remote_repository, submodule_repository};
 use daemon_binding::DaemonReadBinding;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use serde_json::Value;
@@ -10,6 +11,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use tokio::net::UnixListener;
+use tokio::task::JoinHandle;
 use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
@@ -34,17 +36,7 @@ fn gv(runtime: &Path, label: &str, arguments: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn remote_open_registers_a_grant_that_later_commands_target() {
-    let fixture = common::repository();
-    let extra = fixture.temp.path().canonicalize().unwrap().join("smoke");
-    let extra_repository = git2::Repository::init(&extra).unwrap();
-    let tree = extra_repository
-        .find_tree(extra_repository.index().unwrap().write_tree().unwrap())
-        .unwrap();
-    let signature = crate::common::signature();
-    extra_repository.commit(Some("HEAD"), &signature, &signature, "smoke", &tree, &[]).unwrap();
-    drop(tree);
+fn serve(fixture: &common::Fixture) -> (tempfile::TempDir, JoinHandle<()>) {
     let runtime_base = fixture.temp.path().join("runtime-base");
     std::fs::create_dir(&runtime_base).unwrap();
     std::fs::set_permissions(&runtime_base, std::fs::Permissions::from_mode(PRIVATE_MODE)).unwrap();
@@ -93,6 +85,21 @@ async fn remote_open_registers_a_grant_that_later_commands_target() {
             });
         }
     });
+    (runtime, serving)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_open_registers_a_grant_that_later_commands_target() {
+    let fixture = common::repository();
+    let extra = fixture.temp.path().canonicalize().unwrap().join("smoke");
+    let extra_repository = git2::Repository::init(&extra).unwrap();
+    let tree = extra_repository
+        .find_tree(extra_repository.index().unwrap().write_tree().unwrap())
+        .unwrap();
+    let signature = crate::common::signature();
+    extra_repository.commit(Some("HEAD"), &signature, &signature, "smoke", &tree, &[]).unwrap();
+    drop(tree);
+    let (runtime, serving) = serve(&fixture);
     let runtime_path = runtime.path().to_path_buf();
     let extra_path = extra.to_str().unwrap().to_owned();
     let replies = tokio::task::spawn_blocking(move || {
@@ -114,5 +121,22 @@ async fn remote_open_registers_a_grant_that_later_commands_target() {
     assert_eq!(repeated["result"]["created"], false);
     assert_eq!(conflicting["status"], "failure");
     assert_eq!(conflicting["code"], VALIDATION_CODE);
+    serving.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_submodule_update_by_path_skips_update_none() {
+    let remote = remote_repository();
+    let parent = submodule_repository(&remote);
+    parent.repo.config().unwrap().set_str("submodule.vendor/lib.update", "none").unwrap();
+    let (runtime, serving) = serve(&parent);
+    let runtime_path = runtime.path().to_path_buf();
+    let skipped = tokio::task::spawn_blocking(move || {
+        gv(&runtime_path, FIXTURE_LABEL, &["submodule", "update", "vendor/lib"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(skipped["status"], "success", "{skipped}");
+    assert_eq!(skipped["result"]["data"]["outcome"], "skipped", "{skipped}");
     serving.abort();
 }

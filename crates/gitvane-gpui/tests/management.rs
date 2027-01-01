@@ -317,6 +317,7 @@ fn available_inspection() -> SubmoduleInspection {
             matches_head_pin: Some(true),
             matches_index_pin: None,
         },
+        update_disabled: false,
     }
 }
 
@@ -325,7 +326,8 @@ fn inspector_actions(
     checkout: SubmoduleCheckout,
 ) -> Vec<ManagementAction> {
     let mut model = submodule_model(presence.clone());
-    model.set_inspection(SubmoduleInspection { entry: submodule_entry(presence), checkout });
+    let entry = submodule_entry(presence);
+    model.set_inspection(SubmoduleInspection { entry, checkout, update_disabled: false });
     model.submodule_inspector().expect("inspector").actions.iter().map(|action| action.0).collect()
 }
 

@@ -159,6 +159,8 @@ pub enum SubmoduleIssueReason {
 pub struct SubmoduleInspection {
     pub entry: SubmoduleEntry,
     pub checkout: SubmoduleCheckout,
+    #[serde(default)]
+    pub update_disabled: bool,
 }
 
 impl SubmoduleCheckout {

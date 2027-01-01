@@ -64,7 +64,8 @@ const BACKEND_HELP: &str = "Test backend the page calls: https, or http on local
 const BACKEND_ENV_HELP: &str = "Variable that hands the test backend to the start command";
 const CONFIG_EXPORT: &str = "preview.export";
 const EXPORT_ABOUT: &str = "Export review preview configuration into this repository";
-const INVALID_PR: &str = "pull request id is invalid";
+const INVALID_PR: &str =
+    "a preview needs the id of a pull request from a connected account, see `gv pr list`";
 const DEPLOYED: &str = "preview.deployed";
 const DEPLOYED_ABOUT: &str = "Show the address the provider deployed for a pull request";
 const IDENTITY: &str = "preview.identity";

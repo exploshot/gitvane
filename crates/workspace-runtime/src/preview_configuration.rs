@@ -415,10 +415,8 @@ fn detect_project(
             .ok_or(PreviewRejection::InvalidConfiguration)?;
         let package: serde_json::Value =
             serde_json::from_str(&text).map_err(|_| PreviewRejection::InvalidConfiguration)?;
-        let scripts = package
-            .get("scripts")
-            .and_then(serde_json::Value::as_object)
-            .ok_or(PreviewRejection::InvalidConfiguration)?;
+        let Some(scripts) = package.get("scripts") else { return Ok(None) };
+        let scripts = scripts.as_object().ok_or(PreviewRejection::InvalidConfiguration)?;
         let script = ["dev", "preview", "start"]
             .into_iter()
             .find(|name| scripts.get(*name).and_then(serde_json::Value::as_str).is_some());

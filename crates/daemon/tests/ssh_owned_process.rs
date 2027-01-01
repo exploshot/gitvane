@@ -12,7 +12,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const DAEMON_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-daemon");
+const DAEMON_BINARY: &str = match option_env!("GITVANE_SHIPPED_DAEMON") {
+    Some(shipped) => shipped,
+    None => env!("CARGO_BIN_EXE_gitvane-daemon"),
+};
 const COPY_COMMAND: &str = "cp";
 const EXECUTABLE_MODE: u32 = 0o700;
 const RESOURCE_DIRECTORY: &str = "resources";

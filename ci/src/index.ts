@@ -121,7 +121,7 @@ const GPUI_CHECKSUM_FILE = `${GPUI_PACKAGE}.sha256`
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
 const DAEMON_BINARY = 'gitvane-daemon'
 const DAEMON_PROBE_TIMEOUT_SECONDS = '15'
-const MUSL_DAEMON_TEST_OPT_LEVEL = 'z'
+const SHIPPED_DAEMON_VARIABLE = 'GITVANE_SHIPPED_DAEMON'
 const MUSL_DAEMON_TEST_DEBUG = '0'
 const MUSL_DAEMON_TEST_STRIP = 'symbols'
 const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
@@ -789,11 +789,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return validator.directory('/bundle')
   }
 
-  private async nativeDaemonProbeArtifacts(source: Directory, nativeTarget: string, buildCommit: string): Promise<{ verifier: File, daemon: File }> {
+  private async nativeDaemonProbeArtifacts(source: Directory, nativeTarget: string, buildCommit: string, cargoJobs: number = AUTO_SIZING, bounded: (container: Container) => Container = container => container): Promise<{ verifier: File, daemon: File }> {
     const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
     const built = `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}`
     const { linkJobs } = await this.probedReleaseSizing(source)
-    const container = this.muslContainer(source, nativeTarget, nativeCache, await this.probedCargoJobs(source))
+    const container = bounded(this.muslContainer(source, nativeTarget, nativeCache, await this.probedCargoJobs(source, cargoJobs)))
       .with(withBuildCommit(buildCommit))
       .withExec(['sh', '-ec', [
         releaseDaemonPasses(nativeTarget, linkJobs, true),
@@ -842,12 +842,17 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const target = await this.nativeMuslTarget()
     const capacity = await this.engineCapacity(source)
     const jobs = sizeGate(capacity, cargoJobs).cargoJobs
-    const tests = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs)
-    return this.withRustcTokens(this.withLaneRunId(tests, runId), rustcTokens, MUSL_SHARD_RUSTC_TOKENS_VOLUME)
-      .withEnvVariable('CARGO_PROFILE_TEST_OPT_LEVEL', MUSL_DAEMON_TEST_OPT_LEVEL)
+    const bounded = (container: Container): Container => this.withRustcTokens(container, rustcTokens, MUSL_SHARD_RUSTC_TOKENS_VOLUME)
+    const shipped = (await this.nativeDaemonProbeArtifacts(source, target, '', jobs, bounded)).daemon
+    const container = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs)
+    const tests = bounded(this.withLaneRunId(container, runId))
+      .withEnvVariable(SHIPPED_DAEMON_VARIABLE, DAEMON_NATIVE_PROBE_TOOL)
       .withEnvVariable('CARGO_PROFILE_TEST_DEBUG', MUSL_DAEMON_TEST_DEBUG)
       .withEnvVariable('CARGO_PROFILE_TEST_STRIP', MUSL_DAEMON_TEST_STRIP)
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', ...MUSL_TEST_PACKAGES, '--target', target, ...[...MUSL_DAEMON_TESTS, DAEMON_ARTIFACT_SHARED_TYPES_TARGET, DAEMON_ARTIFACT_TEST].flatMap(name => ['--test', name]), '--no-run'])
+    await Promise.all([timedStep(`shipped-daemon-${target}`, () => shipped.sync()), timedStep(`daemon-test-build-${target}`, () => tests.sync())])
+    return tests
+      .withFile(DAEMON_NATIVE_PROBE_TOOL, shipped)
       .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', ...MUSL_TEST_PACKAGES, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_SHARED_TYPES, target))
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_REMOTE, target))

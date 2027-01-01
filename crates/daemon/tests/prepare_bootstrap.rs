@@ -6,7 +6,10 @@ use child::{finish, invoke, spawn};
 
 use std::path::Path;
 
-const DAEMON_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-daemon");
+const DAEMON_BINARY: &str = match option_env!("GITVANE_SHIPPED_DAEMON") {
+    Some(shipped) => shipped,
+    None => env!("CARGO_BIN_EXE_gitvane-daemon"),
+};
 
 #[test]
 fn preparation_flag_is_exclusive_with_probe_and_configuration_paths() {

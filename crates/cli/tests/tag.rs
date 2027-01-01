@@ -261,3 +261,23 @@ fn describe_prints_the_name_marks_a_dirty_tree_and_exits_like_git() {
     let abbreviated = &fixture.head.to_string()[..7];
     assert_eq!(String::from_utf8(marked.stdout).unwrap(), format!("v1.0-0-g{abbreviated}+\n"));
 }
+
+#[test]
+fn describe_names_several_revisions_and_marks_a_tree_it_cannot_read() {
+    let fixture = common::repository();
+    common::configure_identity(&fixture.repo);
+    let head = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.tag("v1.0", &head, &common::signature(), "release", false).unwrap();
+    let both = common::gv_in(&fixture.path, ["describe", "HEAD", "v1.0"]);
+    assert_eq!(String::from_utf8(both.stdout).unwrap(), "v1.0\nv1.0\n");
+    let unknown = common::gv_in(&fixture.path, ["describe", "HEAD", "absent"]);
+    assert_eq!(unknown.status.code(), Some(128));
+    assert_eq!(
+        String::from_utf8(unknown.stderr).unwrap(),
+        "fatal: Not a valid object name absent\n"
+    );
+    std::fs::write(fixture.repo.path().join("index"), "not an index").unwrap();
+    assert!(!common::gv_in(&fixture.path, ["describe", "--dirty"]).status.success());
+    let broken = common::gv_in(&fixture.path, ["describe", "--broken"]);
+    assert_eq!(String::from_utf8(broken.stdout).unwrap(), "v1.0-broken\n");
+}

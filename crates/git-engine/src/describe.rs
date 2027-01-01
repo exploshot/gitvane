@@ -10,6 +10,7 @@ use shared_errors::Error;
 use crate::git_environment::{optional_config, readable_repo_config};
 use crate::history_topology::{CommitGraphFile, ReplaceMap, Topology};
 use crate::log_text::{abbreviation_length, unique_abbreviation};
+use crate::name_rev::containing_name;
 use crate::repository::{git_err, open_repository};
 use crate::revision::revparse_peeled;
 use crate::status::dirty_workdir_paths_until;
@@ -18,13 +19,19 @@ use crate::wildmatch::{WildOptions, wildmatch};
 pub const DESCRIBE_OPERATION: &str = "describe";
 const DEFAULT_REVISION: &str = "HEAD";
 const TAG_REFS: &str = "refs/tags/*";
-const TAG_PREFIX: &[u8] = b"refs/tags/";
-const MAX_CANDIDATES: usize = 10;
+const ALL_REFS: &str = "refs/*";
+const REFS_PREFIX: &[u8] = b"refs/";
+const TAGS: &[u8] = b"tags/";
+const MATCHABLE: [&[u8]; 3] = [TAGS, b"heads/", b"remotes/"];
+const DEFAULT_CANDIDATES: u32 = 10;
+const MAX_CANDIDATES: u32 = 27;
+pub const DEFAULT_DIRTY_MARK: &str = "-dirty";
 const MIN_ABBREVIATION: usize = 4;
 const GLOB: WildOptions = WildOptions { path_name: false, fold_case: false };
 const NO_NAMES: &str = "No names found, cannot describe anything.";
 const LONG_WITHOUT_ABBREVIATION: &str = "options '--long' and '--abbrev=0' cannot be used together";
 const DIRTY_WITH_REVISION: &str = "option '--dirty' and commit-ishes cannot be used together";
+const BROKEN_WITH_REVISION: &str = "option '--broken' and commit-ishes cannot be used together";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DescribeSpec {
@@ -38,6 +45,10 @@ pub struct DescribeSpec {
     pub excluding: Vec<String>,
     pub dirty: Option<String>,
     pub first_parent: bool,
+    pub all: bool,
+    pub contains: bool,
+    pub candidates: Option<u32>,
+    pub broken: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,9 +59,12 @@ pub enum DescribeOutcome {
 
 pub(crate) struct TagRef {
     pub(crate) short: Vec<u8>,
+    pub(crate) path: String,
     pub(crate) commit: Oid,
+    pub(crate) is_tag: bool,
+    pub(crate) tagged: Option<i64>,
+    matchable: bool,
     label: String,
-    tagged: Option<i64>,
 }
 
 struct Candidate<'a> {
@@ -118,8 +132,13 @@ pub fn describe(
     if spec.long && spec.abbrev == Some(0) {
         return Ok(refused(LONG_WITHOUT_ABBREVIATION));
     }
-    if spec.dirty.is_some() && spec.revision.is_some() {
-        return Ok(refused(DIRTY_WITH_REVISION));
+    if spec.revision.is_some() {
+        if spec.dirty.is_some() {
+            return Ok(refused(DIRTY_WITH_REVISION));
+        }
+        if spec.broken.is_some() {
+            return Ok(refused(BROKEN_WITH_REVISION));
+        }
     }
     let repo = open_repository(repo_path)?;
     let revision = spec.revision.as_ref().map_or(DEFAULT_REVISION, String::as_str);
@@ -132,48 +151,94 @@ pub fn describe(
     };
     let config = readable_repo_config(&repo, DESCRIBE_OPERATION)?;
     let abbreviation = abbreviation_length(&repo, &config)?;
-    let tags = load_tags(&repo, checkpoint)?;
-    let name = match name_commit(&repo, &tags, oid, spec, abbreviation, checkpoint)? {
+    let refs = load_tags(&repo, spec.all, checkpoint)?;
+    if spec.contains {
+        return name_containing(&repo, &refs, oid, spec, abbreviation, checkpoint);
+    }
+    let name = match name_commit(&repo, &refs, oid, spec, abbreviation, checkpoint)? {
         DescribeOutcome::Described(name) => name,
         refusal @ DescribeOutcome::Refused(_) => return Ok(refusal),
     };
-    let Some(mark) = &spec.dirty else { return Ok(DescribeOutcome::Described(name)) };
-    let changed = dirty_workdir_paths_until(&repo, false, true, checkpoint)?;
-    Ok(DescribeOutcome::Described(if changed.is_empty() { name } else { name + mark }))
+    if spec.dirty.is_none() && spec.broken.is_none() {
+        return Ok(DescribeOutcome::Described(name));
+    }
+    let mark = match dirty_workdir_paths_until(&repo, false, true, checkpoint) {
+        Ok(changed) if changed.is_empty() => None,
+        Ok(_) => Some(spec.dirty.as_ref().map_or(DEFAULT_DIRTY_MARK, String::as_str)),
+        Err(error) => {
+            checkpoint()?;
+            match &spec.broken {
+                Some(mark) => Some(mark.as_str()),
+                None => return Err(error),
+            }
+        }
+    };
+    Ok(DescribeOutcome::Described(match mark {
+        Some(mark) => name + mark,
+        None => name,
+    }))
+}
+
+fn name_containing(
+    repo: &Repository,
+    refs: &[TagRef],
+    oid: Oid,
+    spec: &DescribeSpec,
+    abbreviation: usize,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<DescribeOutcome, Error> {
+    let tips: Vec<&TagRef> =
+        refs.iter().filter(|found| spec.all || selected(found, spec)).collect();
+    Ok(match containing_name(repo, &tips, oid, spec.all, checkpoint)? {
+        Some(name) => DescribeOutcome::Described(name),
+        None if spec.always => {
+            let odb = repo.odb().map_err(describe_error)?;
+            DescribeOutcome::Described(unique_abbreviation(&odb, oid, abbreviation)?)
+        }
+        None => refused(&format!("cannot describe '{oid}'")),
+    })
 }
 
 pub(crate) fn load_tags(
     repo: &Repository,
+    all: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<TagRef>, Error> {
     let mut tags = Vec::new();
-    for reference in repo.references_glob(TAG_REFS).map_err(describe_error)? {
+    let glob = if all { ALL_REFS } else { TAG_REFS };
+    for reference in repo.references_glob(glob).map_err(describe_error)? {
         checkpoint()?;
         let reference = reference.map_err(describe_error)?;
-        let Some(short) = reference.name_bytes().strip_prefix(TAG_PREFIX) else { continue };
+        let Some(full) = reference.name_bytes().strip_prefix(REFS_PREFIX) else { continue };
         let Some(mut object) = tagged_object(repo, &reference)? else {
-            tracing::warn!(tag = %String::from_utf8_lossy(short), "tag points at a missing object");
+            tracing::warn!(tag = %String::from_utf8_lossy(full), "tag points at a missing object");
             continue;
         };
-        let (label, tagged) = match object.as_tag() {
-            Some(tag) => (
-                String::from_utf8_lossy(tag.name_bytes()).into_owned(),
-                Some(match tag.tagger() {
-                    Some(tagger) => tagger.when().seconds(),
-                    None => 0,
-                }),
-            ),
-            None => (String::from_utf8_lossy(short).into_owned(), None),
+        let path = String::from_utf8_lossy(full).into_owned();
+        let subject = MATCHABLE.iter().find_map(|prefix| full.strip_prefix(*prefix));
+        let matchable = subject.is_some();
+        let short = subject.map_or(full, |subject| subject).to_vec();
+        let is_tag = full.starts_with(TAGS);
+        let annotation = object.as_tag().filter(|_| is_tag).map(|tag| {
+            let name = String::from_utf8_lossy(tag.name_bytes()).into_owned();
+            (name, tag.tagger().map_or(0, |tagger| tagger.when().seconds()))
+        });
+        let (label, tagged) = match annotation {
+            Some((name, date)) if all => (format!("tags/{name}"), Some(date)),
+            Some((name, date)) => (name, Some(date)),
+            None if all => (path.clone(), None),
+            None => (String::from_utf8_lossy(&short).into_owned(), None),
         };
         while let Some(tag) = object.as_tag() {
             let Some(next) = optional_config(tag.target(), DESCRIBE_OPERATION)? else { break };
             object = next;
         }
         if object.kind() == Some(ObjectType::Commit) {
-            tags.push(TagRef { short: short.to_vec(), commit: object.id(), label, tagged });
+            let commit = object.id();
+            tags.push(TagRef { short, path, commit, is_tag, tagged, matchable, label });
         }
     }
-    tags.sort_by(|left, right| left.short.cmp(&right.short));
+    tags.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(tags)
 }
 
@@ -190,19 +255,23 @@ fn tagged_object<'repo>(
 
 fn names_by_commit<'a>(tags: &'a [TagRef], spec: &DescribeSpec) -> HashMap<Oid, &'a TagRef> {
     let mut names: HashMap<Oid, &TagRef> = HashMap::new();
-    for tag in tags {
-        let matches = |pattern: &String| wildmatch(pattern.as_bytes(), &tag.short, GLOB);
-        if spec.excluding.iter().any(matches)
-            || (!spec.matching.is_empty() && !spec.matching.iter().any(matches))
-        {
-            continue;
-        }
+    for tag in tags.iter().filter(|tag| selected(tag, spec)) {
         let held = names.entry(tag.commit).or_insert(tag);
-        if tag.tagged > held.tagged {
+        if (tag.tagged, tag.is_tag) > (held.tagged, held.is_tag) {
             *held = tag;
         }
     }
     names
+}
+
+fn selected(found: &TagRef, spec: &DescribeSpec) -> bool {
+    if spec.matching.is_empty() && spec.excluding.is_empty() {
+        return true;
+    }
+    let matches = |pattern: &String| wildmatch(pattern.as_bytes(), &found.short, GLOB);
+    found.matchable
+        && !spec.excluding.iter().any(matches)
+        && (spec.matching.is_empty() || spec.matching.iter().any(matches))
 }
 
 pub(crate) fn name_commit(
@@ -229,7 +298,7 @@ pub(crate) fn name_commit(
             unique_abbreviation(&odb, oid, length)?
         )))
     };
-    let usable = |tag: &TagRef| spec.tags || tag.tagged.is_some();
+    let usable = |tag: &TagRef| spec.all || spec.tags || tag.tagged.is_some();
     if let Some(tag) = names.get(&oid).filter(|tag| usable(tag)) {
         return if spec.long {
             suffixed(&tag.label, 0)
@@ -237,7 +306,8 @@ pub(crate) fn name_commit(
             Ok(DescribeOutcome::Described(tag.label.clone()))
         };
     }
-    if spec.exact_match {
+    let limit = spec.candidates.map_or(DEFAULT_CANDIDATES, |limit| limit.min(MAX_CANDIDATES));
+    if spec.exact_match || limit == 0 {
         return Ok(refused(&format!("no tag exactly matches '{oid}'")));
     }
 
@@ -255,7 +325,7 @@ pub(crate) fn name_commit(
     let mut unannotated = false;
     while let Some((current, mut flags)) = walk.pop() {
         checkpoint()?;
-        if candidates.len() == MAX_CANDIDATES
+        if candidates.len() == limit as usize
             || (!candidates.is_empty() && candidates.len() == names.len())
         {
             walk.queue.push((i64::MAX, Reverse(0), current));
@@ -326,6 +396,6 @@ fn refused(reason: &str) -> DescribeOutcome {
     DescribeOutcome::Refused(reason.to_owned())
 }
 
-fn describe_error(error: git2::Error) -> Error {
+pub(crate) fn describe_error(error: git2::Error) -> Error {
     git_err(DESCRIBE_OPERATION, error)
 }

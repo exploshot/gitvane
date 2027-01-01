@@ -447,7 +447,7 @@ impl<'a> ExportSubstitution<'a> {
         if let Some(tags) = self.tags.get() {
             return Ok(tags);
         }
-        let tags = load_tags(self.log.repo, self.checkpoint)?;
+        let tags = load_tags(self.log.repo, false, self.checkpoint)?;
         Ok(self.tags.get_or_init(|| tags))
     }
 }

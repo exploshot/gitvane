@@ -491,3 +491,42 @@ fn describe_counts_a_merged_history_older_than_the_tagged_line() {
         git_engine::DescribeOutcome::Described(format!("v1-3-g{abbreviated}"))
     );
 }
+
+#[test]
+fn describe_uses_every_ref_or_the_tag_that_contains_a_commit() {
+    let fixture = Fixture::new("tag-describe-refs");
+    let tree = fixture.repo.find_commit(fixture.head_oid).unwrap().tree().unwrap();
+    let commit = |seconds, parents: &[&git2::Commit<'_>]| {
+        let time = git2::Time::new(seconds, 0);
+        let signature = git2::Signature::new(TAGGER_NAME, TAGGER_EMAIL, &time).unwrap();
+        let oid = fixture
+            .repo
+            .commit(None, &signature, &signature, &seconds.to_string(), &tree, parents)
+            .unwrap();
+        fixture.repo.find_commit(oid).unwrap()
+    };
+    let root = commit(100, &[]);
+    let side = commit(200, &[&root]);
+    let main = commit(300, &[&root]);
+    let merge = commit(400, &[&main, &side]);
+    let tip = commit(500, &[&merge]);
+    let tagger = git2::Signature::now(TAGGER_NAME, TAGGER_EMAIL).unwrap();
+    fixture.repo.tag("v2", tip.as_object(), &tagger, ANNOTATION_MESSAGE, false).unwrap();
+    fixture.repo.reference("refs/heads/topic", side.id(), true, "topic").unwrap();
+    let run = |revision: git2::Oid, spec: git_engine::DescribeSpec| {
+        let spec = git_engine::DescribeSpec { revision: Some(revision.to_string()), ..spec };
+        git_engine::describe(fixture.path(), &spec, &|| Ok(())).unwrap()
+    };
+    let named = |name: &str| git_engine::DescribeOutcome::Described(name.to_owned());
+    let spec = git_engine::DescribeSpec::default();
+    let all = git_engine::DescribeSpec { all: true, ..spec.clone() };
+    assert_eq!(run(side.id(), all), named("heads/topic"));
+    let contains = git_engine::DescribeSpec { contains: true, ..spec.clone() };
+    assert_eq!(run(tip.id(), contains.clone()), named("v2^0"));
+    assert_eq!(run(main.id(), contains.clone()), named("v2~2"));
+    assert_eq!(run(side.id(), contains.clone()), named("v2~1^2"));
+    assert_eq!(run(root.id(), contains), named("v2~3"));
+    let none = git_engine::DescribeSpec { candidates: Some(0), ..spec };
+    assert!(matches!(run(merge.id(), none), git_engine::DescribeOutcome::Refused(reason)
+        if reason.starts_with("no tag exactly matches")));
+}

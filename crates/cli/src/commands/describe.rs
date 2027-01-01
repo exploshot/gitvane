@@ -1,14 +1,18 @@
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use clap::Args;
-use git_engine::{DESCRIBE_OPERATION, DescribeOutcome, DescribeSpec};
+use git_engine::{DEFAULT_DIRTY_MARK, DESCRIBE_OPERATION, DescribeOutcome, DescribeSpec};
 use shared_errors::Error;
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = DESCRIBE_OPERATION;
 const REFUSAL_EXIT: u8 = 128;
-const DEFAULT_DIRTY_MARK: &str = "-dirty";
-const REVISION_HELP: &str = "Revision to name; HEAD when left out";
+const DEFAULT_BROKEN_MARK: &str = "-broken";
+const REVISION_HELP: &str = "Revisions to name, one line each; HEAD when left out";
+const ALL_HELP: &str = "Use every ref, not only tags";
+const CONTAINS_HELP: &str = "Name each commit after a tag that contains it";
+const CANDIDATES_HELP: &str = "Compare at most N tags; 0 accepts only a tag on the commit itself";
+const BROKEN_HELP: &str = "Append a mark when the changes cannot be read";
 const TAGS_HELP: &str = "Use lightweight tags too";
 const ALWAYS_HELP: &str = "Print the abbreviated commit ID when no tag fits";
 const LONG_HELP: &str = "Always print tag, distance and commit ID";
@@ -22,7 +26,7 @@ const FIRST_PARENT_HELP: &str = "Follow only the first parent of merge commits";
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct DescribeArgs {
     #[arg(value_name = "REVISION", help = REVISION_HELP, value_parser = crate::parse_text)]
-    pub revision: Option<String>,
+    pub revision: Vec<String>,
     #[arg(long, help = TAGS_HELP)]
     pub tags: bool,
     #[arg(long, help = ALWAYS_HELP)]
@@ -49,6 +53,22 @@ pub struct DescribeArgs {
     pub dirty: Option<String>,
     #[arg(long, help = FIRST_PARENT_HELP)]
     pub first_parent: bool,
+    #[arg(long, help = ALL_HELP)]
+    pub all: bool,
+    #[arg(long, help = CONTAINS_HELP)]
+    pub contains: bool,
+    #[arg(long, value_name = "N", help = CANDIDATES_HELP)]
+    pub candidates: Option<u32>,
+    #[arg(
+        long,
+        value_name = "MARK",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = DEFAULT_BROKEN_MARK,
+        help = BROKEN_HELP,
+        value_parser = crate::parse_text
+    )]
+    pub broken: Option<String>,
 }
 
 pub async fn run(target: &Target, args: DescribeArgs) -> Result<Output, Failure> {
@@ -63,9 +83,13 @@ pub async fn run(target: &Target, args: DescribeArgs) -> Result<Output, Failure>
         excluding,
         dirty,
         first_parent,
+        all,
+        contains,
+        candidates,
+        broken,
     } = args;
-    let spec = DescribeSpec {
-        revision,
+    let mut spec = DescribeSpec {
+        revision: None,
         tags,
         always,
         long,
@@ -75,18 +99,37 @@ pub async fn run(target: &Target, args: DescribeArgs) -> Result<Output, Failure>
         excluding,
         dirty,
         first_parent,
+        all,
+        contains,
+        candidates,
+        broken,
     };
-    match target.read(ReadOperation::Describe { spec }).await?.into_describe()? {
-        DescribeOutcome::Described(name) => {
-            let text = format!("{name}\n");
-            Output::new(COMMAND, &OperationResult { operation: COMMAND, data: name }, text)
+    let revisions =
+        if revision.is_empty() { vec![None] } else { revision.into_iter().map(Some).collect() };
+    let mut names = Vec::with_capacity(revisions.len());
+    let mut text = String::new();
+    for revision in revisions {
+        spec.revision = revision;
+        let read = ReadOperation::Describe { spec: spec.clone() };
+        match target.read(read).await?.into_describe()? {
+            DescribeOutcome::Described(name) => {
+                text.push_str(&name);
+                text.push('\n');
+                names.push(name);
+            }
+            DescribeOutcome::Refused(reason) => {
+                return Err(Error::GitExit {
+                    operation: DESCRIBE_OPERATION,
+                    exit_code: REFUSAL_EXIT,
+                    stdout: text,
+                    stderr: format!("fatal: {reason}\n"),
+                }
+                .into());
+            }
         }
-        DescribeOutcome::Refused(reason) => Err(Error::GitExit {
-            operation: DESCRIBE_OPERATION,
-            exit_code: REFUSAL_EXIT,
-            stdout: String::new(),
-            stderr: format!("fatal: {reason}\n"),
-        }
-        .into()),
+    }
+    match names.as_slice() {
+        [name] => Output::new(COMMAND, &OperationResult { operation: COMMAND, data: name }, text),
+        _ => Output::new(COMMAND, &OperationResult { operation: COMMAND, data: &names }, text),
     }
 }

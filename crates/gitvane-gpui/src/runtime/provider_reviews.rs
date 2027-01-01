@@ -358,10 +358,7 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn linked_provider(
-        &self,
-        path: PathBuf,
-    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderKind)>> {
+    pub fn linked_provider(&self, path: PathBuf) -> RuntimeFuture<Option<ProviderLink>> {
         let providers = self.providers.clone();
         self.on_session(move |session| async move {
             let Some(providers) = providers else {

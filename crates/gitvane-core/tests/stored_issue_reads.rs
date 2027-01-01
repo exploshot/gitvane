@@ -211,6 +211,6 @@ async fn a_locked_keychain_still_shows_the_stored_issue_list_of_a_checkout() {
     let link = live_or_stored_link(&environment, checkout.into()).await.expect("stored link");
 
     let listed = page.map(|(shown, ..)| shown.full_path);
-    let linked = link.map(|(shown, _)| shown.full_path);
+    let linked = link.filter(|link| !link.live).map(|link| link.repository.full_path);
     assert_eq!((listed, linked), (Some(repository.full_path.clone()), Some(repository.full_path)));
 }

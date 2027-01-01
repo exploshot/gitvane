@@ -265,13 +265,9 @@ async fn map_connected(
     let Some(account) =
         listing.accounts.iter().find(|view| view.provider_account_id == linked.provider_account_id)
     else {
-        let refused = listing.unavailable.iter().any(|entry| {
-            entry.credential_store_reason.is_some()
-                && entry.provider_account_id.as_deref() == Some(linked.provider_account_id.as_str())
-        });
         let waiting =
             environment.provider().listed_account(&linked.provider_account_id).await?.is_some();
-        let reason = if refused || waiting {
+        let reason = if waiting {
             NotLinkedReason::CredentialStoreUnavailable
         } else {
             NotLinkedReason::UnconnectedAccount
@@ -563,16 +559,30 @@ async fn stored_link(
     }
 }
 
+#[derive(Debug)]
+pub struct ProviderLink {
+    pub repository: ProviderRepository,
+    pub kind: ProviderKind,
+    pub live: bool,
+}
+
 pub async fn live_or_stored_link(
     environment: &ProviderEnvironment,
     source: RepositorySource,
-) -> Result<Option<(ProviderRepository, ProviderKind)>> {
-    let Some(repository) = resolve_linked_repository(environment, source.clone()).await? else {
-        let stored = stored_link(environment, &source).await?;
-        return Ok(stored.map(|cached| (cached.repository, cached.kind)));
+) -> Result<Option<ProviderLink>> {
+    let stored = stored_link(environment, &source).await?;
+    if let Some(cached) = &stored {
+        environment.provider().await_running_restore(&cached.repository.connection_id).await;
+    }
+    let Some(repository) = resolve_linked_repository(environment, source).await? else {
+        return Ok(stored.map(|cached| ProviderLink {
+            repository: cached.repository,
+            kind: cached.kind,
+            live: false,
+        }));
     };
     let connection = environment.provider().connection(&repository.connection_id).await?;
-    Ok(Some((repository, connection.account.kind)))
+    Ok(Some(ProviderLink { repository, kind: connection.account.kind, live: true }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

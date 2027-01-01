@@ -789,7 +789,7 @@ impl ProviderService {
         Ok(())
     }
 
-    async fn await_running_restore(&self, connection_id: &str) {
+    pub(crate) async fn await_running_restore(&self, connection_id: &str) {
         let known = self.state.lock().await.connections.contains_key(connection_id);
         if !known {
             drop(self.restore_lock.lock().await);
@@ -935,12 +935,12 @@ impl ProviderService {
         &self,
         connection_id: &str,
     ) -> Option<CredentialStoreUnavailableReason> {
-        let restoring = self.restore_lock.try_lock().is_err();
         let state = self.state.lock().await;
         match state.credential_unavailable.get(connection_id) {
             Some(reason) => Some(*reason),
-            None => (restoring && !state.connections.contains_key(connection_id))
-                .then_some(CredentialStoreUnavailableReason::Slow),
+            None => (state.restore_mutations.is_some()
+                && !state.connections.contains_key(connection_id))
+            .then_some(CredentialStoreUnavailableReason::Slow),
         }
     }
 

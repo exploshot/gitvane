@@ -102,7 +102,7 @@ use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
 use gitvane_core::repository_pull_requests::{
-    BranchProtection, NotLinkedReason, RepositoryPullRequests, RepositorySource,
+    BranchProtection, NotLinkedReason, ProviderLink, RepositoryPullRequests, RepositorySource,
     cached_pull_request_reference, live_or_stored_link, load_repository_pull_requests,
     load_repository_pull_requests_page, remote_branch_protection, repository_ci_insights,
     resolve_linked_repository, stored_or_resolved_repository, stored_pull_request,

@@ -262,6 +262,11 @@ impl RepositoryView {
         if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
             self.load_integrations(cx);
         }
+        match self.subview {
+            RepositorySubview::Issues => self.refresh_issues(cx),
+            RepositorySubview::Ci if self.ci.model.session.is_none() => self.show_ci(cx),
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -278,13 +283,14 @@ impl RepositoryView {
                 Ok(linked) => {
                     let origin = linked
                         .as_ref()
-                        .map(|(repository, kind)| {
-                            AvatarOrigin::for_connection(*kind, &repository.web_url)
+                        .filter(|link| link.live)
+                        .map(|link| {
+                            AvatarOrigin::for_connection(link.kind, &link.repository.web_url)
                         })
                         .filter(AvatarOrigin::is_github);
                     let github = origin.is_some();
                     if view.graph.set_picture_origin(generation, origin) {
-                        view.settings.set_provider(linked);
+                        view.settings.set_provider(linked.map(|link| (link.repository, link.kind)));
                         cx.notify();
                         if github {
                             view.resolve_account_emails(generation, cx);

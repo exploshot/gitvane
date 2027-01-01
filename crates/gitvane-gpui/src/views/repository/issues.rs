@@ -371,9 +371,9 @@ impl RepositoryView {
         let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
         self.spawn_loading(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(Some((repository, kind))) if view.issues.provider_current(generation) => {
-                    view.issues.set_provider_origin(kind);
-                    view.read_provider_page(generation, repository, None, cx);
+                Ok(Some(link)) if view.issues.provider_current(generation) => {
+                    view.issues.set_provider_origin(link.kind);
+                    view.read_provider_page(generation, link.repository, None, cx);
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => {
@@ -760,10 +760,11 @@ impl RepositoryView {
         let reading = async move {
             match number {
                 Some(number) => {
-                    let (repository, _) = runtime
+                    let repository = runtime
                         .linked_provider(path.clone())
                         .await?
-                        .ok_or(Error::RepositoryProviderNotLinked)?;
+                        .ok_or(Error::RepositoryProviderNotLinked)?
+                        .repository;
                     let reference = runtime.provider_reference(path, number, false, None).await?;
                     let issue = referenced_issue(reference)
                         .ok_or(Error::ProviderIssueIsPullRequest { number })?;

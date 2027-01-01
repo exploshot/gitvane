@@ -2756,23 +2756,11 @@ fn update_pushed_tracking_refs(
     destination_ref: &str,
     oid: Oid,
 ) -> Result<(), Error> {
-    let refspecs = config_values(
-        &repo.config().map_err(|error| git_err(OP_PUSH, error))?,
-        &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
-    )?;
-    if excluded_by_refspecs(&refspecs, destination_ref) {
-        return Ok(());
-    }
-    let change = OpenChange::begin(OP_PUSH)?;
-    for refspec in refspecs {
-        let Some(tracking_ref) = pushed_tracking_ref(&refspec, destination_ref) else {
-            continue;
-        };
-        repo.reference(&tracking_ref, oid, true, OP_PUSH)
-            .map_err(|error| git_err(OP_PUSH, error))?;
-    }
-    change.complete();
-    Ok(())
+    for_each_pushed_tracking_ref(repo, remote_name, destination_ref, |tracking_ref| {
+        repo.reference(tracking_ref, oid, true, OP_PUSH)
+            .map(drop)
+            .map_err(|error| git_err(OP_PUSH, error))
+    })
 }
 
 fn remove_deleted_tracking_refs(
@@ -2780,6 +2768,23 @@ fn remove_deleted_tracking_refs(
     remote_name: &str,
     destination_ref: &str,
     environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    for_each_pushed_tracking_ref(repo, remote_name, destination_ref, |tracking_ref| {
+        match repo.find_reference(tracking_ref) {
+            Ok(reference) => {
+                crate::ref_transaction::delete_reference(repo, &reference, environment)
+            }
+            Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+            Err(error) => Err(git_err(OP_PUSH, error)),
+        }
+    })
+}
+
+fn for_each_pushed_tracking_ref(
+    repo: &Repository,
+    remote_name: &str,
+    destination_ref: &str,
+    mut apply: impl FnMut(&str) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let refspecs = config_values(
         &repo.config().map_err(|error| git_err(OP_PUSH, error))?,
@@ -2793,13 +2798,7 @@ fn remove_deleted_tracking_refs(
         let Some(tracking_ref) = pushed_tracking_ref(&refspec, destination_ref) else {
             continue;
         };
-        match repo.find_reference(&tracking_ref) {
-            Ok(reference) => {
-                crate::ref_transaction::delete_reference(repo, &reference, environment)?
-            }
-            Err(error) if error.code() == ErrorCode::NotFound => {}
-            Err(error) => return Err(git_err(OP_PUSH, error)),
-        }
+        apply(&tracking_ref)?;
     }
     change.complete();
     Ok(())

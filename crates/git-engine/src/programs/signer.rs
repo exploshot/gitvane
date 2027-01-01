@@ -171,21 +171,11 @@ impl Signer {
                 let output = run(
                     repo,
                     policy,
-                    Program {
-                        role: ProgramRole::Signer,
-                        configured_by: SSH_DEFAULT_KEY_COMMAND.to_owned(),
-                        invocation: Invocation::Shell { script: command, arguments: Vec::new() },
+                    signer_program(
+                        SSH_DEFAULT_KEY_COMMAND.to_owned(),
+                        Invocation::Shell { script: command, arguments: Vec::new() },
                         directory,
-                        environment: Vec::new(),
-                        input: None,
-                        limits: ProgramLimits {
-                            stdout: OUTPUT_LIMIT_BYTES,
-                            stderr: OUTPUT_LIMIT_BYTES,
-                            time: None,
-                        },
-                        force_index_file: false,
-                        merge_stdout_into_stderr: false,
-                    },
+                    ),
                     checkpoint,
                 )?;
                 if !output.status.success() {
@@ -218,25 +208,18 @@ impl Signer {
             repo,
             policy,
             Program {
-                role: ProgramRole::Signer,
-                configured_by: self.program.clone(),
-                invocation: Invocation::Direct {
-                    program: OsStr::new(&self.program),
-                    arguments: ["--status-fd=2", "-bsau", &key]
-                        .into_iter()
-                        .map(OsString::from)
-                        .collect(),
-                },
-                directory,
-                environment: Vec::new(),
                 input: Some(payload),
-                limits: ProgramLimits {
-                    stdout: OUTPUT_LIMIT_BYTES,
-                    stderr: OUTPUT_LIMIT_BYTES,
-                    time: None,
-                },
-                force_index_file: false,
-                merge_stdout_into_stderr: false,
+                ..signer_program(
+                    self.program.clone(),
+                    Invocation::Direct {
+                        program: OsStr::new(&self.program),
+                        arguments: ["--status-fd=2", "-bsau", &key]
+                            .into_iter()
+                            .map(OsString::from)
+                            .collect(),
+                    },
+                    directory,
+                )
             },
             checkpoint,
         )?;
@@ -300,21 +283,11 @@ impl Signer {
         let output = run(
             repo,
             policy,
-            Program {
-                role: ProgramRole::Signer,
-                configured_by: self.program.clone(),
-                invocation: Invocation::Direct { program: OsStr::new(&self.program), arguments },
+            signer_program(
+                self.program.clone(),
+                Invocation::Direct { program: OsStr::new(&self.program), arguments },
                 directory,
-                environment: Vec::new(),
-                input: None,
-                limits: ProgramLimits {
-                    stdout: OUTPUT_LIMIT_BYTES,
-                    stderr: OUTPUT_LIMIT_BYTES,
-                    time: None,
-                },
-                force_index_file: false,
-                merge_stdout_into_stderr: false,
-            },
+            ),
             checkpoint,
         )?;
         let failed =
@@ -325,6 +298,28 @@ impl Signer {
         std::fs::read(private.join(SIGNATURE_FILE))
             .map(|signature| strip_cr_before_lf(&signature))
             .map_err(|error| failed(error.to_string()))
+    }
+}
+
+fn signer_program<'a>(
+    configured_by: String,
+    invocation: Invocation<'a>,
+    directory: &'a Path,
+) -> Program<'a> {
+    Program {
+        role: ProgramRole::Signer,
+        configured_by,
+        invocation,
+        directory,
+        environment: Vec::new(),
+        input: None,
+        limits: ProgramLimits {
+            stdout: OUTPUT_LIMIT_BYTES,
+            stderr: OUTPUT_LIMIT_BYTES,
+            time: None,
+        },
+        force_index_file: false,
+        merge_stdout_into_stderr: false,
     }
 }
 

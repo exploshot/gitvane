@@ -45,6 +45,8 @@ pub struct AgentRunChangedCommit {
     pub short_id: String,
     pub subject: String,
     pub committed_at_ms: i64,
+    #[serde(default)]
+    pub files: Vec<AgentRunChangedFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

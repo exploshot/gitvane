@@ -53,16 +53,32 @@ fn command_rows(commands: &[ReadableLine]) -> impl Iterator<Item = ActivityRow> 
     })
 }
 
-fn file_rows<'a>(worked: &AgentWork<'a>) -> impl Iterator<Item = ActivityRow> + 'a {
-    let files = worked.files;
-    let shown = files.iter().take(theme::AGENT_ACTIVITY_MAX_ENTRIES).map(|file| {
+fn uncommitted_file_rows<'a>(
+    worked: &AgentWork<'a>,
+) -> impl Iterator<Item = ActivityRow> + use<'a> {
+    let commits = worked.commits;
+    let committed = |file: &AgentRunChangedFile| {
+        commits.iter().any(|commit| commit.files.iter().any(|known| known.path == file.path))
+    };
+    let left: Vec<&AgentRunChangedFile> =
+        worked.files.iter().filter(|file| !committed(file)).collect();
+    let covered = (worked.files.len() - left.len()) as u64;
+    file_rows(left, worked.total_files.saturating_sub(covered), None)
+}
+
+fn file_rows<'a>(
+    files: Vec<&'a AgentRunChangedFile>,
+    total: u64,
+    at_ms: Option<i64>,
+) -> impl Iterator<Item = ActivityRow> + use<'a> {
+    let listed = files.len().min(theme::AGENT_ACTIVITY_MAX_ENTRIES) as u64;
+    let shown = files.into_iter().take(theme::AGENT_ACTIVITY_MAX_ENTRIES).map(|file| {
         let counts = file.added.zip(file.removed);
         copy::agent_activity_file(&escape_control(&file.path), counts)
     });
-    let listed = files.len().min(theme::AGENT_ACTIVITY_MAX_ENTRIES) as u64;
-    let hidden = worked.total_files.saturating_sub(listed);
+    let hidden = total.saturating_sub(listed);
     let more = (hidden > 0).then(|| copy::agent_changes_more(hidden));
-    shown.chain(more).map(|text| ActivityRow { kind: ActivityKind::File, at_ms: None, text })
+    shown.chain(more).map(move |text| ActivityRow { kind: ActivityKind::File, at_ms, text })
 }
 
 pub fn bus_sender(entry: &BusConversationEntry) -> String {
@@ -208,11 +224,14 @@ pub fn activity_rows<'a>(
         ),
     });
     let older = worked.commits.len().saturating_sub(theme::AGENT_ACTIVITY_MAX_ENTRIES);
-    let committed = worked.commits.iter().skip(older).map(|commit| ActivityRow {
-        kind: ActivityKind::Commit,
-        at_ms: Some(commit.committed_at_ms),
-        text: copy::agent_activity_commit(&commit.short_id, &commit.subject),
-    });
+    let committed =
+        worked.commits.iter().skip(older).flat_map(|commit| {
+            let at_ms = Some(commit.committed_at_ms);
+            let text = copy::agent_activity_commit(&commit.short_id, &commit.subject);
+            let files = commit.files.iter().collect();
+            std::iter::once(ActivityRow { kind: ActivityKind::Commit, at_ms, text })
+                .chain(file_rows(files, commit.files.len() as u64, at_ms))
+        });
     let mut rows: Vec<ActivityRow> = Vec::new();
     let prepared = prepared_row(detail);
     let untimed_at = working.or(prepared.as_ref().and_then(|row| row.at_ms));
@@ -223,10 +242,12 @@ pub fn activity_rows<'a>(
         .chain(said)
         .chain(failed)
         .chain(command_rows(worked.commands))
-        .chain(file_rows(worked))
         .chain(committed)
+        .chain(uncommitted_file_rows(worked))
     {
-        if !rows.iter().any(|known| known.kind == row.kind && known.text == row.text) {
+        if row.kind == ActivityKind::File
+            || !rows.iter().any(|known| known.kind == row.kind && known.text == row.text)
+        {
             rows.push(row);
         }
     }

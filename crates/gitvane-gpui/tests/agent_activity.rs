@@ -2,8 +2,11 @@ use gitvane_gpui::model::{
     ActivityKind, AgentWork, ChangesTarget, RunControl, activity_rows, changes_target,
     cli_exit_reason, run_controls,
 };
+use shared_types::DiffFileStatus;
 use shared_types::agent_history::{AgentEgressDenial, AgentRunDetail};
-use shared_types::agent_run_changes::{AgentRunChangeSet, AgentRunChangedCommit};
+use shared_types::agent_run_changes::{
+    AgentRunChangeSet, AgentRunChangedCommit, AgentRunChangedFile,
+};
 use shared_types::agent_runtime::{AgentRunStep, RunAttempt, RunFailure};
 use shared_types::agent_tooling::{
     ToolCallRecord, ToolCallRecordInput, ToolDecision, ToolDecisionSource,
@@ -215,6 +218,7 @@ fn change_set() -> AgentRunChangeSet {
             short_id: "head".to_owned(),
             subject: "Add a file".to_owned(),
             committed_at_ms: 1,
+            files: Vec::new(),
         }],
         commits_cut: false,
         files: Vec::new(),
@@ -237,6 +241,36 @@ fn a_commit_of_the_run_is_a_row_before_the_end() {
             .collect();
 
     assert_eq!(kinds, [ActivityKind::Commit, ActivityKind::Stopped]);
+}
+
+#[test]
+fn each_turn_lists_only_the_files_of_its_own_commit() {
+    let detail = detail(RunState::Cancelled, &[RunStepKind::Execution], &[]);
+    let file = |path: &str| AgentRunChangedFile {
+        path: path.to_owned(),
+        status: DiffFileStatus::Modified,
+        added: None,
+        removed: None,
+        binary: false,
+    };
+    let turn = |path: &str, at_ms| AgentRunChangedCommit {
+        files: vec![file(path)],
+        committed_at_ms: at_ms,
+        ..change_set().commits.remove(0)
+    };
+    let commits = [turn("one", 1), turn("two", 2)];
+    let files = [file("one"), file("two")];
+    let worked =
+        AgentWork { commits: &commits, files: &files, total_files: 2, ..AgentWork::default() };
+    let rows = activity_rows(&detail, [], [], &worked);
+    let listed: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.kind == ActivityKind::File)
+        .map(|row| row.text.as_str())
+        .collect();
+
+    assert_eq!(listed, ["one", "two"]);
+    assert_eq!(rows[1].kind, ActivityKind::File);
 }
 
 #[test]

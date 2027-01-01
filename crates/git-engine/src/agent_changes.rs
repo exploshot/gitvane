@@ -5,7 +5,7 @@ use git2::{Diff, Oid, Repository};
 use shared_errors::Error;
 use shared_types::agent_run_changes::{
     AgentRunChangeSet, AgentRunChangedCommit, AgentRunChanges, AgentRunChangesUnavailable,
-    MAX_CHANGED_COMMITS, MAX_CHANGED_SUBJECT_BYTES,
+    MAX_CHANGED_COMMITS, MAX_CHANGED_FILES, MAX_CHANGED_SUBJECT_BYTES,
 };
 use shared_types::text_safety::escape_control;
 
@@ -166,6 +166,7 @@ fn commits_since(
     walk.hide(start).map_err(failed)?;
     walk.simplify_first_parent().map_err(failed)?;
     let mut commits = Vec::new();
+    let mut listed = 0;
     for oid in walk {
         checkpoint()?;
         if commits.len() == MAX_CHANGED_COMMITS {
@@ -177,7 +178,13 @@ fn commits_since(
         let mut subject = escape_control(&summary);
         subject.truncate(subject.floor_char_boundary(MAX_CHANGED_SUBJECT_BYTES));
         let oid = commit.id().to_string();
+        let parent = commit.parent_ids().next().map(|parent| parent.to_string());
+        let diff = tree_diff(repo, parent.as_deref(), &oid, true)?;
+        let (mut files, _) = changed_files(repo, &diff, false, &is_internal, checkpoint)?;
+        files.truncate(MAX_CHANGED_FILES - listed);
+        listed += files.len();
         commits.push(AgentRunChangedCommit {
+            files,
             short_id: oid.chars().take(SHORT_ID_LENGTH).collect(),
             oid,
             subject,

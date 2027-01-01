@@ -653,25 +653,32 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     assert_eq!(stacked.fixture.repo.refname_to_id(&node_ref).unwrap(), original_node_tip);
 }
 
-#[tokio::test]
-async fn abort_from_a_real_conflict_pause_preserves_the_original_branch() {
+async fn paused_restack()
+-> (StackedFixture, git2::Oid, git2::Oid, shared_types::StackOperation, store::SqlStore) {
     let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
     let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
-    advance_trunk(&stacked.fixture, &stacked.trunk_branch);
+    let new_trunk_tip = advance_trunk(&stacked.fixture, &stacked.trunk_branch);
     let (restack_exit, restack_reply) =
         stacked.json(&["stack", "restack", stacked.stack_id.as_str()]);
     assert_eq!(restack_exit, 5, "{restack_reply}");
+    assert_failure(&restack_reply, "stack_restack_conflict", "conflict");
     let store = reopen_gui_owner(stacked.data_dir.path());
     let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
-    let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
+    let mut operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
         &gitvane_core::stack_commands::STACK_SERVICES,
         &store,
         identity,
     )
     .await
     .unwrap();
-    assert_eq!(operations.len(), 1);
-    let (abort_exit, abort_reply) = stacked.json(&["stack", "abort", operations[0].id.as_str()]);
+    assert_eq!(operations.len(), 1, "expected one paused operation: {operations:?}");
+    (stacked, original_tip, new_trunk_tip, operations.remove(0), store)
+}
+
+#[tokio::test]
+async fn abort_from_a_real_conflict_pause_preserves_the_original_branch() {
+    let (stacked, original_tip, _, operation, _gui_owner) = paused_restack().await;
+    let (abort_exit, abort_reply) = stacked.json(&["stack", "abort", operation.id.as_str()]);
     assert_eq!(abort_exit, 0, "{abort_reply}");
     assert_success(&abort_reply, "stack.abort", "abort");
     assert_eq!(abort_reply["result"]["data"]["state"]["kind"], "aborted");
@@ -680,24 +687,9 @@ async fn abort_from_a_real_conflict_pause_preserves_the_original_branch() {
 
 #[tokio::test]
 async fn skip_from_a_real_conflict_pause_keeps_the_skipped_branch() {
-    let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
-    let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
-    advance_trunk(&stacked.fixture, &stacked.trunk_branch);
-    let (restack_exit, restack_reply) =
-        stacked.json(&["stack", "restack", stacked.stack_id.as_str()]);
-    assert_eq!(restack_exit, 5, "{restack_reply}");
-    let store = reopen_gui_owner(stacked.data_dir.path());
-    let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
-    let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
-        &gitvane_core::stack_commands::STACK_SERVICES,
-        &store,
-        identity,
-    )
-    .await
-    .unwrap();
-    assert_eq!(operations.len(), 1);
+    let (stacked, original_tip, _, operation, _gui_owner) = paused_restack().await;
     let (skip_exit, skip_reply) =
-        stacked.json(&["stack", "skip", operations[0].id.as_str(), stacked.node_branch.as_str()]);
+        stacked.json(&["stack", "skip", operation.id.as_str(), stacked.node_branch.as_str()]);
     assert_eq!(skip_exit, 0, "{skip_reply}");
     assert_success(&skip_reply, "stack.skip", "skip");
     assert_eq!(skip_reply["result"]["data"]["state"]["kind"], "completed");
@@ -706,26 +698,9 @@ async fn skip_from_a_real_conflict_pause_keeps_the_skipped_branch() {
 
 #[tokio::test]
 async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref() {
-    let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
-    let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
-    let new_trunk_tip = advance_trunk(&stacked.fixture, &stacked.trunk_branch);
-    let (restack_exit, restack_reply) =
-        stacked.json(&["stack", "restack", stacked.stack_id.as_str()]);
-    assert_eq!(restack_exit, 5, "{restack_reply}");
-    assert_failure(&restack_reply, "stack_restack_conflict", "conflict");
-
-    let store = reopen_gui_owner(stacked.data_dir.path());
-    let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
-    let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
-        &gitvane_core::stack_commands::STACK_SERVICES,
-        &store,
-        identity,
-    )
-    .await
-    .unwrap();
-    assert_eq!(operations.len(), 1, "expected one paused operation: {operations:?}");
-    let shared_types::StackOperationState::Paused { pauses } = &operations[0].state else {
-        panic!("expected paused restack: {operations:?}");
+    let (stacked, original_tip, new_trunk_tip, operation, _gui_owner) = paused_restack().await;
+    let shared_types::StackOperationState::Paused { pauses } = &operation.state else {
+        panic!("expected paused restack: {operation:?}");
     };
     assert_eq!(pauses.len(), 1, "expected one conflict pause: {pauses:?}");
     let pause_path = Path::new(&pauses[0].worktree_path);
@@ -736,12 +711,8 @@ async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref()
     index.write().unwrap();
     assert!(!index.has_conflicts());
 
-    let (continue_exit, continue_reply) = stacked.json(&[
-        "stack",
-        "continue",
-        operations[0].id.as_str(),
-        stacked.node_branch.as_str(),
-    ]);
+    let (continue_exit, continue_reply) =
+        stacked.json(&["stack", "continue", operation.id.as_str(), stacked.node_branch.as_str()]);
     assert_eq!(continue_exit, 0, "{continue_reply}");
     assert_success(&continue_reply, "stack.continue", "continue");
     assert_eq!(continue_reply["result"]["data"]["state"]["kind"], "completed");

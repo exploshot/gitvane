@@ -9,7 +9,7 @@ use crate::engine::{Engine, REGISTRY_RELEASES, RecordKey, Snapshot};
 const RELEASE_BUDGET: usize = 5000;
 const EVICTION_STEP: usize = RELEASE_BUDGET / 10;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct CachedReleases {
     fetched_at_unix: u64,
     releases: ReleaseAvailability,

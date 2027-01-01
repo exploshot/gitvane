@@ -539,9 +539,11 @@ pub async fn stored_or_resolved_repository(
     environment: &ProviderEnvironment,
     source: RepositorySource,
 ) -> Result<Option<ProviderRepository>> {
-    match cached_repository(environment, &source).await? {
-        Some(cached) => Ok(Some(cached.repository)),
-        None => resolve_linked_repository(environment, source).await,
+    match cached_repository(environment, &source).await {
+        Ok(Some(cached)) => Ok(Some(cached.repository)),
+        Ok(None) => resolve_linked_repository(environment, source).await,
+        Err(error) if unavailable_reason(&error).is_some() => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

@@ -1255,6 +1255,7 @@ const PACKAGE_FACTS_HOST_FOCUS_ID: &str = "package-facts-host-focus";
 
 fn minimal_package_facts(why: Vec<String>) -> PackageFactsView {
     PackageFactsView {
+        license: None,
         manifests: Vec::new(),
         hidden_manifests: 0,
         versions: Vec::new(),

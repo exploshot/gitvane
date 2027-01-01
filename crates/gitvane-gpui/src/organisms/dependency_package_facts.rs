@@ -3,7 +3,10 @@ use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
-use super::dependency_explore::{dependency_explore_sections, dependency_fix_section};
+use super::dependency_explore::{
+    dependency_brings_section, dependency_declared_section, dependency_fix_section,
+    dependency_usage_section,
+};
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
     ActionHandler, BadgeTone, ChipSize, action_press, caps_title, info_hint, meta_text, mono_text,
@@ -236,17 +239,16 @@ pub(super) fn policy_section(
     facts: &PackageFactsView,
     host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
-) -> Div {
-    section(
-        copy::DEPENDENCY_POLICY_CARDS_TITLE.as_str(),
-        facts
-            .cards
-            .iter()
-            .map(|card| dependency_policy_card(card, on_action).into_any_element())
-            .collect(),
-        Some(copy::DEPENDENCY_POLICY_CARDS_NONE.as_str()),
-    )
-    .children(policy_editor(facts, host, on_action))
+) -> Option<Div> {
+    let cards: Vec<_> = facts
+        .cards
+        .iter()
+        .map(|card| dependency_policy_card(card, on_action).into_any_element())
+        .collect();
+    let editor = policy_editor(facts, host, on_action);
+    (!cards.is_empty() || editor.is_some()).then(|| {
+        section(copy::DEPENDENCY_POLICY_CARDS_TITLE.as_str(), cards, None).children(editor)
+    })
 }
 
 pub fn dependency_package_facts(
@@ -255,32 +257,34 @@ pub fn dependency_package_facts(
     host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
+    let advisories = facts
+        .advisories
+        .iter()
+        .enumerate()
+        .map(|(index, card)| advisory_card(index, card, on_action));
+    let versions = (facts.versions.len() > 1).then(|| facts.versions.iter().map(version_row));
+    let chain = chain_row(&facts.chain)
+        .into_iter()
+        .chain(facts.why.iter().map(|entry| line(entry)))
+        .chain(origin);
+    let license = facts.license.iter().map(|license| line(license));
     v_flex()
-        .children(manifest_section(facts, on_action))
-        .children(listed_section(
-            copy::DEPENDENCY_VERSIONS_TITLE.as_str(),
-            facts.versions.iter().map(version_row).collect(),
-        ))
-        .children(timeline_section(&facts.timeline))
         .children(listed_section(
             &copy::dependency_advisories_heading(facts.advisories.len()),
-            facts
-                .advisories
-                .iter()
-                .enumerate()
-                .map(|(index, card)| advisory_card(index, card, on_action))
-                .collect(),
+            advisories.collect(),
         ))
         .children(dependency_fix_section(&facts.explore.fix, on_action))
-        .children(changelog_section(copy::DEPENDENCY_CHANGELOG_TITLE.as_str(), facts))
         .children(listed_section(
-            copy::DEPENDENCY_WHY_TITLE.as_str(),
-            chain_row(&facts.chain)
-                .into_iter()
-                .chain(facts.why.iter().map(|entry| line(entry)))
-                .chain(origin)
-                .collect(),
+            copy::DEPENDENCY_VERSIONS_TITLE.as_str(),
+            versions.into_iter().flatten().collect(),
         ))
-        .children(dependency_explore_sections(&facts.explore, on_action))
-        .child(policy_section(facts, host, on_action))
+        .children(listed_section(copy::DEPENDENCY_WHY_TITLE.as_str(), chain.collect()))
+        .children(dependency_usage_section(&facts.explore.usages, on_action))
+        .children(dependency_brings_section(&facts.explore, on_action))
+        .children(listed_section(copy::DEPENDENCY_LICENSE_TITLE.as_str(), license.collect()))
+        .children(dependency_declared_section(&facts.explore, on_action))
+        .children(manifest_section(facts, on_action))
+        .children(timeline_section(&facts.timeline))
+        .children(changelog_section(copy::DEPENDENCY_CHANGELOG_TITLE.as_str(), facts))
+        .children(policy_section(facts, host, on_action))
 }

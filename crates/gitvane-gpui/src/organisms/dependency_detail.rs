@@ -88,7 +88,8 @@ fn title(name: &str, version: Option<&str>) -> Div {
         .min_w_0()
         .text_size(px(theme::sized(theme::DEPENDENCY_TITLE_TEXT_PX)))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(div().min_w_0().truncate().child(SharedString::from(name.to_owned())))
+        .flex_wrap()
+        .child(div().min_w_0().child(SharedString::from(name.to_owned())))
         .children(version.map(|version| {
             mono_text(SharedString::from(version.to_owned()), palette.text_muted)
                 .font_weight(FontWeight::NORMAL)
@@ -127,7 +128,7 @@ pub fn dependency_delta_pane(
     frame
         .children(timeline_section(&facts.timeline))
         .children(changelog_section(copy::DEPENDENCY_DELTA_CHANGELOG_TITLE.as_str(), facts))
-        .child(policy_section(facts, host, on_action))
+        .children(policy_section(facts, host, on_action))
 }
 
 pub fn dependency_detail_pane(

@@ -3144,6 +3144,10 @@ impl DependencyInsightsModel {
             manifests.truncate(MANIFEST_PREVIEW_COUNT);
         }
         Some(PackageFactsView {
+            license: node
+                .license
+                .as_deref()
+                .map(|license| bounded_line(license, shared_types::MAX_DEPENDENCY_LICENSE_BYTES)),
             hidden_manifests: total - manifests.len(),
             manifests,
             versions,
@@ -3279,14 +3283,13 @@ impl DependencyInsightsModel {
         view.row = Some(inventory_row_view(selected.key, node, facts, &self.inventory));
         view.facts = self.package_facts();
         view.origin = Some(match &self.inventory.origin {
-            OriginLoad::Idle => return Some(view),
+            OriginLoad::Idle | OriginLoad::Absent => return Some(view),
             OriginLoad::Loading => Loading,
             OriginLoad::Found(origin) => Openable(copy::dependency_origin_found(
                 &super::rebase::short_oid(&origin.commit_oid),
                 &origin.summary,
                 origin.truncated,
             )),
-            OriginLoad::Absent => Unavailable(copy::DEPENDENCY_ORIGIN_ABSENT.to_owned()),
             OriginLoad::Unknown => Unavailable(copy::DEPENDENCY_ORIGIN_UNKNOWN.to_owned()),
             OriginLoad::Unavailable => Unavailable(copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned()),
         });

@@ -157,10 +157,13 @@ pub fn dependency_fix_section(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Option<Div> {
     fix.offered
-        .then(|| section(copy::DEPENDENCY_FIX_TITLE.as_str(), fix_body(fix, on_action), None))
+        .then(|| section(copy::DEPENDENCY_HELPS_TITLE.as_str(), fix_body(fix, on_action), None))
 }
 
-fn usages_section(usages: &UsagesView, on_action: &ActionHandler<DependencyAction>) -> Option<Div> {
+pub(super) fn dependency_usage_section(
+    usages: &UsagesView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Option<Div> {
     match usages {
         UsagesView::Absent => None,
         UsagesView::Loading => Some(section(
@@ -187,10 +190,10 @@ fn usages_section(usages: &UsagesView, on_action: &ActionHandler<DependencyActio
     }
 }
 
-pub fn dependency_explore_sections(
+pub(super) fn dependency_declared_section(
     explore: &ExploreView,
     on_action: &ActionHandler<DependencyAction>,
-) -> Vec<Div> {
+) -> Option<Div> {
     let declared = explore.declared.iter().map(|(kind, label)| {
         text_action(
             dependencies_part_id(DEPENDENCIES_PART_LOCATION, label),
@@ -199,27 +202,27 @@ pub fn dependency_explore_sections(
         )
         .into_any_element()
     });
-    let tree = explore
-        .tree
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(position, row)| {
-            let mut row = row.clone();
-            row.depth -= 1;
-            tree_row(position, &row, on_action)
-        })
-        .chain(
-            explore
-                .tree_truncated
-                .then(|| meta_text(copy::DEPENDENCY_TREE_TRUNCATED).into_any_element()),
-        );
-    [
-        listed_section(copy::DEPENDENCY_DECLARED_TITLE.as_str(), declared.collect()),
-        usages_section(&explore.usages, on_action),
-        listed_section(copy::DEPENDENCY_TREE_TITLE.as_str(), tree.collect()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    listed_section(copy::DEPENDENCY_DECLARED_TITLE.as_str(), declared.collect())
+}
+
+pub(super) fn dependency_brings_section(
+    explore: &ExploreView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Option<Div> {
+    let root = explore.tree.first()?;
+    let truncated = explore
+        .tree_truncated
+        .then(|| meta_text(copy::DEPENDENCY_TREE_TRUNCATED).into_any_element());
+    let tree = explore.tree.iter().enumerate().skip(1).map(|(position, row)| {
+        let mut row = row.clone();
+        row.depth -= 1;
+        tree_row(position, &row, on_action)
+    });
+    (root.members > 0).then(|| {
+        section(
+            &copy::dependency_brings_heading(root.members),
+            tree.chain(truncated).collect(),
+            None,
+        )
+    })
 }

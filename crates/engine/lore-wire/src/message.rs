@@ -21,14 +21,44 @@ pub struct LoreRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LoreCall {
     Create { name: String },
+    Status,
     Stage { paths: Vec<PathBuf> },
+    Unstage { paths: Vec<PathBuf> },
+    Discard { paths: Vec<PathBuf> },
     Commit { message: String, author: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LoreAction {
+    Modified,
+    Added,
+    Deleted,
+    Moved,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoreEntry {
+    pub path: String,
+    pub moved_from: Option<String>,
+    pub action: LoreAction,
+    pub folder: bool,
+    pub staged: bool,
+    pub conflicted: bool,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoreWorkingTree {
+    pub branch: Option<String>,
+    pub staged_revision: Option<String>,
+    pub entries: Vec<LoreEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LoreOutcome {
     Created,
-    Staged,
+    Status(LoreWorkingTree),
+    Changed,
     Committed { revision: String, number: u64 },
 }
 

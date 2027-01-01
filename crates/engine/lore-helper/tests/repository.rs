@@ -2,8 +2,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use engine_lore_wire::{LoreCall, LoreHelper, LoreOutcome, LoreRequest};
-use engine_lore::{LoreFileAction, changed_files, file_contents, history};
+use engine_lore::{LoreFileAction, changed_files, file_at, file_changes, file_contents, history};
+use engine_lore_wire::{
+    LoreAction, LoreCall, LoreHelper, LoreOutcome, LoreRequest, LoreWorkingTree, environment,
+};
+use lore::interface::{LoreArray, LoreGlobalArgs, LoreString};
 use shared_errors::{Error, LoreRefusal, Result};
 use tempfile::TempDir;
 
@@ -14,6 +17,15 @@ const AUTHOR: &str = "Ada <ada@example.com>";
 const LARGE_BYTES: usize = 700_000;
 const LOCK_FILE: &str = "lock";
 const UNKNOWN_VERSION: u32 = 99;
+const FULL_PACK_BYTES: u64 = 3 * 1024 * 1024 * 1024;
+const CROWDED_GROUP: u8 = 0x5a;
+const CROWDED_FILES: usize = 1_050;
+const LIBRARY_TEST: &str = "a_library_call_runs_here";
+const LIBRARY_CALL: &str = "GITVANE_LORE_TEST_CALL";
+const LIBRARY_ROOT: &str = "GITVANE_LORE_TEST_ROOT";
+const CREATE_SIDE: &str = "create side";
+const SWITCH_TO_MAIN: &str = "switch to main";
+const MERGE_SIDE: &str = "merge side";
 
 struct Workspace {
     folder: TempDir,
@@ -57,12 +69,60 @@ impl Workspace {
         self.call(LoreCall::Stage { paths: paths.iter().map(PathBuf::from).collect() })
     }
 
+    fn unstage(&self, paths: &[&str]) -> Result<LoreOutcome> {
+        self.call(LoreCall::Unstage { paths: paths.iter().map(PathBuf::from).collect() })
+    }
+
+    fn discard(&self, paths: &[&str]) -> Result<LoreOutcome> {
+        self.call(LoreCall::Discard { paths: paths.iter().map(PathBuf::from).collect() })
+    }
+
+    fn status(&self) -> LoreWorkingTree {
+        match self.call(LoreCall::Status).unwrap() {
+            LoreOutcome::Status(tree) => tree,
+            other => panic!("expected a status, got {other:?}"),
+        }
+    }
+
+    fn changes(&self) -> Vec<(String, LoreAction, bool)> {
+        let files = self.status().entries.into_iter().filter(|entry| !entry.folder);
+        let mut found: Vec<_> =
+            files.map(|entry| (entry.path, entry.action, entry.staged)).collect();
+        found.sort_by(|left, right| left.0.cmp(&right.0));
+        found
+    }
+
+    fn content(&self, path: &str) -> Option<Vec<u8>> {
+        let path = self.root().join(path);
+        path.exists().then(|| std::fs::read(path).unwrap())
+    }
+
+    fn store_files(&self, folder: &str, prefix: &str) -> Vec<PathBuf> {
+        let folder = self.root().join(".lore/immutable/index").join(folder);
+        self.bytes()
+            .into_keys()
+            .filter(|path| path.starts_with(&folder))
+            .filter(|path| path.strip_prefix(&folder).unwrap().to_str().unwrap().contains(prefix))
+            .collect()
+    }
+
+    fn library(&self, call: &str) {
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", LIBRARY_TEST, "--nocapture"])
+            .envs(environment(self.private.path()))
+            .env(LIBRARY_CALL, call)
+            .env(LIBRARY_ROOT, self.root().canonicalize().unwrap())
+            .status()
+            .unwrap();
+        assert!(ran.success(), "{call}");
+    }
+
     fn commit(&self, message: &str) -> Result<LoreOutcome> {
         self.call(LoreCall::Commit { message: message.to_owned(), author: AUTHOR.to_owned() })
     }
 
     fn committed(&self, paths: &[&str], message: &str) -> (String, u64) {
-        assert_eq!(self.stage(paths).unwrap(), LoreOutcome::Staged);
+        assert_eq!(self.stage(paths).unwrap(), LoreOutcome::Changed);
         match self.commit(message).unwrap() {
             LoreOutcome::Committed { revision, number } => (revision, number),
             other => panic!("expected a commit, got {other:?}"),
@@ -197,4 +257,206 @@ fn a_store_in_use_is_refused_at_once_and_a_path_outside_never_reaches_the_librar
     assert!(started.elapsed() < DEADLINE / 4);
     drop(held);
     workspace.committed(&["one.txt"], "one");
+}
+
+fn entry(path: &str, action: LoreAction, staged: bool) -> (String, LoreAction, bool) {
+    (path.to_owned(), action, staged)
+}
+
+#[test]
+fn the_working_tree_is_read_without_a_write() {
+    let workspace = Workspace::create();
+    workspace.write("changed.txt", b"one\n");
+    workspace.write("gone.txt", b"gone\n");
+    workspace.committed(&["changed.txt", "gone.txt"], "two files");
+    assert_eq!(workspace.changes(), []);
+    workspace.write("changed.txt", b"another\n");
+    workspace.write("folder/new.txt", b"new\n");
+    workspace.write(".loreignore", b"*.log\n");
+    workspace.write("ignored.log", b"log\n");
+    std::fs::remove_file(workspace.root().join("gone.txt")).unwrap();
+    let before = workspace.bytes();
+    let expected = [
+        entry(".loreignore", LoreAction::Added, false),
+        entry("changed.txt", LoreAction::Modified, false),
+        entry("folder/new.txt", LoreAction::Added, false),
+        entry("gone.txt", LoreAction::Deleted, false),
+    ];
+    assert_eq!(workspace.changes(), expected);
+    assert_eq!(workspace.status().branch.as_deref(), Some("main"));
+    assert!(workspace.bytes() == before, "looking at the working tree wrote something");
+}
+
+#[test]
+fn unstaging_keeps_the_file_and_discarding_touches_only_the_named_ones() {
+    let workspace = Workspace::create();
+    workspace.write("changed.txt", b"one\n");
+    workspace.write("gone.txt", b"gone\n");
+    workspace.committed(&["changed.txt", "gone.txt"], "two files");
+    workspace.write("changed.txt", b"another\n");
+    workspace.write("new.txt", b"new\n");
+    workspace.write("kept.txt", b"kept\n");
+    std::fs::remove_file(workspace.root().join("gone.txt")).unwrap();
+    workspace.stage(&["changed.txt", "gone.txt", "new.txt"]).unwrap();
+    let staged = [
+        entry("changed.txt", LoreAction::Modified, true),
+        entry("gone.txt", LoreAction::Deleted, true),
+        entry("kept.txt", LoreAction::Added, false),
+        entry("new.txt", LoreAction::Added, true),
+    ];
+    assert_eq!(workspace.changes(), staged);
+
+    workspace.write("changed.txt", b"once more\n");
+    let revision = workspace.status().staged_revision.unwrap();
+    let held = file_at(workspace.root(), &revision, "changed.txt", &|| Ok(())).unwrap();
+    assert_eq!(held, b"another\n");
+    assert_eq!(refusal(workspace.discard(&["changed.txt"])), LoreRefusal::Failed);
+    assert_eq!(workspace.content("changed.txt").as_deref(), Some(b"once more\n".as_slice()));
+
+    workspace.unstage(&["changed.txt", "gone.txt", "new.txt"]).unwrap();
+    assert!(workspace.changes().iter().all(|(_, _, staged)| !staged));
+    assert_eq!(workspace.changes().len(), staged.len());
+    assert_eq!(workspace.content("changed.txt").as_deref(), Some(b"once more\n".as_slice()));
+    assert_eq!(workspace.content("new.txt").as_deref(), Some(b"new\n".as_slice()));
+    assert_eq!(workspace.content("gone.txt"), None);
+
+    std::fs::create_dir(workspace.root().join("folder")).unwrap();
+    assert_eq!(refusal(workspace.discard(&["folder"])), LoreRefusal::Failed);
+    workspace.discard(&["changed.txt", "gone.txt", "new.txt"]).unwrap();
+    assert_eq!(workspace.content("changed.txt").as_deref(), Some(b"one\n".as_slice()));
+    assert_eq!(workspace.content("gone.txt").as_deref(), Some(b"gone\n".as_slice()));
+    assert_eq!(workspace.content("new.txt"), None);
+    assert_eq!(workspace.changes(), [entry("kept.txt", LoreAction::Added, false)]);
+}
+
+#[test]
+fn our_reader_follows_a_store_that_spread_over_more_buckets() {
+    let workspace = Workspace::create();
+    let crowded: Vec<String> = (0..)
+        .map(|number: u32| format!("entry {number}\n"))
+        .filter(|text| blake3::hash(text.as_bytes()).as_bytes()[0] == CROWDED_GROUP)
+        .take(CROWDED_FILES)
+        .collect();
+    for (number, text) in crowded.iter().enumerate() {
+        workspace.write(&format!("many/{number:04}.txt"), text.as_bytes());
+    }
+    let (revision, _) = workspace.committed(&["many"], "many files");
+    let buckets = workspace.store_files(&format!("{CROWDED_GROUP:02x}"), "index_");
+    assert!(buckets.len() > 1, "the group kept one bucket");
+    let shown = file_changes(workspace.root(), &revision, &|| Ok(())).unwrap();
+    assert_eq!(shown.files.len(), CROWDED_FILES);
+    for (change, text) in shown.files.into_iter().zip(&crowded) {
+        assert_eq!(change.contents.unwrap().after.as_deref(), Some(text.as_bytes()));
+    }
+    workspace.write("one.txt", b"one\n");
+    workspace.committed(&["one.txt"], "one more");
+    let read = history(workspace.root(), None, 2, &|| Ok(())).unwrap();
+    assert_eq!(read.revisions[1].id, revision);
+}
+
+#[test]
+fn our_reader_follows_a_store_with_several_pack_files() {
+    let workspace = Workspace::create();
+    workspace.write("one.txt", b"one\n");
+    let first = workspace.committed(&["one.txt"], "one").0;
+    let packs = workspace.store_files("", "pack/1");
+    assert!(!packs.is_empty());
+    for pack in packs {
+        let pack = std::fs::File::options().write(true).open(pack).unwrap();
+        pack.set_len(FULL_PACK_BYTES).unwrap();
+    }
+    for number in 0..40 {
+        workspace.write(&format!("more/{number}.txt"), format!("more {number}\n").as_bytes());
+    }
+    let second = workspace.committed(&["more"], "more").0;
+    let index = workspace.root().join(".lore/immutable/index");
+    let groups = std::fs::read_dir(index).unwrap().map(|group| group.unwrap().path());
+    assert!(groups.filter(|group| group.join("pack/2").exists()).count() > 0);
+    let read = history(workspace.root(), None, 2, &|| Ok(())).unwrap();
+    let shown: Vec<_> = read.revisions.iter().map(|found| found.id.as_str()).collect();
+    assert_eq!(shown, [second.as_str(), first.as_str()]);
+    for number in 0..40 {
+        let path = format!("more/{number}.txt");
+        let held = file_at(workspace.root(), &second, &path, &|| Ok(())).unwrap();
+        assert_eq!(held, format!("more {number}\n").as_bytes());
+    }
+    assert_eq!(file_at(workspace.root(), &second, "one.txt", &|| Ok(())).unwrap(), b"one\n");
+}
+
+#[test]
+fn our_reader_shows_a_merge_with_both_parents() {
+    let workspace = Workspace::create();
+    workspace.write("base.txt", b"base\n");
+    workspace.committed(&["base.txt"], "base");
+    workspace.library(CREATE_SIDE);
+    workspace.write("side.txt", b"side\n");
+    let side = workspace.committed(&["side.txt"], "side").0;
+    workspace.library(SWITCH_TO_MAIN);
+    assert_eq!(workspace.content("side.txt"), None);
+    workspace.write("main.txt", b"main\n");
+    let main = workspace.committed(&["main.txt"], "main").0;
+    workspace.library(MERGE_SIDE);
+    let read = history(workspace.root(), None, 10, &|| Ok(())).unwrap();
+    let merge = &read.revisions[0];
+    assert_eq!(merge.parents, [main.clone(), side.clone()]);
+    assert_eq!(merge.message.as_deref(), Some(MERGE_SIDE));
+    for parent in [&main, &side] {
+        assert!(read.revisions.iter().any(|found| found.id == *parent));
+    }
+    let changes = changed_files(workspace.root(), &merge.id, &|| Ok(())).unwrap();
+    let paths: Vec<_> =
+        changes.files.iter().map(|file| (file.path.as_str(), file.action)).collect();
+    assert_eq!(paths, [("side.txt", LoreFileAction::Added)]);
+}
+
+#[test]
+fn a_library_call_runs_here() {
+    let Ok(call) = std::env::var(LIBRARY_CALL) else { return };
+    let root = PathBuf::from(std::env::var_os(LIBRARY_ROOT).unwrap());
+    let globals = LoreGlobalArgs {
+        repository_path: root.as_path().into(),
+        working_directory: root.as_path().into(),
+        identity: AUTHOR.to_owned().into(),
+        offline: 1,
+        no_gc: 1,
+        sync_data: 1,
+        ..Default::default()
+    };
+    let runtime = lore::runtime();
+    let status = match call.as_str() {
+        CREATE_SIDE => {
+            let args = lore::branch::LoreBranchCreateArgs {
+                branch: "side".to_owned().into(),
+                category: LoreString::default(),
+                id: LoreString::default(),
+                scope: LoreString::default(),
+            };
+            runtime.block_on(lore::branch::create(globals, args, None))
+        }
+        SWITCH_TO_MAIN => {
+            let args = lore::branch::LoreBranchSwitchArgs {
+                branch: "main".to_owned().into(),
+                revision: LoreString::default(),
+                reset: 0,
+                bare: 0,
+            };
+            runtime.block_on(lore::branch::switch(globals, args, None))
+        }
+        MERGE_SIDE => {
+            let args = lore::branch::LoreBranchMergeStartArgs {
+                branch: "side".to_owned().into(),
+                message: MERGE_SIDE.to_owned().into(),
+                no_commit: 0,
+                link: LoreString::default(),
+                ignore_links: 0,
+                inherit_metadata: LoreArray::from_vec(Vec::new()),
+                link_paths: LoreArray::from_vec(Vec::new()),
+                link_messages: LoreArray::from_vec(Vec::new()),
+            };
+            runtime.block_on(lore::branch::merge_start(globals, args, None))
+        }
+        other => panic!("unknown call {other}"),
+    };
+    assert_eq!(status, 0);
+    assert_eq!(lore::shutdown(), lore::ShutdownOutcome::Ended);
 }

@@ -1,24 +1,29 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
 
-use engine_lore_wire::{LoreOutcome, refused};
+use engine_lore_wire::{LoreAction, LoreEntry, LoreOutcome, LoreWorkingTree, refused};
 use lore::interface::{
-    LoreArray, LoreEvent, LoreEventCallback, LoreGlobalArgs, LoreSharedStoreMode, LoreString,
+    LoreArray, LoreEvent, LoreEventCallback, LoreFileAction, LoreGlobalArgs, LoreNodeType,
+    LoreSharedStoreMode, LoreString,
 };
 use lore::repository::{LoreRepositoryCreateArgs, LoreVfsType};
 use lore_base::error::LoreErrorCode;
 use shared_errors::{LoreRefusal, Result};
 
+use crate::scan::scanned;
+
 const ON: u8 = 1;
 const CASE_CHANGE_IS_AN_ERROR: u32 = 0;
 const NO_TOKEN: u32 = 0;
-const BUSY: i32 = LoreErrorCode::WouldBlock as i32;
+pub(crate) const BUSY: i32 = LoreErrorCode::WouldBlock as i32;
 const STOPPED: i32 = LoreErrorCode::Cancelled as i32;
 const NOTHING_STAGED: i32 = LoreErrorCode::NothingStaged as i32;
 const SUCCESS: i32 = LoreErrorCode::None as i32;
 
 enum Seen {
     Committed { revision: String, number: u64 },
+    At { branch: String, staged_revision: Option<String> },
+    Changed(LoreEntry),
     Complained(String),
 }
 
@@ -53,17 +58,58 @@ impl Session {
         Ok(LoreOutcome::Created)
     }
 
+    pub fn status(&self, root: &Path) -> Result<LoreOutcome> {
+        let seen = self.run(root, String::new(), |globals, callback| {
+            let only_looking = LoreGlobalArgs { dry_run: ON, local: ON, ..globals };
+            scanned(root, only_looking, callback)
+        })?;
+        let mut tree = LoreWorkingTree { branch: None, staged_revision: None, entries: Vec::new() };
+        for seen in seen {
+            match seen {
+                Seen::At { branch, staged_revision } => {
+                    tree.branch = Some(branch);
+                    tree.staged_revision = staged_revision;
+                }
+                Seen::Changed(entry) => tree.entries.push(entry),
+                Seen::Committed { .. } | Seen::Complained(_) => {}
+            }
+        }
+        Ok(LoreOutcome::Status(tree))
+    }
+
+    pub fn unstage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
+        let args = lore::file::LoreFileUnstageArgs { paths: all_inside(root, paths)? };
+        self.run(root, String::new(), |globals, callback| {
+            lore::file::unstage(globals, args, callback)
+        })?;
+        Ok(LoreOutcome::Changed)
+    }
+
+    pub fn discard(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
+        if let Some(folder) = paths.iter().find(|path| is_folder(&root.join(path))) {
+            return Err(refused(LoreRefusal::Failed, format!("{folder:?} is a folder")));
+        }
+        let args = lore::file::LoreFileResetArgs {
+            paths: all_inside(root, paths)?,
+            revision: LoreString::default(),
+            purge: ON,
+        };
+        self.run(root, String::new(), |globals, callback| {
+            lore::file::reset(globals, args, callback)
+        })?;
+        Ok(LoreOutcome::Changed)
+    }
+
     pub fn stage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
-        let paths = paths.iter().map(|path| inside(root, path)).collect::<Result<Vec<_>>>()?;
         let args = lore::file::LoreFileStageArgs {
-            paths: LoreArray::from_vec(paths),
+            paths: all_inside(root, paths)?,
             case_change: CASE_CHANGE_IS_AN_ERROR,
             scan: ON,
         };
         self.run(root, String::new(), |globals, callback| {
             lore::file::stage(globals, args, callback)
         })?;
-        Ok(LoreOutcome::Staged)
+        Ok(LoreOutcome::Changed)
     }
 
     pub fn commit(&self, root: &Path, message: String, author: String) -> Result<LoreOutcome> {
@@ -80,7 +126,7 @@ impl Session {
                 Seen::Committed { revision, number } => {
                     Some(LoreOutcome::Committed { revision, number })
                 }
-                Seen::Complained(_) => None,
+                _ => None,
             })
             .ok_or_else(|| refused(LoreRefusal::Failed, "the commit names no revision"))
     }
@@ -112,7 +158,7 @@ impl Session {
             .into_iter()
             .filter_map(|seen| match seen {
                 Seen::Complained(message) => Some(message),
-                Seen::Committed { .. } => None,
+                _ => None,
             })
             .collect();
         Err(refused(refusal, format!("Lore status {status}: {}", said.join("; "))))
@@ -146,11 +192,39 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
             revision: commit.revision.to_string(),
             number: commit.revision_number,
         }),
+        LoreEvent::RepositoryStatusRevision(at) => Some(Seen::At {
+            branch: at.branch_name.to_string(),
+            staged_revision: (!at.revision_staged.is_zero())
+                .then(|| at.revision_staged.to_string()),
+        }),
+        LoreEvent::RepositoryStatusFile(file) => Some(Seen::Changed(LoreEntry {
+            path: file.path.to_string(),
+            moved_from: (!file.from_path.is_empty()).then(|| file.from_path.to_string()),
+            action: match file.action {
+                LoreFileAction::Keep => LoreAction::Modified,
+                LoreFileAction::Delete => LoreAction::Deleted,
+                LoreFileAction::Move => LoreAction::Moved,
+                LoreFileAction::Add | LoreFileAction::Copy => LoreAction::Added,
+            },
+            folder: file.r#type == LoreNodeType::Directory,
+            staged: file.flag_staged != 0,
+            conflicted: file.flag_conflict_unresolved != 0,
+            size: file.size,
+        })),
         LoreEvent::Complete(complete) if complete.status != SUCCESS => {
             Some(Seen::Complained(complete.error.message.to_string()))
         }
         _ => None,
     }
+}
+
+fn is_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
+}
+
+fn all_inside(root: &Path, paths: &[PathBuf]) -> Result<LoreArray<LoreString>> {
+    let paths = paths.iter().map(|path| inside(root, path)).collect::<Result<Vec<_>>>()?;
+    Ok(LoreArray::from_vec(paths))
 }
 
 fn inside(root: &Path, path: &Path) -> Result<LoreString> {

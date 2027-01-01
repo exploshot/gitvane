@@ -275,13 +275,25 @@ pub fn file_at(
     path: &str,
     checkpoint: Checkpoint<'_>,
 ) -> Result<Vec<u8>, Error> {
-    let repository = Repository::open(root, checkpoint)?;
-    let state = State::load(&repository.store, &revision_hash(revision)?)?;
-    let node = state
-        .files(&repository.store)?
+    files_at(root, revision, &[path], checkpoint)?
         .remove(path)
-        .ok_or_else(|| unreadable(format!("the revision has no file '{path}'")))?;
-    repository.store.content(&node.content, MAX_FILE_BYTES)
+        .ok_or_else(|| unreadable(format!("the revision has no file '{path}'")))?
+}
+
+pub fn files_at(
+    root: &Path,
+    revision: &str,
+    paths: &[&str],
+    checkpoint: Checkpoint<'_>,
+) -> Result<BTreeMap<String, Result<Vec<u8>, Error>>, Error> {
+    let repository = Repository::open(root, checkpoint)?;
+    let mut files =
+        State::load(&repository.store, &revision_hash(revision)?)?.files(&repository.store)?;
+    Ok(paths
+        .iter()
+        .filter_map(|path| files.remove_entry(*path))
+        .map(|(path, node)| (path, repository.store.content(&node.content, MAX_FILE_BYTES)))
+        .collect())
 }
 
 fn revision_hash(revision: &str) -> Result<Hash, Error> {

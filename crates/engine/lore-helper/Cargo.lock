@@ -612,10 +612,12 @@ dependencies = [
 name = "engine-lore-helper"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "engine-lore",
  "engine-lore-wire",
  "lore",
  "lore-base",
+ "lore-revision",
  "shared-errors",
  "tempfile",
  "toml 0.8.23",

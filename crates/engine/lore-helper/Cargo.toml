@@ -23,11 +23,13 @@ test = false
 engine-lore-wire = { path = "../lore-wire" }
 lore = { git = "https://github.com/EpicGames/lore", rev = "b878bc10334b639f4dd5dd89b591eb16f510cb9a" }
 lore-base = { git = "https://github.com/EpicGames/lore", rev = "b878bc10334b639f4dd5dd89b591eb16f510cb9a" }
+lore-revision = { git = "https://github.com/EpicGames/lore", rev = "b878bc10334b639f4dd5dd89b591eb16f510cb9a" }
 engine-lore = { path = "../lore" }
 shared-errors = { path = "../../shared-errors" }
 toml = "0.8"
 
 [dev-dependencies]
+blake3 = "1"
 tempfile = "3"
 
 [patch.crates-io]

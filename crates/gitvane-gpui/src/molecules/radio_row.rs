@@ -6,15 +6,13 @@ use crate::atoms::{ClickHandler, hover_wash, meta_text, pressable, selected_wash
 use crate::copy::About;
 use crate::molecules::{RowHeading, settings_row_frame};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 fn radio(selected: bool) -> Div {
     let palette = theme::palette();
     let edge = if selected { palette.accent } else { palette.control_border };
-    div()
-        .flex()
+    h_flex()
         .flex_none()
-        .items_center()
         .justify_center()
         .size(px(theme::RADIO_SIZE_PX))
         .rounded_full()

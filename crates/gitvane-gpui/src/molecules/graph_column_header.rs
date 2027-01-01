@@ -35,13 +35,11 @@ fn insights_button(toggle: &InsightsToggle) -> Div {
         press(move |_, _, cx| action(cx)),
     )
     .size(px(theme::sized(theme::CONTROL_H_SM_PX)));
-    div()
+    gpui_base::h_flex()
         .absolute()
         .top_0()
         .bottom_0()
         .right(px(theme::GRAPH_INSIGHTS_TOGGLE_INSET_PX))
-        .flex()
-        .items_center()
         .child(button)
 }
 

@@ -98,10 +98,8 @@ fn row_button(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     pressable(
-        div()
-            .flex()
+        gpui_base::h_flex()
             .flex_none()
-            .items_center()
             .justify_center()
             .size(px(theme::sized(theme::CONTROL_H_SM_PX)))
             .rounded(px(theme::RADIUS_SM_PX))
@@ -152,10 +150,8 @@ pub fn stash_row_actions(
     row: &str,
     buttons: impl IntoIterator<Item = Stateful<Div>>,
 ) -> impl IntoElement {
-    let strip = div()
-        .flex()
+    let strip = gpui_base::h_flex()
         .h_full()
-        .items_center()
         .rounded(px(theme::RADIUS_SM_PX))
         .bg(rgb(theme::palette().surface_raised))
         .children(buttons);
@@ -168,9 +164,7 @@ pub fn stash_row_actions(
 }
 
 pub fn group_heading(label: impl AsRef<str>, action: Option<Stateful<Div>>) -> Div {
-    div()
-        .flex()
-        .items_center()
+    gpui_base::h_flex()
         .px(px(theme::SPACE_16_PX))
         .h(px(theme::sized(theme::ROW_H_PX)))
         .type_secondary()

@@ -23,7 +23,7 @@ use crate::model::{
     PullRequestRowView, ReviewVerdict, control_block, verdict_control_block,
 };
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 type OverflowEntry = (Caption, PullRequestBarAction, Option<Caption>);
 
@@ -211,9 +211,7 @@ fn merge_split<A: Clone + 'static>(
     let id = verdict_id(REPO_PR_ACTION_PREFIX, PullRequestControl::Merge.slug());
     let selector = id.to_string();
     let primary = pressable(
-        div()
-            .flex()
-            .items_center()
+        h_flex()
             .h(px(theme::sized(theme::CONTROL_H_PX)))
             .px(px(theme::SPACE_12_PX))
             .bg(palette.accent_bg.rgba())
@@ -242,9 +240,7 @@ fn merge_split<A: Clone + 'static>(
         return div().flex_shrink_0().child(primary);
     }
     let chevron = pressable(
-        div()
-            .flex()
-            .items_center()
+        h_flex()
             .justify_center()
             .w(px(theme::SPLIT_CHEVRON_WIDTH_PX))
             .h(px(theme::sized(theme::CONTROL_H_PX)))

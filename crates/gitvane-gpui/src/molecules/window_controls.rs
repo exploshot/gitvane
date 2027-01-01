@@ -25,10 +25,8 @@ fn control(
     let on_control = Rc::clone(on_control);
     let hover_bg = if danger { palette.danger_soft.rgba() } else { rgb(palette.wash_hover) };
     pressable(
-        div()
-            .flex()
+        gpui_base::h_flex()
             .flex_none()
-            .items_center()
             .justify_center()
             .w(px(theme::WINDOW_CONTROL_WIDTH_PX))
             .h_full()

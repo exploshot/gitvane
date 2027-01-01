@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, Window, div};
+use gpui::{App, ClickEvent, Div, ElementId, Window};
 use texts::Caption;
 
 use crate::atoms::{TooltipExt, muted_text, press_if, toggle};
@@ -12,14 +12,8 @@ pub fn review_mark_toggle(
     hint: Option<Caption>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .child(muted_text(copy::REVIEW_MARK_LABEL))
-        .child(
-            toggle(id, on, press_if(enabled, on_click))
-                .when_some(hint, |toggle, hint| toggle.hint(hint)),
-        )
+    gpui_base::h_flex().flex_none().gap_2().child(muted_text(copy::REVIEW_MARK_LABEL)).child(
+        toggle(id, on, press_if(enabled, on_click))
+            .when_some(hint, |toggle, hint| toggle.hint(hint)),
+    )
 }

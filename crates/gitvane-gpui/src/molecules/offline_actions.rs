@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{Div, SharedString};
 
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button};
 use crate::copy;
@@ -10,9 +10,7 @@ pub fn offline_actions(
     take: Option<ClickHandler>,
     release: Option<ClickHandler>,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
+    gpui_base::h_flex()
         .child(icon_button(
             take_id,
             IconName::Pin,

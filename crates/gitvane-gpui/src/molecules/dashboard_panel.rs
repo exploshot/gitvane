@@ -23,11 +23,9 @@ impl PanelState {
         match self {
             Self::Ready(body) => body,
             Self::Loading => div().child(skeleton()).into_any_element(),
-            Self::Empty(line) => div()
+            Self::Empty(line) => gpui_base::h_flex()
                 .flex_1()
                 .min_h(px(theme::INSIGHTS_STATE_HEIGHT_PX))
-                .flex()
-                .items_center()
                 .justify_center()
                 .child(muted_text(line))
                 .into_any_element(),

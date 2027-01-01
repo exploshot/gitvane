@@ -16,10 +16,8 @@ pub fn table_row(marker: &'static str, background: u32, x_px: f32, cells: Vec<Di
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(
-            div()
-                .flex()
+            gpui_base::h_flex()
                 .flex_none()
-                .items_center()
                 .justify_center()
                 .w(px(theme::DIFF_MARKER_WIDTH_PX))
                 .child(marker),

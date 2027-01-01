@@ -12,7 +12,7 @@ use crate::copy;
 use crate::element_ids::SCROLL_FRAME_SUFFIX;
 use crate::model::{PaneText, RowHeights, StatusCode};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub fn conflict_file_row(
     id: impl Into<ElementId>,
@@ -23,9 +23,7 @@ pub fn conflict_file_row(
 ) -> Stateful<Div> {
     let id: ElementId = id.into();
     let selector = id.clone();
-    let row = div()
-        .flex()
-        .items_center()
+    let row = h_flex()
         .w_full()
         .h(px(theme::sized(theme::ROW_H_DENSE_PX)))
         .gap(px(theme::SPACE_6_PX))

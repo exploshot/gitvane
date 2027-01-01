@@ -34,7 +34,7 @@ impl RenderOnce for WindowCover {
 
 fn live_title_bar(window: &Window) -> Stateful<Div> {
     let on_window: WindowControlHandler = Rc::new(perform_window_control);
-    div()
+    gpui_base::h_flex()
         .id(MODAL_TITLE_BAR_ID)
         .debug_selector(|| MODAL_TITLE_BAR_ID.to_owned())
         .absolute()
@@ -42,8 +42,6 @@ fn live_title_bar(window: &Window) -> Stateful<Div> {
         .left_0()
         .w_full()
         .h(px(theme::TITLEBAR_HEIGHT_PX))
-        .flex()
-        .items_center()
         .justify_end()
         .pr(px(theme::SPACE_16_PX))
         .occlude()
@@ -59,7 +57,7 @@ pub fn window_layer(overlay: impl IntoElement, priority: usize) -> AnyElement {
 }
 
 pub fn backdrop() -> Div {
-    div()
+    gpui_base::h_flex()
         .key_context(MODAL_CONTEXT)
         .capture_action(|_: &UndoRepository, _, cx| cx.stop_propagation())
         .capture_action(|_: &RedoRepository, _, cx| cx.stop_propagation())
@@ -69,8 +67,6 @@ pub fn backdrop() -> Div {
         .size_full()
         .pt(px(theme::TITLEBAR_HEIGHT_PX))
         .occlude()
-        .flex()
-        .items_center()
         .justify_center()
         .bg(theme::MODAL_SCRIM.rgba())
 }

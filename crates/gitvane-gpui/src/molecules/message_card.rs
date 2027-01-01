@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, press, pressable};
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub struct MessageCardProps {
     pub severity_color: u32,
@@ -69,11 +69,9 @@ pub fn message_dismiss(
 ) -> AnyElement {
     let palette = theme::palette();
     pressable(
-        div()
+        h_flex()
             .debug_selector(move || selector)
-            .flex()
             .flex_none()
-            .items_center()
             .justify_center()
             .size(px(theme::sized(theme::CONTROL_H_SM_PX)))
             .rounded(px(theme::RADIUS_SM_PX)),

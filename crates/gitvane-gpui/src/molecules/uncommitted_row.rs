@@ -92,11 +92,9 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> impl IntoEle
     let palette = theme::palette();
     let selector = uncommitted_open_selector(path);
     let button = control(
-        div()
+        gpui_base::h_flex()
             .debug_selector(move || selector)
-            .flex()
             .flex_none()
-            .items_center()
             .gap(px(theme::SPACE_4_PX))
             .text_size(px(theme::sized(theme::TEXT_10_PX)))
             .text_color(rgb(palette.accent))

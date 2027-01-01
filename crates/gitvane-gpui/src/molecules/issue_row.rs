@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Pixels, Point, SharedString, div, px, rgb};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use shared_types::{IssueTransition, TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
@@ -112,9 +112,7 @@ fn tag_pills(
         .map(|name| tag_chip(name).max_w(px(theme::sized(theme::ISSUE_TAG_MAX_WIDTH_PX))));
     let overflow = issue.more_labels || issue.labels.len() > theme::ISSUE_TAG_LIMIT;
     (!issue.labels.is_empty()).then(|| {
-        div()
-            .flex()
-            .items_center()
+        h_flex()
             .gap(px(theme::SPACE_4_PX))
             .children(shown)
             .children(overflow.then(|| tags_overflow(index, issue, open, on_action)))

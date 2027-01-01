@@ -172,10 +172,8 @@ pub fn workspace_tab(
         .child(
             named(
                 pressable(
-                    div()
-                        .flex()
+                    gpui_base::h_flex()
                         .flex_none()
-                        .items_center()
                         .justify_center()
                         .size(px(theme::sized(theme::CONTROL_H_SM_PX)))
                         .mr_1()

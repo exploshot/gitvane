@@ -19,7 +19,7 @@ use crate::copy::About;
 use crate::element_ids::{KEY_ENTER, KEY_SPACE, choice_id, select_trigger_selector};
 use crate::model::{HighlightStep, MenuHighlight};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 const LIST_FOCUS_SUFFIX: &str = "list-focus";
 const LIST_CURSOR_SUFFIX: &str = "list-cursor";
@@ -60,11 +60,9 @@ pub fn settings_row_frame(
         .children(heading.badges);
     let column = v_flex().flex_1().gap_1().min_w_0().child(title).children(details);
     let text = layout::inline(layout::LOOSE).min_w_0().children(heading.leading).child(column);
-    div()
+    h_flex()
         .debug_selector(move || selector.clone())
-        .flex()
         .flex_wrap()
-        .items_center()
         .justify_between()
         .gap_x_4()
         .gap_y_2()

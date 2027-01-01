@@ -47,6 +47,10 @@ const ID_HEX_BYTES: usize = 32;
 const MAX_REPOSITORY_ID_BYTES: usize = 4096;
 const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 const MAX_ROOT_PATH_BYTES: usize = 4096;
+const WRITE_MARKER_STEP: &str = "write run marker";
+const READ_MARKER_STEP: &str = "read run marker";
+const REMOVE_CHECKOUT_STEP: &str = "remove run checkout";
+const INSPECT_RECOVERY_STEP: &str = "inspect recovery data";
 const CLEAN_REMOVAL_FORCE: u8 = 0;
 #[cfg(unix)]
 const MAX_ROLLBACK_DIRECTORY_DEPTH: usize = 128;
@@ -224,7 +228,7 @@ fn recovery_artifact_present(path: &Path, run_id: AgentRunId) -> Result<bool, Er
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(changed(run_id)),
+        Err(error) => Err(agent_worktree_disk_error(run_id, INSPECT_RECOVERY_STEP, path, error)),
     }
 }
 
@@ -903,7 +907,7 @@ fn rollback_created_worktree(
     let registration = prune_agent_worktree_registration(repo, name, &root.checkout_path(run_id));
     #[cfg(unix)]
     {
-        let checkout = remove_pinned_checkout(run_handle, run_id);
+        let checkout = remove_pinned_checkout(run_handle, run_id, &root.checkout_path(run_id));
         let directory = checkout.and_then(|()| {
             root.check_run_pin(run_id, run_handle)?;
             root.remove_run(run_id)?;
@@ -920,25 +924,25 @@ fn rollback_created_worktree(
 }
 
 #[cfg(unix)]
-fn remove_pinned_checkout(run_handle: &File, run_id: AgentRunId) -> Result<(), Error> {
+fn remove_pinned_checkout(run_handle: &File, run_id: AgentRunId, path: &Path) -> Result<(), Error> {
     use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat, statat, unlinkat};
     use rustix::io::Errno;
 
+    let failed =
+        |errno: Errno| agent_worktree_disk_error(run_id, REMOVE_CHECKOUT_STEP, path, errno.into());
     let info = match statat(run_handle, AGENT_CHECKOUT_DIRECTORY, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(info) => info,
         Err(Errno::NOENT) => return Ok(()),
-        Err(_) => return Err(changed(run_id)),
+        Err(errno) => return Err(failed(errno)),
     };
     if FileType::from_raw_mode(info.st_mode) == FileType::Directory {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let checkout = openat(run_handle, AGENT_CHECKOUT_DIRECTORY, flags, Mode::empty())
-            .map_err(|_| changed(run_id))?;
-        remove_pinned_entries(&checkout, run_id, 0)?;
-        unlinkat(run_handle, AGENT_CHECKOUT_DIRECTORY, AtFlags::REMOVEDIR)
-            .map_err(|_| changed(run_id))?;
+        let checkout =
+            openat(run_handle, AGENT_CHECKOUT_DIRECTORY, flags, Mode::empty()).map_err(failed)?;
+        remove_pinned_entries(&checkout, run_id, 0, path)?;
+        unlinkat(run_handle, AGENT_CHECKOUT_DIRECTORY, AtFlags::REMOVEDIR).map_err(failed)?;
     } else {
-        unlinkat(run_handle, AGENT_CHECKOUT_DIRECTORY, AtFlags::empty())
-            .map_err(|_| changed(run_id))?;
+        unlinkat(run_handle, AGENT_CHECKOUT_DIRECTORY, AtFlags::empty()).map_err(failed)?;
     }
     Ok(())
 }
@@ -948,28 +952,30 @@ fn remove_pinned_entries(
     directory: &OwnedFd,
     run_id: AgentRunId,
     depth: usize,
+    path: &Path,
 ) -> Result<(), Error> {
     use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat, unlinkat};
 
+    let failed = |errno: rustix::io::Errno| {
+        agent_worktree_disk_error(run_id, REMOVE_CHECKOUT_STEP, path, errno.into())
+    };
     if depth >= MAX_ROLLBACK_DIRECTORY_DEPTH {
         return Err(changed(run_id));
     }
-    for entry in Dir::read_from(directory).map_err(|_| changed(run_id))? {
-        let entry = entry.map_err(|_| changed(run_id))?;
+    for entry in Dir::read_from(directory).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
         let name = entry.file_name();
         if matches!(name.to_bytes(), b"." | b"..") {
             continue;
         }
-        let info =
-            statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| changed(run_id))?;
+        let info = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
         if FileType::from_raw_mode(info.st_mode) == FileType::Directory {
             let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-            let child =
-                openat(directory, name, flags, Mode::empty()).map_err(|_| changed(run_id))?;
-            remove_pinned_entries(&child, run_id, depth + 1)?;
-            unlinkat(directory, name, AtFlags::REMOVEDIR).map_err(|_| changed(run_id))?;
+            let child = openat(directory, name, flags, Mode::empty()).map_err(failed)?;
+            remove_pinned_entries(&child, run_id, depth + 1, path)?;
+            unlinkat(directory, name, AtFlags::REMOVEDIR).map_err(failed)?;
         } else {
-            unlinkat(directory, name, AtFlags::empty()).map_err(|_| changed(run_id))?;
+            unlinkat(directory, name, AtFlags::empty()).map_err(failed)?;
         }
     }
     Ok(())
@@ -1281,8 +1287,14 @@ fn write_marker(
     marker: &[u8],
 ) -> Result<(), Error> {
     let mut file = open_marker(repo, identity, run_id, true)?;
-    file.write_all(marker).map_err(|_| changed(run_id))?;
-    file.sync_all().map_err(|_| changed(run_id))
+    let path = marker_path(repo.commondir(), identity);
+    let failed = |error| agent_worktree_disk_error(run_id, WRITE_MARKER_STEP, &path, error);
+    file.write_all(marker).map_err(failed)?;
+    file.sync_all().map_err(failed)
+}
+
+fn marker_path(common: &Path, identity: &AgentWorktreeIdentity) -> PathBuf {
+    common.join(ADMIN_WORKTREES_DIRECTORY).join(&identity.admin_identity).join(ADMIN_MARKER_FILE)
 }
 
 fn read_marker(
@@ -1291,14 +1303,14 @@ fn read_marker(
     run_id: AgentRunId,
 ) -> Result<(), Error> {
     let file = open_marker(repo, identity, run_id, false)?;
-    let metadata = file.metadata().map_err(|_| changed(run_id))?;
+    let path = marker_path(repo.commondir(), identity);
+    let failed = |error| agent_worktree_disk_error(run_id, READ_MARKER_STEP, &path, error);
+    let metadata = file.metadata().map_err(failed)?;
     if !metadata.is_file() || metadata.len() > MAX_MARKER_BYTES as u64 {
         return Err(changed(run_id));
     }
     let mut bytes = Vec::new();
-    file.take((MAX_MARKER_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| changed(run_id))?;
+    file.take((MAX_MARKER_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(failed)?;
     if bytes != marker_bytes(identity, run_id)? {
         return Err(changed(run_id));
     }
@@ -1313,21 +1325,33 @@ fn open_marker(
     create: bool,
 ) -> Result<File, Error> {
     use rustix::fs::{Mode, OFlags, open, openat};
+    use rustix::io::Errno;
 
     let directory_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let common_path = repo.commondir().canonicalize().map_err(|_| changed(run_id))?;
-    let common = open(&common_path, directory_flags, Mode::empty()).map_err(|_| changed(run_id))?;
+    let step = if create { WRITE_MARKER_STEP } else { READ_MARKER_STEP };
+    let path = marker_path(repo.commondir(), identity);
+    let failed = |errno: Errno| {
+        if !create && errno == Errno::NOENT {
+            return changed(run_id);
+        }
+        agent_worktree_disk_error(run_id, step, &path, errno.into())
+    };
+    let common_path = repo
+        .commondir()
+        .canonicalize()
+        .map_err(|error| agent_worktree_disk_error(run_id, step, &path, error))?;
+    let common = open(&common_path, directory_flags, Mode::empty()).map_err(failed)?;
     let worktrees = openat(&common, ADMIN_WORKTREES_DIRECTORY, directory_flags, Mode::empty())
-        .map_err(|_| changed(run_id))?;
+        .map_err(failed)?;
     let admin = openat(&worktrees, &identity.admin_identity, directory_flags, Mode::empty())
-        .map_err(|_| changed(run_id))?;
+        .map_err(failed)?;
     let file_flags = if create {
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC
     } else {
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
     };
-    let descriptor = openat(&admin, ADMIN_MARKER_FILE, file_flags, Mode::RUSR | Mode::WUSR)
-        .map_err(|_| changed(run_id))?;
+    let descriptor =
+        openat(&admin, ADMIN_MARKER_FILE, file_flags, Mode::RUSR | Mode::WUSR).map_err(failed)?;
     Ok(File::from(descriptor))
 }
 
@@ -1343,6 +1367,29 @@ fn open_marker(
 
 fn invalid_request() -> Error {
     Error::invalid_agent_run(InvalidRequestSite::AgentWorktreeRequest)
+}
+
+pub fn agent_worktree_disk_error(
+    run_id: AgentRunId,
+    step: &'static str,
+    path: &Path,
+    error: std::io::Error,
+) -> Error {
+    let replaced = matches!(
+        error.kind(),
+        ErrorKind::AlreadyExists
+            | ErrorKind::NotADirectory
+            | ErrorKind::IsADirectory
+            | ErrorKind::DirectoryNotEmpty
+    ) || error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error());
+    if replaced {
+        return changed(run_id);
+    }
+    Error::WorkingFile {
+        operation: step,
+        path: path.display().to_string(),
+        detail: error.kind().to_string(),
+    }
 }
 
 fn changed(run_id: AgentRunId) -> Error {

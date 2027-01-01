@@ -41,22 +41,24 @@ impl RunServices {
         Ok(admission)
     }
 
-    pub(super) fn worktree_changed(&self, record: &AgentRunRecord) -> bool {
+    pub(super) fn worktree_refusal(&self, record: &AgentRunRecord) -> Option<Error> {
+        let run_id = record.run.run_id;
+        let changed = || run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() });
         let (Some(worktree_id), Some(path), Some(admin)) = (
             record.run.worktree_id,
             record.run.worktree_path.as_deref(),
             record.worktree_admin_identity.as_deref(),
         ) else {
-            return record.run.worktree_id.is_some();
+            return record.run.worktree_id.map(|_| changed());
         };
         let worktree = Path::new(path);
         let Ok(repository_path) =
             self.scope.admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))
         else {
-            return true;
+            return Some(changed());
         };
         let Some(repository_path) = repository_path.to_str() else {
-            return true;
+            return Some(changed());
         };
         let identity = AgentWorktreeIdentity {
             repository_id: record.run.repository_id.clone(),
@@ -64,7 +66,16 @@ impl RunServices {
             canonical_path: worktree.to_path_buf(),
             admin_identity: admin.to_owned(),
         };
-        inspect_agent_worktree(repository_path, &identity).is_err()
+        inspect_agent_worktree(repository_path, &identity)
+            .err()
+            .map(|error| inspection_refusal(run_id, error))
+    }
+
+    pub(super) fn record_refusal(&self, record: &AgentRunRecord) -> Option<RunFailure> {
+        match self.worktree_refusal(record) {
+            Some(refusal) => Some(refusal_failure(&refusal)),
+            None => self.admit_record(record).err().map(|_| RunFailure::WorktreeChanged),
+        }
     }
 
     pub(super) fn owner_live(&self, record: &AgentRunRecord) -> Result<bool> {
@@ -179,10 +190,8 @@ impl RunServices {
             }));
         }
         self.admit_record(&record)?;
-        if self.worktree_changed(&record) {
-            return Err(run_error(AgentRunError::WorktreeChanged {
-                run_id: record.run.run_id.to_hex(),
-            }));
+        if let Some(refusal) = self.worktree_refusal(&record) {
+            return Err(refusal);
         }
         if self.owner_live(&record)? {
             return Err(self.owner_conflict(&record)?);
@@ -328,7 +337,7 @@ impl RunServices {
         if matches!(action, Control::Cancel)
             && record.run.state == RunState::WaitingForAccount
             && record.owner_instance_id.is_none()
-            && (self.admit_record(&record).is_err() || self.worktree_changed(&record))
+            && self.record_refusal(&record).is_some()
         {
             transition_record_async(self.store.as_ref(), &record, RunTransition::CancelRequested)
                 .await?;

@@ -58,7 +58,9 @@ pub fn agent_worktree_changes(
     }
     match inspect_agent_worktree(repo_path, identity) {
         Ok(_) => {}
-        Err(error @ (Error::Git { .. } | Error::Repo { .. })) => return Err(error),
+        Err(error @ (Error::Git { .. } | Error::Repo { .. } | Error::WorkingFile { .. })) => {
+            return Err(error);
+        }
         Err(_) => return Ok(unavailable(AgentRunChangesUnavailable::WorktreeChanged)),
     }
     checkpoint()?;

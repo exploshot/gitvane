@@ -60,7 +60,9 @@ impl RunServices {
     }
 
     pub(super) fn admit_queued_commit(&self, record: &AgentRunRecord, source: &str) -> Result<()> {
-        if record.run.required_isolation != IsolationClass::Host || self.worktree_changed(record) {
+        if record.run.required_isolation != IsolationClass::Host
+            || self.worktree_refusal(record).is_some()
+        {
             return Ok(());
         }
         let commit = match record.run.worktree_path.as_deref() {

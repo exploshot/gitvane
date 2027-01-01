@@ -1,5 +1,7 @@
 use super::*;
 
+const INSPECT_RUN_FOLDER_STEP: &str = "inspect run folder";
+
 impl RunServices {
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
         Box::pin(self.reconcile_inner(ReconcileScope::All)).await
@@ -79,14 +81,13 @@ impl RunServices {
                         Err(error) => return Err(error),
                     }
                 };
-                let mut unavailable =
-                    self.admit_record(&record).is_err() || self.worktree_changed(&record);
+                let mut unavailable = self.record_refusal(&record);
                 if owner_live {
                     live_agents.insert(record.run.run_id);
                 }
                 let lost_local_handle = scope == ReconcileScope::All
                     && self.reconciled.load(Ordering::Acquire)
-                    && !unavailable
+                    && unavailable.is_none()
                     && owner_live
                     && matches!(
                         record.run.state,
@@ -94,7 +95,7 @@ impl RunServices {
                     )
                     && !self.live.lock().await.contains_key(&record.run.run_id);
                 let mut recovery_refused = false;
-                if !unavailable
+                if unavailable.is_none()
                     && !owner_live
                     && matches!(record.run.state, RunState::Preparing | RunState::RecoveryBlocked)
                     && record.run.worktree_id.is_none()
@@ -107,7 +108,7 @@ impl RunServices {
                         }
                         Ok(None) => {}
                         Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
-                            unavailable = true
+                            unavailable = Some(RunFailure::WorktreeChanged)
                         }
                         Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
                             recovery_refused = true
@@ -115,13 +116,13 @@ impl RunServices {
                         Err(error @ Error::AgentRun { .. }) => return Err(error),
                         Err(error) => {
                             tracing::warn!(%error, "an agent worktree could not be recovered");
-                            unavailable = true;
+                            unavailable = Some(refusal_failure(&error));
                         }
                     }
                 }
                 let recovery_runner =
                     self.backend.borrow().runner_for(record.run.required_isolation);
-                let stop = if unavailable
+                let stop = if unavailable.is_some()
                     || owner_live
                     || recovery_refused
                     || matches!(
@@ -191,31 +192,27 @@ impl RunServices {
                     }
                     _ => false,
                 };
-                let transition = if owner_live && unavailable {
+                let transition = if owner_live && unavailable.is_some() {
                     None
-                } else if unavailable
-                    && !(record.run.state == RunState::RecoveryBlocked
+                } else if let Some(failure) = unavailable.filter(|_| {
+                    !(record.run.state == RunState::RecoveryBlocked
                         && record.run.failure.as_ref().is_some_and(is_inbox_recoverable_failure))
-                {
+                }) {
                     match record.run.state {
                         RunState::RecoveryBlocked
-                            if record.run.failure == Some(RunFailure::WorktreeChanged) =>
+                            if record.run.failure.as_ref() == Some(&failure) =>
                         {
                             None
                         }
-                        RunState::RecoveryBlocked => {
-                            Some(RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged))
-                        }
+                        RunState::RecoveryBlocked => Some(RunTransition::RecoveryBlocked(failure)),
                         RunState::Idle | RunState::Paused if record.owner_instance_id.is_some() => {
-                            Some(RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged))
+                            Some(RunTransition::RecoveryBlocked(failure))
                         }
                         RunState::Queued
                         | RunState::Idle
                         | RunState::Paused
-                        | RunState::WaitingForAccount => {
-                            Some(RunTransition::Failed(RunFailure::WorktreeChanged))
-                        }
-                        _ => Some(RunTransition::RecoveryBlocked(RunFailure::WorktreeChanged)),
+                        | RunState::WaitingForAccount => Some(RunTransition::Failed(failure)),
+                        _ => Some(RunTransition::RecoveryBlocked(failure)),
                     }
                 } else if record.run.state == RunState::WaitingForAccount
                     && self.current_account_pool().is_err()
@@ -468,8 +465,8 @@ impl RunServices {
                 } else if submitted_run.is_none() && record.run.state == RunState::WaitingForAccount
                 {
                     let now = now_ms()?;
-                    if self.admit_record(&record).is_err() || self.worktree_changed(&record) {
-                        self.fail_waiting(&record, RunFailure::WorktreeChanged).await?;
+                    if let Some(failure) = self.record_refusal(&record) {
+                        self.fail_waiting(&record, failure).await?;
                         continue;
                     }
                     if record.run.waiting_reset_at_ms.is_some_and(|reset| reset <= now) {
@@ -754,10 +751,13 @@ impl RunServices {
                 }));
             }
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(_) => {
-                return Err(run_error(AgentRunError::WorktreeChanged {
-                    run_id: record.run.run_id.to_hex(),
-                }));
+            Err(error) => {
+                return Err(agent_worktree_disk_error(
+                    record.run.run_id,
+                    INSPECT_RUN_FOLDER_STEP,
+                    &path,
+                    error,
+                ));
             }
         }
         let admission = Arc::new(self.scope.admit(&repository)?);

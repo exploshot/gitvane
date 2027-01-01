@@ -741,12 +741,9 @@ impl RunServices {
                     if run_paid_by_key(&self.store, &record).await? {
                         return Ok(());
                     }
-                    if self.worktree_changed(&record) || self.admit_record(&record).is_err() {
+                    if let Some(failure) = self.record_refusal(&record) {
                         match self
-                            .terminal_transition(
-                                &record,
-                                RunTransition::Failed(RunFailure::WorktreeChanged),
-                            )
+                            .terminal_transition(&record, RunTransition::Failed(failure))
                             .await
                         {
                             Ok(_) => return Ok(()),

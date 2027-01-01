@@ -1371,9 +1371,7 @@ impl RunServices {
             prepare_reviewer_worktree(&repository_path, &identity, &prepared.task_ref)?;
         }
         let (_, inspected_directory) = inspect_agent_worktree_pinned(&repository_path, &identity)
-            .map_err(|_| {
-            run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
-        })?;
+            .map_err(|error| inspection_refusal(run_id, error))?;
         let directory = WorktreeDirectoryIdentity::from_open_directory(inspected_directory)
             .map_err(|error| unreadable_directory(&identity.canonical_path, error))?;
         let worktree_path = identity

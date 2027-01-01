@@ -368,8 +368,8 @@ impl RunServices {
             self.fail_queued(run.run_id, RunFailure::SourceUnavailable).await?;
             return Ok(self.store.get_agent_run(run.run_id).await?.run);
         }
-        if self.worktree_changed(&record) {
-            self.fail_queued(run.run_id, RunFailure::WorktreeChanged).await?;
+        if let Some(refusal) = self.worktree_refusal(&record) {
+            self.fail_queued(run.run_id, refusal_failure(&refusal)).await?;
             return Ok(self.store.get_agent_run(run.run_id).await?.run);
         }
         let input = record.input.as_ref().ok_or_else(|| {

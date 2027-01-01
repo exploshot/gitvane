@@ -38,8 +38,8 @@ use agents::{
     RunnerStopReport, RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
-    AgentWorktreeIdentity, CloneCancelHandle, WorktreeBranch, agent_worktree_path,
-    current_worktree_branch, current_worktree_path, inspect_agent_worktree,
+    AgentWorktreeIdentity, CloneCancelHandle, WorktreeBranch, agent_worktree_disk_error,
+    agent_worktree_path, current_worktree_branch, current_worktree_path, inspect_agent_worktree,
     inspect_agent_worktree_pinned, list_worktrees, validate_agent_worktree_directory,
 };
 use rustix::fs::{Mode, OFlags, open};
@@ -857,9 +857,15 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::ModelRequired } => {
             RunTransition::Failed(RunFailure::ModelRequired)
         }
-        kept
-        @ (Error::StoreHeldByOtherVersion { .. } | Error::Store { operation: "lease", .. }) => {
+        kept @ (Error::StoreHeldByOtherVersion { .. }
+        | Error::Store { operation: "lease", .. }
+        | Error::WorkingFile { .. }) => {
             RunTransition::Failed(RunFailure::Validation { reason: kept.to_string() })
+        }
+        Error::WorktreeRollbackFailed { original, .. }
+            if matches!(**original, Error::WorkingFile { .. }) =>
+        {
+            RunTransition::Failed(RunFailure::Validation { reason: error.to_string() })
         }
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
             RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
@@ -929,6 +935,20 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             ..
         } => RunTransition::Failed(RunFailure::Validation { reason: error.to_string() }),
         _ => RunTransition::Failed(RunFailure::RunnerLost),
+    }
+}
+
+fn inspection_refusal(run_id: AgentRunId, error: Error) -> Error {
+    match error {
+        disk @ Error::WorkingFile { .. } => disk,
+        _ => run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }),
+    }
+}
+
+fn refusal_failure(refusal: &Error) -> RunFailure {
+    match refusal {
+        Error::WorkingFile { .. } => RunFailure::Validation { reason: refusal.to_string() },
+        _ => RunFailure::WorktreeChanged,
     }
 }
 

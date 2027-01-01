@@ -784,3 +784,36 @@ fn run_changes_cut_a_long_file_list_and_keep_the_total() {
     assert_eq!(changes.added, MAX_CHANGED_FILES as u64);
     assert!(changes.files_cut);
 }
+
+#[test]
+fn a_disk_error_keeps_its_step_and_kind_and_a_replaced_entry_stays_a_change() {
+    let told = |kind: std::io::ErrorKind| {
+        git_engine::agent_worktree_disk_error(
+            run_id(),
+            "write run marker",
+            std::path::Path::new("/marker"),
+            kind.into(),
+        )
+    };
+    assert!(matches!(
+        told(std::io::ErrorKind::StorageFull),
+        Error::WorkingFile { operation: "write run marker", detail, .. }
+            if detail == std::io::ErrorKind::StorageFull.to_string()
+    ));
+    assert_changed(told(std::io::ErrorKind::AlreadyExists));
+}
+
+#[test]
+fn the_mount_check_file_is_no_change_of_the_run() {
+    let fixture = Fixture::new();
+    fixture.commit_initial();
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("agent worktree is created");
+    std::fs::write(identity.canonical_path.join(git_engine::MICROVM_MOUNT_NONCE_FILE), "nonce")
+        .expect("mount check file writes");
+    assert_eq!(
+        git_engine::uncommitted_agent_worktree_files(fixture.repo(), &identity)
+            .expect("files are read"),
+        None
+    );
+}

@@ -414,7 +414,7 @@ impl RunServices {
             admin_identity: admin.clone(),
         };
         inspect_agent_worktree(repository_path, &identity)
-            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+            .map_err(|error| inspection_refusal(run_id, error))?;
         Ok(())
     }
 
@@ -1267,8 +1267,8 @@ impl RunServices {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
         }
         self.account_package(&record)?;
-        if self.worktree_changed(&record) {
-            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+        if let Some(refusal) = self.worktree_refusal(&record) {
+            return Err(refusal);
         }
         let source = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
         let admission = self.scope.admit(&source)?;

@@ -244,7 +244,7 @@ fn an_unknown_or_damaged_store_is_refused_and_stays_as_it_is() {
 fn a_store_in_use_is_refused_at_once_and_a_path_outside_never_reaches_the_library() {
     let workspace = Workspace::create();
     workspace.write("one.txt", b"one\n");
-    for outside in ["../one.txt", "/etc/hosts", ""] {
+    for outside in ["../one.txt", "/etc/hosts"] {
         assert_eq!(refusal(workspace.stage(&[outside])), LoreRefusal::Failed);
     }
     let held: Vec<std::fs::File> = workspace
@@ -260,6 +260,19 @@ fn a_store_in_use_is_refused_at_once_and_a_path_outside_never_reaches_the_librar
     assert!(started.elapsed() < DEADLINE / 4);
     drop(held);
     workspace.committed(&["one.txt"], "one");
+}
+
+#[test]
+fn an_empty_path_stages_the_whole_tree() {
+    let workspace = Workspace::create();
+    workspace.write("one.txt", b"one\n");
+    workspace.write("folder/two.txt", b"two\n");
+    workspace.stage(&[""]).unwrap();
+    let staged = [
+        entry("folder/two.txt", LoreAction::Added, true),
+        entry("one.txt", LoreAction::Added, true),
+    ];
+    assert_eq!(workspace.changes(), staged);
 }
 
 fn entry(path: &str, action: LoreAction, staged: bool) -> (String, LoreAction, bool) {

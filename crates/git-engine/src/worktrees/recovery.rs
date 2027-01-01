@@ -363,6 +363,20 @@ fn admin_removal_record_matches(common: &Path, marker: &Path, record: &AdminRemo
         && record.staged_admin.file_name() == marker.file_name()
 }
 
+fn admin_link_matches(
+    record: &AdminRemovalRecord,
+    admin: &Path,
+    staged: bool,
+) -> Result<bool, Error> {
+    let gitdir = admin.join(GITDIR_FILE);
+    let expected = record.checkout.join(GITLINK_FILE);
+    Ok(if record.registration_only {
+        inaccessible_registration_link_matches(&gitdir, &expected, staged)
+    } else {
+        removal_link_matches(&gitdir, &path_as_string(&expected, PRUNE_OPERATION)?, staged)
+    })
+}
+
 fn recover_staged_admin(
     record: &AdminRemovalRecord,
     marker: &Path,
@@ -420,20 +434,7 @@ fn recover_staged_admin(
         }
     }
     if admin == RemovalMatch::Present {
-        let expected = record.checkout.join(GITLINK_FILE);
-        let matches = if record.registration_only {
-            inaccessible_registration_link_matches(
-                &record.admin.join(GITDIR_FILE),
-                &expected,
-                false,
-            )
-        } else {
-            removal_link_matches(
-                &record.admin.join(GITDIR_FILE),
-                &path_as_string(&expected, PRUNE_OPERATION)?,
-                false,
-            )
-        };
+        let matches = admin_link_matches(record, &record.admin, false)?;
         if !matches {
             return Ok(None);
         }
@@ -443,20 +444,7 @@ fn recover_staged_admin(
         std::fs::rename(&record.admin, &record.staged_admin).map_err(prune_error)?;
     }
     if staged_admin == RemovalMatch::Present || admin == RemovalMatch::Present {
-        let expected = record.checkout.join(GITLINK_FILE);
-        let matches = if record.registration_only {
-            inaccessible_registration_link_matches(
-                &record.staged_admin.join(GITDIR_FILE),
-                &expected,
-                true,
-            )
-        } else {
-            removal_link_matches(
-                &record.staged_admin.join(GITDIR_FILE),
-                &path_as_string(&expected, PRUNE_OPERATION)?,
-                true,
-            )
-        };
+        let matches = admin_link_matches(record, &record.staged_admin, true)?;
         if staged_admin == RemovalMatch::Present && !matches {
             return Ok(None);
         }
@@ -703,7 +691,12 @@ fn recover_provenance_removal(
             }
         }
     }
-    let Some(validated) = validated_staged_provenance(provenance)? else {
+    let Some(validated) = validated_removal_provenance_at(
+        provenance,
+        &provenance.staging_directory,
+        &provenance.staging_directory,
+    )?
+    else {
         return Ok(None);
     };
     if validated.staged_checkout_present {
@@ -992,16 +985,6 @@ fn provenance_paths_match(
         return Ok(false);
     }
     Ok(true)
-}
-
-fn validated_staged_provenance(
-    provenance: &RemovalProvenance,
-) -> Result<Option<ValidatedRemovalProvenance>, Error> {
-    validated_removal_provenance_at(
-        provenance,
-        &provenance.staging_directory,
-        &provenance.staging_directory,
-    )
 }
 
 #[cfg(unix)]

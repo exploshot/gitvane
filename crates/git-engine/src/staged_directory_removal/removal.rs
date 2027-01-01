@@ -419,27 +419,9 @@ fn remove_staged_directory_direct_with(
     }
     let mut token_identity = None;
     if let Some(provenance) = provenance_name {
-        let token = match openat(
-            &directory,
-            provenance,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        ) {
-            Ok(token) => token,
-            Err(Errno::NOENT | Errno::LOOP | Errno::ISDIR) => return Ok(false),
-            Err(error) => return Err(error.into()),
+        let Some(metadata) = provenance_token(&directory, provenance, name)? else {
+            return Ok(false);
         };
-        let metadata = fstat(&token).map_err(io::Error::from)?;
-        if !FileType::from_raw_mode(metadata.st_mode).is_file() {
-            return Ok(false);
-        }
-        let mut bytes = Vec::new();
-        std::fs::File::from(token)
-            .take(name.as_bytes().len() as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes != name.as_bytes() {
-            return Ok(false);
-        }
         token_identity = Some(stat_identity(&metadata)?);
     }
     let mut sidecar_identity = None;
@@ -534,6 +516,33 @@ fn remove_staged_directory_direct_with(
 }
 
 #[cfg(unix)]
+fn provenance_token(
+    directory: &OwnedFd,
+    provenance: &str,
+    staged_name: &OsStr,
+) -> io::Result<Option<Stat>> {
+    let token = match openat(
+        directory,
+        provenance,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(token) => token,
+        Err(Errno::NOENT | Errno::LOOP | Errno::ISDIR) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let metadata = fstat(&token).map_err(io::Error::from)?;
+    if !FileType::from_raw_mode(metadata.st_mode).is_file() {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::from(token)
+        .take(staged_name.as_bytes().len() as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok((bytes == staged_name.as_bytes()).then_some(metadata))
+}
+
+#[cfg(unix)]
 fn remove_staged_directory_without_checkout_bound_with(
     path: &Path,
     provenance_name: Option<&str>,
@@ -566,27 +575,9 @@ fn remove_staged_directory_without_checkout_bound_with(
     }
     let mut token_metadata = None;
     if let Some(provenance_name) = provenance_name {
-        let token = match openat(
-            &directory,
-            provenance_name,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        ) {
-            Ok(token) => token,
-            Err(Errno::NOENT | Errno::LOOP | Errno::ISDIR) => return Ok(false),
-            Err(error) => return Err(error.into()),
+        let Some(metadata) = provenance_token(&directory, provenance_name, staged_name)? else {
+            return Ok(false);
         };
-        let metadata = fstat(&token).map_err(io::Error::from)?;
-        if !FileType::from_raw_mode(metadata.st_mode).is_file() {
-            return Ok(false);
-        }
-        let mut provenance = Vec::new();
-        std::fs::File::from(token)
-            .take(staged_name.as_bytes().len() as u64 + 1)
-            .read_to_end(&mut provenance)?;
-        if provenance != staged_name.as_bytes() {
-            return Ok(false);
-        }
         token_metadata = Some(metadata);
     }
     let entries = Dir::read_from(&directory).map_err(io::Error::from)?;

@@ -45,16 +45,12 @@ fn no_stop(_oid: Oid) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn revert_commit(
-    repo_path: &str,
+fn revert_target<'repo>(
+    repo: &'repo Repository,
     request: &RevertRequest,
-    environment: GitEnvironmentPolicy,
-) -> Result<CommitOutcome, Error> {
-    let change = OpenChange::begin(REVERT)?;
-    let repo = crate::caller_config::open(repo_path, environment)?;
-    crate::promisor::attach(&repo, environment)?;
-    require_clean_operation(&repo, &request.commit_oid)?;
-    let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
+) -> Result<(Commit<'repo>, u32), Error> {
+    require_clean_operation(repo, &request.commit_oid)?;
+    let target = resolve_commit(repo, &request.commit_oid, REVERT)?;
     if request.mainline_parent_index.is_none()
         && target.parent_count() > crate::rebase::MERGE_PARENT_THRESHOLD
     {
@@ -65,7 +61,19 @@ pub fn revert_commit(
         None => FIRST_MAINLINE_INDEX,
     };
     let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
-    head_commit(&repo, &request.commit_oid)?;
+    head_commit(repo, &request.commit_oid)?;
+    Ok((target, mainline))
+}
+
+pub fn revert_commit(
+    repo_path: &str,
+    request: &RevertRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    let change = OpenChange::begin(REVERT)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
+    let (target, mainline) = revert_target(&repo, request)?;
     let picked = [(target.id(), mainline.saturating_sub(1) as usize)];
     if let Some(reason) = changes_in_the_way(&repo, &picked)? {
         return Err(refused(&request.commit_oid, &reason));
@@ -121,19 +129,7 @@ pub fn revert_no_commit(
     let change = OpenChange::begin(REVERT)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
-    require_clean_operation(&repo, &request.commit_oid)?;
-    let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
-    if request.mainline_parent_index.is_none()
-        && target.parent_count() > crate::rebase::MERGE_PARENT_THRESHOLD
-    {
-        return Err(Error::RevertMainlineRequired { commit_oid: target.id().to_string() });
-    }
-    let requested_mainline = match request.mainline_parent_index {
-        Some(value) => value,
-        None => FIRST_MAINLINE_INDEX,
-    };
-    let mainline = validated_mainline(&target, &request.commit_oid, requested_mainline)?;
-    head_commit(&repo, &request.commit_oid)?;
+    let (target, mainline) = revert_target(&repo, request)?;
     let parent = mainline_parent(&target, mainline)?;
     prepare_revert_checkout(&repo, environment, &target, &parent)?;
     let mut index = repo.index().map_err(|error| git_err(REVERT, error))?;

@@ -143,7 +143,7 @@ fn row(worktree: &Worktree) -> [String; 4] {
         flags.push(copy::WORKTREES_PRUNABLE.to_owned());
     }
     if let Some(reason) = worktree.unavailable_reason {
-        flags.push(reason.to_string());
+        flags.push(texts::errors::shown_reason(reason));
     }
     let status = if flags.is_empty() { NO_STATUS.to_owned() } else { flags.join(", ") };
     [sanitize(branch), sanitize(head), status, sanitize(&worktree.path)]

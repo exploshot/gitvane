@@ -1,12 +1,13 @@
 use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use reqwest::{StatusCode, Url};
+use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, ModelKeyRefusal, Result};
 use shared_types::account_registry::{
     ACCOUNT_KEYCHAIN_SCHEME, AccountCredentialReference, AccountToolKind, OPENROUTER_SERVICE_URL,
 };
+pub use shared_types::account_registry::{ConfiguredModel, ModelKeyCheck};
 use shared_types::agent_runtime::AgentRunId;
 
 use crate::egress::{
@@ -116,40 +117,6 @@ impl ModelKeychain for OsModelKeychain {
             crate::credential_store::read(MODEL_KEYCHAIN_SERVICE, keychain_account(handle)?)?
                 .ok_or(Error::ModelKeyMissing)?;
         ModelSecret::new(bytes)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ConfiguredModel {
-    NotChecked,
-    Found,
-    Missing,
-    WithoutTools,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelKeyCheck {
-    pub models: usize,
-    pub configured_model: ConfiguredModel,
-    pub credit_remaining: Option<f64>,
-}
-
-impl std::fmt::Display for ModelKeyCheck {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "Key accepted, {} models", self.models)?;
-        match self.credit_remaining {
-            Some(credit) => write!(formatter, ", ${credit:.2} left for this key")?,
-            None => formatter.write_str(", the service does not report the remaining credit")?,
-        }
-        formatter.write_str(match self.configured_model {
-            ConfiguredModel::NotChecked | ConfiguredModel::Found => "",
-            ConfiguredModel::Missing => {
-                ", but the service does not offer the model of this account"
-            }
-            ConfiguredModel::WithoutTools => ", but the model of this account cannot use tools",
-        })
     }
 }
 

@@ -57,6 +57,6 @@ pub fn pr_start_refusal(reason: PullRequestStartRejection) -> String {
         PullRequestStartRejection::RemoteAmbiguous
         | PullRequestStartRejection::MissingDefaultBranch
         | PullRequestStartRejection::DefaultBranch
-        | PullRequestStartRejection::StaleRemoteBranch => reason.to_string(),
+        | PullRequestStartRejection::StaleRemoteBranch => texts::errors::shown_reason(reason),
     }
 }

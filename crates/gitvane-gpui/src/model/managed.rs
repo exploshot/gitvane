@@ -1024,8 +1024,8 @@ fn account_row(
             .to_owned(),
         );
     }
-    facts.extend(account.key_check.map(|check| check.to_string()));
-    facts.extend(account.key_refusal.map(|refusal| refusal.to_string()));
+    facts.extend(account.key_check.as_ref().map(texts::outcomes::key_check));
+    facts.extend(account.key_refusal.map(texts::errors::shown_reason));
     let facts = facts.join(symbols::DOT_SEPARATOR);
     let (detail, hint) =
         if subscription { (String::new(), Some(facts)) } else { (facts, other_name) };
@@ -1381,7 +1381,7 @@ pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
             hint: status
                 .fallback_reason
                 .filter(|_| missing.is_none())
-                .map(|reason| reason.to_string()),
+                .map(texts::errors::shown_reason),
             ..row(
                 element_ids::AGENT_BACKEND_ID,
                 copy::AGENT_BACKEND_TITLE.as_str(),

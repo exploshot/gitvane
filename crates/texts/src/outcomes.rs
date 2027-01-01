@@ -1,3 +1,4 @@
+use shared_types::account_registry::{ConfiguredModel, ModelKeyCheck};
 use shared_types::bisect::BisectRunStop;
 use shared_types::subtree::SubtreeProvenanceSkips;
 use shared_types::text_safety::sanitize;
@@ -83,5 +84,18 @@ pub fn conflict_location(paths: &[String]) -> String {
         (0, _) => String::new(),
         (_, 0) => format!(" {}", copy::conflict_location(named)),
         (_, more) => format!(" {}", copy::conflict_location_more(named, more)),
+    }
+}
+
+pub fn key_check(check: &ModelKeyCheck) -> String {
+    let credit = match check.credit_remaining {
+        Some(credit) => copy::key_check_credit(format!("{credit:.2}")),
+        None => copy::KEY_CHECK_CREDIT_UNKNOWN.to_owned(),
+    };
+    let accepted = copy::key_check_accepted(check.models, credit);
+    match check.configured_model {
+        ConfiguredModel::NotChecked | ConfiguredModel::Found => accepted,
+        ConfiguredModel::Missing => copy::key_check_model_missing(accepted),
+        ConfiguredModel::WithoutTools => copy::key_check_without_tools(accepted),
     }
 }

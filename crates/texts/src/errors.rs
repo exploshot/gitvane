@@ -18,6 +18,10 @@ pub fn shown(sentence: &str) -> &str {
     }
 }
 
+pub fn shown_reason(reason: impl ToString) -> String {
+    shown(&reason.to_string()).to_owned()
+}
+
 fn german(sentence: &str) -> Option<&'static str> {
     let slug = slug(sentence);
     let found = GERMAN_NOTES.binary_search_by_key(&slug.as_str(), |(key, _)| *key).ok()?;

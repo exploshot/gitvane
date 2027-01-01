@@ -790,7 +790,11 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
         }
         ModelAccountCommand::Test { account_id } => {
             let check = check_account_key(store, account_id).await?;
-            Output::new("account.model.test", &check, format!("{check}\n"))
+            Output::new(
+                "account.model.test",
+                &check,
+                format!("{}\n", texts::outcomes::key_check(&check)),
+            )
         }
         action => {
             let (_, revision) = store.load_configured_account_registry_revision()?;

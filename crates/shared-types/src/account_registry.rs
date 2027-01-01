@@ -993,3 +993,20 @@ fn validate_repository_overrides(
     }
     Ok(())
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConfiguredModel {
+    NotChecked,
+    Found,
+    Missing,
+    WithoutTools,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelKeyCheck {
+    pub models: usize,
+    pub configured_model: ConfiguredModel,
+    pub credit_remaining: Option<f64>,
+}

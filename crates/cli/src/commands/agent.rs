@@ -1646,7 +1646,7 @@ fn run_line(run: &AgentRun, repository_choice: Option<Option<RepositoryAgentChoi
     let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
         let reason = match failure {
             shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed => {
-                AgentRunError::SubscriptionRefreshFailed.to_string()
+                texts::errors::shown_reason(AgentRunError::SubscriptionRefreshFailed)
             }
             shared_types::agent_runtime::RunFailure::RunnerHostRejected { cause } => {
                 cause.to_string()
@@ -1927,10 +1927,10 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             }
         }
         Some(shared_types::agent_runtime::RunFailure::ModelAccountRefused { refusal }) => {
-            lines.push(refusal.to_string());
+            lines.push(texts::errors::shown_reason(refusal));
         }
         Some(shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed) => {
-            lines.push(AgentRunError::SubscriptionRefreshFailed.to_string());
+            lines.push(texts::errors::shown_reason(AgentRunError::SubscriptionRefreshFailed));
         }
         Some(shared_types::agent_runtime::RunFailure::RunnerHostRejected { cause }) => {
             lines.push(views::sanitize(&cause.to_string()));

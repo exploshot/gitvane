@@ -10,7 +10,7 @@ const LINE_END: &str = "\n";
 
 fn take_notice(directory: &Path) -> Result<Option<String>, Error> {
     Ok(store::take_legacy_state_notice(directory)?
-        .map(|notice| texts::errors::shown(&notice.summary()).to_owned()))
+        .map(|notice| texts::errors::shown_reason(notice.summary())))
 }
 
 pub fn announce(directory: &Path) -> Result<(), Error> {

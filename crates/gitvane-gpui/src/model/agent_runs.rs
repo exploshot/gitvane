@@ -367,7 +367,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
             copy::AGENT_RUN_FAILURE_MODEL_UNAVAILABLE
         }
         RunFailure::SubscriptionRefreshFailed => copy::AGENT_RUN_FAILURE_SIGN_IN_EXPIRED,
-        RunFailure::ModelAccountRefused { refusal } => return refusal.to_string(),
+        RunFailure::ModelAccountRefused { refusal } => return texts::errors::shown_reason(refusal),
         RunFailure::ModelRejected => copy::AGENT_RUN_FAILURE_MODEL_REJECTED,
         RunFailure::KeyAccountAnswerRequired => copy::AGENT_RUN_FAILURE_KEY_ACCOUNT_ANSWER_REQUIRED,
         RunFailure::ToolDenied | RunFailure::ToolStaleGrant => copy::AGENT_RUN_FAILURE_TOOL_DENIED,

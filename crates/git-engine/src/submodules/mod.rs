@@ -69,6 +69,7 @@ const SUBMODULE_INIT_OPERATION: &str = "submodule_init";
 const SUBMODULE_SYNC_OPERATION: &str = "submodule_sync";
 const ACTIVE_PATTERNS_KEY: &str = "^submodule\\.active$";
 const SUBMODULE_UPDATE_OPERATION: &str = "submodule_update";
+const UPDATE_STRATEGY_NONE: &str = "none";
 const SUBMODULE_CHECKOUT_OPERATION: &str = "submodule_checkout";
 const SUBMODULE_COMMIT_INVALID_REASON: &str = "submodule commit id is not a valid object id";
 const SUBMODULE_REMOVE_OPERATION: &str = "submodule_remove";
@@ -965,7 +966,14 @@ pub fn submodules_to_update(
         }
         if let SubmoduleMetadata::Configured { name, .. } = &entry.metadata {
             let submodule = repository.find_submodule(name).map_err(failed)?;
-            if matches!(submodule.update_strategy(), SubmoduleUpdate::None) {
+            let skipped = match config.get_str(&format!("submodule.{name}.update")) {
+                Ok(strategy) => strategy == UPDATE_STRATEGY_NONE,
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    matches!(submodule.update_strategy(), SubmoduleUpdate::None)
+                }
+                Err(error) => return Err(failed(error)),
+            };
+            if skipped {
                 continue;
             }
             let selected = match config.get_bool(&format!("submodule.{name}.active")) {

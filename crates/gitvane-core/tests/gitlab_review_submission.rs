@@ -34,7 +34,7 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
-fn response(value: Value) -> TransportResult {
+pub(crate) fn response(value: Value) -> TransportResult {
     Ok(HttpResponse {
         status: StatusCode::OK,
         headers: HeaderMap::new(),

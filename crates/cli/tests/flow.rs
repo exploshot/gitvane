@@ -1,150 +1,15 @@
 use crate::common::close_gui_owner_async as close_flow_store;
 use gitvane_cli::commands::agent::{ModelCommand, model_with_store};
-#[cfg(unix)]
-use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use shared_errors::InvalidRequestSite;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
 use shared_types::flow::{FlowExecutionState, FlowPackage};
-#[cfg(unix)]
-use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
-#[cfg(unix)]
-use shared_types::remote_protocol::{
-    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
-    RemoteSessionId, RpcRequest, ServerWelcome,
-};
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command as ProcessCommand;
 #[cfg(unix)]
-use std::sync::{Arc, Mutex};
-#[cfg(unix)]
-use std::time::Duration;
-#[cfg(unix)]
-use tokio::net::UnixListener;
 use workspace_runtime::flow_remote::FlowResult;
 #[cfg(unix)]
-use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
-
-#[cfg(unix)]
-const REMOTE_FLOW_GRANT: &str = "flow-fixture";
-#[cfg(unix)]
-const REMOTE_FLOW_GRANT_ID: &str = "flow-fixture-grant";
-#[cfg(unix)]
-const REMOTE_FLOW_HOST_GRANT_ID: &str = "flow-fixture-host-grant";
-#[cfg(unix)]
-const REMOTE_FLOW_TOKEN: [u8; 32] = [71; 32];
-#[cfg(unix)]
-const PRIVATE_RUNTIME_MODE: u32 = 0o700;
-#[cfg(unix)]
-const REMOTE_FLOW_TIMEOUT: Duration = Duration::from_secs(5);
-
-#[cfg(unix)]
-struct MismatchedFlowHost {
-    operations: Arc<Mutex<Vec<RepositoryOperation>>>,
-}
-
-#[cfg(unix)]
-impl ReadHandler for MismatchedFlowHost {
-    type Operation = RepositoryOperation;
-    type Output = RepositoryResult;
-
-    fn session_opened(&self, _: &ServerWelcome) -> shared_errors::Result<()> {
-        Ok(())
-    }
-
-    fn session_closed(&self, _: &RemoteSessionId) {}
-
-    fn repository_grants(
-        &self,
-        welcome: &ServerWelcome,
-    ) -> shared_errors::Result<Option<RepositoryGrants>> {
-        Ok(Some(RepositoryGrants {
-            jsonrpc: JsonRpcVersion::V2,
-            protocol_version: REMOTE_PROTOCOL_VERSION,
-            method: CatalogMethod::RepositoryGrants,
-            session_id: welcome.session_id.clone(),
-            incarnation: welcome.incarnation.clone(),
-            host_grant_id: RemoteGrantId::try_from(REMOTE_FLOW_HOST_GRANT_ID.to_owned())?,
-            repositories: vec![GrantedRepository {
-                grant_id: RemoteGrantId::try_from(REMOTE_FLOW_GRANT_ID.to_owned())?,
-                label: ProtocolText::try_from(REMOTE_FLOW_GRANT.to_owned())?,
-                repository_path: "/fixture/repository".to_owned(),
-            }],
-        }))
-    }
-
-    fn resolve_grant(
-        &self,
-        request: &RpcRequest<RepositoryOperation>,
-    ) -> shared_errors::Result<RemoteGrantId> {
-        Ok(request.grant_id.clone())
-    }
-
-    fn matches_result(&self, _: &RepositoryOperation, _: &RepositoryResult) -> bool {
-        true
-    }
-
-    async fn execute(
-        &self,
-        request: RpcRequest<RepositoryOperation>,
-        _: Cancellation,
-    ) -> shared_errors::Result<RepositoryResult> {
-        self.operations.lock().expect("record remote operation").push(request.params.clone());
-        Ok(RepositoryResult::Flow(FlowResult::ForRun(None)))
-    }
-}
-
-#[cfg(unix)]
-async fn remote_flow_command(
-    directory: &std::path::Path,
-    arguments: &[&str],
-) -> (std::process::Output, Vec<RepositoryOperation>) {
-    const REMOTE_INSTANCE: &str = "flow-mismatch-fixture";
-
-    let operations = Arc::new(Mutex::new(Vec::new()));
-    let runtime = tempfile::tempdir().expect("remote runtime");
-    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
-        .expect("private runtime");
-    std::fs::write(runtime.path().join("token"), REMOTE_FLOW_TOKEN).expect("remote token");
-    let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).expect("remote socket");
-    let server = RemoteServer::new(
-        MismatchedFlowHost { operations: Arc::clone(&operations) },
-        AuthSecret::from_bytes(REMOTE_FLOW_TOKEN),
-        RemoteIncarnationId::try_from(REMOTE_INSTANCE.to_owned()).expect("remote instance"),
-        ProtocolText::try_from(REMOTE_INSTANCE.to_owned()).expect("remote version"),
-        TransportLimits::default(),
-    )
-    .expect("remote server");
-    let serving = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.expect("remote connection");
-        server.serve_private_stream(stream).await.expect("serve remote flow");
-    });
-    let runtime_path = runtime.path().to_owned();
-    let directory = directory.to_owned();
-    let arguments: Vec<String> = arguments.iter().map(|argument| (*argument).to_owned()).collect();
-    let process = tokio::task::spawn_blocking(move || {
-        ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--remote")
-            .arg(runtime_path)
-            .args(["--grant", REMOTE_FLOW_GRANT, "--json"])
-            .args(arguments)
-            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory)
-            .output()
-            .expect("remote flow command")
-    });
-    let output = tokio::time::timeout(REMOTE_FLOW_TIMEOUT, process)
-        .await
-        .expect("remote flow process timed out")
-        .expect("remote flow process");
-    tokio::time::timeout(REMOTE_FLOW_TIMEOUT, serving)
-        .await
-        .expect("remote server timed out")
-        .expect("remote server task");
-    let operations = operations.lock().expect("recorded remote operations").clone();
-    (output, operations)
-}
+use workspace_runtime::repository_operation::RepositoryResult;
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -152,9 +17,12 @@ async fn remote_flow_rejects_mismatched_result_after_transport() {
     const REQUESTED_EXECUTION_ID: &str = "requested-execution";
 
     let directory = tempfile::tempdir().expect("flow data directory");
-    let (output, operations) =
-        remote_flow_command(directory.path(), &["flow", "run", "status", REQUESTED_EXECUTION_ID])
-            .await;
+    let (output, operations) = crate::common::scripted_remote::invoke_scripted_remote(
+        directory.path(),
+        &["flow", "run", "status", REQUESTED_EXECUTION_ID],
+        RepositoryResult::Flow(FlowResult::ForRun(None)),
+    )
+    .await;
     assert_eq!(operations.len(), 1);
     assert!(!output.status.success());
     let reply: serde_json::Value =

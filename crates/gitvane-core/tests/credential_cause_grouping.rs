@@ -66,7 +66,7 @@ async fn unavailable_reasons(
     listing.unavailable.iter().map(|entry| entry.credential_store_reason).collect()
 }
 
-fn eager_service(
+pub(crate) fn eager_service(
     sql: &Arc<store::SqlStore>,
     credentials: Arc<dyn ApiCredentialStore>,
 ) -> Result<ProviderService> {

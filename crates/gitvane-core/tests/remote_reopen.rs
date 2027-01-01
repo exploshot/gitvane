@@ -1,5 +1,6 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+use crate::remote_consent::host_target;
 use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -19,7 +20,6 @@ use providers_remote::{
     Cancellation, DaemonDeploymentConsent, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
 use shared_errors::{Error, RemoteConnectError, RemoteConnectPhase};
-use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{
     RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
@@ -299,14 +299,6 @@ fn endpoints(indexes: &[usize]) -> HashSet<String> {
 
 fn target() -> RemoteDeploymentTarget {
     RemoteDeploymentTarget::new(HOST.to_owned(), Some(USER.to_owned()), PORT).unwrap()
-}
-
-fn host_target() -> DaemonArtifactTarget {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", _) => DaemonArtifactTarget::Aarch64AppleDarwin,
-        (_, "aarch64") => DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
-        _ => DaemonArtifactTarget::X86_64UnknownLinuxMusl,
-    }
 }
 
 fn artifact(root: &Path, name: &str, body: &str) -> Arc<VerifiedDaemonArtifact> {

@@ -121,130 +121,17 @@ fn checks_reject_invalid_definitions_without_replacing_saved_check() {
     assert_eq!(definitions[0]["program"], "sh");
 }
 
-use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
+use crate::common::scripted_remote::invoke_scripted_remote;
 use shared_types::LocalCheckDefinition;
-use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
-use shared_types::remote_protocol::{
-    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
-    RemoteSessionId, RpcRequest, ServerWelcome,
-};
-use std::os::unix::fs::PermissionsExt;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tokio::net::UnixListener;
 use workspace_runtime::local_check_remote::{LocalCheckOperation, LocalCheckResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
-
-const REMOTE_GRANT: &str = "check-fixture";
-const REMOTE_GRANT_ID: &str = "check-fixture-grant";
-const REMOTE_HOST_GRANT_ID: &str = "check-fixture-host";
-const REMOTE_INCARNATION_ID: &str = "checks-instance-0001";
-const REMOTE_TEST_SECRET: [u8; 32] = [71; 32];
-const PRIVATE_RUNTIME_MODE: u32 = 0o700;
-const REMOTE_TIMEOUT: Duration = Duration::from_secs(5);
-
-struct CheckHost {
-    operations: Arc<Mutex<Vec<RepositoryOperation>>>,
-    result: LocalCheckResult,
-}
-
-impl ReadHandler for CheckHost {
-    type Operation = RepositoryOperation;
-    type Output = RepositoryResult;
-
-    fn session_opened(&self, _: &ServerWelcome) -> shared_errors::Result<()> {
-        Ok(())
-    }
-
-    fn session_closed(&self, _: &RemoteSessionId) {}
-
-    fn repository_grants(
-        &self,
-        welcome: &ServerWelcome,
-    ) -> shared_errors::Result<Option<RepositoryGrants>> {
-        Ok(Some(RepositoryGrants {
-            jsonrpc: JsonRpcVersion::V2,
-            protocol_version: REMOTE_PROTOCOL_VERSION,
-            method: CatalogMethod::RepositoryGrants,
-            session_id: welcome.session_id.clone(),
-            incarnation: welcome.incarnation.clone(),
-            host_grant_id: RemoteGrantId::try_from(REMOTE_HOST_GRANT_ID.to_owned())?,
-            repositories: vec![GrantedRepository {
-                grant_id: RemoteGrantId::try_from(REMOTE_GRANT_ID.to_owned())?,
-                label: ProtocolText::try_from(REMOTE_GRANT.to_owned())?,
-                repository_path: "/remote/only/repository".to_owned(),
-            }],
-        }))
-    }
-
-    fn resolve_grant(
-        &self,
-        request: &RpcRequest<RepositoryOperation>,
-    ) -> shared_errors::Result<RemoteGrantId> {
-        assert_eq!(request.grant_id.as_str(), REMOTE_GRANT_ID);
-        Ok(request.grant_id.clone())
-    }
-
-    fn matches_result(&self, _: &RepositoryOperation, _: &RepositoryResult) -> bool {
-        true
-    }
-
-    async fn execute(
-        &self,
-        request: RpcRequest<RepositoryOperation>,
-        _: Cancellation,
-    ) -> shared_errors::Result<RepositoryResult> {
-        self.operations.lock().expect("operations").push(request.params);
-        Ok(RepositoryResult::LocalCheck(self.result.clone()))
-    }
-}
 
 async fn invoke_remote(
     arguments: &[&str],
     result: LocalCheckResult,
 ) -> (Output, Vec<RepositoryOperation>) {
-    let runtime = tempfile::tempdir().expect("runtime");
     let data = tempfile::tempdir().expect("data");
-    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
-        .expect("private runtime");
-    std::fs::write(runtime.path().join("token"), REMOTE_TEST_SECRET).expect("fixture secret");
-    let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).expect("socket");
-    let operations = Arc::new(Mutex::new(Vec::new()));
-    let server = RemoteServer::new(
-        CheckHost { operations: Arc::clone(&operations), result },
-        AuthSecret::from_bytes(REMOTE_TEST_SECRET),
-        RemoteIncarnationId::try_from(REMOTE_INCARNATION_ID.to_owned()).expect("instance"),
-        ProtocolText::try_from("checks-fixture".to_owned()).expect("version"),
-        TransportLimits::default(),
-    )
-    .expect("server");
-    let serving = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.expect("connection");
-        server.serve_private_stream(stream).await.expect("serve checks");
-    });
-    let runtime_path = runtime.path().to_owned();
-    let data_path = data.path().to_owned();
-    let arguments: Vec<String> = arguments.iter().map(|value| (*value).to_owned()).collect();
-    let process = tokio::task::spawn_blocking(move || {
-        ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--remote")
-            .arg(runtime_path)
-            .args(["--grant", REMOTE_GRANT, "--json"])
-            .args(arguments)
-            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_path)
-            .output()
-            .expect("remote checks")
-    });
-    let output = tokio::time::timeout(REMOTE_TIMEOUT, process)
-        .await
-        .expect("command timeout")
-        .expect("process task");
-    tokio::time::timeout(REMOTE_TIMEOUT, serving)
-        .await
-        .expect("server timeout")
-        .expect("server task");
-    let observed = operations.lock().expect("recorded operations").clone();
-    (output, observed)
+    invoke_scripted_remote(data.path(), arguments, RepositoryResult::LocalCheck(result)).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

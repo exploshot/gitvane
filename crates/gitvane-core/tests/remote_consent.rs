@@ -27,7 +27,7 @@ const SECOND_BODY: &str = "second daemon build";
 const PREVIEW_EXPIRATION: std::time::Duration = std::time::Duration::from_secs(300);
 const CLIENT_VERSION: &str = "fixture";
 
-fn host_target() -> DaemonArtifactTarget {
+pub(crate) fn host_target() -> DaemonArtifactTarget {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", _) => DaemonArtifactTarget::Aarch64AppleDarwin,
         (_, "aarch64") => DaemonArtifactTarget::Aarch64UnknownLinuxMusl,

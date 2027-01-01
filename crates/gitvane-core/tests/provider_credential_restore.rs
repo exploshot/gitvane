@@ -1,3 +1,4 @@
+use crate::credential_cause_grouping::eager_service;
 use crate::record_seed::SeedStore;
 
 use std::sync::Arc;
@@ -115,20 +116,6 @@ impl HttpTransport for AccountTransport {
             })
         })
     }
-}
-
-fn eager_service(
-    sql: &Arc<store::SqlStore>,
-    credentials: Arc<dyn ApiCredentialStore>,
-) -> Result<ProviderService> {
-    ProviderService::with_dependencies(
-        Arc::clone(sql),
-        Arc::clone(sql),
-        credentials,
-        Arc::new(OsOAuthCredentialStore),
-        Arc::new(SystemProviderTransportFactory),
-        SpendCaller::ManualRefresh,
-    )
 }
 
 fn deferred_service(

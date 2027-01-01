@@ -5,6 +5,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 
+#[cfg(unix)]
+pub mod scripted_remote;
+
 pub fn cli_settings_keys() -> impl Iterator<Item = String> {
     use shared_types::settings_id::SettingId;
     use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingScope};

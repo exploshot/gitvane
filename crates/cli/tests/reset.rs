@@ -1,6 +1,7 @@
 use crate::common;
 use crate::common::commit_path;
 use crate::common::configure_noninteractive as configure_identity;
+use crate::rebase::on_disk_conflicts;
 
 use common::{TRACKED, gv_in, json_in, repository};
 use std::fs;
@@ -16,12 +17,6 @@ const MERGE_MESSAGE: &str = "merge other";
 const OTHER_FILE: &str = "other.txt";
 const OTHER_CONTENT: &str = "other\n";
 const GIT_MERGE_EXIT: i32 = 128;
-
-fn on_disk_conflicts(repo: &git2::Repository) -> Vec<git2::IndexConflict> {
-    let mut index = repo.index().unwrap();
-    index.read(true).unwrap();
-    index.conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap()
-}
 
 fn commit_second(fixture: &common::Fixture) -> git2::Oid {
     commit_path(&fixture.repo, TRACKED, SECOND_CONTENT, SECOND_MESSAGE)

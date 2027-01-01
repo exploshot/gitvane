@@ -37,7 +37,7 @@ use shared_types::{
 use tokio::sync::watch;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
-fn signature(email: &str) -> Signature {
+pub(crate) fn signature(email: &str) -> Signature {
     Signature {
         name: "author".to_owned(),
         email: email.to_owned(),
@@ -78,7 +78,7 @@ fn diff_file(
     }
 }
 
-fn hunk(lines: Vec<(DiffLineOrigin, &str)>) -> DiffHunk {
+pub(crate) fn hunk(lines: Vec<(DiffLineOrigin, &str)>) -> DiffHunk {
     DiffHunk {
         selection: None,
         header: "@@ -1,1 +1,1 @@".to_owned(),
@@ -455,7 +455,7 @@ async fn nothing_staged_is_refused_in_the_shared_read() {
     }
 }
 
-fn empty_graph_page(nodes: Vec<CommitNode>) -> GraphPage {
+pub(crate) fn empty_graph_page(nodes: Vec<CommitNode>) -> GraphPage {
     GraphPage {
         snapshot_id: String::new(),
         refs: Vec::new(),

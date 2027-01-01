@@ -1,3 +1,4 @@
+use crate::gitlab_review_submission::response;
 use gitvane_core::pr_fact_refresh::FactRefreshConnection;
 use gitvane_core::provider_adapter::{
     Adapter, sync_pull_requests_for_adapter, sync_pull_requests_for_adapter_with_progress,
@@ -12,9 +13,9 @@ use providers::contract::identity::{
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
+    ApiClient, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
 };
-use reqwest::{Request, StatusCode, header::HeaderMap};
+use reqwest::Request;
 use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::PrQuery;
@@ -102,14 +103,6 @@ impl HttpTransport for ScriptedTransport {
             self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
         })
     }
-}
-
-fn response(value: Value) -> TransportResult {
-    Ok(HttpResponse {
-        status: StatusCode::OK,
-        headers: HeaderMap::new(),
-        body: serde_json::to_vec(&value).unwrap(),
-    })
 }
 
 fn github_response(value: Value) -> TransportResult {

@@ -17,7 +17,7 @@ fn stand_in_service() -> (String, std::thread::JoinHandle<()>) {
     stand_in_answering(format!("TITLE: {ANSWER_TITLE}"))
 }
 
-fn stand_in_answering(content: String) -> (String, std::thread::JoinHandle<()>) {
+pub(crate) fn stand_in_answering(content: String) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
     let address = format!("http://{}/v1", listener.local_addr().expect("address"));
     let server = std::thread::spawn(move || {
@@ -50,7 +50,7 @@ fn stand_in_answering(content: String) -> (String, std::thread::JoinHandle<()>) 
     (address, server)
 }
 
-fn configure_local_service(repository: &std::path::Path, address: &str) {
+pub(crate) fn configure_local_service(repository: &std::path::Path, address: &str) {
     let output = gv_command(
         repository,
         ["ai", "set", "--service", "local", "--address", address, "--model", MODEL_NAME],

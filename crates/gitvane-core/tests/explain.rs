@@ -1,3 +1,6 @@
+use crate::commit_suggestion::empty_graph_page;
+use crate::commit_suggestion::hunk;
+use crate::commit_suggestion::signature;
 use std::collections::HashMap;
 use std::future::ready;
 use std::path::PathBuf;
@@ -12,20 +15,10 @@ use shared_types::ai_help::{AI_HELP_MAX_ANSWER_BYTES, MaterialOmission};
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::explain::ExplainSpan;
 use shared_types::{
-    CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
-    GraphPage, Signature,
+    CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffTarget, GraphPage,
 };
 use texts::Language;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
-
-fn signature(email: &str) -> Signature {
-    Signature {
-        name: "author".to_owned(),
-        email: email.to_owned(),
-        timestamp: 0,
-        offset_minutes: 0,
-    }
-}
 
 fn commit_node(sha: &str, parents: Vec<&str>) -> CommitNode {
     CommitNode {
@@ -57,41 +50,6 @@ fn diff_file(
         encoding: None,
         hunks,
         content_unchanged: false,
-    }
-}
-
-fn hunk(lines: Vec<(DiffLineOrigin, &str)>) -> DiffHunk {
-    DiffHunk {
-        selection: None,
-        header: "@@ -1,1 +1,1 @@".to_owned(),
-        old_start: 1,
-        old_lines: 1,
-        new_start: 1,
-        new_lines: 1,
-        lines: lines
-            .into_iter()
-            .map(|(origin, content)| DiffLine {
-                origin,
-                old_lineno: None,
-                new_lineno: None,
-                content: content.to_owned(),
-                raw_content: Vec::new(),
-            })
-            .collect(),
-    }
-}
-
-fn empty_graph_page(nodes: Vec<CommitNode>) -> GraphPage {
-    GraphPage {
-        snapshot_id: String::new(),
-        refs: Vec::new(),
-        nodes,
-        layout: Vec::new(),
-        opening_rails: Vec::new(),
-        open_lanes: Default::default(),
-        next_cursor: None,
-        has_more: false,
-        truncation: None,
     }
 }
 

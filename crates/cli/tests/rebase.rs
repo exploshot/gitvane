@@ -109,7 +109,7 @@ fn build(conflicting: bool) -> RebaseFixture {
     RebaseFixture { temp, path, repo, topic1, topic2, upstream1 }
 }
 
-fn on_disk_conflicts(repo: &git2::Repository) -> Vec<git2::IndexConflict> {
+pub(crate) fn on_disk_conflicts(repo: &git2::Repository) -> Vec<git2::IndexConflict> {
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
     index.conflicts().unwrap().collect::<Result<Vec<_>, _>>().unwrap()

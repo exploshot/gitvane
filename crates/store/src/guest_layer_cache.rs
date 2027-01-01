@@ -743,10 +743,11 @@ impl GuestLayerCache {
             return Err(invalid());
         }
         let staged = Path::new(STAGING_DIRECTORY).join(artifact_digest);
-        if !self.root.path_exists(&staged)? {
-            return Ok(0);
-        }
-        let (directory, _) = self.root.directory(&staged, false)?;
+        let directory = match self.root.directory(&staged, false) {
+            Ok((directory, _)) => directory,
+            Err(error) if self.root.path_exists(&staged)? => return Err(error),
+            Err(_) => return Ok(0),
+        };
         let mut total = 0_u64;
         for entry in Dir::read_from(&directory).map_err(|_| unavailable())? {
             let entry = entry.map_err(|_| unavailable())?;

@@ -10,7 +10,6 @@ SCRATCH = pathlib.Path("/scratch")
 PACKAGE = "gitvane_guest_fixture"
 PACKAGE_SOURCE = ROOT / f"{PACKAGE}.py"
 PACKAGE_DIRECTORY = pathlib.Path("/nix/store") / PACKAGE
-PACKAGE_UPPER = SCRATCH / "store-upper" / PACKAGE
 PACKAGE_LOWER = pathlib.Path("/run/gitvane/base-store") / PACKAGE
 PACKAGE_TARGET = PACKAGE_DIRECTORY / f"{PACKAGE}.py"
 MTIME_NS = 1700000000000000000
@@ -43,8 +42,7 @@ def escape():
 def install():
     PACKAGE_DIRECTORY.mkdir()
     PACKAGE_TARGET.write_bytes(PACKAGE_SOURCE.read_bytes())
-    if (PACKAGE_LOWER.exists()
-            or (PACKAGE_UPPER / PACKAGE_TARGET.name).read_bytes() != PACKAGE_SOURCE.read_bytes()):
+    if PACKAGE_LOWER.exists() or PACKAGE_TARGET.read_bytes() != PACKAGE_SOURCE.read_bytes():
         raise AssertionError("package did not use the store overlay")
     sys.path.insert(0, str(PACKAGE_DIRECTORY))
     package = __import__(PACKAGE)

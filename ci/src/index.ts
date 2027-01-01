@@ -1677,7 +1677,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       .stdout()
     const loreTasks = tests || laneGates.some(gate => gate.packageName === LORE_LANE_PACKAGE)
-      ? [{ name: LORE_LANE_PACKAGE, run: () => runPackageTests(() => this.loreHelperBody(source, runId, sizing.cargoJobs)) }]
+      ? [{ name: LORE_LANE_PACKAGE, run: () => runPackageTests(() => this.loreHelperBody(source, runId, sizing.cargoJobs, rustcTokens)) }]
       : []
     const nixTasks = nixLaneRequested
       ? [{ name: NIX_LANE_PACKAGE, run: () => nixPackage(source, NIX_LANE_PACKAGE, NIX_CACHE_ARCHITECTURE, nixCache) }]
@@ -1828,9 +1828,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.loreHelperBody(source, runId, await this.probedCargoJobs(source, cargoJobs))
   }
 
-  private async loreHelperBody(source: Directory, runId: string, cargoJobs: number): Promise<string> {
+  private async loreHelperBody(source: Directory, runId: string, cargoJobs: number, rustcTokens?: number): Promise<string> {
     await this.installCargoDeny()
-    return this.withLoreHelper(this.withLaneRunId(this.rustToolchainContainer(source, cargoJobs, LORE_HELPER_VOLUME), runId))
+    const rust = this.withLaneRunId(this.rustToolchainContainer(source, cargoJobs, LORE_HELPER_VOLUME), runId)
+    return this.withLoreHelper(this.withRustcTokens(rust, rustcTokens))
       .withMountedCache(CARGO_DENY_HOME_PATH, dag.cacheVolume(CARGO_DENY_HOME_VOLUME), { sharing: CacheSharingMode.Locked })
       .withExec(['sh', '-ec', `${LORE_HELPER_STEPS}
 cargo fmt --check -- --config-path /src/rustfmt.toml

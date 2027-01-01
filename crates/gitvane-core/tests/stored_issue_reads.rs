@@ -1,11 +1,13 @@
 use crate::provider_service_support;
+use crate::record_seed::SeedStore;
 
 use std::sync::Arc;
 
-use gitvane_core::issue_intake::refresh_provider_issue_page;
+use gitvane_core::issue_intake::{cached_provider_issue_page, refresh_provider_issue_page};
 use gitvane_core::provider_adapter::SystemProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::repository_pull_requests::live_or_stored_link;
 use gitvane_core::stored_reads::{self, StoredItem};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
@@ -102,6 +104,18 @@ async fn restored_with_cache(
     (sql, service)
 }
 
+fn locked_service(sql: &Arc<store::SqlStore>) -> ProviderService {
+    ProviderService::with_dependencies(
+        Arc::clone(sql),
+        Arc::clone(sql),
+        Arc::new(LockedCredentials),
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemProviderTransportFactory),
+        SpendCaller::ManualRefresh,
+    )
+    .expect("locked service")
+}
+
 #[tokio::test]
 async fn copies_of_an_account_that_is_gone_are_deleted() {
     let directory = tempfile::tempdir().expect("data directory");
@@ -149,15 +163,7 @@ async fn a_locked_keychain_reads_the_stored_copy_until_the_account_is_removed() 
     let (sql, service) = restored_with_cache(&directory).await;
     let item = StoredItem::Issue(7);
     stored_reads::keep(&sql, &service, &repository(), &item, 7_u64).await.expect("stored copy");
-    let locked = ProviderService::with_dependencies(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-        Arc::new(LockedCredentials),
-        Arc::new(OsOAuthCredentialStore),
-        Arc::new(SystemProviderTransportFactory),
-        SpendCaller::ManualRefresh,
-    )
-    .expect("locked service");
+    let locked = locked_service(&sql);
 
     let shown = stored_reads::load::<u64>(&sql, &locked, &repository(), &item).await.expect("read");
     assert_eq!(shown.map(|copy| copy.value), Some(7));
@@ -165,4 +171,46 @@ async fn a_locked_keychain_reads_the_stored_copy_until_the_account_is_removed() 
     store::remove_provider_profile(&sql, CONNECTION).expect("account removed");
     let gone = stored_reads::load::<u64>(&sql, &locked, &repository(), &item).await.expect("read");
     assert!(gone.is_none());
+}
+
+#[tokio::test]
+async fn a_locked_keychain_still_shows_the_stored_issue_list_of_a_checkout() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let (sql, service) = restored_with_cache(&directory).await;
+    let account = service.connected_account_id(CONNECTION).await.expect("account");
+    let repository = repository();
+    sql.seed_provider_repository(store::ProviderRepositoryRecord {
+        id: store::RecordId::generate().expect("repository id"),
+        provider_account_id: store::RecordId::parse(&account).expect("account id"),
+        remote_repository_id: repository.remote_id.clone(),
+        display_name: repository.full_path.clone(),
+        full_path: repository.full_path.clone(),
+    })
+    .await
+    .expect("repository stored");
+    let key = CacheKey::Forge {
+        account,
+        remote_id: repository.remote_id.clone(),
+        state: ProviderIssueState::Open,
+        cursor: None,
+    };
+    let page = ProviderIssuePage { items: Vec::new(), records: Vec::new(), next_cursor: None };
+    issue_cache::save(&sql, &key, &page).await.expect("stored page");
+    let checkout = directory.path().join("checkout");
+    git2::Repository::init(&checkout)
+        .expect("checkout")
+        .remote("origin", "https://github.com/group/project.git")
+        .expect("remote");
+    let environment =
+        ProviderEnvironment::with_provider(Arc::clone(&sql), Arc::new(locked_service(&sql)));
+
+    let page =
+        cached_provider_issue_page(&environment, checkout.clone(), None, ProviderIssueState::Open)
+            .await
+            .expect("stored read");
+    let link = live_or_stored_link(&environment, checkout.into()).await.expect("stored link");
+
+    let listed = page.map(|(shown, ..)| shown.full_path);
+    let linked = link.map(|(shown, _)| shown.full_path);
+    assert_eq!((listed, linked), (Some(repository.full_path.clone()), Some(repository.full_path)));
 }

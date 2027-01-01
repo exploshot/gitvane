@@ -66,6 +66,7 @@ pub async fn refresh_provider_issue_page(
 ) -> Result<RefreshedIssuePage> {
     let service = environment.provider();
     let connection = repository.connection_id.clone();
+    service.restored_connection(&connection).await?;
     let (_, account) = service.registered_connected_account_identity(&connection).await?;
     let key = CacheKey::Forge {
         account: account.as_str().to_owned(),

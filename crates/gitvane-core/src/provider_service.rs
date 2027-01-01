@@ -531,11 +531,6 @@ impl ProviderService {
         Ok(service)
     }
 
-    pub async fn restored_accounts(&self) -> Result<ProviderAccountListing, Error> {
-        drop(self.restore_lock.lock().await);
-        self.accounts().await
-    }
-
     pub async fn accounts(&self) -> Result<ProviderAccountListing, Error> {
         loop {
             let pending = {
@@ -923,9 +918,9 @@ impl ProviderService {
             if let Some(stored) = state.account_ids.get(connection_id) {
                 return store::RecordId::parse(stored);
             }
-            if !state.credential_unavailable.contains_key(connection_id) {
-                return Err(Error::ProviderAccountNotConnected);
-            }
+        }
+        if self.keychain_wait(connection_id).await.is_none() {
+            return Err(Error::ProviderAccountNotConnected);
         }
         let loaded = self.profile_load().await?;
         let profile = loaded
@@ -934,6 +929,43 @@ impl ProviderService {
             .find(|profile| profile.account.connection_id == connection_id)
             .ok_or(Error::ProviderAccountNotConnected)?;
         self.registered_account_id(profile).await?.ok_or(Error::ProviderAccountNotConnected)
+    }
+
+    pub(crate) async fn keychain_wait(
+        &self,
+        connection_id: &str,
+    ) -> Option<CredentialStoreUnavailableReason> {
+        let restoring = self.restore_lock.try_lock().is_err();
+        let state = self.state.lock().await;
+        match state.credential_unavailable.get(connection_id) {
+            Some(reason) => Some(*reason),
+            None => (restoring && !state.connections.contains_key(connection_id))
+                .then_some(CredentialStoreUnavailableReason::Slow),
+        }
+    }
+
+    pub async fn listed_account(
+        &self,
+        provider_account_id: &str,
+    ) -> Result<Option<ProviderAccount>, Error> {
+        let listing = self.accounts().await?;
+        let connected =
+            listing.accounts.iter().find(|view| view.provider_account_id == provider_account_id);
+        if let Some(view) = connected {
+            let connection = self.review_capture_connection(&view.connection_id).await?;
+            return Ok(Some(connection.account.clone()));
+        }
+        for profile in self.profile_load().await?.profiles {
+            if self.keychain_wait(&profile.account.connection_id).await.is_some()
+                && self
+                    .registered_account_id(&profile)
+                    .await?
+                    .is_some_and(|id| id.as_str() == provider_account_id)
+            {
+                return Ok(Some(profile.account));
+            }
+        }
+        Ok(None)
     }
 
     pub async fn stored_instances(

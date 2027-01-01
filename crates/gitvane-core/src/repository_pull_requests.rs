@@ -183,6 +183,19 @@ async fn linked_scope(
     environment: &ProviderEnvironment,
     repository: &ProviderRepository,
 ) -> Result<store::PullRequestSyncScope> {
+    let provider = environment.provider();
+    if let Some(reason) = provider.keychain_wait(&repository.connection_id).await {
+        let account = provider.stored_account_id(&repository.connection_id).await?;
+        let record = environment
+            .store()
+            .find_provider_repository_by_remote_id(account.clone(), repository.remote_id.clone())
+            .await?
+            .ok_or(Error::CredentialStoreUnavailable { reason })?;
+        return Ok(store::PullRequestSyncScope {
+            provider_account_id: account,
+            provider_repository_id: record.id,
+        });
+    }
     let connection = environment.provider().restored_connection(&repository.connection_id).await?;
     repository_identity(connection.adapter.scope(), repository)?;
     resolve_sync_scope(environment.store(), &connection.adapter, &connection.account, repository)
@@ -252,11 +265,13 @@ async fn map_connected(
     let Some(account) =
         listing.accounts.iter().find(|view| view.provider_account_id == linked.provider_account_id)
     else {
-        let store_locked = listing.unavailable.iter().any(|entry| {
+        let refused = listing.unavailable.iter().any(|entry| {
             entry.credential_store_reason.is_some()
                 && entry.provider_account_id.as_deref() == Some(linked.provider_account_id.as_str())
         });
-        let reason = if store_locked {
+        let waiting =
+            environment.provider().listed_account(&linked.provider_account_id).await?.is_some();
+        let reason = if refused || waiting {
             NotLinkedReason::CredentialStoreUnavailable
         } else {
             NotLinkedReason::UnconnectedAccount
@@ -432,18 +447,11 @@ pub(crate) async fn cached_repository(
     let Some(cached) = stored_repository(environment.store(), source).await? else {
         return Ok(None);
     };
-    let accounts = environment.provider().accounts().await?;
-    let Some(account) = accounts
-        .accounts
-        .iter()
-        .find(|view| view.provider_account_id == cached.provider_account_id.as_str())
-    else {
+    let id = cached.provider_account_id.as_str();
+    let Some(account) = environment.provider().listed_account(id).await? else {
         return Ok(None);
     };
-    let connection =
-        environment.provider().review_capture_connection(&account.connection_id).await?;
-    let repository =
-        read_only_repository(&connection.account, cached.remote_repository_id, cached.full_path);
+    let repository = read_only_repository(&account, cached.remote_repository_id, cached.full_path);
     Ok(Some(CachedRepository {
         repository,
         kind: account.kind,
@@ -539,12 +547,32 @@ pub async fn stored_or_resolved_repository(
     environment: &ProviderEnvironment,
     source: RepositorySource,
 ) -> Result<Option<ProviderRepository>> {
-    match cached_repository(environment, &source).await {
-        Ok(Some(cached)) => Ok(Some(cached.repository)),
-        Ok(None) => resolve_linked_repository(environment, source).await,
-        Err(error) if unavailable_reason(&error).is_some() => Ok(None),
-        Err(error) => Err(error),
+    match stored_link(environment, &source).await? {
+        Some(cached) => Ok(Some(cached.repository)),
+        None => resolve_linked_repository(environment, source).await,
     }
+}
+
+async fn stored_link(
+    environment: &ProviderEnvironment,
+    source: &RepositorySource,
+) -> Result<Option<CachedRepository>> {
+    match cached_repository(environment, source).await {
+        Err(error) if unavailable_reason(&error).is_some() => Ok(None),
+        outcome => outcome,
+    }
+}
+
+pub async fn live_or_stored_link(
+    environment: &ProviderEnvironment,
+    source: RepositorySource,
+) -> Result<Option<(ProviderRepository, ProviderKind)>> {
+    let Some(repository) = resolve_linked_repository(environment, source.clone()).await? else {
+        let stored = stored_link(environment, &source).await?;
+        return Ok(stored.map(|cached| (cached.repository, cached.kind)));
+    };
+    let connection = environment.provider().connection(&repository.connection_id).await?;
+    Ok(Some((repository, connection.account.kind)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,12 +650,8 @@ pub async fn stored_repository_pull_requests(
     let LinkPlan::Connect { repository: linked, linked_remote_id } = plan_link(resolution) else {
         return Ok(None);
     };
-    let accounts = environment.provider().restored_accounts().await?;
-    let Some(account) = accounts
-        .accounts
-        .iter()
-        .find(|view| view.provider_account_id == linked.provider_account_id)
-    else {
+    let listed = environment.provider().listed_account(&linked.provider_account_id).await?;
+    let Some(account) = listed else {
         return Ok(None);
     };
     let account_id = store::RecordId::parse(&linked.provider_account_id)?;
@@ -641,13 +665,8 @@ pub async fn stored_repository_pull_requests(
     let Some(record) = stored else {
         return Ok(None);
     };
-    let connection = environment.provider().restored_connection(&account.connection_id).await?;
     let mapped = MappedProviderRepository {
-        repository: read_only_repository(
-            &connection.account,
-            record.remote_repository_id,
-            record.full_path,
-        ),
+        repository: read_only_repository(&account, record.remote_repository_id, record.full_path),
         stale_remote_url: None,
     };
     linked_listing(environment, mapped, source.into_local_path(), state).await.map(Some)

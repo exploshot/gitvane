@@ -53,8 +53,19 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move {
             let providers = providers?;
             let source = repository_source(&session, path).await?;
+            let environment = &providers.environment;
             let mut loaded =
-                load_repository_pull_requests(&providers.environment, source, state).await?;
+                load_repository_pull_requests(environment, source.clone(), state.clone()).await?;
+            if let RepositoryPullRequests::NotLinked(NotLinkedReason::CredentialStoreUnavailable) =
+                loaded
+                && let Some(RepositoryPullRequests::Linked(stored)) =
+                    stored_repository_pull_requests(environment, source.clone(), state.clone())
+                        .await?
+            {
+                let connection_id = &stored.repository.connection_id;
+                environment.provider().restored_connection(connection_id).await?;
+                loaded = load_repository_pull_requests(environment, source, state).await?;
+            }
             if let RepositoryPullRequests::Linked(linked) = &mut loaded {
                 use shared_types::pull_request_ipc::{PrCacheFreshness, PrStaleReason};
                 if let PrCacheFreshness::Fresh { fetched_at } = linked.page.freshness
@@ -353,12 +364,11 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Option<(ProviderRepository, ProviderKind)>> {
         let providers = self.providers.clone();
         self.on_session(move |session| async move {
-            let Some((repository, connection)) =
-                linked_connection(providers, repository_source(&session, path)).await?
-            else {
+            let Some(providers) = providers else {
                 return Ok(None);
             };
-            Ok(Some((repository, connection.account.kind)))
+            let source = repository_source(&session, path).await?;
+            live_or_stored_link(&providers.environment, source).await
         })
     }
 

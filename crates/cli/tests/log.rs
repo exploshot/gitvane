@@ -918,3 +918,45 @@ fn log_range_lists_only_commits_reachable_from_the_tip_and_not_the_base() {
         nodes.iter().map(|node| node["sha"].as_str().unwrap().to_owned()).collect();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn log_and_show_format_templates_match_git() {
+    let fixture = common::repository();
+    common::configure_identity(&fixture.repo);
+    commit_file_at(
+        &fixture.path,
+        "one.txt",
+        "1\n",
+        "feat(a): one.. two?\n\nbody\nlines",
+        SIDE_DATE,
+    );
+    commit_file_at(&fixture.path, "two.txt", "2\n", "second", MAIN_DATE);
+    let every = "--format=%H|%h|%T|%t|%P|%p|%an|%ae|%aN|%aE|%ad|%aI|%ai|%at|%as|\
+                 %cn|%ce|%cd|%cI|%ci|%ct|%cs|%s|%f|%%|%x00";
+    for flags in [
+        vec![every],
+        vec!["--pretty=format:%h %s%n%b"],
+        vec!["--format=tformat:%B"],
+        vec!["--pretty=oneline"],
+        vec!["--format=%ad %cd", "--date=short"],
+        vec!["--format=%s", "-n", "2", "--reverse"],
+        vec!["--format=format:%s", "HEAD~1..HEAD"],
+        vec!["--format=%s", "--", "one.txt"],
+    ] {
+        assert_git_log_text(&fixture.path, &flags);
+    }
+    for arguments in [
+        ["show", "-s", "--format=%h %s%n%b", "HEAD~1"],
+        ["show", "-s", "--pretty=format:%H", "HEAD"],
+    ] {
+        let actual = gv_in(&fixture.path, arguments);
+        assert!(actual.status.success(), "{}", String::from_utf8_lossy(&actual.stderr));
+        let expected = test_support::git_command(&fixture.path).args(arguments).output().unwrap();
+        assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
+        assert_eq!(actual.stdout, expected.stdout);
+    }
+    let refused = gv_in(&fixture.path, ["log", "--format=%H %G?"]);
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("%G?"));
+}

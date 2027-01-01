@@ -235,6 +235,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
                 pickaxe_string: None,
                 pickaxe_regex: None,
                 patch: false,
+                format: None,
                 ..
             },
         } if paths.is_empty()

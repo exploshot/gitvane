@@ -12,7 +12,7 @@ use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
 use tar::{Builder, EntryType, Header};
 
 use crate::file_inspection::{refused, revision_tree, walk_entries};
-use crate::log_text::ExportSubstitution;
+use crate::log_text::{ExportSubstitution, LogText};
 use crate::open_change::require_not_ending;
 use crate::repository::{git_err, open_repository};
 use crate::revision::revparse_peeled;
@@ -156,14 +156,17 @@ fn write_archive<W: Write>(
             {
                 let reader = match substitution.take() {
                     Some(reader) => reader,
-                    None => ExportSubstitution::new(&repo, repo_path, commit, &running)?,
+                    None => {
+                        let log = LogText::new(&repo, true)?;
+                        ExportSubstitution::new(log, repo_path, commit, &running)?
+                    }
                 };
                 let limit = blob.content().len().saturating_add(MAX_SUBSTITUTION_GROWTH_BYTES);
                 let expanded = substitution
                     .insert(reader)
                     .substitute(blob.content(), limit)?
                     .ok_or_else(|| refused(&display, ARCHIVE_TOO_LARGE))?;
-                if expanded.kept_unknown {
+                if expanded.unknown.is_some() {
                     kept_unknown.push(display.to_string());
                 }
                 Cow::Owned(expanded.content)

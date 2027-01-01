@@ -14,6 +14,7 @@ use workspace_runtime::reads::ReadOperation;
 const LOG_COMMAND: &str = "log";
 const SHOW_COMMAND: &str = "show";
 const STATUS_COMMAND: &str = "status";
+const SHOW_FORMAT: &str = "--format is not available for a Lore repository";
 const LOG_SELECTION: &str = "a Lore history takes only -n, --cursor and --oneline";
 
 pub fn repository(global: &GlobalArgs) -> Option<LoreRepository> {
@@ -47,6 +48,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
                     until: None,
                     patch: false,
                     every_parent: false,
+                    format: None,
                     follow: None,
                     refs,
                     pickaxe_string: None,
@@ -69,7 +71,8 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
             log(&lore, request).map(Some)
         }
         Command::Log { .. } => Err(refused(LOG_SELECTION)),
-        Command::Show { args: ShowArgs { revision, no_patch, stat } } => {
+        Command::Show { args: ShowArgs { format: Some(_), .. } } => Err(refused(SHOW_FORMAT)),
+        Command::Show { args: ShowArgs { revision, no_patch, stat, .. } } => {
             show(&lore, revision, *no_patch, *stat).map(Some)
         }
         Command::Status { .. } => status(&lore).map(Some),
@@ -109,7 +112,7 @@ fn show(
         let result = lore.read(&read, &|| Ok(()))?;
         expect_read!(result, DiffStats(stats), SHOW_COMMAND);
         let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
-        let data = ShowResult { commit, files: Vec::new(), stats };
+        let data = ShowResult { commit, files: Vec::new(), stats, text: None };
         return Output::new(SHOW_COMMAND, &OperationResult { operation: SHOW_COMMAND, data }, text);
     }
     let files = if no_patch { Vec::new() } else { changes(lore, &commit)? };
@@ -127,7 +130,7 @@ fn show(
             }
         }
     }
-    let data = ShowResult { commit, files, stats: Vec::new() };
+    let data = ShowResult { commit, files, stats: Vec::new(), text: None };
     Output::new(SHOW_COMMAND, &OperationResult { operation: SHOW_COMMAND, data }, text)
 }
 

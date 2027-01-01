@@ -314,6 +314,12 @@ impl ReadOperation {
                 pathspecs_valid(pathspecs) && optional_revision(revision.as_deref())
             }
             Self::ArchiveTree { revision, .. } => optional_revision(Some(revision)),
+            Self::FormatCommits { commits, template, date } => {
+                commits.len() <= FILTER_REFS
+                    && commits.iter().all(|commit| sha(commit))
+                    && template.len() <= REF_BYTES
+                    && date.as_ref().is_none_or(|style| style.len() <= REF_BYTES)
+            }
             Self::ListTree { revision, path, .. } => {
                 optional_revision(Some(revision)) && pathspecs_valid(path.as_slice())
             }
@@ -912,6 +918,9 @@ impl ReadResult {
                 archive.bytes.len() <= git_engine::MAX_ARCHIVE_BYTES
             }
             (Self::Describe(_), ReadOperation::Describe { .. }) => true,
+            (Self::FormattedCommits(texts), ReadOperation::FormatCommits { commits, .. }) => {
+                texts.len() == commits.len()
+            }
             (Self::GrepTree(report), ReadOperation::GrepTree { .. }) => {
                 report.matches.len() <= git_engine::MAX_GREP_MATCHES
                     && report.matches.iter().all(|found| {

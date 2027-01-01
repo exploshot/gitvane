@@ -509,6 +509,11 @@ pub enum ReadOperation {
         oneline: bool,
         cursor_budget_bytes: usize,
     },
+    FormatCommits {
+        commits: Vec<String>,
+        template: String,
+        date: Option<String>,
+    },
     Changelog {
         from_ref: String,
         to_ref: String,
@@ -658,6 +663,7 @@ pub enum ReadResult {
     GraphPage(GraphPage),
     GraphRefsPage(GraphRefsPage),
     LogPage { page: GraphPage, text: Option<String> },
+    FormattedCommits(Vec<String>),
     HistorySearch(HistorySearchOutcome),
     LocalReviewSnapshot(crate::local_review_quality::LocalReviewSnapshotRead),
     LocalReviewDiff(Box<shared_types::ReadLocalPullRequestDiffOutcome>),
@@ -796,6 +802,7 @@ impl ReadOperation {
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::GraphRefsPage { .. } => "get_commit_graph_refs_page",
             Self::LogPage { .. } => "get_log_page",
+            Self::FormatCommits { .. } => "format_commits",
             Self::Changelog { .. } => "get_changelog",
             Self::HistorySearch { .. } => "search_history",
             Self::LocalReviewSnapshot { .. } => "read_local_review_snapshot",
@@ -927,9 +934,10 @@ impl ReadOperation {
             | Self::ReadObject { .. }
             | Self::BundleVerify { .. }
             | Self::ListTree { .. } => GitOperationKind::Read,
-            Self::ArchiveTree { .. } | Self::GrepTree { .. } | Self::Describe { .. } => {
-                GitOperationKind::HeavyRead
-            }
+            Self::ArchiveTree { .. }
+            | Self::GrepTree { .. }
+            | Self::Describe { .. }
+            | Self::FormatCommits { .. } => GitOperationKind::HeavyRead,
             Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
             Self::GraphPage { .. }
             | Self::LogPage { .. }
@@ -1060,6 +1068,7 @@ impl ReadResult {
         into_list_tree => ListTree: Vec<git_engine::TreeEntry>,
         into_grep_tree => GrepTree: git_engine::GrepReport,
         into_describe => Describe: git_engine::DescribeOutcome,
+        into_formatted_commits => FormattedCommits: Vec<String>,
         into_code_search => CodeSearch: CodeSearchReport,
         into_code_index_build => CodeIndexBuild: CodeIndexReport,
         into_file_blame => FileBlame: FileBlame,
@@ -1228,6 +1237,7 @@ impl ReadResult {
                 | (Self::ListTree(_), ReadOperation::ListTree { .. })
                 | (Self::GrepTree(_), ReadOperation::GrepTree { .. })
                 | (Self::Describe(_), ReadOperation::Describe { .. })
+                | (Self::FormattedCommits(_), ReadOperation::FormatCommits { .. })
                 | (Self::CodeSearch(_), ReadOperation::CodeSearch { .. })
                 | (Self::CodeIndexBuild(_), ReadOperation::CodeIndexBuild {})
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
@@ -2061,6 +2071,15 @@ fn dispatch_read(
             })?;
             Ok(ReadResult::LogPage { page, text: None })
         }
+        ReadOperation::FormatCommits { commits, template, date } => git_engine::format_commits(
+            path,
+            &commits,
+            &template,
+            date.as_deref(),
+            environment,
+            checkpoint,
+        )
+        .map(ReadResult::FormattedCommits),
         ReadOperation::Subtrees {} => {
             git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
         }

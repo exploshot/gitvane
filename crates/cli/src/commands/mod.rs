@@ -59,6 +59,7 @@ pub mod pr_action;
 pub mod pr_create;
 pub mod pr_issue;
 pub mod pr_snapshot;
+pub mod pretty;
 pub mod preview;
 pub mod rebase;
 pub mod refs;
@@ -706,6 +707,9 @@ fn log_stream_arguments(command: Command) -> Result<LogStreamArguments, Failure>
                 patch: false,
                 every_parent: false,
                 follow: None,
+                format: None,
+                date: None,
+                reverse: false,
                 refs,
                 pickaxe_string: None,
                 pickaxe_regex: None,

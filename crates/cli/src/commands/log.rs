@@ -1,3 +1,4 @@
+use crate::commands::pretty::{self, Pretty};
 use crate::commands::revision::resolve_revision;
 use crate::commands::show;
 use crate::copy;
@@ -36,6 +37,9 @@ const LOG_EVERY_PARENT_HELP: &str = "With -p, show a merge's patch against every
 const LOG_FOLLOW_HELP: &str = "Show commits affecting a file across renames";
 const LOG_GRAPH_HELP: &str = "Show ASCII graph lanes";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
+const LOG_FORMAT_OPERATION: &str = "logFormat";
+const TEMPLATE_ONLY: &str = "--date and --reverse need a format template";
+const LOG_REVERSE_HELP: &str = "With --format, print the selected commits oldest first";
 const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
 const LOG_PATCH_HELP: &str = "Show each commit's patch; merges show none without -m";
 const LOG_PATHS_HELP: &str = "Show commits that changed these paths";
@@ -91,6 +95,20 @@ pub struct LogArgs {
     pub every_parent: bool,
     #[arg(long, value_name = "PATH", help = LOG_FOLLOW_HELP, value_parser = crate::parse_text)]
     pub follow: Option<String>,
+    #[arg(
+        long,
+        alias = "pretty",
+        value_name = "FORMAT",
+        help = pretty::FORMAT_HELP,
+        value_parser = pretty::parse,
+        conflicts_with_all =
+            ["oneline", "graph", "follow", "path", "patch", "pickaxe_string", "pickaxe_regex"]
+    )]
+    pub format: Option<Pretty>,
+    #[arg(long, value_name = "STYLE", help = pretty::DATE_HELP, requires = "format", value_parser = crate::parse_text)]
+    pub date: Option<String>,
+    #[arg(long, help = LOG_REVERSE_HELP, requires = "format")]
+    pub reverse: bool,
     #[arg(value_name = "REF", help = LOG_REF_HELP)]
     pub refs: Vec<String>,
     #[arg(value_name = "PATH", help = LOG_PATHS_HELP, last = true, num_args = 1.., value_parser = crate::parse_text)]
@@ -112,6 +130,9 @@ pub async fn dispatch(target: &Target, args: LogArgs) -> Result<Output, Failure>
         patch,
         every_parent,
         follow: followed,
+        format,
+        date,
+        reverse,
         refs,
         paths,
     } = args;
@@ -143,6 +164,16 @@ pub async fn dispatch(target: &Target, args: LogArgs) -> Result<Output, Failure>
     let request = LogRequest { limit, cursor, graph, filter, oneline, refs, paths };
     if patch {
         return patches(target, request, every_parent).await;
+    }
+    match format {
+        Some(Pretty::Template { template, separated }) => {
+            let form = Form { template, separated, date, reverse };
+            return formatted(target, request, form).await;
+        }
+        Some(Pretty::Medium) | None if date.is_some() || reverse => {
+            return Err(validation(TEMPLATE_ONLY).into());
+        }
+        Some(Pretty::Medium) | None => {}
     }
     run(target, request).await
 }
@@ -424,6 +455,61 @@ async fn patches(
         return Ok(output.with_stderr(format!("{}\n", copy::LOG_MORE)));
     }
     Ok(output)
+}
+
+struct Form {
+    template: String,
+    separated: bool,
+    date: Option<String>,
+    reverse: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FormatLogData {
+    entries: Vec<pretty::Formatted>,
+    next_cursor: Option<GraphCursor>,
+}
+
+async fn formatted(target: &Target, request: LogRequest, form: Form) -> Result<Output, Failure> {
+    let LogRequest { limit, cursor, graph, mut filter, oneline, refs, paths } = request;
+    filter.paths = paths
+        .iter()
+        .map(|path| target.repository_tree_path_argument(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut shas = Vec::new();
+    let mut next_cursor = None;
+    let mut notice = String::new();
+    let options = WalkOptions { limit, cursor, graph, filter, oneline, refs, render_text: false };
+    walk(target, options, |page, _| {
+        shas.extend(page.nodes.into_iter().map(|node| node.sha));
+        if let Some(reason) = page.truncation
+            && (limit.is_some() || page.next_cursor.is_none())
+        {
+            append_truncation(&mut notice, reason);
+        }
+        next_cursor = page.next_cursor;
+        Ok(())
+    })
+    .await?;
+    if form.reverse {
+        shas.reverse();
+    }
+    let entries =
+        pretty::render(target, COMMAND, &shas, &form.template, form.date.as_deref()).await?;
+    let text = pretty::joined(&entries, form.separated);
+    let output = pretty::exact(Output::new(
+        COMMAND,
+        &OperationResult {
+            operation: LOG_FORMAT_OPERATION,
+            data: FormatLogData { entries, next_cursor },
+        },
+        text,
+    )?);
+    if notice.is_empty() {
+        return Ok(output);
+    }
+    Ok(output.with_stderr(notice))
 }
 
 async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure> {

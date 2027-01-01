@@ -13,8 +13,9 @@ use shared_types::{BranchRef, compare_tags};
 use unicode_width::UnicodeWidthStr;
 
 use crate::branches::list_branch_refs_bounded;
+use crate::caller_config;
 use crate::describe::{DescribeOutcome, DescribeSpec, TagRef, load_tags, name_commit};
-use crate::git_environment::{optional_config, readable_repo_config};
+use crate::git_environment::{GitEnvironmentPolicy, optional_config, readable_repo_config};
 use crate::history_topology::ReplaceMap;
 use crate::log_walk::{LOG_OPERATION, log_author, log_mailmap, mapped_signature};
 use crate::repository::git_err;
@@ -24,7 +25,11 @@ const DATE_KEY: &str = "log.date";
 const DEFAULT_ABBREVIATION: usize = 7;
 const MIN_ABBREVIATION: usize = 4;
 const UNKNOWN_ABBREVIATION: &str = "core.abbrev is not supported";
-const UNKNOWN_DATE_STYLE: &str = "log.date is not supported";
+const UNKNOWN_DATE_STYLE: &str = "date style is not supported";
+const UNKNOWN_PLACEHOLDER: &str = "unknown format placeholder %";
+const FORMAT_TOO_LARGE: &str = "formatted log exceeds the remote response budget";
+const FORMAT_NOT_TEXT: &str = "format produces bytes that are not UTF-8";
+const MAX_FORMATTED_BYTES: usize = shared_types::remote_protocol::MAX_RESPONSE_BYTES / 8;
 const OBJECTS_DIRECTORY: &str = "objects";
 const PACK_DIRECTORY: &str = "pack";
 const PACK_HEADER_BYTES: usize = 12;
@@ -213,53 +218,111 @@ fn subject_and_body(message: &str) -> (String, &str) {
     (subject.join(" "), &message[read..])
 }
 
-pub(crate) struct Substituted {
-    pub(crate) content: Vec<u8>,
-    pub(crate) kept_unknown: bool,
+pub fn format_commits(
+    repo_path: &str,
+    commits: &[String],
+    template: &str,
+    date: Option<&str>,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    checkpoint()?;
+    let Some(first) = commits.first() else { return Ok(Vec::new()) };
+    let repo = caller_config::open(repo_path, environment)?;
+    let mut log = LogText::new(&repo, false)?;
+    if let Some(style) = date {
+        log.date = DateStyle::named(style)?;
+    }
+    let first = crate::validation::validated_oid(first)?;
+    let mut reader = ExportSubstitution::new(log, repo_path, first, checkpoint)?;
+    let mut total = 0;
+    let mut formatted = Vec::with_capacity(commits.len());
+    for commit in commits {
+        checkpoint()?;
+        reader.select(crate::validation::validated_oid(commit)?)?;
+        let mut expanded = Substituted::default();
+        let limit = MAX_FORMATTED_BYTES - total;
+        if !reader.expand(&mut expanded, template.as_bytes(), limit)? {
+            return Err(Error::Validation { reason: FORMAT_TOO_LARGE.to_owned() });
+        }
+        if let Some(name) = expanded.unknown {
+            return Err(Error::Validation { reason: format!("{UNKNOWN_PLACEHOLDER}{name}") });
+        }
+        total += expanded.content.len();
+        formatted.push(
+            String::from_utf8(expanded.content)
+                .map_err(|_| Error::Validation { reason: FORMAT_NOT_TEXT.to_owned() })?,
+        );
+    }
+    Ok(formatted)
 }
 
-pub(crate) struct ExportSubstitution<'a> {
-    log: LogText<'a>,
-    repo_path: &'a str,
+#[derive(Default)]
+pub(crate) struct Substituted {
+    pub(crate) content: Vec<u8>,
+    pub(crate) unknown: Option<String>,
+}
+
+struct Selected<'a> {
     oid: Oid,
     commit: Commit<'a>,
     message: String,
     subject: String,
     body: String,
-    mailmap: Mailmap,
     decorations: OnceCell<String>,
     descriptions: RefCell<HashMap<Vec<u8>, String>>,
+}
+
+impl<'a> Selected<'a> {
+    fn load(log: &LogText<'a>, oid: Oid) -> Result<Self, Error> {
+        let commit = log.repo.find_commit(log.replace.resolve(oid)).map_err(log_error)?;
+        let encoding = commit.message_encoding().map_err(log_error)?;
+        let message = decode_bytes(commit.message_raw_bytes(), encoding).into_owned();
+        let (subject, body) = subject_and_body(&message);
+        let body = body.to_owned();
+        Ok(Self {
+            oid,
+            commit,
+            message,
+            subject,
+            body,
+            decorations: OnceCell::new(),
+            descriptions: RefCell::new(HashMap::new()),
+        })
+    }
+}
+
+pub(crate) struct ExportSubstitution<'a> {
+    log: LogText<'a>,
+    repo_path: &'a str,
+    selected: Selected<'a>,
+    mailmap: Mailmap,
+    branches: OnceCell<Vec<BranchRef>>,
     tags: OnceCell<Vec<TagRef>>,
     checkpoint: &'a dyn Fn() -> Result<(), Error>,
 }
 
 impl<'a> ExportSubstitution<'a> {
     pub(crate) fn new(
-        repo: &'a Repository,
+        log: LogText<'a>,
         repo_path: &'a str,
         oid: Oid,
         checkpoint: &'a dyn Fn() -> Result<(), Error>,
     ) -> Result<Self, Error> {
-        let log = LogText::new(repo, true)?;
-        let commit = repo.find_commit(log.replace.resolve(oid)).map_err(log_error)?;
-        let encoding = commit.message_encoding().map_err(log_error)?;
-        let message = decode_bytes(commit.message_raw_bytes(), encoding).into_owned();
-        let (subject, body) = subject_and_body(&message);
-        let body = body.to_owned();
         Ok(Self {
+            selected: Selected::load(&log, oid)?,
+            mailmap: log.repo.mailmap().map_err(log_error)?,
             log,
             repo_path,
-            oid,
-            commit,
-            message,
-            subject,
-            body,
-            mailmap: repo.mailmap().map_err(log_error)?,
-            decorations: OnceCell::new(),
-            descriptions: RefCell::new(HashMap::new()),
+            branches: OnceCell::new(),
             tags: OnceCell::new(),
             checkpoint,
         })
+    }
+
+    fn select(&mut self, oid: Oid) -> Result<(), Error> {
+        self.selected = Selected::load(&self.log, oid)?;
+        Ok(())
     }
 
     pub(crate) fn substitute(
@@ -268,7 +331,7 @@ impl<'a> ExportSubstitution<'a> {
         limit: usize,
     ) -> Result<Option<Substituted>, Error> {
         (self.checkpoint)()?;
-        let mut expanded = Substituted { content: Vec::new(), kept_unknown: false };
+        let mut expanded = Substituted::default();
         let mut rest = content;
         while let Some(start) =
             rest.windows(FORMAT_OPENING.len()).position(|window| window == FORMAT_OPENING)
@@ -305,7 +368,7 @@ impl<'a> ExportSubstitution<'a> {
                 }
                 None => {
                     expanded.content.push(PLACEHOLDER_SIGN);
-                    expanded.kept_unknown = true;
+                    expanded.unknown.get_or_insert_with(|| placeholder_name(rest));
                     0
                 }
             };
@@ -336,10 +399,10 @@ impl<'a> ExportSubstitution<'a> {
     }
 
     fn commit_field(&self, field: u8) -> Result<Option<String>, Error> {
-        let commit = &self.commit;
+        let Selected { oid, commit, message, subject, body, .. } = &self.selected;
         Ok(Some(match field {
-            b'H' => self.oid.to_string(),
-            b'h' => self.log.abbreviated(self.oid)?,
+            b'H' => oid.to_string(),
+            b'h' => self.log.abbreviated(*oid)?,
             b'T' => commit.tree_id().to_string(),
             b't' => self.log.abbreviated(commit.tree_id())?,
             b'P' => commit.parent_ids().map(|id| id.to_string()).collect::<Vec<_>>().join(" "),
@@ -348,9 +411,10 @@ impl<'a> ExportSubstitution<'a> {
                 .map(|parent| self.log.abbreviated(parent))
                 .collect::<Result<Vec<_>, _>>()?
                 .join(" "),
-            b's' => self.subject.clone(),
-            b'b' => self.body.clone(),
-            b'B' => self.message.clone(),
+            b's' => subject.clone(),
+            b'f' => file_name_subject(message),
+            b'b' => body.clone(),
+            b'B' => message.clone(),
             b'D' => self.decorations()?.to_owned(),
             b'd' => match self.decorations()? {
                 "" => String::new(),
@@ -361,8 +425,9 @@ impl<'a> ExportSubstitution<'a> {
     }
 
     fn person(&self, who: u8, field: u8) -> Result<Option<String>, Error> {
-        let raw = if who == b'a' { self.commit.author() } else { self.commit.committer() };
-        let encoding = self.commit.message_encoding().map_err(log_error)?;
+        let commit = &self.selected.commit;
+        let raw = if who == b'a' { commit.author() } else { commit.committer() };
+        let encoding = commit.message_encoding().map_err(log_error)?;
         let mapped = matches!(field, b'N' | b'E')
             && !raw.name_bytes().is_empty()
             && !raw.email_bytes().is_empty();
@@ -375,6 +440,7 @@ impl<'a> ExportSubstitution<'a> {
             b'n' | b'N' => Some(decode_bytes(signature.name_bytes(), encoding).into_owned()),
             b'e' | b'E' => Some(decode_bytes(signature.email_bytes(), encoding).into_owned()),
             _ => match PERSON_DATES.iter().find(|(letter, _)| *letter == field) {
+                Some((_, "default")) => Some(self.log.date.render(signature.when())?),
                 Some((_, style)) => Some(DateStyle::named(style)?.render(signature.when())?),
                 None => None,
             },
@@ -382,30 +448,37 @@ impl<'a> ExportSubstitution<'a> {
     }
 
     fn decorations(&self) -> Result<&str, Error> {
-        if let Some(names) = self.decorations.get() {
+        let Selected { oid, decorations, .. } = &self.selected;
+        if let Some(names) = decorations.get() {
             return Ok(names);
         }
         let repo = self.log.repo;
-        let sha = self.oid.to_string();
+        let sha = oid.to_string();
         let mut names = Vec::new();
         if repo.head_detached().map_err(log_error)?
-            && repo.head().map_err(log_error)?.target() == Some(self.oid)
+            && repo.head().map_err(log_error)?.target() == Some(*oid)
         {
             names.push("HEAD".to_owned());
         }
-        let branches = list_branch_refs_bounded(self.repo_path, usize::MAX)?;
+        let branches = match self.branches.get() {
+            Some(branches) => branches,
+            None => {
+                let listed = list_branch_refs_bounded(self.repo_path, usize::MAX)?;
+                self.branches.get_or_init(|| listed)
+            }
+        };
         names.extend(
             branches.iter().filter(|name| name.target_sha == sha).map(BranchRef::decoration),
         );
         let mut tags = self
             .tags()?
             .iter()
-            .filter(|tag| tag.commit == self.oid)
+            .filter(|tag| tag.commit == *oid)
             .map(|tag| String::from_utf8_lossy(&tag.short))
             .collect::<Vec<_>>();
         tags.sort_by(|left, right| compare_tags(left, right));
         names.extend(tags.iter().map(|tag| format!("tag: {tag}")));
-        Ok(self.decorations.get_or_init(|| names.join(", ")))
+        Ok(decorations.get_or_init(|| names.join(", ")))
     }
 
     fn described(&self, rest: &[u8]) -> Result<Option<(Vec<u8>, usize)>, Error> {
@@ -415,15 +488,16 @@ impl<'a> ExportSubstitution<'a> {
         };
         let options = &after[..end];
         let taken = DESCRIBE_OPENING.len() + end + 1;
-        if let Some(described) = self.descriptions.borrow().get(options) {
+        let descriptions = &self.selected.descriptions;
+        if let Some(described) = descriptions.borrow().get(options) {
             return Ok(Some((described.clone().into_bytes(), taken)));
         }
-        if self.descriptions.borrow().len() == DESCRIBE_LIMIT {
+        if descriptions.borrow().len() == DESCRIBE_LIMIT {
             return Ok(None);
         }
         let Some(request) = DescribeRequest::parse(options) else { return Ok(None) };
         let described = self.describe(&request)?;
-        self.descriptions.borrow_mut().insert(options.to_vec(), described.clone());
+        descriptions.borrow_mut().insert(options.to_vec(), described.clone());
         Ok(Some((described.into_bytes(), taken)))
     }
 
@@ -438,7 +512,8 @@ impl<'a> ExportSubstitution<'a> {
         let repo = self.log.repo;
         let abbreviation = self.log.abbreviation;
         let tags = self.tags()?;
-        let outcome = name_commit(repo, tags, self.oid, &spec, abbreviation, self.checkpoint)?;
+        let outcome =
+            name_commit(repo, tags, self.selected.oid, &spec, abbreviation, self.checkpoint)?;
         Ok(match outcome {
             DescribeOutcome::Described(name) => name,
             DescribeOutcome::Refused(_) => String::new(),
@@ -452,6 +527,41 @@ impl<'a> ExportSubstitution<'a> {
         let tags = load_tags(self.log.repo, false, self.checkpoint)?;
         Ok(self.tags.get_or_init(|| tags))
     }
+}
+
+fn placeholder_name(rest: &[u8]) -> String {
+    let length = match rest {
+        [b'(', ..] | [_, b'(', ..] => {
+            match rest.iter().position(|byte| *byte == DESCRIBE_CLOSING) {
+                Some(end) => end + 1,
+                None => rest.len(),
+            }
+        }
+        [b'a' | b'c' | b'g' | b'G' | b'-' | b'+' | b' ', _, ..] => 2,
+        _ => 1,
+    };
+    String::from_utf8_lossy(&rest[..length.min(rest.len())]).into_owned()
+}
+
+fn file_name_subject(message: &str) -> String {
+    let first = message.lines().find(|line| !line.trim_end_matches(BLANKS).is_empty());
+    let mut name = String::new();
+    let mut parted = false;
+    for character in first.into_iter().flat_map(str::chars) {
+        if character.is_ascii_alphanumeric() || matches!(character, '_' | '.') {
+            if parted && !name.is_empty() {
+                name.push('-');
+            }
+            parted = false;
+            if !(character == '.' && name.ends_with('.')) {
+                name.push(character);
+            }
+        } else {
+            parted = true;
+        }
+    }
+    name.truncate(name.trim_end_matches(['.', '-']).len());
+    name
 }
 
 #[derive(Default)]

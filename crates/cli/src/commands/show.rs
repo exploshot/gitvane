@@ -1,4 +1,5 @@
 use crate::commands::diff::{all_files, stat_entries};
+use crate::commands::pretty::{self, Pretty};
 use crate::commands::revision::resolve_revision;
 use crate::reply::{Failure, OperationResult, Output, expect_read};
 use crate::target::Target;
@@ -16,16 +17,33 @@ const COMMAND: &str = "show";
 const COMMIT_PREFIX: &str = "commit ";
 const BINARY_FILE: &str = "binary file cannot be displayed";
 const STAT_REQUIRES_REVISION: &str = "--stat cannot be combined with REV:PATH";
+const FORMAT_REQUIRES_REVISION: &str = "--format cannot be combined with REV:PATH";
+const TEMPLATE_ONLY: &str = "--date needs a format template";
 const INVALID_TREE_PATH: &str = "revision path must be relative and contain no '..' or NUL";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct ShowArgs {
     #[arg(help = "Revision to show", value_parser = crate::parse_text)]
     pub revision: String,
-    #[arg(long, help = "Show commit metadata without the patch", conflicts_with = "stat")]
+    #[arg(
+        short = 's',
+        long,
+        help = "Show commit metadata without the patch",
+        conflicts_with = "stat"
+    )]
     pub no_patch: bool,
     #[arg(long, help = "Show per-file change counts instead of the patch")]
     pub stat: bool,
+    #[arg(
+        long,
+        alias = "pretty",
+        value_name = "FORMAT",
+        help = pretty::FORMAT_HELP,
+        value_parser = pretty::parse
+    )]
+    pub format: Option<Pretty>,
+    #[arg(long, value_name = "STYLE", help = pretty::DATE_HELP, requires = "format", value_parser = crate::parse_text)]
+    pub date: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -33,14 +51,19 @@ pub(crate) struct ShowResult {
     pub(crate) commit: CommitNode,
     pub(crate) files: Vec<DiffFile>,
     pub(crate) stats: Vec<DiffFileStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) text: Option<String>,
 }
 
 pub async fn run(target: &Target, args: ShowArgs) -> Result<Output, Failure> {
-    let ShowArgs { revision, no_patch, stat } = args;
+    let ShowArgs { revision, no_patch, stat, format, date } = args;
     let revision = revision.as_str();
     if let Some((revision, path)) = revision.split_once(':') {
         if stat {
             return Err(Error::Validation { reason: STAT_REQUIRES_REVISION.to_owned() }.into());
+        }
+        if format.is_some() {
+            return Err(Error::Validation { reason: FORMAT_REQUIRES_REVISION.to_owned() }.into());
         }
         return file_at_revision(target, revision, path).await;
     }
@@ -58,40 +81,55 @@ pub async fn run(target: &Target, args: ShowArgs) -> Result<Output, Failure> {
         .into_iter()
         .next()
         .ok_or_else(|| Error::RevisionNotFound { revision: revision.to_owned() })?;
-    if no_patch {
-        let text = header(&commit);
-        return Output::new(
-            COMMAND,
-            &OperationResult {
-                operation: COMMAND,
-                data: ShowResult { commit, files: Vec::new(), stats: Vec::new() },
-            },
-            text,
-        );
-    }
+    let template = match format {
+        Some(Pretty::Template { template, separated }) => Some((template, separated)),
+        Some(Pretty::Medium) | None if date.is_some() => {
+            return Err(Error::Validation { reason: TEMPLATE_ONLY.to_owned() }.into());
+        }
+        Some(Pretty::Medium) | None => None,
+    };
+    let custom = match &template {
+        Some((template, separated)) => {
+            let shas = std::slice::from_ref(&sha);
+            let entries = pretty::render(target, COMMAND, shas, template, date.as_deref()).await?;
+            let text = pretty::joined(&entries, *separated);
+            Some((text, template.is_empty()))
+        }
+        None => None,
+    };
     let diff_target = against(commit.parents.first(), sha);
-    if stat {
-        let stats = stat_entries(target, COMMAND, diff_target, Vec::new(), false).await?;
-        let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
-        return Output::new(
-            COMMAND,
-            &OperationResult {
-                operation: COMMAND,
-                data: ShowResult { commit, files: Vec::new(), stats },
-            },
-            text,
-        );
-    }
-    let (files, patch) = commit_patch(target, COMMAND, diff_target).await?;
-    let text = format!("{}\n\n{patch}", header(&commit));
-    Output::new(
+    let mut files = Vec::new();
+    let mut stats = Vec::new();
+    let body = if no_patch {
+        None
+    } else if stat {
+        stats = stat_entries(target, COMMAND, diff_target, Vec::new(), false).await?;
+        Some(views::diff_stats(&stats))
+    } else {
+        let (patched, patch) = commit_patch(target, COMMAND, diff_target).await?;
+        files = patched;
+        Some(patch)
+    };
+    let text = match (&custom, body) {
+        (None, None) => header(&commit),
+        (None, Some(body)) => format!("{}\n\n{body}", header(&commit)),
+        (Some((custom, _)), None) => custom.clone(),
+        (Some((_, true)), Some(body)) => body,
+        (Some((custom, false)), Some(body)) => {
+            format!("{}\n\n{body}", custom.trim_end_matches('\n'))
+        }
+    };
+    let formatted = custom.map(|(custom, _)| custom);
+    let exact = formatted.is_some();
+    let output = Output::new(
         COMMAND,
         &OperationResult {
             operation: COMMAND,
-            data: ShowResult { commit, files, stats: Vec::new() },
+            data: ShowResult { commit, files, stats, text: formatted },
         },
         text,
-    )
+    )?;
+    Ok(if exact { pretty::exact(output) } else { output })
 }
 
 pub(crate) fn against(parent: Option<&String>, sha: String) -> DiffTarget {

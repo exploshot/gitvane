@@ -1,21 +1,23 @@
 use crate::GlobalArgs;
 use crate::commands::Command;
 use crate::commands::commit::{self, CommitArgs};
+use crate::commands::diff::{self, DiffOptions};
 use crate::commands::log::LogArgs;
 use crate::commands::show::{ShowArgs, ShowResult, against, header};
 use crate::commands::stage::{self, PathsArgs, RestoreArgs, StageArgs};
+use crate::commands::status::short_text;
 use crate::copy;
 use crate::reply::{Failure, OperationResult, Output, expect_mutation, expect_read};
-use crate::target::path_inside;
+use crate::target::{PathDisplay, path_inside};
 use crate::views;
 use shared_errors::Error;
-use shared_types::{CommitRequest, DiffFile, GraphPageRequest, RepositoryStatus};
+use shared_types::{CommitRequest, DiffFile, DiffFileSummary, DiffTarget, GraphPageRequest};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::lore::{LoreRepository, MAX_PAGE_REVISIONS};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const LOG_COMMAND: &str = "log";
@@ -27,6 +29,8 @@ const STAGE_SELECTION: &str = "a Lore repository stages whole files and folders 
 const COMMIT_SELECTION: &str = "a Lore commit takes only --message and --author";
 const NO_AUTHOR: &str = "no author is set for this Lore repository; pass --author";
 const WRITE_OPERATION: &str = "write_lore_repository";
+const READ_OPERATION: &str = "read_lore_working_tree";
+const DIFF_SELECTION: &str = "a Lore diff takes only --staged, --stat, --name-only, --name-status, --include-untracked and paths; gv show compares a revision with its parent";
 const WHOLE_TREE: &str = ".";
 const LOG_SELECTION: &str = "a Lore history takes only -n, --cursor and --oneline";
 
@@ -58,6 +62,7 @@ pub async fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output
         Command::Log { .. }
             | Command::Show { .. }
             | Command::Status { .. }
+            | Command::Diff { .. }
             | Command::Stage { .. }
             | Command::Unstage { .. }
             | Command::Restore { .. }
@@ -109,7 +114,8 @@ pub async fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output
         Command::Show { args: ShowArgs { revision, no_patch, stat, .. } } => {
             show(&lore, revision, *no_patch, *stat).map(Some)
         }
-        Command::Status { .. } => status(&lore).map(Some),
+        Command::Status { short } => opened.status(*short).await.map(Some),
+        Command::Diff { args } => opened.diff(args).await.map(Some),
         Command::Stage { args } => opened.stage(args).await.map(Some),
         Command::Unstage { args, .. } => opened.unstage(args).await.map(Some),
         Command::Restore { args } => opened.restore(args).await.map(Some),
@@ -137,14 +143,95 @@ impl Opened {
         Ok(written.await?)
     }
 
+    async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
+        let lore = self.lore.clone();
+        let data_dir = workspace_runtime::app_data::app_data_dir()?;
+        let read = move || lore.read_working(&operation, &data_dir, &|| Ok(()));
+        Ok(run_blocking(READ_OPERATION, read).await?)
+    }
+
+    async fn status(&self, short: bool) -> Result<Output, Failure> {
+        let result = self.read(ReadOperation::Status {}).await?;
+        expect_read!(&result, Status(status), STATUS_COMMAND);
+        let paths = PathDisplay::CurrentDirectory {
+            root: self.lore.root().to_path_buf(),
+            directory: self.directory.clone(),
+        };
+        let text = match short {
+            true => short_text(status, &paths)?,
+            false => format!("{}\n{}", copy::LORE_EXPERIMENTAL, views::status(status, &paths)?),
+        };
+        Output::new(STATUS_COMMAND, &result, text)
+    }
+
+    async fn diff(&self, options: &DiffOptions) -> Result<Output, Failure> {
+        let DiffOptions { staged, stat, include_untracked, paths, .. } = options;
+        if options.commit.is_some() || options.range.is_some() || options.hunks {
+            return Err(refused(DIFF_SELECTION));
+        }
+        let named = options.name_only || options.name_status;
+        if *include_untracked && !stat && !named {
+            return Err(refused(diff::INCLUDE_UNTRACKED_REQUIRES_LISTING));
+        }
+        let target = if *staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
+        let tracked_only = !include_untracked && (*stat || named);
+        let paths = self.paths(paths)?;
+        let whole = paths.is_empty() || paths.iter().any(|path| path == WHOLE_TREE);
+        if whole && *stat {
+            let read = ReadOperation::DiffStats { target, paths: Vec::new(), tracked_only };
+            return stats_output(self.read(read).await?);
+        }
+        if whole && !named {
+            let result = self.read(ReadOperation::Diff { target }).await?;
+            expect_read!(result, Diff(files), diff::COMMAND);
+            return patch_output(files);
+        }
+        let listing = ReadOperation::DiffFiles { target: target.clone(), tracked_only };
+        expect_read!(self.read(listing).await?, DiffFiles(mut files), diff::COMMAND);
+        files.retain(|file| whole || paths.iter().any(|path| diff::path_entry_matches(file, path)));
+        if named {
+            let text = views::diff_names(&files, options.name_status);
+            return Output::new(diff::COMMAND, &ReadResult::DiffFiles(files), text);
+        }
+        let paths = files.into_iter().map(shown_path).collect::<Result<Vec<_>, _>>()?;
+        if *stat {
+            if paths.is_empty() {
+                return stats_output(ReadResult::DiffStats(Vec::new()));
+            }
+            return stats_output(
+                self.read(ReadOperation::DiffStats { target, paths, tracked_only }).await?,
+            );
+        }
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let target = target.clone();
+            let read = ReadOperation::DiffPath { target, path, ignore_whitespace: false };
+            expect_read!(self.read(read).await?, DiffPath(found), diff::COMMAND);
+            files.extend(found);
+        }
+        patch_output(files)
+    }
+
     async fn stage(&self, args: &StageArgs) -> Result<Output, Failure> {
         let StageArgs {
             args: PathsArgs { paths, hunk }, all, update, force, intent_to_add, ..
         } = args;
-        if hunk.is_some() || *update || *force || *intent_to_add {
+        if hunk.is_some() || *force || *intent_to_add {
             return Err(refused(STAGE_SELECTION));
         }
-        let paths = if *all { vec![WHOLE_TREE.to_owned()] } else { self.paths(paths)? };
+        let paths = if *update {
+            let status = self.read(ReadOperation::Status {}).await?;
+            expect_read!(status, Status(status), stage::STAGE_COMMAND);
+            stage::tracked_changes(status)
+        } else if *all {
+            vec![WHOLE_TREE.to_owned()]
+        } else {
+            self.paths(paths)?
+        };
+        if paths.is_empty() {
+            let outcome = stage::StageOutcome { paths };
+            return Output::new(stage::STAGE_COMMAND, &outcome, views::staged(&outcome.paths));
+        }
         let result = self.write(MutationOperation::StagePathspec { paths, force: false }).await?;
         expect_mutation!(result, StagePathspec(outcome), stage::STAGE_COMMAND);
         let text = views::staged(&outcome.paths);
@@ -263,24 +350,32 @@ fn changes(
     let target = against(commit.parents.first(), commit.sha.clone());
     let result = lore.read(&ReadOperation::Diff { target }, &|| Ok(()))?;
     expect_read!(result, Diff(mut files), SHOW_COMMAND);
+    drop_raw_lines(&mut files);
+    Ok(files)
+}
+
+fn shown_path(file: DiffFileSummary) -> Result<String, Error> {
+    file.new_path
+        .or(file.old_path)
+        .ok_or_else(|| Error::Diff { detail: diff::MISSING_STATS_PATH.to_owned() })
+}
+
+fn stats_output(result: ReadResult) -> Result<Output, Failure> {
+    expect_read!(&result, DiffStats(stats), diff::COMMAND);
+    let text = views::diff_stats(stats);
+    Output::new(diff::COMMAND, &result, text)
+}
+
+fn patch_output(mut files: Vec<DiffFile>) -> Result<Output, Failure> {
+    drop_raw_lines(&mut files);
+    let text = views::diff_patch(&files, false);
+    Output::new(diff::COMMAND, &ReadResult::Diff(files), text)
+}
+
+fn drop_raw_lines(files: &mut [DiffFile]) {
     files
         .iter_mut()
         .flat_map(|file| file.hunks.iter_mut())
         .flat_map(|hunk| hunk.lines.iter_mut())
         .for_each(|line| line.raw_content.clear());
-    Ok(files)
-}
-
-fn status(lore: &LoreRepository) -> Result<Output, Failure> {
-    let result = lore.read(&ReadOperation::Status {}, &|| Ok(()))?;
-    expect_read!(&result, Status(status), STATUS_COMMAND);
-    Output::new(STATUS_COMMAND, &result, status_text(status))
-}
-
-fn status_text(status: &RepositoryStatus) -> String {
-    let current = match &status.head_sha {
-        Some(revision) => copy::lore_current_revision(views::sanitize(revision)),
-        None => copy::LORE_NO_REVISION.to_string(),
-    };
-    format!("{}\n{current}\n{}\n", copy::LORE_EXPERIMENTAL, copy::LORE_UNREAD_CHANGES)
 }

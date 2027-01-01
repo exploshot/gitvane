@@ -147,7 +147,7 @@ const MERGE_BASE_ABOUT: &str = "Test ancestry between two revisions";
 const MERGE_BASE_IS_ANCESTOR_HELP: &str =
     "Exit 0 when ANCESTOR is an ancestor of (or equal to) DESCENDANT, 1 when it is not";
 const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
-const DIFF_ABOUT: &str = "Show a diff";
+const DIFF_ABOUT: &str = "Show a diff (Lore: experimental)";
 const DIFF_LONG_ABOUT: &str = "Show a diff. Positional OLD..NEW or two revisions select a range when unambiguous. A revision that also names a path in the compared sides is ambiguous; use -- to force path interpretation or --range a..b to select revisions explicitly. Paths after -- are always paths.";
 const REMOTE_ABOUT: &str = "Inspect configured remotes";
 const REMOTE_HOST_ABOUT: &str = "Inspect and operate SSH hosts";

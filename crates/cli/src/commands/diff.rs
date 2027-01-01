@@ -13,15 +13,15 @@ use workspace_runtime::commit_diff::diff_path_matches;
 use workspace_runtime::hunk_id::list_hunks;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
-const COMMAND: &str = "diff";
+pub(super) const COMMAND: &str = "diff";
 const OUTPUT_LIMIT_CODE: &str = "output_limit_exceeded";
 const REVISION_PAIR_LEN: usize = 2;
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
 const HUNKS_OPERATION: &str = "diffHunks";
 const HEAD_REVISION: &str = "HEAD";
-const MISSING_STATS_PATH: &str = "Diff entry has no path";
-const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
+pub(super) const MISSING_STATS_PATH: &str = "Diff entry has no path";
+pub(super) const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
     "--include-untracked requires --name-only, --name-status or --stat";
 const INCLUDE_UNTRACKED_REQUIRES_WORKDIR: &str = "--include-untracked requires a working tree diff";
 const UNKNOWN_PATH: &str = "path '{path}' was not found; use --range <old>..<new> for revisions";
@@ -680,7 +680,7 @@ async fn stats(
     Output::new(COMMAND, &ReadResult::DiffStats(stats), text)
 }
 
-fn path_entry_matches(file: &DiffFileSummary, path: &str) -> bool {
+pub(super) fn path_entry_matches(file: &DiffFileSummary, path: &str) -> bool {
     diff_path_matches(file.old_path.as_deref(), file.new_path.as_deref(), path)
 }
 

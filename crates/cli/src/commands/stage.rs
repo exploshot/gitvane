@@ -8,7 +8,7 @@ use engine_git::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
 use shared_types::{
     DestructiveOperation, DiffFile, DiffTarget, DiscardCaptureOutcome, HunkSelection,
-    WorkingTreeStatus,
+    RepositoryStatus, WorkingTreeStatus,
 };
 use std::future::Future;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_refreshed_selection, resolve_selection};
@@ -126,7 +126,17 @@ pub async fn stage(args: StageArgs, target: &Target) -> Result<Output, Failure> 
 
 async fn stage_tracked(target: &Target) -> Result<Output, Failure> {
     expect_read!(target.read(ReadOperation::Status {}).await?, Status(status), STAGE_COMMAND);
-    let paths: Vec<String> = status
+    let paths = tracked_changes(status);
+    for path in &paths {
+        let staged = target.mutate(MutationOperation::StageFile { path: path.clone() }).await?;
+        expect_mutation!(staged, StageFile(()), STAGE_COMMAND);
+    }
+    let text = views::staged(&paths);
+    Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
+}
+
+pub(super) fn tracked_changes(status: RepositoryStatus) -> Vec<String> {
+    status
         .entries
         .into_iter()
         .filter(|entry| {
@@ -139,13 +149,7 @@ async fn stage_tracked(target: &Target) -> Result<Output, Failure> {
                 )
         })
         .map(|entry| entry.path)
-        .collect();
-    for path in &paths {
-        let staged = target.mutate(MutationOperation::StageFile { path: path.clone() }).await?;
-        expect_mutation!(staged, StageFile(()), STAGE_COMMAND);
-    }
-    let text = views::staged(&paths);
-    Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
+        .collect()
 }
 
 async fn stage_pathspecs(

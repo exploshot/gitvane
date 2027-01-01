@@ -30,6 +30,7 @@ a-gitlab-review-submission-needs-at-least-one-note = Ein Review auf GitLab brauc
 a-jira-cloud-address-ends-in-atlassian-net = Eine Jira-Cloud-Adresse endet auf .atlassian.net.
 a-label-name-is-empty-too-long-or-contains-a-comma = Ein Label-Name ist leer, zu lang oder enthält ein Komma.
 a-lore-commit-takes-only-message-and-author = Ein Lore-Commit nimmt nur --message und --author an.
+a-lore-diff-takes-only-staged-stat-name-only-name-status-include-untracked-and-paths-gv-show-compares-a-revision-with-its-parent = Ein Lore-Diff nimmt nur --staged, --stat, --name-only, --name-status, --include-untracked und Pfade an. gv show vergleicht eine Revision mit ihrem Parent.
 a-lore-history-takes-only-n-cursor-and-oneline = Eine Lore-History nimmt nur -n, --cursor und --oneline an.
 a-lore-repository-does-not-stage-ignored-files = In einem Lore-Repository werden ignorierte Dateien nicht gestagt.
 a-lore-repository-stages-whole-files-and-folders-only = In einem Lore-Repository werden nur ganze Dateien und Ordner gestagt.

@@ -52,7 +52,10 @@ pub async fn run(target: &Target, short: bool) -> Result<Output, Failure> {
     Output::new(COMMAND, &report, text)
 }
 
-fn short_text(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, Failure> {
+pub(super) fn short_text(
+    status: &RepositoryStatus,
+    paths: &PathDisplay,
+) -> Result<String, Failure> {
     let mut text = String::new();
     for entry in &status.entries {
         text.extend(short_columns(entry));

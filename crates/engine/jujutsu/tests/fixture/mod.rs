@@ -63,6 +63,7 @@ impl Fixture {
             let current = self.repo.view().get_wc_commit_id(&name).unwrap();
             let parents =
                 self.repo.store().get_commit_async(current).await.unwrap().parent_ids().to_vec();
+            let root = self.root().to_owned();
             let mut locked = self.workspace.start_working_copy_mutation().await.unwrap();
             let (tree, _) = locked
                 .locked_wc()
@@ -85,9 +86,8 @@ impl Fixture {
                 .unwrap();
             let working_copy = change.repo_mut().check_out(name.clone(), &commit).await.unwrap();
             change.repo_mut().rebase_descendants().await.unwrap();
-            if self.root().join(".git").exists() {
-                let root = self.workspace.workspace_root();
-                git::reset_head(change.repo_mut(), &name, root, (None, &working_copy))
+            if root.join(".git").exists() {
+                git::reset_head(change.repo_mut(), &name, &root, (None, &working_copy))
                     .await
                     .unwrap();
             }

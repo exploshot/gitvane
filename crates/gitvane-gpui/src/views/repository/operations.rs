@@ -66,6 +66,17 @@ fn left_in(
 impl RepositoryView {
     pub(super) fn load_recoverable(&mut self, cx: &mut Context<Self>) {
         self.load_recoveries(cx);
+        self.load_sessions(cx, |view, sessions, _| {
+            view.operations.sessions = sessions;
+            view.operations.session_abort = None;
+        });
+    }
+
+    fn load_sessions(
+        &mut self,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, Vec<BranchIntegrationSession>, &mut Context<Self>) + 'static,
+    ) {
         let loading = self.runtime.read_operation(
             self.path.clone(),
             ReadOperation::BranchIntegrationSessions {},
@@ -73,10 +84,7 @@ impl RepositoryView {
         );
         self.spawn_loading(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(sessions) => {
-                    view.operations.sessions = sessions;
-                    view.operations.session_abort = None;
-                }
+                Ok(sessions) => apply(view, sessions, cx),
                 Err(error) => view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx),
             }
         });
@@ -1201,18 +1209,7 @@ impl RepositoryView {
 
     // a refused later pick leaves the panel with an old pause.
     fn reread_session(&mut self, open: Box<BranchIntegrationSession>, cx: &mut Context<Self>) {
-        let loading = self.runtime.read_operation(
-            self.path.clone(),
-            ReadOperation::BranchIntegrationSessions {},
-            ReadResult::into_branch_integration_sessions,
-        );
-        self.spawn_loading(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
-            let sessions = match outcome {
-                Ok(sessions) => sessions,
-                Err(error) => {
-                    return view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx);
-                }
-            };
+        self.load_sessions(cx, move |view, sessions, cx| {
             let fresh = sessions.iter().find(|fresh| {
                 fresh.request == open.request
                     && fresh.source_worktree_path == open.source_worktree_path
@@ -1236,18 +1233,7 @@ impl RepositoryView {
         request: BranchIntegrationRequest,
         cx: &mut Context<Self>,
     ) {
-        let loading = self.runtime.read_operation(
-            self.path.clone(),
-            ReadOperation::BranchIntegrationSessions {},
-            ReadResult::into_branch_integration_sessions,
-        );
-        self.spawn_loading(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
-            let sessions = match outcome {
-                Ok(sessions) => sessions,
-                Err(error) => {
-                    return view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx);
-                }
-            };
+        self.load_sessions(cx, move |view, sessions, cx| {
             let found = sessions.iter().find(|session| session.request == request).cloned();
             view.operations.sessions = sessions;
             if let Some(session) = found {

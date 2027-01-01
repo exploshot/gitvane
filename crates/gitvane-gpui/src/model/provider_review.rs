@@ -31,7 +31,7 @@ use shared_types::provider::{
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
     DiffFile, DiffFileStatus, DiffLine, DiffSide, NormalizedPullRequest, ReviewAnalysisScope,
-    SuggestionApplyRequest, TrackerIssuePreview, WorkspaceReview,
+    SuggestionApplyRequest, TrackerIssuePreview, WorkspaceReview, compare_names,
 };
 use unicode_segmentation::UnicodeSegmentation;
 use workspace_runtime::file_hotspots::FileHotspot;
@@ -53,7 +53,6 @@ use crate::model::pull_requests::{
 };
 use crate::model::rebase::short_oid;
 use crate::model::recency_cache::RecencyCache;
-use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
 use crate::model::review_drafts::line_in;
 use crate::model::reviewer_suggestions::ReviewerPool;
@@ -2114,7 +2113,7 @@ fn thread_order(left: &ReviewThread, right: &ReviewThread) -> Ordering {
 
 fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
     match (left, right) {
-        (Some(left), Some(right)) => natural(left, right),
+        (Some(left), Some(right)) => compare_names(left, right),
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
@@ -2324,7 +2323,7 @@ fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>, head_oid: &st
             .then_with(|| right.run_number.cmp(&left.run_number))
             .then_with(|| left.run_id.cmp(&right.run_id))
             .then_with(|| left.state.cmp(&right.state))
-            .then_with(|| natural(&left.name, &right.name))
+            .then_with(|| compare_names(&left.name, &right.name))
     });
     let longest = pairs.iter().filter_map(|(row, _)| row.duration.span()).max();
     for (row, _) in &mut pairs {

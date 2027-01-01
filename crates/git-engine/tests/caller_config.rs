@@ -429,7 +429,11 @@ fn overlay_child() {
             String::from_utf8(stock.stdout).unwrap().lines().map(str::to_owned).collect();
         assert_eq!(stock_tags.len(), repo.tag_names(None).unwrap().len());
         assert!(!stock_tags.is_empty());
-        assert_eq!(actual.unwrap(), stock_tags);
+        if case == "nosystem" {
+            assert_eq!(actual.unwrap(), ["v1", "v2", "v10"]);
+        } else {
+            assert_eq!(actual.unwrap(), stock_tags);
+        }
     }
     let stock =
         Command::new("git").current_dir(path).args(["var", "GIT_AUTHOR_IDENT"]).output().unwrap();

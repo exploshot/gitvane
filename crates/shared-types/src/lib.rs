@@ -51,6 +51,8 @@ pub mod host_program;
 pub mod microvm;
 pub mod model_pool_history;
 pub mod multiplan;
+mod name_order;
+pub use name_order::{compare_names, compare_tags};
 pub mod notifications;
 pub mod package_versions;
 pub mod preview;
@@ -608,6 +610,20 @@ pub struct BranchRef {
     pub upstream_gone: Option<String>,
     pub ahead: u32,
     pub behind: u32,
+}
+
+impl BranchRef {
+    pub fn listing_order(&self, other: &Self) -> std::cmp::Ordering {
+        let rank = |kind: RefKind| match kind {
+            RefKind::LocalBranch => 0,
+            RefKind::RemoteBranch => 1,
+            RefKind::Tag => 2,
+        };
+        rank(self.kind).cmp(&rank(other.kind)).then_with(|| match self.kind {
+            RefKind::Tag => compare_tags(&self.name, &other.name),
+            RefKind::LocalBranch | RefKind::RemoteBranch => compare_names(&self.name, &other.name),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -16,7 +16,7 @@ use shared_errors::{Error, Result};
 use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
-    SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
+    SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree, compare_names,
 };
 
 use super::agent_runs::SHORT_RUN_ID_CHARS;
@@ -1005,7 +1005,7 @@ fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
         .map(|branch| branch_row(data, &trackers, branch, branch.name.clone()))
         .collect();
     rows.sort_by(|left, right| {
-        right.current.cmp(&left.current).then_with(|| left.label.cmp(&right.label))
+        right.current.cmp(&left.current).then_with(|| compare_names(&left.label, &right.label))
     });
     RefGroup { heading: None, rows }
 }
@@ -1016,7 +1016,7 @@ fn remote_branch_label<'a>(branch: &'a BranchRef, remote: &str) -> Option<&'a st
 
 fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
     let mut names: Vec<&str> = data.remotes.iter().map(|remote| remote.name.as_str()).collect();
-    names.sort_unstable();
+    names.sort_by(|left, right| compare_names(left, right));
     let trackers = tracker_index(&data.branches, &data.uncounted);
     names
         .into_iter()
@@ -1034,7 +1034,7 @@ fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
                     Some(branch_row(data, &trackers, branch, label.to_owned()))
                 })
                 .collect();
-            rows.sort_by(|left, right| left.label.cmp(&right.label));
+            rows.sort_by(|left, right| compare_names(&left.label, &right.label));
             RefGroup { heading: Some(name.to_owned()), rows }
         })
         .filter(|group| query.is_empty() || !group.rows.is_empty())
@@ -1050,10 +1050,8 @@ fn listing_group<'a, T>(
 
 fn tag_group(data: &RepositoryData, query: &str) -> RefGroup {
     listing_group(&data.tags, |tags| {
-        let mut names: Vec<&String> = tags.iter().filter(|tag| matches_query(tag, query)).collect();
-        names.sort_unstable();
-        names
-            .into_iter()
+        tags.iter()
+            .filter(|tag| matches_query(tag, query))
             .map(|tag| plain_row(format!("{TAG_ID_PREFIX}{tag}"), RefRowKind::Tag, tag.clone()))
             .collect()
     })

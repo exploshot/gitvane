@@ -1,15 +1,8 @@
-use std::cmp::Ordering;
-
-use shared_types::ChangelogReport;
+use shared_types::{ChangelogReport, compare_tags};
 
 use super::{Listing, LoadGate};
 use crate::copy;
 
-const MISSING_VERSION_PART: u64 = 0;
-const VERSION_PREFIX: char = 'v';
-const BUILD_SEPARATOR: char = '+';
-const PRERELEASE_SEPARATOR: char = '-';
-const VERSION_SEPARATOR: char = '.';
 pub const RELEASE_MINIMUM_TAGS: usize = 2;
 
 super::enum_metadata! {
@@ -41,94 +34,6 @@ super::enum_metadata! {
         Mismatch => (copy::RELEASE_UNAVAILABLE.as_str(),),
     }
     line: &'static str = 0;
-}
-
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Chunk<'a> {
-    Number(usize, &'a str),
-    Text(&'a str),
-}
-
-fn chunks(text: &str) -> Vec<Chunk<'_>> {
-    let mut rest = text;
-    let mut found = Vec::new();
-    while let Some(first) = rest.chars().next() {
-        let digit = first.is_ascii_digit();
-        let end = match rest.find(|c: char| c.is_ascii_digit() != digit) {
-            Some(end) => end,
-            None => rest.len(),
-        };
-        let (head, tail) = rest.split_at(end);
-        found.push(if digit {
-            let significant = head.trim_start_matches('0');
-            Chunk::Number(significant.len(), significant)
-        } else {
-            Chunk::Text(head)
-        });
-        rest = tail;
-    }
-    found
-}
-
-pub(super) fn natural(left: &str, right: &str) -> Ordering {
-    chunks(left).into_iter().cmp(chunks(right)).then_with(|| left.cmp(right))
-}
-
-type ParsedTag<'a> = (Vec<u64>, Option<&'a str>);
-
-fn parse_tag(tag: &str) -> Option<ParsedTag<'_>> {
-    let body = match tag.strip_prefix(VERSION_PREFIX) {
-        Some(body) => body,
-        None => tag,
-    };
-    let version = match body.split_once(BUILD_SEPARATOR) {
-        Some((version, _)) => version,
-        None => body,
-    };
-    let (numbers, prerelease) = match version.split_once(PRERELEASE_SEPARATOR) {
-        Some((numbers, prerelease)) => (numbers, Some(prerelease)),
-        None => (version, None),
-    };
-    let parts = numbers
-        .split(VERSION_SEPARATOR)
-        .map(|part| part.parse::<u64>().ok())
-        .collect::<Option<Vec<u64>>>()?;
-    Some((parts, prerelease))
-}
-
-fn part_at(parts: &[u64], index: usize) -> u64 {
-    match parts.get(index) {
-        Some(part) => *part,
-        None => MISSING_VERSION_PART,
-    }
-}
-
-fn compare_parts(left: &[u64], right: &[u64]) -> Ordering {
-    (0..left.len().max(right.len()))
-        .map(|index| part_at(left, index).cmp(&part_at(right, index)))
-        .fold(Ordering::Equal, Ordering::then)
-}
-
-fn compare_prereleases(left: Option<&str>, right: Option<&str>) -> Ordering {
-    match (left, right) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (Some(left), Some(right)) => natural(left, right),
-    }
-}
-
-fn compare_tags(left: &str, right: &str) -> Ordering {
-    match (parse_tag(left), parse_tag(right)) {
-        (Some((left_parts, left_pre)), Some((right_parts, right_pre))) => {
-            compare_parts(&left_parts, &right_parts)
-                .then_with(|| compare_prereleases(left_pre, right_pre))
-                .then_with(|| natural(left, right))
-        }
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => natural(left, right),
-    }
 }
 
 fn release_tags(tags: &[String]) -> Vec<String> {

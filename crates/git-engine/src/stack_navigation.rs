@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     ObservedBranchTip, StackEdge, StackNavigationJoin, StackNavigationLink,
-    StackNavigationPosition, StackNavigationView,
+    StackNavigationPosition, StackNavigationView, compare_names,
 };
 
 use crate::stack_graph::{JoinMergeGate, ValidatedStack, join_gate_query, observed_tip};
@@ -113,7 +113,7 @@ fn linked_branches<'a>(
     link: &impl Fn(&str) -> StackNavigationLink,
 ) -> Vec<StackNavigationLink> {
     let mut links: Vec<StackNavigationLink> = branch_names.map(link).collect();
-    links.sort_by(|left, right| left.branch_name.cmp(&right.branch_name));
+    links.sort_by(|left, right| compare_names(&left.branch_name, &right.branch_name));
     links
 }
 

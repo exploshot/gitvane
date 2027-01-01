@@ -11,7 +11,7 @@ use shared_types::{
     BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence, BranchScanLimitEvidence,
     BranchSupersededEvidence, BranchTipUnresolvedCause, BranchUnclassifiedReason,
     BranchWorktreeBinding, BranchWorktreeCleanliness, LandedBranch, StackMergeDetection,
-    StackMergeKind, StackMergeProviderHint,
+    StackMergeKind, StackMergeProviderHint, compare_names,
 };
 
 use crate::checkout::reason_text;
@@ -469,7 +469,7 @@ impl LocalBranchScan {
             };
             entries.push(hygiene_entry(branch, upstream_ref, classification, &self.bindings));
         }
-        entries.sort_by(|left, right| left.branch_name.cmp(&right.branch_name));
+        entries.sort_by(|left, right| compare_names(&left.branch_name, &right.branch_name));
 
         let report = BranchHygieneReport {
             base_ref: self.base_ref,

@@ -49,6 +49,17 @@ fn list_tags_returns_annotated_and_lightweight_tags_in_name_order_not_creation_o
 }
 
 #[test]
+fn list_tags_orders_numbers_by_value_without_a_configured_sort() {
+    let fixture = Fixture::new("tag-list-numbers");
+    let head = fixture.repo.find_object(fixture.head_oid, None).unwrap();
+    for name in ["v1.0.0", "v1.0.0-beta.10", "v1.0.0-beta.2", "v1.0.0-beta.1"] {
+        fixture.repo.tag_lightweight(name, &head, false).unwrap();
+    }
+    let listed = list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap();
+    assert_eq!(listed, ["v1.0.0-beta.1", "v1.0.0-beta.2", "v1.0.0-beta.10", "v1.0.0"]);
+}
+
+#[test]
 fn above_the_limit_the_newest_tags_are_listed() {
     let fixture = Fixture::new("tag-list-limit");
     let head = fixture.repo.find_commit(fixture.head_oid).unwrap();

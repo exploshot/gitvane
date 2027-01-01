@@ -1,7 +1,6 @@
-use std::cmp::Ordering;
-
 use git2::{Config, ErrorCode};
 use shared_errors::Error;
+use shared_types::{compare_names, compare_tags};
 
 use crate::repository::git_err;
 
@@ -15,6 +14,7 @@ const UNSUPPORTED_SORT_KEY: &str = "tag.sort names an unsupported sort key";
 #[derive(Clone, Copy, Default)]
 enum SortField {
     #[default]
+    Unconfigured,
     Refname,
     Version,
 }
@@ -37,8 +37,9 @@ impl TagSort {
     pub(crate) fn sort(&self, tags: &mut [String]) {
         tags.sort_by(|left, right| {
             let ordering = match self.field {
+                SortField::Unconfigured => compare_tags(left, right),
                 SortField::Refname => left.as_bytes().cmp(right.as_bytes()),
-                SortField::Version => version_order(left.as_bytes(), right.as_bytes()),
+                SortField::Version => compare_names(left, right),
             };
             if self.reversed { ordering.reverse() } else { ordering }
         });
@@ -58,42 +59,4 @@ impl TagSort {
         };
         Ok(Self { field, reversed })
     }
-}
-
-fn version_order(left: &[u8], right: &[u8]) -> Ordering {
-    let (mut left_index, mut right_index) = (0, 0);
-    while left_index < left.len() && right_index < right.len() {
-        if left[left_index].is_ascii_digit() && right[right_index].is_ascii_digit() {
-            let left_end = digit_run_end(left, left_index);
-            let right_end = digit_run_end(right, right_index);
-            let left_digits = trimmed(&left[left_index..left_end]);
-            let right_digits = trimmed(&right[right_index..right_end]);
-            let ordering = left_digits
-                .len()
-                .cmp(&right_digits.len())
-                .then_with(|| left_digits.cmp(right_digits));
-            if ordering != Ordering::Equal {
-                return ordering;
-            }
-            left_index = left_end;
-            right_index = right_end;
-        } else {
-            let ordering = left[left_index].cmp(&right[right_index]);
-            if ordering != Ordering::Equal {
-                return ordering;
-            }
-            left_index += 1;
-            right_index += 1;
-        }
-    }
-    (left.len() - left_index).cmp(&(right.len() - right_index))
-}
-
-fn digit_run_end(bytes: &[u8], start: usize) -> usize {
-    start + bytes[start..].iter().take_while(|byte| byte.is_ascii_digit()).count()
-}
-
-fn trimmed(digits: &[u8]) -> &[u8] {
-    let zeros = digits.iter().take_while(|byte| **byte == b'0').count();
-    &digits[zeros..]
 }

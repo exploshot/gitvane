@@ -165,6 +165,7 @@ fn list_refs(repo_path: &str, listing: Listing) -> Result<Vec<BranchRef>, Error>
     if matches!(listing, Listing::Complete { .. }) {
         collect_tags(&repo, &mut refs)?;
     }
+    refs.sort_by(BranchRef::listing_order);
     Ok(refs)
 }
 

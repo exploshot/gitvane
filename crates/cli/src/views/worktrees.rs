@@ -19,15 +19,10 @@ fn headers() -> [&'static str; 4] {
 }
 
 pub fn render(worktrees: &[Worktree]) -> String {
-    let Some((first, rest)) = worktrees.split_first() else {
+    if worktrees.is_empty() {
         return none();
-    };
-    let mut ordered: Vec<_> = rest.iter().collect();
-    ordered.sort_by(|left, right| {
-        (&left.branch_name, &left.path).cmp(&(&right.branch_name, &right.path))
-    });
-    ordered.insert(0, first);
-    let rows = ordered.into_iter().map(row).collect();
+    }
+    let rows = worktrees.iter().map(row).collect();
     render_table(&copy::WORKTREES_TITLE, headers(), rows)
 }
 

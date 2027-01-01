@@ -144,18 +144,8 @@ fn row(branch: &BranchRef) -> [String; 6] {
 
 pub fn ordered_by_kind(branches: &[BranchRef]) -> Vec<&BranchRef> {
     let mut ordered: Vec<&BranchRef> = branches.iter().collect();
-    ordered.sort_by(|left, right| {
-        (kind_rank(left.kind), &left.name).cmp(&(kind_rank(right.kind), &right.name))
-    });
+    ordered.sort_by(|left, right| left.listing_order(right));
     ordered
-}
-
-fn kind_rank(kind: RefKind) -> u8 {
-    match kind {
-        RefKind::LocalBranch => 0,
-        RefKind::RemoteBranch => 1,
-        RefKind::Tag => 2,
-    }
 }
 
 pub fn created(name: &str, checked_out: bool) -> String {

@@ -50,6 +50,8 @@ mod local_review;
 mod microvm;
 #[path = "../microvm_bounded_sha256.rs"]
 mod microvm_bounded_sha256;
+#[path = "../name_order.rs"]
+mod name_order;
 #[path = "../notifications.rs"]
 mod notifications;
 #[path = "../phase_two_contract.rs"]

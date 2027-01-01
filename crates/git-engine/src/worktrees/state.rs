@@ -1,4 +1,5 @@
 use super::*;
+use shared_types::compare_names;
 
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
@@ -93,7 +94,12 @@ pub(super) fn collect_worktree_records(
         Err(err) => return Err(worktree_err(LIST_OPERATION, &err.to_string())),
     }
     if sort_linked {
-        linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));
+        linked.sort_by(|left, right| {
+            let ((left_branch, left_path), (right_branch, right_path)) =
+                (worktree_sort_key(left), worktree_sort_key(right));
+            compare_names(left_branch, right_branch)
+                .then_with(|| compare_names(left_path, right_path))
+        });
     }
     worktrees.extend(linked);
 

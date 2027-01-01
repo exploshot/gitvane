@@ -88,7 +88,7 @@ fn data() -> RepositoryData {
             branch("origin/main", RefKind::RemoteBranch, Some("origin"), false, 0),
             branch("origin/feature", RefKind::RemoteBranch, Some("origin"), false, 0),
         ],
-        tags: Listing::Listed(vec!["v2".to_owned(), "v1".to_owned()]),
+        tags: Listing::Listed(vec!["v1".to_owned(), "v2".to_owned()]),
         remotes: vec![
             RemoteEntry {
                 name: "origin".to_owned(),

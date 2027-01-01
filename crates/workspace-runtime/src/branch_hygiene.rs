@@ -401,7 +401,10 @@ fn add_base_branch(
 
 fn rank_health_rows(rows: &mut [BranchHealthRow]) {
     rows.sort_by(|left, right| {
-        right.debt.cmp(&left.debt).then_with(|| left.branch_name.cmp(&right.branch_name))
+        right
+            .debt
+            .cmp(&left.debt)
+            .then_with(|| shared_types::compare_names(&left.branch_name, &right.branch_name))
     });
 }
 

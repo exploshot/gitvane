@@ -3427,42 +3427,7 @@ impl DependencyInsightsModel {
                     }
                     return view;
                 }
-                let lines = &shape.lines;
-                view.body = if lines.is_empty() {
-                    DependencyInventoryBody::NoMatches
-                } else {
-                    let range = window(lines.len());
-                    let first = range.start;
-                    let total = lines.len();
-                    let shown = lines
-                        .iter()
-                        .map(|line| match line {
-                            Line::Group { count, .. } => *count,
-                            Line::Row(_) => usize::from(state.flat),
-                        })
-                        .sum();
-                    let lines = lines
-                        .iter()
-                        .skip(range.start)
-                        .take(range.len())
-                        .filter_map(|line| match *line {
-                            Line::Group { group, count, collapsed } => {
-                                Some(DependencyLineView::Group(
-                                    state.group_view(group, count, collapsed),
-                                ))
-                            }
-                            Line::Row(key) => {
-                                Some(DependencyLineView::Row(Box::new(inventory_row_view(
-                                    key,
-                                    data.nodes.get(key)?,
-                                    data.facts.get(key)?,
-                                    state,
-                                ))))
-                            }
-                        })
-                        .collect();
-                    DependencyInventoryBody::Rows { lines, total, first, shown }
-                };
+                view.body = self.table_rows(data, &shape.lines, window);
             }
         }
         if state.checking() {
@@ -3470,6 +3435,61 @@ impl DependencyInsightsModel {
             view.summary = None;
         }
         view
+    }
+
+    fn table_rows(
+        &self,
+        data: &InventoryData,
+        lines: &[Line],
+        window: impl FnOnce(usize) -> Range<usize>,
+    ) -> DependencyInventoryBody {
+        if lines.is_empty() {
+            return DependencyInventoryBody::NoMatches;
+        }
+        let state = &self.inventory;
+        let total = lines.len();
+        let range = window(total);
+        let first = range.start;
+        let shown = lines
+            .iter()
+            .map(|line| match line {
+                Line::Group { count, .. } => *count,
+                Line::Row(_) => usize::from(state.flat),
+            })
+            .sum();
+        let lines = lines
+            .iter()
+            .skip(range.start)
+            .take(range.len())
+            .filter_map(|line| match *line {
+                Line::Group { group, count, collapsed } => {
+                    Some(DependencyLineView::Group(state.group_view(group, count, collapsed)))
+                }
+                Line::Row(key) => Some(DependencyLineView::Row(Box::new(inventory_row_view(
+                    key,
+                    data.nodes.get(key)?,
+                    data.facts.get(key)?,
+                    state,
+                )))),
+            })
+            .collect();
+        DependencyInventoryBody::Rows { lines, total, first, shown }
+    }
+
+    pub fn inventory_line(&self, index: usize) -> Option<DependencyLineView> {
+        let InventoryLoad::Ready(data) = &self.inventory.load else {
+            return None;
+        };
+        let only = move |total: usize| index.min(total)..index.saturating_add(1).min(total);
+        let body = if self.tree_mode() {
+            self.forest_body(only)
+        } else {
+            self.table_rows(data, &self.shape(data).lines, only)
+        };
+        match body {
+            DependencyInventoryBody::Rows { lines, .. } => lines.into_iter().next(),
+            _ => None,
+        }
     }
 
     fn apply_delta_view(

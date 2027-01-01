@@ -199,7 +199,7 @@ pub use dependency_config_dialog::dependency_config_dialog;
 pub use dependency_detail::{dependency_delta_pane, dependency_detail_pane};
 pub use dependency_explore::dependency_fix_dialog;
 pub use dependency_insights::{
-    DependencyInventoryPanel, dependency_inventory_panel, dependency_row,
+    DependencyInventoryPanel, LineSource, dependency_inventory_panel, dependency_row,
 };
 pub use dependency_policy_form::{PolicyHost, PolicyTyped};
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};

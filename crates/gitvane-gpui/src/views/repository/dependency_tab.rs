@@ -26,8 +26,8 @@ use crate::model::{
     Notice, RefSide, RepositorySubview, day_label, epoch_day, read_notices,
 };
 use crate::organisms::{
-    DependencyInventoryPanel, DependencySidebar, PolicyHost, PolicyTyped, dependency_delta_pane,
-    dependency_detail_pane, dependency_inventory_panel, dependency_sidebar,
+    DependencyInventoryPanel, DependencySidebar, LineSource, PolicyHost, PolicyTyped,
+    dependency_delta_pane, dependency_detail_pane, dependency_inventory_panel, dependency_sidebar,
 };
 use crate::runtime::{DependencyDetailRequest, ReleaseSource};
 use crate::theme;
@@ -997,8 +997,11 @@ impl RepositoryView {
         let handler = self.dependency_handler(cx);
         let model = self.history_deps();
         let scroll = &self.dependency_scroll;
-        let view = model.inventory_view(|total| 0..total);
         let comparing = model.comparing_refs();
+        let view = model.inventory_view(|total| 0..if comparing { total } else { 0 });
+        let rows = cx.entity();
+        let line: LineSource =
+            Rc::new(move |index, cx| rows.read(cx).history_deps().inventory_line(index));
         let search = self.search_field(DEPENDENCIES_SEARCH_ID);
         let detail = match model.delta_detail_view() {
             Some(delta) => {
@@ -1027,7 +1030,7 @@ impl RepositoryView {
         });
         let table = self.dependency_table_frame(cx);
         dependency_inventory_panel(
-            DependencyInventoryPanel { view: &view, scroll, table, search, sidebar, detail },
+            DependencyInventoryPanel { view: &view, scroll, line, table, search, sidebar, detail },
             &handler,
         )
     }

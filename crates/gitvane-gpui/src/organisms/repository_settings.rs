@@ -59,7 +59,7 @@ fn tree(
         (active == tab, row.into_any_element())
     });
     settings_tree_frame()
-        .child(settings_nav_list([(copy::REPO_SETTINGS_NAV_CAPTION.as_str(), rows.collect())]))
+        .child(settings_nav_list([(copy::COMMON_THIS_REPOSITORY.as_str(), rows.collect())]))
 }
 
 fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettingsHandler) -> Div {
@@ -410,7 +410,7 @@ pub fn repository_settings_panel(
         action: None,
         breadcrumb: copy::breadcrumb(
             copy::REPO_SETTINGS_TITLE.as_str(),
-            copy::REPO_SETTINGS_NAV_CAPTION.as_str(),
+            copy::COMMON_THIS_REPOSITORY.as_str(),
             tab.label(),
         )
         .into(),

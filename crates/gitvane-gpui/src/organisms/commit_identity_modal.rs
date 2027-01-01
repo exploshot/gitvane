@@ -19,7 +19,7 @@ use crate::theme;
 fn scope_label(scope: IdentityScope) -> &'static str {
     match scope {
         IdentityScope::Everywhere => copy::IDENTITY_SCOPE_EVERYWHERE.as_str(),
-        IdentityScope::Repository => copy::IDENTITY_SCOPE_REPOSITORY.as_str(),
+        IdentityScope::Repository => copy::COMMON_THIS_REPOSITORY.as_str(),
         IdentityScope::Commit => copy::IDENTITY_SCOPE_COMMIT.as_str(),
     }
 }

@@ -1,6 +1,5 @@
 repo-settings-title = Repository-Einstellungen
 repo-settings-close = Zurück zum Repository
-repo-settings-nav-caption = Dieses Repository
 repo-settings-group-grants = Zugriff auf dieses Repository
 repo-settings-tab-integrations = Integrationen
 repo-settings-tab-rules = Regeln, Skills & MCP

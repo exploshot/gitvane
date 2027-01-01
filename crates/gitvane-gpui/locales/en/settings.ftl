@@ -45,7 +45,6 @@ settings-commit-email = Email address for commits
 settings-use-address = Use {$address}
 identity-title = Name for your commits
 identity-scope-everywhere = All repositories
-identity-scope-repository = This repository
 identity-scope-commit = Only this commit
 settings-group-offline-storage = Offline storage
 settings-group-agent-status = Agent status

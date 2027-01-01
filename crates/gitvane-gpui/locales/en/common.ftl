@@ -393,6 +393,7 @@ common-the-setting-could-not-be-saved = The setting could not be saved
 common-the-stored-limit-is-shown-here = The stored limit is shown here.
 common-theirs = Theirs
 common-this-computer = This computer
+common-this-repository = This repository
 common-this-repositorys-settings = This repository's settings
 common-threads = Threads
 common-thu = Thu

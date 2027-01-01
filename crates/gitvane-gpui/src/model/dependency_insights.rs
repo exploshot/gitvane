@@ -1426,8 +1426,6 @@ impl NodeFacts {
             },
             update: self.update(),
             relation: Some(RelationFacet::of(&node.relation)),
-            licence_unknown: node.license.is_none()
-                || self.licence.as_ref().is_some_and(|concern| !concern.does_not_fit()),
             change: None,
             in_query: query.is_empty() || self.search.contains(query),
         }

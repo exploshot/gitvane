@@ -300,20 +300,10 @@ impl FacetValue {
         }
     }
 
-    fn counts(self, subject: &FacetSubject, manifests: &[String]) -> bool {
-        match self {
-            Self::Status(status) => subject.status == status,
-            _ => self.matches(subject, manifests),
-        }
-    }
-
     fn matches(self, subject: &FacetSubject, manifests: &[String]) -> bool {
         match self {
             Self::Change(kind) => subject.change == Some(kind),
-            Self::Status(status) => {
-                subject.status == status
-                    || status == StatusFacet::Licence && subject.licence_unknown
-            }
+            Self::Status(status) => subject.status == status,
             Self::Update(kind) => subject.update == Some(kind),
             Self::Ecosystem(ecosystem) => subject.ecosystem == ecosystem,
             Self::Manifest(index) => {
@@ -368,7 +358,6 @@ pub(super) struct FacetSubject<'a> {
     pub(super) status: StatusFacet,
     pub(super) update: Option<UpdateKind>,
     pub(super) relation: Option<RelationFacet>,
-    pub(super) licence_unknown: bool,
     pub(super) change: Option<DeltaKind>,
     pub(super) in_query: bool,
 }
@@ -436,7 +425,7 @@ impl FacetSelection<'_> {
                             subjects
                                 .iter()
                                 .filter(|subject| {
-                                    value.counts(subject, self.manifests)
+                                    value.matches(subject, self.manifests)
                                         && self.passes(subject, Some(group))
                                 })
                                 .map(|subject| subject.package)

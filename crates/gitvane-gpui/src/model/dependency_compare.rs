@@ -266,7 +266,6 @@ impl DeltaFilter<'_> {
             status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
             update: entry.update,
             relation: profile.map(|profile| profile.relation),
-            licence_unknown: false,
             change: Some(entry.kind),
             in_query: self.query.is_empty() || identity.name.to_lowercase().contains(self.query),
         }

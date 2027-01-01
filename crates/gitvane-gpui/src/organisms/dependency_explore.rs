@@ -60,7 +60,7 @@ fn usage_group(group: &UsageGroupView, on_action: &ActionHandler<DependencyActio
         .children((group.hidden > 0).then(|| {
             text_action(
                 dependencies_part_id(DEPENDENCIES_PART_USAGE, group.title),
-                SharedString::from(copy::lfs_more_files(group.hidden)),
+                SharedString::from(copy::common_and_more(group.hidden)),
                 action_press(on_action, DependencyAction::ShowAllUsages),
             )
         }))

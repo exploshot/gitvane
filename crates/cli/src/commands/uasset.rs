@@ -282,7 +282,8 @@ pub(crate) fn comparison_text(comparison: &Comparison) -> String {
             text.push_str(&format!("{}\n", copy::uasset_not_listed_line(label)));
             continue;
         };
-        let heading = copy::uasset_changed(label, change.added.len(), change.removed.len());
+        let heading =
+            copy::common_added_removed_line(label, change.added.len(), change.removed.len());
         text.push_str(&format!("{heading}\n"));
         for (mark, names) in [("+", &change.added), ("-", &change.removed)] {
             names.iter().for_each(|name| {

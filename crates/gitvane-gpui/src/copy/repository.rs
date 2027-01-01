@@ -40,7 +40,7 @@ pub fn stash_ref(index: usize) -> String {
 
 pub fn find_counter(position: Option<usize>, total: usize) -> String {
     match position {
-        Some(at) => super::find_counter_of(at + 1, total),
+        Some(at) => super::common_position_of_total(at + 1, total),
         None => super::find_counter_results(total),
     }
 }
@@ -82,7 +82,7 @@ pub fn worktree_overlap_hint(lines: &[String], hidden_partners: usize) -> String
     let mut text = lines.join("\n");
     if hidden_partners > 0 {
         text.push('\n');
-        text.push_str(&super::overlap_hidden_partners(hidden_partners));
+        text.push_str(&super::common_more(hidden_partners));
     }
     text
 }

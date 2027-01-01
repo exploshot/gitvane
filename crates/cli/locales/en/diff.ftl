@@ -17,7 +17,6 @@ uasset-class-line = Class: { $value }
 uasset-engine = Engine version: { $value }
 uasset-thumbnail = Thumbnail: { $kind }, { $bytes } bytes
 uasset-list = { $label }: { $count }
-uasset-changed = { $label }: { $added } added, { $removed } removed
 uasset-not-listed-line = { $label }: not listed, the table is too large or unreadable
 uasset-lfs-absent = Git LFS content not downloaded
 uasset-lfs-damaged = The Git LFS object is damaged

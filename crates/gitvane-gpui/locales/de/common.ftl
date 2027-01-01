@@ -94,13 +94,10 @@ common-could-not-delete = Das Löschen ist fehlgeschlagen
 common-could-not-open-the-file = Die Datei konnte nicht geöffnet werden
 common-could-not-open-the-pull-request = Der Pull Request konnte nicht geöffnet werden
 common-could-not-post-the-comment = Der Kommentar konnte nicht veröffentlicht werden
+common-count-more = { $count } weitere
 common-count-one-changed-file-other-changed = { $count ->
     [one] { $count } geänderte Datei
    *[other] { $count } geänderte Dateien
-}
-common-count-one-commit-other-commits = { $count ->
-    [one] { $count } Commit
-   *[other] { $count } Commits
 }
 common-count-one-conflict-other-conflicts = { $count ->
     [one] { $count } Konflikt
@@ -216,12 +213,12 @@ common-mon = Mo
 common-more = +{$count} weitere
 common-more-actions = Weitere Aktionen
 common-more-mehr = Mehr
+common-more-not-shown = { $count } weitere nicht angezeigt
 common-move-branch-forward = Branch vorspulen
 common-move-commit-down = Commit nach unten verschieben
 common-move-commit-up = Commit nach oben verschieben
 common-must-merge-first = Muss zuerst gemergt werden
 common-name = Name
-common-open-identity-settings = Name und E-Mail festlegen
 common-needs-attention = Braucht Aufmerksamkeit
 common-new-branch = Neuer Branch
 common-new-pull-request = Neuer Pull Request
@@ -249,6 +246,7 @@ common-on-by-default = Standardmäßig an.
 common-on-this-computer = Auf diesem Computer
 common-open = Offen
 common-open-a-repository-to-see-its = Öffne ein Repository, um seine Agent-Runs zu sehen.
+common-open-identity-settings = Name und E-Mail festlegen
 common-open-in-browser = Im Browser öffnen
 common-open-log = Log öffnen
 common-open-model-providers = Modellanbieter öffnen
@@ -269,10 +267,12 @@ common-patch = Patch
 common-path = Pfad
 common-pause = Pausieren
 common-pending = Ausstehend
+common-pinned = Fixiert
 common-plan-the-tasks = Aufgaben planen
 common-planned = Geplant
 common-pop-stash = Stash anwenden und entfernen
 common-port = Port
+common-position-of-total = { $position } von { $total }
 common-pr-base = PR-Basis
 common-preparing = Wird vorbereitet
 common-preview = Vorschau
@@ -441,4 +441,3 @@ common-write-the-comment = Kommentar schreiben
 common-you = Du
 common-you-example-com = du@example.com
 common-youtrack = YouTrack
-common-pinned = Fixiert

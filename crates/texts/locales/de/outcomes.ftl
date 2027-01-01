@@ -34,7 +34,6 @@ key-check-model-missing = { $accepted }, aber der Dienst bietet das Modell diese
 key-check-without-tools = { $accepted }, aber das Modell dieses Kontos kann keine Tools benutzen
 push-locks-host = Die Git-LFS-Sperren auf { $host } konnten nicht geprüft werden: { $reason }
 push-locks = Die Git-LFS-Sperren konnten nicht geprüft werden: { $reason }
-lfs-more-files = und {$count} weitere
 kept-content = { $sources }: Inhalt, der nicht geprüft werden konnte, bleibt in { $place }
 kept-protected-pack = { $path }, das eine .keep-Datei vor dem Neupacken schützt
 kept-partial-clone-pack = { $path }, das vom Remote eines Partial Clone stammt

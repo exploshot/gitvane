@@ -237,7 +237,7 @@ pub(crate) fn named_lines(files: impl IntoIterator<Item = (String, String)>) -> 
         .collect();
     let others = files.count();
     if others > 0 {
-        lines.push(texts::copy::lfs_more_files(others));
+        lines.push(texts::copy::common_and_more(others));
     }
     lines
 }

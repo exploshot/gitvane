@@ -34,7 +34,6 @@ key-check-model-missing = { $accepted }, but the service does not offer the mode
 key-check-without-tools = { $accepted }, but the model of this account cannot use tools
 push-locks-host = Could not check Git LFS locks on { $host }: { $reason }
 push-locks = Could not check Git LFS locks: { $reason }
-lfs-more-files = and {$count} more
 kept-content = { $sources }: content that could not be checked stays in { $place }
 kept-protected-pack = { $path }, which a .keep file protects from repacking
 kept-partial-clone-pack = { $path }, which came from the remote of a partial clone

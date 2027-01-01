@@ -47,7 +47,7 @@ fn changed_lines(names: &[&str], line: fn(&str) -> String) -> Vec<Div> {
     let hidden = names.len().saturating_sub(theme::DIFF_UASSET_LISTED_LINES);
     shown
         .map(|name| meta_text(line(&safe_row_text(name))))
-        .chain((hidden > 0).then(|| muted_text(copy::uasset_more_lines(hidden))))
+        .chain((hidden > 0).then(|| muted_text(copy::common_more_not_shown(hidden))))
         .collect()
 }
 
@@ -63,7 +63,11 @@ fn list_changes(before: Option<&UassetReady>, after: Option<&UassetReady>) -> Ve
             let added = names_missing_from(after, before);
             let removed = names_missing_from(before, after);
             section
-                .child(muted_text(copy::uasset_list_heading(label, added.len(), removed.len())))
+                .child(muted_text(copy::common_added_removed_line(
+                    label,
+                    added.len(),
+                    removed.len(),
+                )))
                 .children(changed_lines(&added, copy::uasset_added_line))
                 .children(changed_lines(&removed, copy::uasset_removed_line))
         })

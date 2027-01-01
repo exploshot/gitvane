@@ -106,11 +106,7 @@ pub fn rejected_push_cut(remote: &str, branch: &str, at_least: usize) -> String 
 
 fn remote_commit_count(count: usize) -> String {
     let limit = git_engine::PUSH_LOSS_MAX_COMMITS;
-    if count > limit {
-        super::commits_over_limit(limit)
-    } else {
-        super::common_count_one_commit_other_commits(count)
-    }
+    if count > limit { super::commits_over_limit(limit) } else { super::commit_count(count) }
 }
 
 pub fn rejected_push_commit(oid: &str, commit: &shared_types::RemoteOnlyCommit) -> String {

@@ -161,7 +161,7 @@ impl LfsConsent<CheckoutQuestion> {
             .map(|file| sanitize(&file.path.to_string_lossy()).into())
             .collect();
         if files.len() > MAX_NAMED_FILES {
-            named.push(copy::lfs_more_files(files.len() - MAX_NAMED_FILES).into());
+            named.push(copy::common_and_more(files.len() - MAX_NAMED_FILES).into());
         }
         let text = ConsentText::asking(permission, &asked.repository, Some(named));
         Self::with_text(text, asked, on_decide, cx)

@@ -179,7 +179,6 @@ triage-limit-range = Enter a whole number from 1 to {$max}.
 issue-back-to = Back to {$key}
 issue-parent-of = Subtask of {$key}
 issue-subtasks-progress = {$resolved} of {$total} done
-issue-linked-folded = {$count} more
 issues-hidden-count = { $count ->
     [one] { $count } loaded issue is hidden by the state, scope or source filter or the search.
    *[other] { $count } loaded issues are hidden by the state, scope or source filter or the search.

@@ -179,7 +179,6 @@ triage-limit-range = Gib eine ganze Zahl von 1 bis {$max} ein.
 issue-back-to = Zurück zu {$key}
 issue-parent-of = Unteraufgabe von {$key}
 issue-subtasks-progress = {$resolved} von {$total} erledigt
-issue-linked-folded = {$count} weitere
 issues-hidden-count = { $count ->
     [one] { $count } geladenes Issue ist durch den Status-, Bereichs- oder Quellenfilter oder die Suche ausgeblendet.
    *[other] { $count } geladene Issues sind durch den Status-, Bereichs- oder Quellenfilter oder die Suche ausgeblendet.

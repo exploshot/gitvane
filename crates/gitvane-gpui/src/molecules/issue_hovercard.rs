@@ -386,7 +386,7 @@ fn linked_issues_section(
             let label = if expanded {
                 copy::COMMON_SHOW_FEWER.to_owned()
             } else {
-                copy::issue_linked_folded(resolved.len())
+                copy::common_count_more(resolved.len())
             };
             group = group.child(text_action(
                 SharedString::from(format!("{group_id}-toggle")),

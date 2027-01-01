@@ -394,7 +394,7 @@ fn tree_name(tree: &TreeRowView) -> Div {
     let name = match (tree.family, tree.more) {
         (Some(count), _) => copy::dependency_family_windows(count),
         (None, Some(_)) if tree.expanded => copy::COMMON_SHOW_FEWER.to_string(),
-        (None, Some(count)) => copy::dependency_tree_more(count),
+        (None, Some(count)) => copy::common_count_more(count),
         (None, None) => tree.name.clone(),
     };
     let note = if tree.reference {

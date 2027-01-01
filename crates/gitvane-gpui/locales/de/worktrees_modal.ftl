@@ -14,7 +14,6 @@ worktrees-total = {$count ->
     [one] {$count} Worktree
    *[other] {$count} Worktrees
 }
-worktrees-changes = {$count} geändert
 worktrees-reveal = Im Ordner zeigen
 worktree-force-remove = Zwingend entfernen
 worktrees-with-changes = { $count } mit Änderungen

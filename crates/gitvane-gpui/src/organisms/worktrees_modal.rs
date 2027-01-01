@@ -415,7 +415,7 @@ fn changes_cell(entry: &WorktreeEntry) -> Div {
     let (text, color) = match entry.changes {
         None => (symbols::WORKTREES_CHANGES_UNKNOWN.to_owned(), palette.text_faint),
         Some(0) => (copy::COMMON_CLEAN.to_owned(), palette.success),
-        Some(count) => (copy::worktrees_changes(count), palette.warning),
+        Some(count) => (copy::state_changed(count), palette.warning),
     };
     fixed_column(theme::WORKTREES_CHANGES_WIDTH_PX).truncate().text_color(rgb(color)).child(text)
 }

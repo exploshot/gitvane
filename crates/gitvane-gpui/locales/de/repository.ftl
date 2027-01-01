@@ -151,7 +151,6 @@ core-count = { $count ->
     [one] { $count } Kern
    *[other] { $count } Kerne
 }
-find-counter-of = { $position } von { $total }
 find-counter-results = { $count ->
     [one] { $count } Treffer
    *[other] { $count } Treffer
@@ -172,7 +171,6 @@ graph-wip-deleted-count = { $count ->
 }
 overlap-hidden-files = (+{ $count } weitere)
 overlap-partner = Auch in { $partner } ohne Commit: { $files }
-overlap-hidden-partners = +{ $count } weitere
 also-checked-out = Auch ausgecheckt in { $paths }
 branch-up-to-date = { $local } ist auf dem Stand von { $upstream }
 branch-ahead-of = { $local } ist { $ahead } vor { $upstream }

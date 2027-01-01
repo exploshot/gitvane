@@ -122,7 +122,6 @@ review-commit-no-parent = This commit has no parent to compare with
 review-commits-empty = This pull request has no commits
 review-commit-unlinked = Open a local clone of this repository to see the changes of one commit
 review-check-bar-hint = {$duration} of {$longest} longest job
-review-list-position = {$position} of {$total}
 review-stack-link = Part of a stack · {$position} of {$total}
 review-stack-designation = Part of stack {$designation}
 review-runs-unreadable = Agent runs that could not be read and are not offered: {$count}

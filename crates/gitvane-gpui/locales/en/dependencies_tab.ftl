@@ -225,7 +225,6 @@ dependency-problems-inside = { $count ->
    *[other] { $count } problems inside
 }
 dependency-shown-above = shown elsewhere in the tree
-dependency-tree-more = { $count } more
 dependency-family-windows = { $count ->
     [one] { $count } package only for Windows
    *[other] { $count } packages only for Windows

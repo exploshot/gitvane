@@ -94,13 +94,10 @@ common-could-not-delete = Could not delete
 common-could-not-open-the-file = Could not open the file
 common-could-not-open-the-pull-request = Could not open the pull request
 common-could-not-post-the-comment = Could not post the comment
+common-count-more = { $count } more
 common-count-one-changed-file-other-changed = { $count ->
     [one] { $count } changed file
    *[other] { $count } changed files
-}
-common-count-one-commit-other-commits = { $count ->
-    [one] { $count } commit
-   *[other] { $count } commits
 }
 common-count-one-conflict-other-conflicts = { $count ->
     [one] { $count } conflict
@@ -216,12 +213,12 @@ common-mon = Mon
 common-more = +{$count} more
 common-more-actions = More actions
 common-more-mehr = More
+common-more-not-shown = { $count } more not shown
 common-move-branch-forward = Move branch forward
 common-move-commit-down = Move commit down
 common-move-commit-up = Move commit up
 common-must-merge-first = Must merge first
 common-name = Name
-common-open-identity-settings = Set name and email
 common-needs-attention = Needs attention
 common-new-branch = New branch
 common-new-pull-request = New pull request
@@ -249,6 +246,7 @@ common-on-by-default = On by default.
 common-on-this-computer = On this computer
 common-open = Open
 common-open-a-repository-to-see-its = Open a repository to see its agent runs.
+common-open-identity-settings = Set name and email
 common-open-in-browser = Open in browser
 common-open-log = Open log
 common-open-model-providers = Open model providers
@@ -269,10 +267,12 @@ common-patch = Patch
 common-path = Path
 common-pause = Pause
 common-pending = Pending
+common-pinned = Pinned
 common-plan-the-tasks = Plan the tasks
 common-planned = Planned
 common-pop-stash = Pop stash
 common-port = Port
+common-position-of-total = { $position } of { $total }
 common-pr-base = PR base
 common-preparing = Preparing
 common-preview = Preview
@@ -441,4 +441,3 @@ common-write-the-comment = Write the comment
 common-you = You
 common-you-example-com = you@example.com
 common-youtrack = YouTrack
-common-pinned = Pinned

@@ -1842,7 +1842,7 @@ fn row_preview(preview: &StackPreview, stack: &Stack, branch: &str) -> StackRowP
     }));
     details.extend(node.conflicted_paths.iter().map(|path| sanitize(path)));
     if node.more_conflicted_paths > 0 {
-        details.push(copy::lfs_more_files(node.more_conflicted_paths));
+        details.push(copy::common_and_more(node.more_conflicted_paths));
     }
     let cell = match change {
         StackRowChange::Conflicts => copy::COMMON_CONFLICT.to_owned(),

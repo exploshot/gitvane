@@ -179,5 +179,5 @@ pub fn agent_runs_egress_allowed(host: &str, status: Option<u16>, elapsed_ms: u6
 }
 
 pub fn agent_runs_egress_overflow(count: u64) -> String {
-    super::agent_runs_not_shown(count)
+    super::common_more_not_shown(count)
 }

@@ -5,7 +5,7 @@ use git_engine::AgentWorktreeHoldings;
 pub fn kept_holds(holds: AgentWorktreeHoldings) -> String {
     let counted = |count: usize, text: fn(usize) -> String| (count > 0).then(|| text(count));
     let held = [
-        counted(holds.commits, super::common_count_one_commit_other_commits),
+        counted(holds.commits, super::commit_count),
         counted(holds.files, super::agent_kept_files),
         counted(holds.ignored, super::agent_kept_ignored),
         holds.nested.then(|| super::AGENT_KEPT_NESTED.to_owned()),

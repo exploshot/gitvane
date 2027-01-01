@@ -252,6 +252,5 @@ agent-runs-first-artifacts = { $count ->
    *[other] Showing the first { $count } recorded artifacts; more history is available.
 }
 agent-runs-lines-dropped = Earlier lines dropped: { $count }
-agent-runs-not-shown = { $count } more not shown
 agent-tool-call-allow = Allow once
 agent-tool-call-deny = Deny

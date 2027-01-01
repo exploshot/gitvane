@@ -1,5 +1,6 @@
 common-a-programme-could-not-be-sent = Ein Programm konnte nicht vollständig gesendet werden: { $error }
 common-absent = fehlt
+common-added-removed-line = {$label}: {$added} hinzugefügt, {$removed} entfernt
 common-additions = Hinzugefügt
 common-agent-data-warning = Agent-Runs senden Daten an diese Adresse.
 common-and-more = und { $count } weitere

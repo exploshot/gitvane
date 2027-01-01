@@ -432,7 +432,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
             )
         })
         .into_iter()
-        .chain([meta_text(copy::review_list_position(position, total))
+        .chain([meta_text(copy::common_position_of_total(position, total))
             .id(REVIEW_LIST_POSITION_ID)
             .into_any_element()])
         .chain((position < total).then(|| {

@@ -225,7 +225,6 @@ dependency-problems-inside = { $count ->
    *[other] { $count } Probleme darin
 }
 dependency-shown-above = steht an anderer Stelle im Baum
-dependency-tree-more = { $count } weitere
 dependency-family-windows = { $count ->
     [one] { $count } Paket nur für Windows
    *[other] { $count } Pakete nur für Windows

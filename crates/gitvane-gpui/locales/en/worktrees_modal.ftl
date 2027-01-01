@@ -14,7 +14,6 @@ worktrees-total = {$count ->
     [one] {$count} worktree
    *[other] {$count} worktrees
 }
-worktrees-changes = {$count} changed
 worktrees-reveal = Reveal
 worktree-force-remove = Force remove
 worktrees-with-changes = { $count } with changes

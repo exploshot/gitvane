@@ -252,6 +252,5 @@ agent-runs-first-artifacts = { $count ->
    *[other] Angezeigt werden die ersten { $count } aufgezeichneten Artefakte; es gibt mehr Verlauf.
 }
 agent-runs-lines-dropped = Frühere Zeilen ausgelassen: { $count }
-agent-runs-not-shown = { $count } weitere nicht angezeigt
 agent-tool-call-allow = Einmal erlauben
 agent-tool-call-deny = Ablehnen

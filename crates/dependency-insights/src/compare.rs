@@ -195,6 +195,11 @@ fn group(rows: &[DependencyInsight]) -> DependencyRows<'_> {
     groups
 }
 
+pub fn same_package(left: &DependencyInsight, right: &DependencyInsight) -> bool {
+    identity_key(&left.identity) == identity_key(&right.identity)
+        && left.declared.section == right.declared.section
+}
+
 pub(crate) fn identity_key(identity: &DependencyIdentity) -> IdentityKey {
     (
         identity.ecosystem,

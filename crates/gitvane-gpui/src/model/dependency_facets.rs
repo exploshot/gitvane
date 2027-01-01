@@ -11,6 +11,7 @@ use shared_types::{
 use super::dependency_compare::DeltaKind;
 use super::dependency_insights::NodeFacts;
 use crate::copy;
+use crate::symbols;
 
 const SLUG_SEPARATOR: &str = "-";
 
@@ -86,16 +87,18 @@ pub enum StatusFacet {
     Deferred,
     Skipped,
     UpToDate,
+    NoKnownProblem,
     Unassessed,
 }
 
-const STATUS_FACETS: [StatusFacet; 7] = [
+const STATUS_FACETS: [StatusFacet; 8] = [
     StatusFacet::Vulnerable,
     StatusFacet::Outdated,
     StatusFacet::Cooling,
     StatusFacet::Deferred,
     StatusFacet::Skipped,
     StatusFacet::UpToDate,
+    StatusFacet::NoKnownProblem,
     StatusFacet::Unassessed,
 ];
 
@@ -108,6 +111,7 @@ impl StatusFacet {
             Self::Deferred => copy::DEPENDENCY_STATUS_DEFERRED,
             Self::Skipped => copy::DEPENDENCY_STATUS_SKIPPED,
             Self::UpToDate => copy::DEPENDENCY_FACET_UP_TO_DATE,
+            Self::NoKnownProblem => copy::DEPENDENCY_STATUS_CLEAR,
             Self::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
         }
     }
@@ -203,6 +207,17 @@ impl FacetValue {
         }
     }
 
+    pub(super) fn needs_versions(self, compare: bool) -> bool {
+        match self {
+            Self::Status(status) => !matches!(
+                status,
+                StatusFacet::Vulnerable | StatusFacet::NoKnownProblem | StatusFacet::Unassessed
+            ),
+            Self::Update(_) => !compare,
+            Self::Change(_) | Self::Ecosystem(_) | Self::Manifest(_) | Self::Relation(_) => false,
+        }
+    }
+
     fn matches(self, subject: &FacetSubject, manifests: &[String]) -> bool {
         match self {
             Self::Change(kind) => subject.change == Some(kind),
@@ -230,8 +245,15 @@ pub const CHIP_FACETS: [(FacetValue, ::texts::Text); 6] = [
 pub struct FacetRowView {
     pub value: FacetValue,
     pub label: String,
-    pub count: usize,
+    pub count: Option<usize>,
     pub selected: bool,
+}
+
+impl FacetRowView {
+    pub fn count_text(&self) -> String {
+        self.count
+            .map_or_else(|| symbols::DEPENDENCY_CELL_EMPTY.to_owned(), |count| count.to_string())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,13 +339,15 @@ impl FacetSelection<'_> {
                     .map(|(value, label)| FacetRowView {
                         value,
                         label,
-                        count: subjects
-                            .iter()
-                            .filter(|subject| {
-                                value.matches(subject, self.manifests)
-                                    && self.passes(subject, Some(group))
-                            })
-                            .count(),
+                        count: Some(
+                            subjects
+                                .iter()
+                                .filter(|subject| {
+                                    value.matches(subject, self.manifests)
+                                        && self.passes(subject, Some(group))
+                                })
+                                .count(),
+                        ),
                         selected: self.selected.contains(&value),
                     })
                     .collect(),

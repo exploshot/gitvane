@@ -1483,11 +1483,12 @@ formatted_id!(insights_commit_id(section: &str, oid: &str) -> SharedString, "{se
 prefixed_id!(insights_period_id, INSIGHTS_PERIOD_PREFIX = "insights-period-", i64);
 pub const DEPENDENCY_DETAIL_SELECTOR: &str = "dependency-insights-detail";
 pub const DEPENDENCY_DETAIL_CLOSE_ID: &str = "dependency-insights-detail-close";
+pub const DEPENDENCY_CARD_BODY_ID: &str = "dependency-insights-card-body";
+pub const DEPENDENCY_CARD_BROWSER_ID: &str = "dependency-insights-card-browser";
 pub const DEPENDENCY_CARD_CLOSE_ID: &str = "dependency-insights-card-close";
 pub const DEPENDENCY_CARD_DETAILS_ID: &str = "dependency-insights-card-details";
 
 pub const DEPENDENCY_SURFACE_ROW: &str = "row";
-pub const DEPENDENCY_SURFACE_CARD: &str = "card";
 
 formatted_id!(dependency_status_id(surface: &str, key: &str) -> SharedString, "dependency-insights-status-{surface}-{key}");
 

@@ -22,6 +22,19 @@ pub fn segment_bar(segments: &[(usize, u32)]) -> Div {
         .children(segments.iter().flat_map(|(count, color)| cells(*count, *color)))
 }
 
+pub fn share_bar(segments: &[(usize, u32)]) -> Div {
+    layout::row(px(theme::SPACE_HAIRLINE_PX)).w_full().h(px(theme::CI_BAR_HEIGHT_PX)).children(
+        segments.iter().map(|&(count, color)| {
+            div()
+                .flex_basis(px(0.0))
+                .flex_grow(count as f32)
+                .min_w(px(theme::STAT_CELL_WIDTH_PX))
+                .rounded(px(theme::RADIUS_SM_PX))
+                .bg(rgb(color))
+        }),
+    )
+}
+
 pub fn change_bar(counts: LineCounts) -> Div {
     let segments = counts.cells();
     let palette = theme::palette();

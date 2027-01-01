@@ -33,7 +33,7 @@ pub fn dependency_facet_row(
                 .hint(SharedString::from(row.label.clone()))
                 .child(SharedString::from(row.label.clone())),
         )
-        .child(div().ml_auto().child(count_badge(row.count.to_string())));
+        .child(div().ml_auto().child(count_badge(row.count_text())));
     pressable(
         body,
         dependencies_facet_id(&row.value.slug()),
@@ -80,7 +80,7 @@ pub fn dependency_facet_chip(
                 .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .text_color(rgb(count))
                 .font_features(theme::tabular_figures())
-                .child(row.count.to_string()),
+                .child(row.count_text()),
         );
     pressable(
         body,

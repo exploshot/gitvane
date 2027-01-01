@@ -13,10 +13,10 @@ use gitvane_gpui::element_ids::{
     DEPENDENCY_STATUS_COLUMN_SELECTOR, DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR,
 };
 use gitvane_gpui::model::{
-    DependencyAction, DependencyColumn, DependencyDetailView, DependencyInsightsModel,
-    DependencyInventoryBody, DependencyInventoryRowView, DependencyLineView, DependencyStatus,
-    ExploreData, ExploreView, FacetGroup, PackageFactsView, PackageId, PolicyField, RefSide,
-    StatusNote,
+    AdvisoryVerdict, DependencyAction, DependencyCardView, DependencyColumn, DependencyDetailView,
+    DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryRowView,
+    DependencyLineView, DependencyStatus, ExploreData, ExploreView, FacetGroup, PackageFactsView,
+    PackageId, PolicyField, RefSide, StatusNote,
 };
 use gitvane_gpui::molecules::inventory_row;
 use gitvane_gpui::organisms::{PolicyHost, PolicyTyped, dependency_detail_pane};
@@ -27,12 +27,13 @@ use crate::support;
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus};
 use gitvane_gpui::model::{FacetValue, RiskGroup, StatusFacet};
 use shared_types::{
-    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryIdentifier, AdvisoryProvenance,
-    AdvisorySeverity, ConstraintKind, DeclaredConstraint, DependencyComparison, DependencyDelta,
-    DependencyIdentity, DependencyInsight, DependencyInsightStatus, DependencyInventory,
-    DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
-    DependencyRelation, DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource,
-    PolicyKind, ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
+    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
+    AdvisoryProvenance, AdvisorySeverity, ConstraintKind, DeclaredConstraint, DependencyComparison,
+    DependencyDelta, DependencyIdentity, DependencyInsight, DependencyInsightStatus,
+    DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
+    DependencyInventoryRead, DependencyNode, DependencyRelation, DependencyTreeNode,
+    DependencyTreeView, Ecosystem, PackageSource, PolicyKind, ReleaseAvailability, ResolutionState,
+    ResolvedVersion, SourceSpan,
 };
 
 const HEAD: &str = "abc";
@@ -58,6 +59,8 @@ fn summary(status: Option<DependencyInsightStatus>) -> DependencyDiffSummary {
         notices: Vec::new(),
         incomplete: None,
         unavailable: None,
+        offline: true,
+        changes: Vec::new(),
     }
 }
 
@@ -105,7 +108,7 @@ fn manifest_insight() -> DependencyInsight {
 }
 
 #[test]
-fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
+fn a_hover_card_dates_the_version_once_releases_are_fetched() {
     let insight = manifest_insight();
     let mut model = scoped();
     let load = model.begin(&[MANIFEST.to_owned()]).expect("a manifest was changed");
@@ -115,8 +118,7 @@ fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
     model.focus_tokens(MANIFEST);
     let text = "serde = \"1.0.1\"";
     let tokens = model.line_tokens(MANIFEST, Some(3), text);
-    let before = &model.token_card(&tokens[0].key).expect("card").row.release;
-    assert!(!before.contains("1.0.9"));
+    assert_eq!(model.token_card(&tokens[0].key).expect("card").released, None);
 
     let releases = model.begin_token_releases().expect("a resolved row needs releases");
     let fetch = ReleaseFetch::Fetched(Box::new(FetchedReleases {
@@ -128,7 +130,7 @@ fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
             update: None,
             status: ReleaseStatus::PolicyEvaluationFailed,
             latest_release_day: None,
-            release_days: Default::default(),
+            release_days: [("1.0.1".to_owned(), 0)].into(),
         }],
         failed: Default::default(),
         first_failure: None,
@@ -141,8 +143,66 @@ fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
     }));
     assert!(model.apply_token_releases(releases.generation, fetch).is_none());
     let tokens = model.line_tokens(MANIFEST, Some(3), text);
-    let after = &model.token_card(&tokens[0].key).expect("card").row.release;
-    assert!(after.contains("1.0.9"));
+    assert!(model.token_card(&tokens[0].key).expect("card").released.is_some());
+}
+
+fn versioned_insight(version: &str) -> DependencyInsight {
+    let mut insight = manifest_insight();
+    insight.declared.raw = version.to_owned();
+    insight.declared.span = Some(SourceSpan { byte_start: 8, byte_end: 16, line: 3, column: 9 });
+    insight.resolved.as_mut().expect("resolved").version = "5.19.3".to_owned();
+    insight
+}
+
+fn card_for(head: DependencyInsight, base: Vec<DependencyInsight>) -> DependencyCardView {
+    let mut model = scoped();
+    let load = model.begin(&[MANIFEST.to_owned()]).expect("a manifest was changed");
+    let mut loaded = summary(None);
+    let text = format!("serde = \"{}\"", head.declared.raw);
+    loaded.insights = vec![head];
+    let loaded = loaded.compare_with(base).expect("compared");
+    assert!(model.apply(load.generation, loaded));
+    model.focus_tokens(MANIFEST);
+    let tokens = model.line_tokens(MANIFEST, Some(3), &text);
+    assert_eq!(tokens.len(), 1);
+    model.token_card(&tokens[0].key).expect("card").clone()
+}
+
+#[test]
+fn a_changed_line_compares_both_sides_even_when_the_lock_file_already_moved() {
+    let card = card_for(versioned_insight("5.19.3"), vec![versioned_insight("5.19.2")]);
+    assert_eq!(card.from.as_deref(), Some("5.19.2"));
+    assert_eq!(card.version, "5.19.3");
+    assert_eq!(card.locked, None);
+    assert_eq!(card.step, Some((copy::DEPENDENCY_CARD_STEP_PATCH, BadgeTone::Neutral)));
+}
+
+#[test]
+fn a_hover_card_tells_clean_affected_and_not_checked_apart() {
+    let mut unchecked = versioned_insight("5.19.3");
+    unchecked.status = DependencyInsightStatus::Offline;
+    assert_eq!(
+        card_for(unchecked, Vec::new()).verdict,
+        AdvisoryVerdict::Unchecked(copy::DEPENDENCY_CARD_REASON_OFFLINE)
+    );
+    let mut clean = versioned_insight("5.19.3");
+    clean.status = DependencyInsightStatus::Clear;
+    clean.provenance.freshness = AdvisoryFreshness::Fresh;
+    clean.provenance.fetched_at_millis = Some(0);
+    assert!(matches!(card_for(clean.clone(), Vec::new()).verdict, AdvisoryVerdict::Clean { .. }));
+    clean.status = DependencyInsightStatus::Vulnerable;
+    clean.findings = vec![AdvisoryFinding {
+        identifier: AdvisoryIdentifier::canonical("RUSTSEC-0000-0001", Vec::new()),
+        affected_ranges: Vec::new(),
+        affected_versions: Vec::new(),
+        fixed_versions: vec!["5.19.4".to_owned()],
+        severity: AdvisorySeverity::Unavailable,
+        summary: "affected".to_owned(),
+        links: Vec::new(),
+        source_licence: String::new(),
+        withdrawn: false,
+    }];
+    assert!(matches!(card_for(clean, Vec::new()).verdict, AdvisoryVerdict::Affected(_)));
 }
 
 fn root_identity() -> DependencyIdentity {
@@ -192,7 +252,10 @@ fn matched_insight(
         failure_reason: None,
         findings: Vec::new(),
         releases: ReleaseAvailability::default(),
-        provenance: AdvisoryProvenance::default(),
+        provenance: AdvisoryProvenance {
+            freshness: AdvisoryFreshness::Fresh,
+            ..AdvisoryProvenance::default()
+        },
         status,
     }
 }
@@ -270,14 +333,15 @@ fn check_single(model: &DependencyInsightsModel, risk: RiskGroup, facet: StatusF
         panic!("expected a risk group");
     };
     assert_eq!((group.group, group.count), (risk, 1));
-    assert_eq!(view.risk, [(group.label, 1)]);
+    let risk: Vec<_> = view.risk.iter().map(|&(label, count, _)| (label, count)).collect();
+    assert_eq!(risk, [(group.label, 1)]);
     let DependencyLineView::Row(row) = &lines[1] else {
         panic!("expected a package row");
     };
     assert_eq!(row.status.text, label);
     let statuses =
         view.facets.iter().find(|group| group.group == FacetGroup::Status).expect("status filters");
-    assert_eq!(statuses.rows.iter().map(|row| row.count).sum::<usize>(), view.packages);
+    assert_eq!(statuses.rows.iter().filter_map(|row| row.count).sum::<usize>(), view.packages);
     assert_eq!(
         statuses
             .rows
@@ -285,8 +349,37 @@ fn check_single(model: &DependencyInsightsModel, risk: RiskGroup, facet: StatusF
             .find(|row| row.value == FacetValue::Status(facet))
             .expect("status filter")
             .count,
-        1
+        Some(1)
     );
+}
+
+fn status_count(model: &DependencyInsightsModel, facet: StatusFacet) -> Option<usize> {
+    let view = model.inventory_view(|total| 0..total);
+    let statuses =
+        view.facets.iter().find(|group| group.group == FacetGroup::Status).expect("status filters");
+    statuses
+        .rows
+        .iter()
+        .find(|row| row.value == FacetValue::Status(facet))
+        .expect("status filter")
+        .count
+}
+
+#[test]
+fn a_clear_package_offline_has_no_known_problem_and_unknown_counts_stay_unknown() {
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, clear_inventory());
+    let _ = model.apply_releases(load.generation, ReleaseFetch::Offline);
+    model.finish_releases(load.generation);
+    assert_eq!(status_count(&model, StatusFacet::NoKnownProblem), Some(1));
+    assert_eq!(status_count(&model, StatusFacet::Unassessed), Some(0));
+    assert_eq!(status_count(&model, StatusFacet::Outdated), None);
+    let _ = model.apply_releases(load.generation, fetched(Vec::new()));
+    let reload = model.begin_inventory();
+    let _ = model.apply_inventory(reload.generation, clear_inventory());
+    let _ = model.apply_releases(reload.generation, fetched(Vec::new()));
+    assert_eq!(status_count(&model, StatusFacet::Outdated), Some(0));
 }
 
 #[test]
@@ -322,9 +415,9 @@ fn a_policy_change_takes_up_to_date_back_while_versions_are_read_again() {
     let (model, _) = reevaluating_model();
     check_single(
         &model,
-        RiskGroup::Unassessed,
-        StatusFacet::Unassessed,
-        copy::DEPENDENCY_FACET_SYNCING.as_str(),
+        RiskGroup::NoKnownProblem,
+        StatusFacet::NoKnownProblem,
+        copy::DEPENDENCY_STATUS_CLEAR.as_str(),
     );
 }
 
@@ -337,8 +430,8 @@ fn a_policy_change_without_new_versions_does_not_keep_up_to_date() {
     for model in [offline, failed] {
         check_single(
             &model,
-            RiskGroup::Unassessed,
-            StatusFacet::Unassessed,
+            RiskGroup::NoKnownProblem,
+            StatusFacet::NoKnownProblem,
             copy::DEPENDENCY_STATUS_CLEAR.as_str(),
         );
     }
@@ -351,22 +444,22 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
     let _ = model.apply_inventory(load.generation, clear_inventory());
     check_single(
         &model,
-        RiskGroup::Unassessed,
-        StatusFacet::Unassessed,
+        RiskGroup::NoKnownProblem,
+        StatusFacet::NoKnownProblem,
         copy::DEPENDENCY_STATUS_CLEAR.as_str(),
     );
     let _ = model.apply_releases(load.generation, fetched(Vec::new()));
-    model.toggle_facet(FacetValue::Status(StatusFacet::Unassessed));
+    model.toggle_facet(FacetValue::Status(StatusFacet::NoKnownProblem));
     check_single(
         &model,
-        RiskGroup::Unassessed,
-        StatusFacet::Unassessed,
+        RiskGroup::NoKnownProblem,
+        StatusFacet::NoKnownProblem,
         copy::DEPENDENCY_STATUS_CLEAR.as_str(),
     );
     let _ = model
         .apply_releases(load.generation, evaluated(UpdateStatus::UpToDate, RiskGroup::UpToDate));
     assert_eq!(model.inventory_view(|total| 0..total).body, DependencyInventoryBody::NoMatches);
-    model.toggle_facet(FacetValue::Status(StatusFacet::Unassessed));
+    model.toggle_facet(FacetValue::Status(StatusFacet::NoKnownProblem));
     check_single(
         &model,
         RiskGroup::UpToDate,
@@ -377,8 +470,8 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
     let _ = model.apply_inventory(reload.generation, clear_inventory());
     check_single(
         &model,
-        RiskGroup::Unassessed,
-        StatusFacet::Unassessed,
+        RiskGroup::NoKnownProblem,
+        StatusFacet::NoKnownProblem,
         copy::DEPENDENCY_STATUS_CLEAR.as_str(),
     );
     let _ = model.apply_releases(
@@ -397,9 +490,9 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         .apply_releases(reload.generation, evaluated(UpdateStatus::UpToDate, RiskGroup::UpToDate));
     check_single(
         &model,
-        RiskGroup::Unassessed,
-        StatusFacet::Unassessed,
-        copy::DEPENDENCY_FACET_SYNCING.as_str(),
+        RiskGroup::NoKnownProblem,
+        StatusFacet::NoKnownProblem,
+        copy::DEPENDENCY_STATUS_CLEAR.as_str(),
     );
     let _ = model.apply_releases(
         generation,
@@ -636,7 +729,8 @@ fn lockfile_hover_cards_retain_the_originating_manifest() {
     model.focus_tokens("Cargo.lock");
     let tokens = model.line_tokens("Cargo.lock", Some(3), "serde = \"1.0.1\"");
     assert_eq!(tokens.len(), 1);
-    assert_eq!(model.token_card(&tokens[0].key).expect("card").manifest, "nested/Cargo.toml");
+    let card = model.token_card(&tokens[0].key).expect("card");
+    assert_eq!(card.manifest.as_deref(), Some("nested/Cargo.toml"));
 }
 
 #[test]

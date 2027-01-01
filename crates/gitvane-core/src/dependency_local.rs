@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use dependency_insights::compare::same_package;
 use dependency_insights::compare::withhold_unread;
 use dependency_insights::inventory::diff_inventories;
 use dependency_insights::license_diff::{LicenseDocuments, annotate_licenses};
@@ -22,21 +23,22 @@ use shared_types::dependency_insights::{
     known_version, notice_blocks,
 };
 use shared_types::{
-    AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_ECOSYSTEMS,
-    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint, DependencyAnalysisScope,
-    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
-    DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
-    DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyNode, DependencyNotice, DependencyPolicyState,
-    DependencyReadLimit, DependencyRelation, DependencyRevision, DependencyTreeView,
-    DependencyUnavailable, DependencyUnsupportedReason, Ecosystem, PackageSource,
-    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, WorkingFileRead,
-    WorkingFileUnavailable,
+    AdvisoryFreshness, AdvisoryIdentifier, AdvisoryProvenance, ConstraintKind,
+    DEPENDENCY_ECOSYSTEMS, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint,
+    DependencyAnalysisScope, DependencyComparison, DependencyIdentity, DependencyInsight,
+    DependencyInsightReport, DependencyInsightSelector, DependencyInsightSettings,
+    DependencyInsightStatus, DependencyInventory, DependencyInventoryDiff,
+    DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyNotice,
+    DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
+    DependencyTreeView, DependencyUnavailable, DependencyUnsupportedReason, Ecosystem,
+    PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
+    WorkingFileRead, WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
     UNREADABLE_DEPENDENCY_DOCUMENT, fetch_dependency_inventory, fetch_dependency_tree,
-    list_documents, origin_documents, stored_inventory as read_stored_inventory,
+    list_documents, local_insight_licenses, origin_documents,
+    stored_inventory as read_stored_inventory,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -89,7 +91,7 @@ const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
 const DIFF_SELECTION_ID: &str = "gitvane-diff";
 const DIFF_GENERATION: u32 = 1;
 const INVENTORY_OPERATION: &str = "dependency_inventory";
-const WORKING_BASE_REVISION: &str = "HEAD";
+pub const WORKING_BASE_REVISION: &str = "HEAD";
 const WORKING_OPERATION: &str = "dependency_working_tree";
 const LOCAL_OPERATION: &str = "dependency_local";
 const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
@@ -113,6 +115,33 @@ pub struct DependencyDiffSummary {
     pub notices: Vec<DependencyNotice>,
     pub incomplete: Option<DependencyReadLimit>,
     pub unavailable: Option<DependencyUnavailable>,
+    pub offline: bool,
+    pub changes: Vec<DependencyChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyChange {
+    pub before: DependencyInsight,
+    pub fixed: Vec<AdvisoryIdentifier>,
+}
+
+impl DependencyDiffSummary {
+    pub fn compare_with(mut self, base: Vec<DependencyInsight>) -> Result<Self> {
+        self.changes = base
+            .into_iter()
+            .map(|before| {
+                let after: Vec<_> = self
+                    .insights
+                    .iter()
+                    .filter(|after| same_package(&before, after))
+                    .cloned()
+                    .collect();
+                let compared = compare_pair(std::slice::from_ref(&before), &after, None)?;
+                Ok(DependencyChange { before, fixed: compared.fixed })
+            })
+            .collect::<Result<_>>()?;
+        Ok(self)
+    }
 }
 
 pub fn is_dependency_source(path: &str) -> bool {
@@ -371,7 +400,8 @@ where
             }
             Err(error) => return Err(error),
         };
-    Ok(summarize(paths, SummaryRead { head, notices, incomplete, unavailable }))
+    let offline = !online_scan_available(settings);
+    summarize(paths, SummaryRead { head, notices, incomplete, unavailable, offline }).await
 }
 
 pub async fn working_tree_summary(
@@ -392,7 +422,9 @@ pub async fn working_tree_summary(
         Ok((head, notices))
     })
     .await?;
-    Ok(summarize(paths, SummaryRead { head, notices, incomplete, unavailable: None }))
+    let offline = !online_scan_available(settings);
+    let read = SummaryRead { head, notices, incomplete, unavailable: None, offline };
+    summarize(paths, read).await
 }
 
 type WorkingDocuments = (BTreeMap<String, Vec<u8>>, Option<DependencyReadLimit>);
@@ -460,20 +492,32 @@ struct SummaryRead {
     notices: Vec<DependencyNotice>,
     incomplete: Option<DependencyReadLimit>,
     unavailable: Option<DependencyUnavailable>,
+    offline: bool,
 }
 
-fn summarize(paths: &[String], read: SummaryRead) -> DependencyDiffSummary {
-    let SummaryRead { head, notices, incomplete, unavailable } = read;
-    DependencyDiffSummary {
+async fn summarize(paths: &[String], read: SummaryRead) -> Result<DependencyDiffSummary> {
+    let SummaryRead { head, notices, incomplete, unavailable, offline } = read;
+    let files = paths.iter().map(|path| summarize_file(path, &head)).collect();
+    let mut insights: Vec<_> = head
+        .into_iter()
+        .filter(|insight| paths.iter().any(|path| belongs_to_file(insight, path)))
+        .collect();
+    let (insights, unlicensed) = run_blocking(LOCAL_OPERATION, move || {
+        let notice = local_insight_licenses(&mut insights, &|| Ok(()))?;
+        Ok((insights, notice))
+    })
+    .await?;
+    let mut notices = notices;
+    notices.extend(unlicensed.filter(|notice| !notices.contains(notice)));
+    Ok(DependencyDiffSummary {
         notices,
         incomplete,
         unavailable,
-        files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
-        insights: head
-            .into_iter()
-            .filter(|insight| paths.iter().any(|path| belongs_to_file(insight, path)))
-            .collect(),
-    }
+        offline,
+        changes: Vec::new(),
+        files,
+        insights,
+    })
 }
 
 fn invalid(detail: &str) -> Error {

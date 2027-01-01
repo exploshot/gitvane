@@ -1,16 +1,22 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::time::SystemTime;
 
-use gitvane_core::dependency_local::DependencyReleaseRow;
-use shared_types::{DependencyInsight, ReleaseState, SourceSpan};
-
-use super::dependency_insights::{
-    DependencyDetailRowView, DependencyStatus, detail_row, insight_state,
+use gitvane_core::dependency_local::{
+    DependencyChange, DependencyDiffSummary, DependencyReleaseRow, same_package,
 };
+use gitvane_core::dependency_policy::{UpdateKind, change_update_kind, compare_versions};
+use shared_types::{AdvisoryFreshness, DependencyInsight, DependencyInsightStatus, SourceSpan};
+
+use super::dependency_insights::{NO_KNOWN_PROBLEM_STATUS, advisory_cards, insight_state};
+use super::dependency_policy_form::AdvisoryCardView;
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::model::insights::epoch_day;
+use crate::model::times::day_label;
 
 const TOKEN_QUOTES: [char; 2] = ['"', '\''];
+const REQUIREMENT_OPERATORS: [char; 6] = ['=', '^', '~', '>', '<', ' '];
 const SOURCE_POSITION_BASE: u32 = 1;
 const KEY_SEPARATOR: &str = ":";
 
@@ -22,11 +28,153 @@ pub struct LineToken {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdvisoryVerdict {
+    Clean { since: Option<String> },
+    Affected(Vec<AdvisoryCardView>),
+    Unchecked(::texts::Text),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyCardView {
-    pub manifest: String,
-    pub ecosystem: String,
-    pub status: DependencyStatus,
-    pub row: DependencyDetailRowView,
+    pub name: String,
+    pub ecosystem: &'static str,
+    pub manifest: Option<String>,
+    pub from: Option<String>,
+    pub version: String,
+    pub step: Option<(::texts::Text, BadgeTone)>,
+    pub locked: Option<String>,
+    pub fixes: Vec<String>,
+    pub verdict: AdvisoryVerdict,
+    pub licence: Option<String>,
+    pub released: Option<String>,
+}
+
+fn bare(version: &str) -> &str {
+    version.trim_start_matches(REQUIREMENT_OPERATORS)
+}
+
+fn version_in(insight: &DependencyInsight, locked: bool) -> Option<&str> {
+    match locked {
+        true => insight.resolved.as_ref().map(|resolved| resolved.version.as_str()),
+        false => Some(insight.declared.raw.as_str()),
+    }
+}
+
+fn step(from: &str, to: &str) -> Option<(::texts::Text, BadgeTone)> {
+    let (from, to) = (bare(from), bare(to));
+    let kind = change_update_kind(from, to)?;
+    Some(match (compare_versions(from, to), kind) {
+        (std::cmp::Ordering::Greater, _) => (copy::DEPENDENCY_CARD_STEP_BACK, BadgeTone::Warning),
+        (_, UpdateKind::Major) => (copy::DEPENDENCY_CARD_STEP_MAJOR, BadgeTone::Warning),
+        (_, UpdateKind::Minor) => (copy::DEPENDENCY_CARD_STEP_MINOR, BadgeTone::Neutral),
+        (_, UpdateKind::Patch) => (copy::DEPENDENCY_CARD_STEP_PATCH, BadgeTone::Neutral),
+    })
+}
+
+fn fixed_lines(change: &DependencyChange) -> Vec<String> {
+    let line = |identifier: &shared_types::AdvisoryIdentifier| {
+        let named = change
+            .before
+            .findings
+            .iter()
+            .find(|finding| identifier.matches(&finding.identifier.primary));
+        match named {
+            Some(finding) => copy::dependency_named_line(&identifier.primary, [&finding.summary]),
+            None => identifier.primary.clone(),
+        }
+    };
+    change.fixed.iter().map(line).collect()
+}
+
+fn unchecked_reason(insight: &DependencyInsight, offline: bool) -> ::texts::Text {
+    let freshness = insight.provenance.freshness;
+    match (insight.status, freshness) {
+        (DependencyInsightStatus::Unsupported, _) => copy::DEPENDENCY_STATUS_UNSUPPORTED,
+        (DependencyInsightStatus::Failed, _) => copy::DEPENDENCY_FAILED,
+        _ if !insight.identity.ecosystem.has_public_data() => copy::DEPENDENCY_CARD_REASON_PACKAGE,
+        (DependencyInsightStatus::Stale, _) | (_, AdvisoryFreshness::Stale) => {
+            copy::DEPENDENCY_STATUS_STALE
+        }
+        (_, AdvisoryFreshness::Absent) if offline => copy::DEPENDENCY_CARD_REASON_OFFLINE,
+        (_, AdvisoryFreshness::Absent) => copy::DEPENDENCY_STATUS_ABSENT,
+        (_, AdvisoryFreshness::Invalid) => copy::DEPENDENCY_STATUS_INVALID,
+        (_, AdvisoryFreshness::Fresh) if insight.resolved.is_none() => {
+            copy::DEPENDENCY_CARD_REASON_VERSION
+        }
+        (_, AdvisoryFreshness::Fresh) => copy::DEPENDENCY_CARD_REASON_PACKAGE,
+    }
+}
+
+fn advisory_verdict(insight: &DependencyInsight, offline: bool) -> AdvisoryVerdict {
+    let cards = advisory_cards(insight);
+    if !cards.is_empty() {
+        return AdvisoryVerdict::Affected(cards);
+    }
+    if insight_state(insight.status, insight.provenance.freshness) != NO_KNOWN_PROBLEM_STATUS {
+        return AdvisoryVerdict::Unchecked(unchecked_reason(insight, offline));
+    }
+    let fetched = insight.provenance.fetched_at_millis;
+    AdvisoryVerdict::Clean { since: fetched.and_then(|millis| day_label(millis, &chrono::Local)) }
+}
+
+struct CardContext<'a> {
+    path: &'a str,
+    released: &'a [DependencyReleaseRow],
+    offline: bool,
+    today: i64,
+}
+
+impl CardContext<'_> {
+    fn card(
+        &self,
+        current: &DependencyInsight,
+        change: Option<&DependencyChange>,
+        locked: bool,
+    ) -> Option<DependencyCardView> {
+        let resolved = current.resolved.as_ref().map(|resolved| resolved.version.as_str());
+        let version = version_in(current, locked)?;
+        let changed = change.and_then(|change| {
+            let from = version_in(&change.before, locked).filter(|from| *from != version)?;
+            Some((from.to_owned(), change))
+        });
+        let (from, fixes, before) = match changed {
+            Some((from, change)) => {
+                let before = change.before.releases.license.as_ref();
+                (Some(from), fixed_lines(change), before)
+            }
+            None => (None, Vec::new(), None),
+        };
+        let fetched = self.released.iter().find(|fetched| {
+            fetched.identity == current.identity
+                && Some(fetched.resolved_version.as_str()) == resolved
+        });
+        let day = current
+            .releases
+            .release_days
+            .get(bare(version))
+            .or_else(|| fetched.and_then(|fetched| fetched.release_days.get(bare(version))));
+        let manifest = &current.identity.manifest_path;
+        Some(DependencyCardView {
+            name: current.identity.name.clone(),
+            ecosystem: copy::ecosystem_label(current.identity.ecosystem),
+            manifest: (manifest != self.path).then(|| manifest.clone()),
+            step: from.as_deref().and_then(|from| step(from, version)),
+            from,
+            version: version.to_owned(),
+            locked: resolved
+                .filter(|resolved| !locked && *resolved != bare(version))
+                .map(str::to_owned),
+            fixes,
+            verdict: advisory_verdict(current, self.offline),
+            licence: current.releases.license.clone().map(|licence| {
+                match before == Some(&licence) {
+                    true => copy::dependency_card_licence_unchanged(licence),
+                    false => licence,
+                }
+            }),
+            released: day.map(|day| copy::dependency_age_ago((self.today - day).max(0))),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,41 +219,34 @@ impl DependencyTokens {
         path: &str,
         insights: &[DependencyInsight],
         released: &[DependencyReleaseRow],
+        summary: Option<&DependencyDiffSummary>,
     ) -> Self {
         let mut tokens = Self { path: path.to_owned(), ..Self::default() };
+        let context = CardContext {
+            path,
+            released,
+            offline: summary.is_some_and(|summary| summary.offline),
+            today: epoch_day(SystemTime::now()),
+        };
         for insight in insights {
-            let status = insight_state(insight.status, insight.provenance.freshness);
-            let mut row = detail_row(insight);
-            let latest = insight
-                .resolved
-                .as_ref()
-                .filter(|_| insight.releases.state != ReleaseState::Known)
-                .and_then(|resolved| {
-                    released.iter().find(|fetched| {
-                        fetched.identity == insight.identity
-                            && fetched.resolved_version == resolved.version
-                    })
-                });
-            if let Some(fetched) = latest {
-                row.release =
-                    copy::dependency_release(fetched.wanted.as_deref(), Some(&fetched.latest));
-            }
-            let card = DependencyCardView {
-                manifest: insight.identity.manifest_path.clone(),
-                ecosystem: insight.identity.ecosystem.name().to_owned(),
-                status,
-                row,
-            };
-            let declared = (insight.identity.manifest_path == path)
-                .then_some((insight.declared.span, insight.declared.raw.as_str()));
+            let change = summary
+                .into_iter()
+                .flat_map(|summary| &summary.changes)
+                .find(|change| same_package(&change.before, insight));
+            let tone = insight_state(insight.status, insight.provenance.freshness).tone;
+            let declared = (insight.identity.manifest_path == path).then_some((
+                insight.declared.span,
+                insight.declared.raw.as_str(),
+                false,
+            ));
             let resolved = insight
                 .resolved
                 .as_ref()
                 .filter(|resolved| resolved.lockfile_path == path)
-                .map(|resolved| (resolved.span, resolved.version.as_str()));
-            for (span, expected) in declared.into_iter().chain(resolved) {
-                if let Some(span) = span {
-                    tokens.add(&span, expected, card.status.tone, &card);
+                .map(|resolved| (resolved.span, resolved.version.as_str(), true));
+            for (span, expected, locked) in declared.into_iter().chain(resolved) {
+                if let Some((span, card)) = span.zip(context.card(insight, change, locked)) {
+                    tokens.add(&span, expected, tone, card);
                 }
             }
         }
@@ -117,7 +258,7 @@ impl DependencyTokens {
         span: &SourceSpan,
         expected: &str,
         tone: BadgeTone,
-        card: &DependencyCardView,
+        card: DependencyCardView,
     ) {
         let (Some(start), Some(len)) =
             (in_line_start(span), span.byte_end.checked_sub(span.byte_start))
@@ -125,7 +266,7 @@ impl DependencyTokens {
             return;
         };
         let key = format!("{}{KEY_SEPARATOR}{start}", span.line);
-        self.cards.insert(key.clone(), card.clone());
+        self.cards.insert(key.clone(), card);
         self.sites.entry(span.line).or_default().push(TokenSite {
             start,
             len: len as usize,

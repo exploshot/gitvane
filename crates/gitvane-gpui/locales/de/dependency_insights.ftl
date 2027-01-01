@@ -1,6 +1,6 @@
 job-loading-dependencies = Abhängigkeitsanalyse wird geladen
 dependency-failed = Die Abhängigkeitsanalyse ist fehlgeschlagen
-dependency-status-clear = Keine bekannten Sicherheitslücken gefunden
+dependency-status-clear = Kein Problem bekannt
 dependency-status-vulnerable = Bekannte Sicherheitslücken gefunden
 dependency-status-unknown = Sicherheitsstatus unbekannt
 dependency-status-unsupported = Diese Abhängigkeitsquelle kann nicht analysiert werden
@@ -12,7 +12,7 @@ dependency-status-revision-unavailable = Revision lokal nicht verfügbar
 dependency-status-manifest-unreadable = Dieses Manifest konnte nicht gelesen werden
 dependency-status-absent = Die Sicherheitsdaten sind nicht verfügbar
 dependency-status-invalid = Die Sicherheitsdaten sind ungültig
-dependency-no-advisories = keine Sicherheitsmeldungen
+dependency-no-advisories = kein Problem bekannt
 job-loading-dependency-detail = Abhängigkeitsdetails werden geladen
 job-scanning-dependencies = Abhängigkeiten werden online geprüft
 job-syncing-advisory-corpus = Sicherheitsdaten werden synchronisiert
@@ -165,3 +165,21 @@ dependency-security-rated = Sicherheit: behebt { $id } ({ $severity })
 dependency-security-fixes = Sicherheit: behebt { $id }
 dependency-until = Bis { $date } · { $days } T
 dependency-extended-to = Abhängigkeitsregel bis { $day } verlängert
+dependency-card-step-patch = Patch
+dependency-card-step-minor = Kleiner Sprung
+dependency-card-step-major = Großer Sprung
+dependency-card-step-back = Zurück auf ältere Version
+dependency-card-fixes = { $count ->
+    [one] Behebt 1 bekannte Lücke
+   *[other] Behebt { $count } bekannte Lücken
+}
+dependency-card-fixed-in = behoben in { $versions }
+dependency-card-clean = Keine bekannte Lücke
+dependency-card-clean-date = Stand { $date }
+dependency-card-unchecked = Noch nicht geprüft
+dependency-card-reason-offline = Offline, keine Daten auf diesem Computer
+dependency-card-reason-version = Die Version ist nicht lesbar
+dependency-card-reason-package = Keine Daten zu diesem Paket
+dependency-card-licence-unchanged = { $licence }, unverändert
+dependency-card-released = Erschienen { $age }
+dependency-card-locked = festgelegt: { $version }

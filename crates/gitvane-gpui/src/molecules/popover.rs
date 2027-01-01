@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Deferred, Div, ElementId, Entity, FocusHandle,
     MouseButton, MouseDownEvent, Pixels, Point, Stateful, Window, anchored, canvas, deferred, div,
-    point, px,
+    point, px, rgb,
 };
 
 use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface, tab_reachable};
@@ -90,6 +90,17 @@ pub fn hovercard_host(
     on_hover: HoverHandler,
     on_dismiss: Option<DismissHandler>,
 ) -> Deferred {
+    toned_hovercard_host(panel, width_px, pointer, on_hover, on_dismiss, None)
+}
+
+pub fn toned_hovercard_host(
+    panel: AnyElement,
+    width_px: f32,
+    pointer: Point<Pixels>,
+    on_hover: HoverHandler,
+    on_dismiss: Option<DismissHandler>,
+    border: Option<u32>,
+) -> Deferred {
     let on_hover = Rc::new(on_hover);
     deferred(
         anchored().anchor(Anchor::TopLeft).position(pointer).child(
@@ -112,7 +123,11 @@ pub fn hovercard_host(
                     bridge.on_mouse_down_out(move |_, _, cx| dismiss(cx))
                 })
                 .child(
-                    opaque_surface(SurfaceVariant::Island).occlude().w(px(width_px)).child(panel),
+                    opaque_surface(SurfaceVariant::Island)
+                        .when_some(border, |surface, color| surface.border_color(rgb(color)))
+                        .occlude()
+                        .w(px(width_px))
+                        .child(panel),
                 ),
         ),
     )

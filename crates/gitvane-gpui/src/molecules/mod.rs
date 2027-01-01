@@ -162,7 +162,8 @@ pub use dashboard_panel::{
 };
 pub use dependency_facet_row::{dependency_facet_chip, dependency_facet_row};
 pub use dependency_hovercard::{
-    DetailsAction, dependency_entry, dependency_hovercard, dependency_status_icon,
+    DetailsAction, dependency_card_border, dependency_entry, dependency_hovercard,
+    dependency_status_icon,
 };
 pub use dependency_policy_card::dependency_policy_card;
 pub use dependency_policy_row::dependency_policy_row;
@@ -252,7 +253,7 @@ pub use picker_input::{PickerChoice, PickerField, picker_input};
 pub(crate) use picture::{PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, Picture, rendered_bytes};
 pub use popover::{
     DismissHandler, DropdownAlign, PanelWidth, dropdown_host, hovercard_host, keyed_hover,
-    open_on_arrows, popover_host,
+    open_on_arrows, popover_host, toned_hovercard_host,
 };
 pub use pr_query_box::{QueryBoxActions, QueryBoxProps, adornment_element, pr_query_box};
 pub use preview_runtime_hovercard::preview_runtime_hovercard;
@@ -300,7 +301,7 @@ pub use sidebar_header::{SidebarHeader, sidebar_header, sidebar_rail};
 pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid, stack_layer_row};
 pub use start_row::{start_button, start_row};
-pub use stat_bar::{change_bar, stat_summary};
+pub use stat_bar::{change_bar, share_bar, stat_summary};
 pub use stat_tile::stat_panel;
 pub use suggestion_block::suggestion_block;
 pub use sunken_list_box::sunken_list_box;

@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, ScrollRegion, action_click, action_press, icon_button,
+    ActionHandler, IconButtonKind, IconName, action_click, action_press, badge, icon_button,
     meta_text, muted_text, secondary_button, skeleton_block, virtual_list,
 };
 use crate::copy;
@@ -18,7 +18,7 @@ use crate::model::{
 };
 use crate::molecules::{
     choice_segments, dependency_delta_row, dependency_group_row, dependency_status_icon,
-    dependency_table_header, empty_state, inventory_row,
+    dependency_table_header, empty_state, inventory_row, share_bar,
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
@@ -178,21 +178,29 @@ fn footer(view: &DependencyInventoryView) -> Div {
 
 const LIST_MODE: &str = "list-mode";
 
-const PROJECT_RISK_ID: &str = "dependencies-project-risk";
-
-fn project_risk(view: &DependencyInventoryView) -> Scrollable<Div> {
-    layout::column(layout::COMPACT)
-        .flex_none()
-        .h(px(theme::DEPENDENCY_PROJECT_RISK_HEIGHT_PX))
-        .p(px(theme::SPACE_12_PX))
-        .child(meta_text(copy::DEPENDENCY_PROJECT_RISK))
-        .child(muted_text(copy::dependency_project_count(view.packages, view.manifests)))
-        .children(
-            view.risk
-                .iter()
-                .map(|&(label, count)| muted_text(copy::dependency_delta_count(label, count))),
-        )
-        .scroll_y(PROJECT_RISK_ID)
+fn project_overview(view: &DependencyInventoryView) -> Div {
+    if view.risk.is_empty() {
+        return empty_state(
+            copy::DEPENDENCY_DETAIL_EMPTY,
+            Some(copy::DEPENDENCY_DETAIL_EMPTY_DETAIL.into()),
+            DEPENDENCY_DETAIL_SELECTOR,
+        );
+    }
+    let packages = view.risk.iter().map(|(_, count, _)| count).sum();
+    let segments: Vec<_> =
+        view.risk.iter().map(|&(_, count, tone)| (count, tone.color())).collect();
+    empty_state(
+        copy::DEPENDENCY_PROJECT_RISK,
+        Some(copy::dependency_project_count(packages, view.manifests).into()),
+        DEPENDENCY_DETAIL_SELECTOR,
+    )
+    .child(share_bar(&segments))
+    .children(view.risk.iter().map(|&(label, count, tone)| {
+        layout::inline(layout::NORMAL)
+            .child(badge(label, tone))
+            .child(div().ml_auto().child(muted_text(count.to_string())))
+    }))
+    .children(view.unchecked_reason.map(muted_text))
 }
 
 fn column<E: Styled>(element: E) -> E {
@@ -224,13 +232,7 @@ pub fn dependency_inventory_panel(
     );
     let detail = match detail {
         Some(detail) => detail.w_full().into_any_element(),
-        None => empty_state(
-            copy::DEPENDENCY_DETAIL_EMPTY,
-            Some(copy::DEPENDENCY_DETAIL_EMPTY_DETAIL.into()),
-            DEPENDENCY_DETAIL_SELECTOR,
-        )
-        .px(px(theme::SPACE_16_PX))
-        .into_any_element(),
+        None => project_overview(view).px(px(theme::SPACE_16_PX)).into_any_element(),
     };
     gpui_base::v_flex()
         .flex_1()
@@ -256,7 +258,6 @@ pub fn dependency_inventory_panel(
                     column(div().w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX)).border_l_1())
                         .flex()
                         .flex_col()
-                        .child(project_risk(view))
                         .child(div().flex_1().min_h_0().child(detail)),
                 ),
         )

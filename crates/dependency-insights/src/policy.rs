@@ -56,6 +56,7 @@ pub enum RiskGroup {
     DeferredOrSkipped,
     EvaluationFailed,
     UpToDate,
+    NoKnownProblem,
     Unassessed,
 }
 

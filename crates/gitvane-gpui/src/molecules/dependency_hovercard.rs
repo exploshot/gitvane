@@ -1,26 +1,28 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, rgb};
+use gpui::{App, ClickEvent, Div, ElementId, Role, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, TooltipExt, badge, icon, icon_button, muted_text, press,
+    BadgeTone, IconButtonKind, IconName, TooltipExt, badge, icon, icon_button, mono_text,
+    muted_text, named, press, scroll_column, tinted_badge,
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCY_CARD_CLOSE_ID, DEPENDENCY_CARD_DETAILS_ID, DEPENDENCY_CARD_SELECTOR,
-    DEPENDENCY_SURFACE_CARD, dependency_status_id,
+    DEPENDENCY_CARD_BODY_ID, DEPENDENCY_CARD_BROWSER_ID, DEPENDENCY_CARD_CLOSE_ID,
+    DEPENDENCY_CARD_DETAILS_ID, DEPENDENCY_CARD_SELECTOR, dependency_status_id,
 };
 use crate::model::{
-    DependencyCardView, DependencyDetailRowView, DependencyFindingView, DependencyStatus,
+    AdvisoryVerdict, DependencyCardView, DependencyDetailRowView, DependencyFindingView,
+    DependencyStatus, severity_style,
 };
 use crate::molecules::{hovercard_frame, hovercard_header};
-use crate::theme::{self, ThemeStyle};
+use crate::symbols;
+use crate::theme::{self, ThemeStyle, Tint};
 use gpui_base::v_flex;
 
 pub fn dependency_status_icon(surface: &str, key: &str, status: DependencyStatus) -> Stateful<Div> {
-    div()
-        .id(ElementId::from(dependency_status_id(surface, key)))
-        .flex_none()
+    let mark = div().id(ElementId::from(dependency_status_id(surface, key))).flex_none();
+    named(mark, Role::Image, status.text.as_str())
         .hint(status.text)
         .child(icon(status.icon, status.tone.color()))
 }
@@ -59,6 +61,115 @@ pub fn dependency_entry(row: &DependencyDetailRowView) -> Div {
 
 pub type DetailsAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+fn version_pill(version: &str, background: Tint, text: u32) -> Div {
+    mono_text(SharedString::from(version.to_owned()), text).px_2().radius_md().bg(background.rgba())
+}
+
+fn version_change(from: &str, to: &str) -> Div {
+    let palette = theme::palette();
+    layout::inline(layout::NORMAL)
+        .child(version_pill(from, palette.diff_deletion_bg, palette.diff_deletion_text))
+        .child(muted_text(symbols::ARROW))
+        .child(version_pill(to, palette.diff_addition_bg, palette.diff_addition_text))
+}
+
+fn card_line(
+    glyph: IconName,
+    color: u32,
+    title: impl Into<SharedString>,
+    note: Option<String>,
+    details: impl IntoIterator<Item = String>,
+) -> Div {
+    let head = layout::inline(layout::COMPACT)
+        .flex_wrap()
+        .child(div().text_color(rgb(color)).child(title.into()))
+        .children(note.map(|note| muted_text(SharedString::from(note))));
+    layout::inline(layout::NORMAL).items_start().child(icon(glyph, color)).child(
+        layout::column(layout::COMPACT)
+            .flex_1()
+            .min_w_0()
+            .child(head)
+            .children(details.into_iter().map(|detail| muted_text(SharedString::from(detail)))),
+    )
+}
+
+fn verdict_lines(view: &DependencyCardView) -> Vec<Div> {
+    let palette = theme::palette();
+    let fixes = (!view.fixes.is_empty()).then(|| {
+        card_line(
+            IconName::ShieldCheck,
+            palette.success,
+            copy::dependency_card_fixes(view.fixes.len()),
+            None,
+            view.fixes.clone(),
+        )
+    });
+    match &view.verdict {
+        AdvisoryVerdict::Affected(cards) => cards
+            .iter()
+            .map(|card| {
+                let color =
+                    severity_style(card.band).map_or(palette.danger, |(_, tone)| tone.color());
+                let fixed = (!card.fixed_in.is_empty())
+                    .then(|| copy::dependency_card_fixed_in(card.fixed_in.join(", ")));
+                card_line(IconName::ShieldX, color, card.id.clone(), None, fixed)
+            })
+            .chain(fixes)
+            .collect(),
+        AdvisoryVerdict::Clean { since } if fixes.is_none() => vec![card_line(
+            IconName::Check,
+            BadgeTone::Success.color(),
+            copy::DEPENDENCY_CARD_CLEAN.as_str(),
+            since.as_deref().map(copy::dependency_card_clean_date),
+            None,
+        )],
+        AdvisoryVerdict::Clean { .. } => fixes.into_iter().collect(),
+        AdvisoryVerdict::Unchecked(reason) => fixes
+            .into_iter()
+            .chain([card_line(
+                IconName::ShieldQuestionMark,
+                palette.text_muted,
+                copy::DEPENDENCY_CARD_UNCHECKED.as_str(),
+                None,
+                [reason.as_str().to_owned()],
+            )])
+            .collect(),
+    }
+}
+
+fn card_body(view: &DependencyCardView) -> impl IntoElement {
+    let muted = theme::palette().text_muted;
+    let fact = |glyph: IconName, text: String| card_line(glyph, muted, text, None, None);
+    let rows = scroll_column(DEPENDENCY_CARD_BODY_ID)
+        .gap(layout::NORMAL)
+        .children(view.from.as_deref().map(|from| version_change(from, &view.version)))
+        .children(verdict_lines(view))
+        .children(view.licence.clone().map(|licence| fact(IconName::Scale, licence)))
+        .children(
+            view.released
+                .clone()
+                .map(|age| fact(IconName::Calendar, copy::dependency_card_released(age))),
+        )
+        .children(
+            view.locked.as_deref().map(|version| muted_text(copy::dependency_card_locked(version))),
+        )
+        .children(view.manifest.clone().map(|manifest| muted_text(SharedString::from(manifest))));
+    v_flex().h(px(theme::sized(theme::DEPENDENCY_CARD_BODY_HEIGHT_PX))).child(rows)
+}
+
+pub fn dependency_card_border(view: &DependencyCardView) -> Option<u32> {
+    matches!(view.verdict, AdvisoryVerdict::Affected(_)).then(|| theme::palette().danger)
+}
+
+fn advisory_browser(view: &DependencyCardView) -> Option<(&'static str, DetailsAction)> {
+    let AdvisoryVerdict::Affected(cards) = &view.verdict else {
+        return None;
+    };
+    let address = cards.iter().find_map(|card| card.link.as_ref())?.address.clone();
+    let open: DetailsAction = Box::new(move |_, _, cx| cx.open_url(&address));
+    Some((DEPENDENCY_CARD_BROWSER_ID, open))
+}
+
 pub fn dependency_hovercard(
     view: &DependencyCardView,
     pinned: bool,
@@ -67,30 +178,40 @@ pub fn dependency_hovercard(
 ) -> impl IntoElement {
     let mut title = layout::inline(layout::NORMAL)
         .min_w_0()
-        .child(dependency_status_icon(DEPENDENCY_SURFACE_CARD, &view.row.name, view.status))
-        .child(div().truncate().child(SharedString::from(view.row.name.clone())))
-        .child(muted_text(SharedString::from(view.ecosystem.clone())));
+        .child(icon(IconName::Package, theme::palette().text_muted))
+        .child(div().truncate().child(SharedString::from(view.name.clone())))
+        .child(muted_text(view.ecosystem));
     if pinned {
         title = title.child(badge(copy::DEPENDENCY_PINNED, BadgeTone::Accent));
     }
-    let header =
-        hovercard_header().flex().items_center().justify_between().gap_2().child(title).child(
-            icon_button(
-                DEPENDENCY_CARD_CLOSE_ID,
-                IconName::X,
-                copy::DEPENDENCY_DETAIL_CLOSE,
-                IconButtonKind::Compact,
-                press(on_close),
-            ),
-        );
+    let pill = match &view.from {
+        Some(_) => view.step.map(|(label, tone)| tinted_badge(label, tone)),
+        None => Some(
+            badge(SharedString::from(view.version.clone()), BadgeTone::Neutral)
+                .font_family(theme::MONO_FONT_FAMILY),
+        ),
+    };
+    let close = icon_button(
+        DEPENDENCY_CARD_CLOSE_ID,
+        IconName::X,
+        copy::DEPENDENCY_DETAIL_CLOSE,
+        IconButtonKind::Compact,
+        press(on_close),
+    );
+    let header = hovercard_header()
+        .border_b_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(title)
+        .child(layout::inline(layout::COMPACT).flex_none().children(pill).child(close));
     hovercard_frame(
         DEPENDENCY_CARD_SELECTOR,
         header,
-        v_flex()
-            .child(muted_text(SharedString::from(view.manifest.clone())))
-            .child(dependency_entry(&view.row)),
+        v_flex().child(card_body(view)),
         on_details
             .map(|handler| (DEPENDENCY_CARD_DETAILS_ID, copy::DEPENDENCY_DETAILS, Some(handler))),
-        None,
+        advisory_browser(view),
     )
 }

@@ -71,6 +71,12 @@ pub struct DependencyStatus {
     pub icon: IconName,
 }
 
+impl DependencyStatus {
+    pub fn is_fine(self) -> bool {
+        self.tone == BadgeTone::Success && self.icon == IconName::Check
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum StatusNote {
     #[default]
@@ -250,7 +256,11 @@ fn risk_lines(
     let several = fold_quiet && groups.len() > 1;
     let mut lines = Vec::new();
     for (group, keys) in groups {
-        let quiet = several && matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed);
+        let quiet = several
+            && matches!(
+                group,
+                RiskGroup::UpToDate | RiskGroup::NoKnownProblem | RiskGroup::Unassessed
+            );
         let collapsed = quiet != toggles.contains(&group);
         lines.push(Line::Group { group, count: keys.len(), collapsed });
         if !collapsed {
@@ -385,6 +395,7 @@ pub struct DependencyDetailLoad {
 pub struct DependencyLoad {
     pub generation: u64,
     pub head: String,
+    pub base: Option<String>,
     pub paths: Vec<String>,
 }
 
@@ -393,6 +404,7 @@ pub struct TokenReleaseLoad {
     pub generation: u64,
     pub latest: Arc<AtomicU64>,
     pub rows: Vec<DependencyInsight>,
+    pub offline: bool,
 }
 
 #[derive(Debug)]
@@ -431,9 +443,7 @@ pub struct DependencyInsightsModel {
 pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyStatus {
     use DependencyInsightStatus as S;
     match state {
-        Some(S::Clear) => {
-            status_badge(copy::DEPENDENCY_STATUS_CLEAR, BadgeTone::Accent, IconName::Check)
-        }
+        Some(S::Clear) => NO_KNOWN_PROBLEM_STATUS,
         Some(S::Vulnerable) => status_badge(
             copy::DEPENDENCY_STATUS_VULNERABLE,
             BadgeTone::Critical,
@@ -683,7 +693,7 @@ fn evidence_lines(side: &str, bundles: &[AdvisoryBundleProvenance]) -> Vec<Strin
         .map(|bundle| {
             let provenance = &bundle.provenance;
             copy::dependency_named_line(
-                &copy::dependency_evidence_label(side, bundle.ecosystem.name()),
+                &copy::dependency_evidence_label(side, copy::ecosystem_label(bundle.ecosystem)),
                 [
                     copy::dependency_corpus_state(
                         freshness_label(provenance.freshness).as_str(),
@@ -711,7 +721,10 @@ fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
         copy::dependency_corpus_fetched(fetched_label(corpus.provenance.fetched_at_millis)),
     ];
     lines.extend(corpus.counts_by_ecosystem.iter().map(|entry| {
-        copy::dependency_named_line(entry.ecosystem.name(), [entry.count.to_string()])
+        copy::dependency_named_line(
+            copy::ecosystem_label(entry.ecosystem),
+            [entry.count.to_string()],
+        )
     }));
     lines
 }
@@ -831,7 +844,8 @@ impl DependencyInsightsModel {
         else {
             return;
         };
-        self.tokens = DependencyTokens::build(selected, insights, &self.released);
+        let summary = self.summary.as_ref();
+        self.tokens = DependencyTokens::build(selected, insights, &self.released, summary);
     }
 
     pub fn begin_token_releases(&mut self) -> Option<TokenReleaseLoad> {
@@ -846,7 +860,9 @@ impl DependencyInsightsModel {
             return None;
         }
         let generation = self.token_releases.begin();
-        Some(TokenReleaseLoad { generation, latest: self.token_releases.latest_handle(), rows })
+        let offline = self.summary.as_ref().is_some_and(|summary| summary.offline);
+        let latest = self.token_releases.latest_handle();
+        Some(TokenReleaseLoad { generation, latest, rows, offline })
     }
 
     pub fn token_releases_admit(&self, generation: u64) -> bool {
@@ -902,7 +918,9 @@ impl DependencyInsightsModel {
             return None;
         }
         if self.tokens.path() == detail.path {
-            self.tokens = DependencyTokens::build(&detail.path, &detail.insights, &self.released);
+            let summary = self.summary.as_ref();
+            self.tokens =
+                DependencyTokens::build(&detail.path, &detail.insights, &self.released, summary);
         }
         if let Some(file) = self
             .summary
@@ -947,9 +965,9 @@ impl DependencyInsightsModel {
     }
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
-        let head = self.scope.as_ref()?.0.clone();
+        let (head, base) = self.scope.clone()?;
         let (generation, paths) = self.begin_paths(changed)?;
-        Some(DependencyLoad { generation, head, paths })
+        Some(DependencyLoad { generation, head, base, paths })
     }
 
     pub fn begin_working(&mut self, changed: &[String]) -> Option<(u64, Vec<String>)> {
@@ -1257,14 +1275,10 @@ const NOT_CHECKED_STATUS: DependencyStatus = short_status(
 );
 
 const UP_TO_DATE_STATUS: DependencyStatus =
-    status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Quiet, IconName::Check);
+    status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Success, IconName::Check);
 
-const NO_ADVISORIES_STATUS: DependencyStatus = short_status(
-    copy::DEPENDENCY_STATUS_CLEAR,
-    copy::DEPENDENCY_LABEL_CLEAR,
-    BadgeTone::Neutral,
-    IconName::Check,
-);
+pub(super) const NO_KNOWN_PROBLEM_STATUS: DependencyStatus =
+    status_badge(copy::DEPENDENCY_STATUS_CLEAR, BadgeTone::Success, IconName::Check);
 
 const POLICY_FAILED_STATUS: DependencyStatus = status_badge(
     copy::DEPENDENCY_STATUS_POLICY_FAILED,
@@ -1484,13 +1498,12 @@ impl InventoryData {
             .risk
             .iter()
             .map(|(&risk, &count)| {
-                (
-                    risk_label(risk, state.syncing || state.reevaluating || state.releases_pending)
-                        .as_str(),
-                    count,
-                )
+                let syncing = state.syncing || state.reevaluating || state.releases_pending;
+                (risk_label(risk, syncing).as_str(), count, risk_tone(risk))
             })
             .collect();
+        view.unchecked_reason = self.unchecked_reason(state).map(|text| text.as_str());
+        self.blank_unknown_counts(view, state);
         view.advisories_status = if state.syncing || state.matching {
             Some(copy::DEPENDENCY_DATA_SYNCING.to_owned())
         } else if self.advisories_missing || !self.advisories_matched {
@@ -1509,6 +1522,37 @@ impl InventoryData {
                 }
             })
         };
+    }
+
+    fn unchecked_reason(&self, state: &InventoryState) -> Option<::texts::Text> {
+        let settled =
+            !(state.syncing || state.matching || state.reevaluating || state.releases_pending);
+        (settled && self.risk.contains_key(&RiskGroup::Unassessed)).then_some(
+            match (self.advisories_missing, self.releases_offline) {
+                (true, true) => copy::DEPENDENCY_UNCHECKED_OFFLINE,
+                (true, false) => copy::DEPENDENCY_UNCHECKED_DOWNLOAD,
+                (false, _) => copy::DEPENDENCY_UNCHECKED_OTHER,
+            },
+        )
+    }
+
+    fn blank_unknown_counts(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
+        let looked_up = self.releases_checked_millis.is_some()
+            && self.releases_unchecked == 0
+            && !self.releases_offline
+            || self.facts.iter().any(|facts| facts.release.is_some());
+        let versions_known = looked_up && !state.reevaluating;
+        let unmatched = self.advisories_missing;
+        view.facets
+            .iter_mut()
+            .flat_map(|group| &mut group.rows)
+            .filter(|row| {
+                let vulnerable = row.value == FacetValue::Status(StatusFacet::Vulnerable);
+                row.count == Some(0)
+                    && (!versions_known && row.value.needs_versions(state.compare)
+                        || unmatched && vulnerable)
+            })
+            .for_each(|row| row.count = None);
     }
 
     fn forget_release_statuses(&mut self) {
@@ -1801,7 +1845,8 @@ pub struct DependencyInventoryView {
     pub advisories_status: Option<String>,
     pub manifests: usize,
     pub packages: usize,
-    pub risk: Vec<(&'static str, usize)>,
+    pub risk: Vec<(&'static str, usize, BadgeTone)>,
+    pub unchecked_reason: Option<&'static str>,
 }
 
 fn node_facts(
@@ -1813,14 +1858,18 @@ fn node_facts(
         .and_then(|named| named.iter().find(|insight| insight.identity == node.identity))
         .copied();
     let status = insight.map_or(DependencyInsightStatus::Unknown, |insight| insight.status);
+    let shown = insight.map_or_else(
+        || status_copy(Some(status)),
+        |insight| insight_state(status, insight.provenance.freshness),
+    );
     let matched = match status {
         DependencyInsightStatus::Vulnerable => {
             (StatusFacet::Vulnerable, RiskGroup::Vulnerable, VULNERABLE_STATUS)
         }
-        DependencyInsightStatus::Clear => {
-            (StatusFacet::Unassessed, RiskGroup::Unassessed, NO_ADVISORIES_STATUS)
+        _ if shown == NO_KNOWN_PROBLEM_STATUS => {
+            (StatusFacet::NoKnownProblem, RiskGroup::NoKnownProblem, shown)
         }
-        other => (StatusFacet::Unassessed, RiskGroup::Unassessed, status_copy(Some(other))),
+        _ => (StatusFacet::Unassessed, RiskGroup::Unassessed, shown),
     };
     let findings = insight.map_or_else(Vec::new, advisory_cards);
     let (facet, risk, shown) = matched;
@@ -1855,7 +1904,7 @@ fn top_severity(insight: &DependencyInsight) -> Option<SeverityBand> {
         .max()
 }
 
-fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
+pub(super) fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
     insight
         .findings
         .iter()
@@ -2000,8 +2049,23 @@ fn risk_label(group: RiskGroup, syncing: bool) -> ::texts::Text {
         RiskGroup::DeferredOrSkipped => copy::DEPENDENCY_GROUP_DEFERRED,
         RiskGroup::EvaluationFailed => copy::DEPENDENCY_STATUS_POLICY_FAILED,
         RiskGroup::UpToDate => copy::DEPENDENCY_GROUP_UP_TO_DATE,
+        RiskGroup::NoKnownProblem => copy::DEPENDENCY_STATUS_CLEAR,
         RiskGroup::Unassessed if syncing => copy::DEPENDENCY_FACET_SYNCING,
         RiskGroup::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
+    }
+}
+
+fn risk_tone(group: RiskGroup) -> BadgeTone {
+    match group {
+        RiskGroup::Vulnerable => BadgeTone::Critical,
+        RiskGroup::MajorBehind => BadgeTone::Pink,
+        RiskGroup::MinorBehind => BadgeTone::Accent,
+        RiskGroup::Cooling => BadgeTone::Info,
+        RiskGroup::DeferredOrSkipped => BadgeTone::Warning,
+        RiskGroup::EvaluationFailed => BadgeTone::Danger,
+        RiskGroup::UpToDate => BadgeTone::Teal,
+        RiskGroup::NoKnownProblem => BadgeTone::Success,
+        RiskGroup::Unassessed => BadgeTone::Quiet,
     }
 }
 
@@ -3292,6 +3356,9 @@ impl DependencyInsightsModel {
                     manifests: &manifests,
                 };
                 view.facets = filter.groups(&result.deltas);
+                if let InventoryLoad::Ready(data) = &state.load {
+                    data.blank_unknown_counts(view, state);
+                }
                 view.packages = result.deltas.len();
                 let lines = self.delta_lines(result, &filter);
                 let header = |group, count, collapsed| state.group_view(group, count, collapsed);

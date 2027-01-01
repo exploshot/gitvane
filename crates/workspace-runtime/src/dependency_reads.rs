@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use dependency_insights::bump::{plan_bump, transitive_refusal};
 use dependency_insights::inventory::{LockInventory, inventory_with_direct};
 use dependency_insights::locate::{
-    apply_lockfile_licenses, local_cargo_licenses, lockfile_location, span_location,
+    apply_lockfile_licenses, local_cargo_licenses, local_cargo_row_licenses, lockfile_location,
+    span_location,
 };
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
@@ -310,12 +311,22 @@ fn local_licenses(
     inventory: &mut DependencyInventory,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<Option<DependencyNotice>> {
-    let home = match (std::env::var_os("CARGO_HOME"), std::env::var_os("HOME")) {
+    cargo_home().map_or(Ok(None), |home| local_cargo_licenses(inventory, &home, checkpoint))
+}
+
+pub fn local_insight_licenses(
+    rows: &mut [DependencyInsight],
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<Option<DependencyNotice>> {
+    cargo_home().map_or(Ok(None), |home| local_cargo_row_licenses(rows, &home, checkpoint))
+}
+
+fn cargo_home() -> Option<std::path::PathBuf> {
+    match (std::env::var_os("CARGO_HOME"), std::env::var_os("HOME")) {
         (Some(home), _) if !home.is_empty() => Some(std::path::PathBuf::from(home)),
         (_, Some(home)) if !home.is_empty() => Some(std::path::PathBuf::from(home).join(".cargo")),
         _ => None,
-    };
-    home.map_or(Ok(None), |home| local_cargo_licenses(inventory, &home, checkpoint))
+    }
 }
 
 pub fn read_origin(

@@ -403,7 +403,7 @@ pub use dependency_policy_form::{
     PackageFactsView, PolicyCardView, PolicyField, PolicyFormView, TimelineEntryView,
     VersionRowView,
 };
-pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
+pub use dependency_tokens::{AdvisoryVerdict, DependencyCardView, LineToken, TokenPointer};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
     StatCells, StatsTruncation, StatusCode, Unavailable, initials, with_trailer_breaks,

@@ -19,16 +19,17 @@ use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_PART_GROUP, DEPENDENCIES_PART_HEADER, DEPENDENCIES_PART_MENU,
     DEPENDENCIES_PART_MENU_COPY, DEPENDENCIES_PART_MENU_OPEN, DEPENDENCIES_PART_MENU_POLICY,
-    DEPENDENCIES_PART_REVEAL, DEPENDENCY_STATUS_COLUMN_SELECTOR, dependencies_part_id,
-    dependencies_row_id,
+    DEPENDENCIES_PART_REVEAL, DEPENDENCY_STATUS_COLUMN_SELECTOR, DEPENDENCY_SURFACE_ROW,
+    dependencies_part_id, dependencies_row_id,
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort, PackageId, StatusNote, TreeRowView,
+    DependencyInventoryRowView, DependencySort, DependencyStatus, PackageId, StatusNote,
+    TreeRowView,
 };
 use crate::molecules::{
-    DropdownAlign, dependency_status_pills, dropdown_host, fixed_column, graph_row_states,
-    menu_row, name_column, severity_badge, update_badge,
+    DropdownAlign, dependency_status_icon, dependency_status_pills, dropdown_host, fixed_column,
+    graph_row_states, menu_row, name_column, severity_badge, update_badge,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -140,15 +141,23 @@ fn version_text(text: Option<&str>, color: u32) -> Div {
     }
 }
 
+fn status_mark(key: PackageId, status: DependencyStatus, note: &StatusNote) -> Div {
+    if status.is_fine() {
+        let key = key.to_string();
+        div().child(dependency_status_icon(DEPENDENCY_SURFACE_ROW, &key, status))
+    } else {
+        dependency_status_pills(status, note, None)
+    }
+}
+
 fn advisory_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
-    let palette = theme::palette();
     let severity =
         severity_badge(row.severity, Some(row.advisories)).filter(|_| row.advisories > 0);
     match severity {
         None if row.advisories_unchecked => frame.child(empty_cell()),
         Some(pill) => frame.child(pill),
         None if row.advisories > 0 => frame.child(count_badge(row.advisories.to_string())),
-        None => frame.child(mono_text(row.advisories.to_string(), palette.text_faint)),
+        None => frame,
     }
 }
 
@@ -204,7 +213,7 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
         }
         DependencyColumn::Status => frame
             .debug_selector(|| DEPENDENCY_STATUS_COLUMN_SELECTOR.to_owned())
-            .child(dependency_status_pills(row.status, &row.status_note, None)),
+            .child(status_mark(row.key, row.status, &row.status_note)),
     }
 }
 
@@ -486,7 +495,7 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
         DependencyColumn::Status => {
             match row.status {
                 Some(cell) if !cell.unreported => {
-                    frame.child(dependency_status_pills(cell.status, &StatusNote::None, None))
+                    frame.child(status_mark(row.key, cell.status, &StatusNote::None))
                 }
                 other => frame.child(div().text_color(rgb(palette.text_faint)).child(
                     other.map_or(copy::DEPENDENCY_FACET_UNASSESSED, |cell| cell.status.label),

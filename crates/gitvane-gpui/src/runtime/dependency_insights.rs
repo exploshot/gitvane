@@ -7,13 +7,20 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         head: String,
+        base: Option<String>,
         paths: Vec<String>,
     ) -> RuntimeFuture<DependencyDiffSummary> {
         let source = self.dependencies.clone();
         self.on_session(move |session| async move {
             let (source, settings) = summary_context(source).await?;
             let read = |operation| session.load(path.clone(), operation);
-            diff_summary(&read, &path, &head, &paths, &source.directory, &settings).await
+            let directory = &source.directory;
+            let after = diff_summary(&read, &path, &head, &paths, directory, &settings).await?;
+            let Some(base) = base else {
+                return Ok(after);
+            };
+            let before = diff_summary(&read, &path, &base, &paths, directory, &settings).await?;
+            after.compare_with(before.insights)
         })
     }
 
@@ -23,9 +30,14 @@ impl RepositoryRuntime {
         paths: Vec<String>,
     ) -> RuntimeFuture<DependencyDiffSummary> {
         let source = self.dependencies.clone();
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let (source, settings) = summary_context(source).await?;
-            working_tree_summary(&path, &paths, &source.directory, &settings).await
+            let directory = &source.directory;
+            let after = working_tree_summary(&path, &paths, directory, &settings).await?;
+            let read = |operation| session.load(path.clone(), operation);
+            let base = WORKING_BASE_REVISION;
+            let before = diff_summary(&read, &path, base, &paths, directory, &settings).await?;
+            after.compare_with(before.insights)
         })
     }
 

@@ -1270,7 +1270,7 @@ impl ReviewView {
             return;
         };
         let generation = load.generation;
-        let reading = self.runtime.dependency_summary(path, load.head, load.paths);
+        let reading = self.runtime.dependency_summary(path, load.head, load.base, load.paths);
         self.spawn_tracked(
             copy::JOB_LOADING_DEPENDENCIES.as_str(),
             reading,

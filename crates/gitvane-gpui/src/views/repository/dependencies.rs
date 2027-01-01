@@ -99,7 +99,8 @@ impl RepositoryView {
             return;
         };
         self.start_dependency_refresh(cx);
-        let reading = self.runtime.dependency_summary(self.path.clone(), load.head, load.paths);
+        let reading =
+            self.runtime.dependency_summary(self.path.clone(), load.head, load.base, load.paths);
         let generation = load.generation;
         self.spawn_loading(
             copy::JOB_LOADING_DEPENDENCIES,
@@ -223,7 +224,7 @@ impl RepositoryView {
         let key = self.dependency_card.open()?.to_owned();
         let card = self.dependencies_in(self.shown_slot()).token_card(&key)?;
         let opener = cx.entity();
-        let name = card.row.name.clone();
+        let name = card.name.clone();
         let on_details = (!self.dependencies_in(self.shown_slot()).working()).then(|| {
             let action: DetailsAction =
                 Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -689,7 +690,10 @@ fn sync_failures(synced: &AdvisoryCorpusSyncOutcome) -> Vec<Error> {
         .failures
         .iter()
         .map(|failure| Error::Ipc {
-            detail: copy::dependency_sync_failure(failure.ecosystem.name(), &failure.message),
+            detail: copy::dependency_sync_failure(
+                copy::ecosystem_label(failure.ecosystem),
+                &failure.message,
+            ),
         })
         .collect()
 }

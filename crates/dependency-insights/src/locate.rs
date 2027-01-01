@@ -9,8 +9,8 @@ use rustix::fs::{Dir, FileType, Mode, OFlags, open, openat};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::{DependencyLocation, license_within_cap};
 use shared_types::dependency_insights::{
-    DependencyInventory, DependencyNotice, Ecosystem, GO_MANIFEST, MAX_DEPENDENCY_INSIGHTS,
-    MAX_DEPENDENCY_VERSION_BYTES, PackageSource, SourceSpan,
+    DependencyIdentity, DependencyInsight, DependencyInventory, DependencyNotice, Ecosystem,
+    GO_MANIFEST, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_VERSION_BYTES, PackageSource, SourceSpan,
 };
 
 use crate::python::{POETRY_LOCK, UV_LOCK};
@@ -38,21 +38,50 @@ fn cargo_licenses() -> Result<MutexGuard<'static, CargoLicenses>> {
     CARGO_LICENSES.lock().map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
+type LicenseSlot<'a> = (&'a DependencyIdentity, &'a str, &'a mut Option<String>);
+
 pub fn local_cargo_licenses(
     inventory: &mut DependencyInventory,
     cargo_home: &Path,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<Option<DependencyNotice>> {
+    let slots = inventory
+        .nodes
+        .iter_mut()
+        .map(|node| (&node.identity, node.resolved_version.as_str(), &mut node.license));
+    fill_cargo_licenses(slots, cargo_home, checkpoint)
+}
+
+pub fn local_cargo_row_licenses(
+    rows: &mut [DependencyInsight],
+    cargo_home: &Path,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<Option<DependencyNotice>> {
+    let slots = rows.iter_mut().filter_map(|row| {
+        let version = row.resolved.as_ref()?.version.as_str();
+        Some((&row.identity, version, &mut row.releases.license))
+    });
+    fill_cargo_licenses(slots, cargo_home, checkpoint)
+}
+
+fn fill_cargo_licenses<'a>(
+    slots: impl Iterator<Item = LicenseSlot<'a>>,
+    cargo_home: &Path,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<Option<DependencyNotice>> {
     let registries = cargo_registries(cargo_home);
     let (mut failed, mut detail) = (0, String::new());
-    for node in inventory.nodes.iter_mut().filter(|node| {
-        node.identity.ecosystem == Ecosystem::CratesIo
-            && node.identity.source == PackageSource::Registry
-    }) {
+    for (identity, version, slot) in slots {
+        if identity.ecosystem != Ecosystem::CratesIo
+            || identity.source != PackageSource::Registry
+            || slot.is_some()
+        {
+            continue;
+        }
         checkpoint()?;
-        let key = (node.identity.name.clone(), node.resolved_version.clone());
-        node.license = cargo_licenses()?.get(&key).cloned();
-        if node.license.is_some() {
+        let key = (identity.name.clone(), version.to_owned());
+        *slot = cargo_licenses()?.get(&key).cloned();
+        if slot.is_some() {
             continue;
         }
         let found = registries.as_ref().map_err(|error| io::Error::from(error.kind())).and_then(
@@ -73,7 +102,7 @@ pub fn local_cargo_licenses(
                     licenses.pop_first();
                 }
                 licenses.insert(key, license.clone());
-                node.license = Some(license);
+                *slot = Some(license);
             }
             Ok(None) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

@@ -114,7 +114,7 @@
   "crates/gitvane-gpui/src/organisms/comment_body.rs": 1,
   "crates/gitvane-gpui/src/organisms/dependency_detail.rs": 2,
   "crates/gitvane-gpui/src/organisms/dependency_explore.rs": 7,
-  "crates/gitvane-gpui/src/organisms/dependency_insights.rs": 2,
+  "crates/gitvane-gpui/src/organisms/dependency_insights.rs": 1,
   "crates/gitvane-gpui/src/organisms/dependency_package_facts.rs": 3,
   "crates/gitvane-gpui/src/organisms/diagram_block.rs": 2,
   "crates/gitvane-gpui/src/organisms/diff_viewer.rs": 2,

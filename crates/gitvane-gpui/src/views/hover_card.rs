@@ -15,7 +15,9 @@ use crate::model::{
     CardTimer, CommitCard, DependencyCardView, DependencyInsightsModel, TokenPointer,
     TokenReleaseLoad,
 };
-use crate::molecules::{DetailsAction, dependency_hovercard, hovercard_host};
+use crate::molecules::{
+    DetailsAction, dependency_card_border, dependency_hovercard, toned_hovercard_host,
+};
 use crate::runtime::{ReleaseSource, RepositoryRuntime};
 use crate::theme;
 
@@ -64,7 +66,9 @@ pub(crate) fn dependency_card_host<V: 'static>(
         })
     };
     let panel = dependency_hovercard(card, state.pinned(), on_close, details).into_any_element();
-    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, state.anchor(), on_hover, None)
+    let width = theme::COMMIT_CARD_WIDTH_PX;
+    let border = dependency_card_border(card);
+    toned_hovercard_host(panel, width, state.anchor(), on_hover, None, border)
 }
 
 pub(crate) fn drive_hover_card<V: 'static>(
@@ -153,7 +157,10 @@ pub(crate) fn spawn_token_releases<V: 'static>(
         load.rows,
         load.latest,
         generation,
-        ReleaseSource::Registry,
+        match load.offline {
+            true => ReleaseSource::Cache,
+            false => ReleaseSource::Registry,
+        },
     );
     let reporter = messages.clone();
     spawn_tracked_with(

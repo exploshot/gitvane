@@ -1,6 +1,6 @@
 job-loading-dependencies = Loading dependency analysis
 dependency-failed = Dependency analysis failed
-dependency-status-clear = No known vulnerabilities found
+dependency-status-clear = No known problem
 dependency-status-vulnerable = Known vulnerabilities found
 dependency-status-unknown = Vulnerability status unknown
 dependency-status-unsupported = This dependency source cannot be analysed
@@ -12,7 +12,7 @@ dependency-status-revision-unavailable = Revision not available locally
 dependency-status-manifest-unreadable = This manifest could not be read
 dependency-status-absent = Advisory data is unavailable
 dependency-status-invalid = Advisory data is invalid
-dependency-no-advisories = no advisories
+dependency-no-advisories = no known problem
 job-loading-dependency-detail = Loading dependency details
 job-scanning-dependencies = Scanning dependencies online
 job-syncing-advisory-corpus = Syncing advisory corpus
@@ -165,3 +165,21 @@ dependency-security-rated = Security: fixes { $id } ({ $severity })
 dependency-security-fixes = Security: fixes { $id }
 dependency-until = Until { $date } · { $days } d
 dependency-extended-to = Dependency policy extended to { $day }
+dependency-card-step-patch = Patch
+dependency-card-step-minor = Small step
+dependency-card-step-major = Large step
+dependency-card-step-back = Back to an older version
+dependency-card-fixes = { $count ->
+    [one] Fixes 1 known problem
+   *[other] Fixes { $count } known problems
+}
+dependency-card-fixed-in = fixed in { $versions }
+dependency-card-clean = No known problem
+dependency-card-clean-date = as of { $date }
+dependency-card-unchecked = Not checked yet
+dependency-card-reason-offline = Offline, no data on this computer
+dependency-card-reason-version = The version cannot be read
+dependency-card-reason-package = No data for this package
+dependency-card-licence-unchanged = { $licence }, unchanged
+dependency-card-released = Released { $age }
+dependency-card-locked = locked: { $version }

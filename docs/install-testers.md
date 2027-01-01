@@ -65,8 +65,8 @@ crate's Secret Service backend. Configure a Secret Service on the session D-Bus,
 such as `gnome-keyring`, and unlock its keyring before signing in. Session setup
 has to be checked on the target machine.
 
-The package installs the app, `gv`, `gitvane-structural-helper`, desktop entry,
-icons and the AppArmor profile from `packaging/linux/`. Its post-install script
+The package installs the app, `gv`, `gitvane-structural-helper`, `gitvane-lore`
+(changes Lore repositories, experimental), desktop entry, icons and the AppArmor profile from `packaging/linux/`. Its post-install script
 attempts to load the profile when AppArmor 4 or newer is enabled and
 `apparmor_parser` is available, and removing the package unloads it. The profile is a conffile: your
 changes are asked about on upgrade, and a file that was there before the package
@@ -126,7 +126,7 @@ for the keychain again after an update.
 Gatekeeper and keychain prompts must be checked on the target Mac. The workflow
 does not launch the macOS app.
 
-The app contains `gv` and `gitvane-structural-helper` in `Contents/MacOS`, and
+The app contains `gv`, `gitvane-structural-helper` and `gitvane-lore` in `Contents/MacOS`, and
 daemon bundles in `Contents/Resources/daemon-bundles/`.
 
 ## Unpackaged output

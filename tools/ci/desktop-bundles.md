@@ -27,8 +27,8 @@ only such a build asks for newer releases. The same tag sets the version that
 `gv --version` and About show and the `.deb` package version (`ci/src/deb-version.ts`),
 so every job that packages has to pass it.
 
-- linux: `Ci.gpuiLinuxDeb` takes the app and a static musl `gv` with
-  `gitvane-structural-helper`, then writes three files: the `.deb` (app,
+- linux: `Ci.gpuiLinuxDeb` takes the app, `gitvane-lore` and a static musl
+  `gv` with `gitvane-structural-helper`, then writes three files: the `.deb` (app,
   `gv`, helper, `cloud-hypervisor` and `virtiofsd`, desktop entry, icons,
   AppArmor profile),
   `gitvane-linux-x86_64.tar.gz` (`bin/`, `lib/` and `share/`) and
@@ -49,8 +49,12 @@ so every job that packages has to pass it.
   pre-release. The tag without `v` and suffix must be the version in `Cargo.toml`. The validator checks
   `Info.plist` fields, executable, `gv`, icon and signature seal. The app, `gv` and the
   macOS daemon are signed with `tools/macos-entitlements.plist`; without it no microVM starts.
-  `gv` and `gitvane-structural-helper` lie next to the app executable in
+  `gv`, `gitvane-structural-helper` and `gitvane-lore` lie next to the app executable in
   `Contents/MacOS`; link `gv` from a directory on `PATH` to use it.
+- `gitvane-lore` changes Lore repositories. It is built in its own workspace
+  (`crates/engine/lore-helper`) for glibc, in the `macos-app` and `linux-app`
+  parts; in the `gv` archive it needs glibc 2.36 or newer, `gv` itself does not.
+  `LORE_HELPER_LICENSES` beside the other notices carries the licence texts.
 - The `.deb` conflicts with the Debian package `gv` (a PostScript viewer), which
   owns `/usr/bin/gv`. The `.deb` and the app archive carry the x86_64 musl
   daemon in `lib/GitVane/daemon-bundles/`, taken from the `macos-daemons` part;

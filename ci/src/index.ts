@@ -334,6 +334,9 @@ const LORE_LANE_TEST_TARGETS = ['repository', NIX_LANE_LIB_TARGET]
 const LORE_HELPER_PATH = '/src/crates/engine/lore-helper'
 const LORE_HELPER_BINARY = 'gitvane-lore'
 const LORE_HELPER_LICENCES = 'THIRD_PARTY_LICENSES'
+const LORE_HELPER_NOTICES = 'LORE_HELPER_LICENSES'
+const LORE_HELPER_NOTICES_TOOL = 'tools/ci/lore_helper_notices.py'
+const LORE_HELPER_STEP = 'lore-helper-release'
 const LORE_HELPER_VOLUME = `${CARGO_CACHE_PREFIX}-lore-helper`
 const LORE_HELPER_MACOS_TARGET = 'aarch64-apple-darwin'
 const LORE_HELPER_LINUX_PLATFORMS: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'linux/amd64', 'aarch64-unknown-linux-gnu': 'linux/arm64' }
@@ -1839,20 +1842,27 @@ cargo test --locked -- --nocapture; passed tests`])
 
   @func()
   async loreHelperBinary(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, macosSdk?: Directory): Promise<Directory> {
-    const { cargoJobs } = await this.probedReleaseSizing(source)
+    return this.loreHelperReleased(source, target, (await this.probedReleaseSizing(source)).cargoJobs, macosSdk)
+  }
+
+  private async loreHelperReleased(source: Directory, target: string, cargoJobs: number, macosSdk?: Directory): Promise<Directory> {
     const volume = `${LORE_HELPER_VOLUME}-${target}`
     const platform = LORE_HELPER_LINUX_PLATFORMS[target]
     if (platform === undefined && (target !== LORE_HELPER_MACOS_TARGET || macosSdk === undefined)) throw new Error(LORE_HELPER_TARGET_UNSUPPORTED)
     const container = macosSdk === undefined
       ? this.rustToolchainContainer(source, cargoJobs, volume, platform as Platform)
       : this.withCargoTargetCache(this.macosReleaseContainer(source, macosSdk, cargoJobs), volume)
-    return this.withLoreHelper(container)
+    const released = this.withLoreHelper(container)
+      .withFile('/lore_helper_notices.py', source.file(LORE_HELPER_NOTICES_TOOL))
       .withExec(['sh', '-ec', `${LORE_HELPER_STEPS}
 cargo ${macosSdk === undefined ? 'build' : 'zigbuild'} --release --locked --bin ${LORE_HELPER_BINARY} --target ${target}; passed release
 install -D ${CARGO_TARGET_PATH}/${target}/release/${LORE_HELPER_BINARY} /lore-output/${LORE_HELPER_BINARY}
-install -m 0644 ${LORE_HELPER_LICENCES} /lore-output/${LORE_HELPER_LICENCES}
+cargo metadata --locked --offline --format-version 1 --filter-platform ${target} > /lore-metadata.json
+python3 /lore_helper_notices.py ${LORE_HELPER_LICENCES} /lore-output/${LORE_HELPER_NOTICES} < /lore-metadata.json
 stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
       .directory('/lore-output')
+    await timedStep(LORE_HELPER_STEP, () => released.sync())
+    return released
   }
 
   private withLoreHelper(container: Container): Container {
@@ -2109,12 +2119,14 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
       `version=$(grep -m 1 '^version = ' Cargo.toml | cut -d '"' -f 2)`,
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@RELEASE_TAG@/${releaseTag}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
     ]
-    const packaged = this.gpuiReleaseOutput(builder, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
+    await timedStep(GPUI_BINARY_STEP, () => builder.sync())
+    const lore = await this.loreHelperReleased(source, LORE_HELPER_MACOS_TARGET, cargoJobs, macosSdk)
+    return this.gpuiReleaseOutput(builder, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
       .withDirectory(GPUI_CLI_DIRECTORY, builder.withExec(['sh', '-ec', cliSchemaFromSource(GPUI_MACOS_OUTPUT)]).directory(GPUI_MACOS_OUTPUT), { include: [CLI_SCHEMA_FILE] })
       .withFile(`${MACOS_APP_DAEMON_DIRECTORY}/${DAEMON_BINARY}`, builder.file(`${GPUI_MACOS_OUTPUT}/${DAEMON_BINARY}`))
       .withDirectory(`${MACOS_APP_CONTENTS}/Resources`, withNotices(dag.directory(), source))
-    await timedStep(GPUI_BINARY_STEP, () => builder.sync())
-    return packaged
+      .withFile(`${MACOS_APP_CONTENTS}/MacOS/${LORE_HELPER_BINARY}`, lore.file(LORE_HELPER_BINARY))
+      .withFile(`${MACOS_APP_CONTENTS}/Resources/${LORE_HELPER_NOTICES}`, lore.file(LORE_HELPER_NOTICES))
   }
 
   @func()
@@ -2194,9 +2206,11 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
       timedStep(GPUI_BINARY_STEP, () => builder.sync()),
       timedStep(SIDECAR_STEP, () => sidecars.sync()),
     ])
+    const lore = await this.loreHelperReleased(source, GPUI_LINUX_TARGET, cargoJobs)
     const bundled = this.gpuiReleaseOutput(builder, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
       .withFile(GPUI_PACKAGE, builder.file(`${GPUI_LINUX_OUTPUT}/${GPUI_PACKAGE}`))
-      .withDirectory(`${LINUX_SHARE_DIRECTORY}/doc/gitvane`, withNotices(dag.directory(), source))
+      .withDirectory(`${LINUX_SHARE_DIRECTORY}/doc/gitvane`, withNotices(dag.directory(), source).withFile(LORE_HELPER_NOTICES, lore.file(LORE_HELPER_NOTICES)))
+      .withFile(LORE_HELPER_BINARY, lore.file(LORE_HELPER_BINARY))
       .withDirectory(SIDECAR_PART, sidecars)
     await timedStep(PACKAGE_STEP, () => bundled.sync())
     return bundled
@@ -2265,6 +2279,7 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
     const build = [
       `install -D -m 0755 /release/${GPUI_PACKAGE} /full/bin/${GPUI_PACKAGE}`,
       ...programs.flatMap((name) => ['/full', '/cli'].map((root) => `install -D -m 0755 /cli-build/${name} ${root}/bin/${name}`)),
+      ...['/full', '/cli'].map((root) => `install -D -m 0755 /release/${LORE_HELPER_BINARY} ${root}/bin/${LORE_HELPER_BINARY}`),
       `cp -r /release/${LINUX_SHARE_DIRECTORY} /full/share`,
       `install -D -m 0644 /system-requirements.txt /full/share/doc/gitvane/system-requirements.txt`,
       `mkdir -p /cli/share/doc /deb/usr`,
@@ -2304,10 +2319,12 @@ stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
       `test -x /usr/bin/${GPUI_PACKAGE}`,
       `test -x /usr/bin/${CLI_BINARY}`,
       `test -x /usr/bin/${STRUCTURAL_HELPER}`,
+      `test -x /usr/bin/${LORE_HELPER_BINARY}`,
+      `test -s /usr/share/doc/gitvane/${LORE_HELPER_NOTICES}`,
       `test -f /usr/share/applications/gitvane.desktop`,
       `for file in ${Object.keys(LINUX_ICON_SIZES).map((size) => `/usr/share/icons/hicolor/${size}/apps/${APP_ID}.png`).join(' ')}; do test -f $file; done`,
       `test -f ${APPARMOR_PROFILE}`,
-      `if ldd /usr/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`,
+      `if ldd /usr/bin/${GPUI_PACKAGE} /usr/bin/${LORE_HELPER_BINARY} | grep 'not found'; then exit 1; fi`,
       sidecarSmoke('/usr'),
       daemonSmoke('/usr'),
       APP_SMOKE,

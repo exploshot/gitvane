@@ -16,6 +16,7 @@ import tempfile
 
 BINARIES = ('gv', 'gitvane-structural-helper')
 CLI_BINARY, HELPER_BINARY = BINARIES
+LORE_BINARY = 'gitvane-lore'
 RELEASES = '.gv-releases'
 CURRENT = 'current'
 PREVIOUS = 'previous'
@@ -44,9 +45,13 @@ def validate_pair(directory: Path) -> None:
             raise ValueError(f'{binary} must be a nonempty executable file')
 
 
+def release_binaries(directory: Path) -> tuple[str, ...]:
+    return (*BINARIES, LORE_BINARY) if (directory / LORE_BINARY).is_file() else BINARIES
+
+
 def release_digest(directory: Path) -> str:
     digest = hashlib.sha256()
-    for name in BINARIES:
+    for name in release_binaries(directory):
         binary = directory / name
         digest.update(name.encode())
         digest.update(binary.stat().st_size.to_bytes(8, 'big'))
@@ -103,7 +108,7 @@ def add_release(source: Path, releases: Path, start: bool = False) -> str:
         return digest
     staged = Path(tempfile.mkdtemp(prefix=STAGED_PREFIX, dir=releases))
     try:
-        for name in BINARIES:
+        for name in release_binaries(source):
             shutil.copy2(source / name, staged / name)
         validate_pair(staged)
         if release_digest(staged) != digest:

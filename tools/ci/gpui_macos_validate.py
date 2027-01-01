@@ -18,7 +18,7 @@ REQUIRED_KEYS = (
 )
 MACHO_BUILD_VERSION = 0x32
 MACHO_BUILD_VERSION_SIZE = 24
-COMMAND_LINE_TOOLS = ('gv', 'gitvane-structural-helper')
+COMMAND_LINE_TOOLS = ('gv', 'gitvane-structural-helper', 'gitvane-lore')
 SEAL = 'Contents/_CodeSignature/CodeResources'
 
 

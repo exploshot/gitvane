@@ -41,6 +41,17 @@ class InstallCliTests(unittest.TestCase):
             for name in install_cli.BINARIES:
                 self.assertTrue((build / name).is_file())
 
+    def test_lore_helper_is_installed_beside_gv_when_the_build_has_one(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            build, destination = Path(temporary) / 'build', Path(temporary) / 'bin'
+            self.pair(build, 'first')
+            install_cli.install(build, destination)
+            current = destination / install_cli.RELEASES / install_cli.CURRENT
+            self.assertFalse((current / install_cli.LORE_BINARY).exists())
+            (build / install_cli.LORE_BINARY).write_text('lore')
+            install_cli.install(build, destination)
+            self.assertEqual((current / install_cli.LORE_BINARY).read_text(), 'lore')
+
     def store_builds(self, destination: Path) -> set:
         releases = destination / install_cli.RELEASES
         return {entry.name for entry in releases.iterdir() if entry.is_dir() and not entry.is_symlink()}

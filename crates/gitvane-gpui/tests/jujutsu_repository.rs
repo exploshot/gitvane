@@ -4,7 +4,7 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::model::{
     RepositoryKind, RepositoryShortcut, RepositorySubview, ToolbarAction, WorkingGroup, WriteAction,
 };
-use gpui::TestAppContext;
+use gpui::{TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
 use crate::git_fixture::git;
@@ -53,15 +53,15 @@ fn a_jujutsu_repository_takes_no_click_on_a_writing_entry(cx: &mut TestAppContex
         assert_eq!(subview, RepositorySubview::History, "{entry}");
         assert_eq!(git(&root, &["diff", "--cached", "--name-only"]), "", "{entry}");
     }
-    let raised = || {
-        messages.read_with(&*window, |messages, _| {
-            messages.entries().iter().map(|entry| entry.summary.clone()).collect::<Vec<_>>()
+    let refusal = kind.refusal(WriteAction::Stage).expect("refusal");
+    let refused = |window: &mut VisualTestContext| {
+        messages.read_with(window, |messages, _| {
+            messages.entries().iter().filter(|entry| &*entry.summary == refusal.as_str()).count()
         })
     };
-    assert!(raised().is_empty(), "{:?}", raised());
+    assert_eq!(refused(window), 0);
 
     view.update(window, |view, cx| view.shortcut(RepositoryShortcut::Stage, cx));
     window.run_until_parked();
-    let raised = messages.read_with(&*window, |messages, _| messages.entries().len());
-    assert_eq!(raised, 1);
+    assert_eq!(refused(window), 1);
 }

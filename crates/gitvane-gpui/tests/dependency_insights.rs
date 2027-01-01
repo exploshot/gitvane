@@ -31,12 +31,12 @@ use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus};
 use gitvane_gpui::model::{FacetValue, NeedGroup, RiskGroup, StatusFacet};
 use shared_types::{
     AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
-    AdvisoryProvenance, AdvisorySeverity, ConstraintKind, DeclaredConstraint, DependencyComparison,
-    DependencyDelta, DependencyIdentity, DependencyInsight, DependencyInsightStatus,
-    DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyNode, DependencyRelation, DependencyTreeNode,
-    DependencyTreeView, Ecosystem, PackageSource, PolicyKind, ReleaseAvailability, ResolutionState,
-    ResolvedVersion, SourceSpan,
+    AdvisoryProvenance, AdvisoryRangeKind, AdvisorySeverity, AdvisoryVersionRange, ConstraintKind,
+    DeclaredConstraint, DependencyComparison, DependencyDelta, DependencyIdentity,
+    DependencyInsight, DependencyInsightStatus, DependencyInventory, DependencyInventoryDiff,
+    DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyRelation,
+    DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource, PolicyKind,
+    ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
 };
 use shared_types::{LicenseConcern, PackageLicenseConcern};
 
@@ -787,6 +787,81 @@ fn lockfile_hover_cards_retain_the_originating_manifest() {
     assert_eq!(tokens.len(), 1);
     let card = model.token_card(&tokens[0].key).expect("card");
     assert_eq!(card.manifest.as_deref(), Some("nested/Cargo.toml"));
+}
+
+#[test]
+fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
+    let identity = root_identity();
+    let advisory = |id: &str, ranges: [(&str, &str); 2]| AdvisoryFinding {
+        identifier: AdvisoryIdentifier::canonical(id, Vec::new()),
+        affected_ranges: ranges
+            .into_iter()
+            .map(|(introduced, fixed)| AdvisoryVersionRange {
+                kind: AdvisoryRangeKind::Semver,
+                introduced: introduced.to_owned(),
+                fixed: Some(fixed.to_owned()),
+                last_affected: None,
+                limit: None,
+            })
+            .collect(),
+        affected_versions: Vec::new(),
+        fixed_versions: ranges.into_iter().map(|(_, fixed)| fixed.to_owned()).collect(),
+        severity: AdvisorySeverity::Unavailable,
+        summary: String::new(),
+        links: Vec::new(),
+        source_licence: String::new(),
+        withdrawn: false,
+        notice: None,
+    };
+    let mut vulnerable =
+        matched_insight(identity.clone(), "4.4.0", DependencyInsightStatus::Vulnerable);
+    vulnerable.findings = vec![
+        advisory("RUSTSEC-1", [("0", "5.19.3"), ("6.0.0", "6.12.0")]),
+        advisory("RUSTSEC-2", [("0", "5.19.1"), ("6.0.0", "6.9.0")]),
+        advisory("RUSTSEC-3", [("0", "5.19.2"), ("6.0.0", "6.10.0")]),
+    ];
+    let node = DependencyNode {
+        identity: identity.clone(),
+        resolved_version: "4.4.0".to_owned(),
+        requires: Vec::new(),
+        relation: DependencyRelation::Direct,
+        manifest: identity.manifest_path.clone(),
+        lockfile: None,
+        span: None,
+        license: None,
+    };
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(
+        load.generation,
+        MatchedInventory {
+            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+                license_concerns: Vec::new(),
+                inventory: DependencyInventory {
+                    revision_oid: HEAD.to_owned(),
+                    ecosystems: vec![Ecosystem::CratesIo],
+                    nodes: vec![node],
+                    truncated: false,
+                },
+                direct: vec![vulnerable],
+                incomplete: None,
+                notices: Vec::new(),
+            }),
+            transitive: Vec::new(),
+        },
+    );
+    let DependencyInventoryBody::Rows { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("inventory rows");
+    };
+    let fixed: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Row(row) => Some(row.fixed_from.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fixed, [Some("5.19.3")]);
 }
 
 #[test]

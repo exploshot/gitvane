@@ -203,6 +203,27 @@ pub fn clears_advisory(
     Ok(!record_affects(ecosystem, record, &version)?)
 }
 
+pub fn first_clear_version<'a>(
+    ecosystem: Ecosystem,
+    records: impl Iterator<Item = &'a AdvisoryFinding> + Clone,
+    installed: &str,
+) -> Option<&'a str> {
+    let parsed = |raw: &str| ecosystem.advisory_version(raw, AdvisoryRangeKind::Semver);
+    let installed = parsed(installed)?;
+    records
+        .clone()
+        .flat_map(|record| &record.fixed_versions)
+        .filter_map(|fixed| Some((parsed(fixed)?, fixed.as_str())))
+        .filter(|(version, fixed)| {
+            version.cmp_precedence(&installed).is_gt()
+                && records.clone().all(|record| {
+                    clears_advisory(ecosystem, record, fixed).is_ok_and(|clears| clears)
+                })
+        })
+        .min_by(|(left, _), (right, _)| left.cmp_precedence(right))
+        .map(|(_, fixed)| fixed)
+}
+
 fn record_affects(
     ecosystem: Ecosystem,
     record: &AdvisoryFinding,

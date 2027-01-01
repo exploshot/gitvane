@@ -21,7 +21,7 @@ use gitvane_core::dependency_local::{
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{
     UpdateKind, UpdateStatus, admits_bump_target, change_update_kind, clears_advisory,
-    compare_versions, is_wanted_update, severity_band,
+    compare_versions, first_clear_version, is_wanted_update, severity_band,
 };
 use shared_errors::{Error, Result};
 use shared_types::endpoint::secure_web_url;
@@ -1093,6 +1093,7 @@ pub(super) struct NodeFacts {
     severity: Option<SeverityBand>,
     release: Option<ReleaseFacts>,
     findings: Vec<AdvisoryCardView>,
+    fixed_from: Option<String>,
     licence: Option<LicenseConcern>,
     declared: Option<String>,
     pub(super) search: String,
@@ -1349,20 +1350,11 @@ impl NodeFacts {
         Ok(NodeState { status, advisories, troubled, licence_gap, license })
     }
 
-    fn fixed_from(&self) -> Option<&String> {
-        let all_fixable = self.findings.iter().all(|card| !card.fixed_in.is_empty());
-        self.findings
-            .iter()
-            .flat_map(|card| &card.fixed_in)
-            .max_by(|left, right| compare_versions(left, right))
-            .filter(|_| all_fixable)
-    }
-
     fn help_lines(&self, direct: bool, chain: &[String]) -> Vec<String> {
         let need = self.need();
         let fix = match need {
             NeedGroup::Unmaintained => Some(copy::DEPENDENCY_HELP_UNMAINTAINED.to_string()),
-            NeedGroup::Problem => Some(match self.fixed_from() {
+            NeedGroup::Problem => Some(match &self.fixed_from {
                 Some(version) if direct => copy::dependency_help_update(version),
                 Some(version) => copy::dependency_help_fixed(version),
                 None => copy::DEPENDENCY_HELP_NO_FIX.to_string(),
@@ -2053,6 +2045,9 @@ fn node_facts(
     };
     let findings = insight.map_or_else(Vec::new, advisory_cards);
     let (facet, risk, shown) = matched;
+    let records = findings.iter().map(|card| &card.record);
+    let fixed_from = first_clear_version(node.identity.ecosystem, records, &node.resolved_version)
+        .map(str::to_owned);
     NodeFacts {
         fetched_license: None,
         facet,
@@ -2071,6 +2066,7 @@ fn node_facts(
         severity: insight.and_then(top_severity),
         release: None,
         findings,
+        fixed_from,
         licence: None,
         declared: insight.map(|insight| insight.declared.raw.clone()),
         search: node.identity.name.to_lowercase(),
@@ -2191,7 +2187,7 @@ fn inventory_row_view(
         places: places.map(<[String]>::to_vec),
         places_open: state.places == Some(key),
         why: if pending { None } else { row_note(facts, facts.license(node), state) },
-        fixed_from: facts.fixed_from().cloned(),
+        fixed_from: facts.fixed_from.clone(),
         versions: state
             .data()
             .is_some_and(|data| data.facts.iter().any(|facts| facts.release.is_some())),

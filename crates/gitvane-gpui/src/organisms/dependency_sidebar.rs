@@ -71,16 +71,14 @@ fn data_row(
 ) -> Div {
     let label: Caption = label.into();
     let tooltip: Caption = tooltip.into();
-    labelled_row(
-        label,
-        layout::inline(layout::NORMAL).min_w_0().children(status).child(icon_button(
-            id,
-            IconName::RefreshCw,
-            tooltip,
-            IconButtonKind::Compact,
-            action_press_if(enabled, on_action, action),
-        )),
-    )
+    let refresh = icon_button(
+        id,
+        IconName::RefreshCw,
+        tooltip,
+        IconButtonKind::Compact,
+        action_press_if(enabled, on_action, action),
+    );
+    layout::column(layout::COMPACT).child(labelled_row(label, refresh)).children(status)
 }
 
 fn manifests_status(view: &DependencyInventoryView) -> AnyElement {
@@ -262,7 +260,7 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                     .view
                     .advisories_status
                     .clone()
-                    .map(|text| muted_text(text).min_w_0().into_any_element()),
+                    .map(|text| muted_text(text).into_any_element()),
                 !props.view.syncing,
                 DependencyAction::SyncCorpus,
                 on_action,

@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::path::Path;
 
 pub use dependency_insights::bump::{admits_bump_target, is_wanted_update};
-pub use dependency_insights::matcher::clears_advisory;
+pub use dependency_insights::matcher::{clears_advisory, first_clear_version};
 pub use dependency_insights::policy::{RiskGroup, UpdateKind, UpdateStatus, compare_versions};
 use dependency_insights::policy::{comparable, extended_until, update_kind, validate_policy};
 use shared_errors::{DependencyInsightsRejection, Error, Result};

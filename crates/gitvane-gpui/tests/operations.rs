@@ -3,10 +3,10 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    ConflictScope, ConflictSide, ConflictsModel, HistoryReorder, HunkChoice, HunkState,
-    OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
+    CoalescedRead, ConflictScope, ConflictSide, ConflictsModel, HistoryReorder, HunkChoice,
+    HunkState, OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, OperationsModel, RebaseDraft, ReorderOutcome, ReorderReason, RepositoryData,
-    StepMove, UndoModel, classify_results, ends_conflicts, finish_plan, merge_local_changes,
+    StepMove, classify_results, ends_conflicts, finish_plan, merge_local_changes,
     mutation_unavailable_reason, recovery_plan, session_abort_plan, submit_plan,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -1372,14 +1372,14 @@ fn a_commit_draft_never_reaches_a_rebase_continue() {
 }
 
 #[test]
-fn a_refresh_reads_the_undo_steps_once() {
-    let mut undo = UndoModel::default();
-    let reads = (0..3).filter(|_| undo.request_read()).count();
+fn a_burst_of_requests_reads_once_and_a_later_change_reads_again() {
+    let mut read = CoalescedRead::default();
+    let reads = (0..3).filter(|_| read.request()).count();
     assert_eq!(reads, 1);
-    undo.start_read();
-    assert!(!undo.finish_read());
-    assert!(undo.request_read());
-    undo.start_read();
-    assert!(!undo.request_read());
-    assert!(undo.finish_read());
+    read.start();
+    assert!(!read.finish());
+    assert!(read.request());
+    read.start();
+    assert!(!read.request());
+    assert!(read.finish());
 }

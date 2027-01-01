@@ -56,13 +56,29 @@ impl RepositoryView {
         if self.kind().history_only() {
             return;
         }
+        self.refresh_fetch_choices(cx);
+        if !self.fetch_status_read.request() {
+            return;
+        }
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.read_fetch_status(cx));
+            }
+        });
+    }
+
+    fn read_fetch_status(&mut self, cx: &mut Context<Self>) {
+        self.fetch_status_read.start();
         let reading = self.runtime.read_operation(
             self.path.clone(),
             workspace_runtime::reads::ReadOperation::AutomaticFetchStatus {},
             workspace_runtime::reads::ReadResult::into_automatic_fetch_status,
         );
-        self.refresh_fetch_choices(cx);
         self.spawn_restore(reading, cx, |view, outcome, cx| {
+            if view.fetch_status_read.finish() {
+                view.refresh_fetch_status(cx);
+            }
             if outcome.as_ref().is_err_and(is_superseded) {
                 return;
             }

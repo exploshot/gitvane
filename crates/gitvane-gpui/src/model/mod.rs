@@ -52,6 +52,7 @@ mod check_log_parse;
 mod check_log_steps;
 mod ci_insights;
 mod ci_runs;
+mod coalesced_read;
 mod code_notes;
 mod code_search;
 mod command_palette;
@@ -325,6 +326,7 @@ pub use ci_runs::{
     CiConfirm, CiDialog, CiFilterDraft, CiListPhase, CiRunsModel, CiSelection, CiStartForm,
     CiViewAction, job_scene,
 };
+pub use coalesced_read::CoalescedRead;
 pub use code_notes::{
     CodeNoteChange, CodeNotesAction, CodeNotesModel, NoteComposer, NoteConfirmation, NoteLine,
     NoteTarget, NotesDialog,

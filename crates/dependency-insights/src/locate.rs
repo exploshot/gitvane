@@ -144,7 +144,7 @@ fn basename(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
-fn parse_failed(manifest: &str, detail: String) -> Error {
+pub(crate) fn parse_failed(manifest: &str, detail: String) -> Error {
     Error::DependencyInsights {
         reason: DependencyInsightsRejection::ManifestParseFailed {
             manifest: manifest.to_owned(),

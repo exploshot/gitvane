@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dependency_insights::compare::withhold_unread;
 use dependency_insights::inventory::diff_inventories;
-use dependency_insights::license::{annotate_licenses, is_license_source};
+use dependency_insights::license_diff::annotate_licenses;
+use dependency_insights::license_source::is_license_source;
 use dependency_insights::policy::{
     RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, parse_version, risk_group,
     update_kind,

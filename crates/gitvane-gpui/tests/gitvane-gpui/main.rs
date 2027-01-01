@@ -126,6 +126,8 @@ mod issue_detail_navigation;
 mod issue_intake;
 #[path = "../issue_text.rs"]
 mod issue_text;
+#[path = "../jujutsu_repository.rs"]
+mod jujutsu_repository;
 #[path = "../keyboard_reach.rs"]
 mod keyboard_reach;
 #[path = "../lfs_download_attribution.rs"]

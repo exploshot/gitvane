@@ -156,6 +156,7 @@ impl RepositoryView {
                 meta: &meta,
                 base: &base,
                 drop_prompt,
+                refused: self.refused(WriteAction::Stash),
             },
             &on_command,
             self.stash_part_tabs(preview, cx),

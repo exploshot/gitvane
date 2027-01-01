@@ -6,7 +6,7 @@ use texts::Caption;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Div, div};
+use gpui::{AnyElement, App, Context, Div, SharedString, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -23,7 +23,7 @@ use crate::model::{
     ManagementBatch, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab,
     RepositorySubview, RequestPlan, SubtreeFetchPlan, SubtreeMode, SubtreePushPlan,
     SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan, TerminalFolder,
-    WorktreeModalAction, branch_busy_blocker, push_warning_lines,
+    WorktreeModalAction, WriteAction, branch_busy_blocker, push_warning_lines,
 };
 use crate::organisms::{
     ManagementContent, ManagementForm, ManagementHandler, health_base_picker, manage_modal,
@@ -34,6 +34,9 @@ use texts::Label;
 
 impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
+        if let Some(reason) = self.kind().refusal_for(action.write_action()) {
+            return self.refuse_management(reason.as_str(), cx);
+        }
         match action {
             ManagementAction::Open(tab) => {
                 if let RepositoryState::Ready(data) = &self.state {
@@ -809,6 +812,7 @@ impl RepositoryView {
                         health_base_picker(label, self.management.base_choices(), &handler)
                     });
                 let content = ManagementContent {
+                    kind: self.kind(),
                     tab,
                     body: &self.management.body(&data.stashes),
                     picker,
@@ -839,10 +843,15 @@ impl RepositoryView {
         }))
     }
 
+    pub(super) fn refused(&self, action: WriteAction) -> Option<SharedString> {
+        self.kind().refusal(action).map(SharedString::from)
+    }
+
     fn pinned_form(&self, cx: &mut Context<Self>) -> Option<Div> {
         let tab = self.management.tab().filter(|tab| *tab != ManagementTab::Subtrees)?;
         let spec = tab.input()?;
         let form = ManagementForm {
+            kind: self.kind(),
             spec,
             drafts: self.management.drafts(),
             option_enabled: self.management.option_enabled(),
@@ -858,6 +867,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let form = ManagementForm {
+            kind: self.kind(),
             spec: self.management.dialog_input()?,
             drafts: self.management.drafts(),
             option_enabled: self.management.option_enabled(),

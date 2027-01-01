@@ -9,7 +9,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use super::{OpenRepositories, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::messages::{MessageSeverity, push_note, push_severity};
-use crate::model::{Listing, UndoConfirmation, undo_request};
+use crate::model::{Listing, UndoConfirmation, WriteAction, undo_request};
 
 impl RepositoryView {
     pub(super) fn load_undo_steps(&mut self, cx: &mut Context<Self>) {
@@ -60,7 +60,7 @@ impl RepositoryView {
     pub(super) fn undo_unavailable_reason(&self) -> Option<::texts::Text> {
         if !matches!(self.state, RepositoryState::Ready(_)) {
             Some(copy::UNDO_UNAVAILABLE)
-        } else if let Some(reason) = self.kind().write_refusal() {
+        } else if let Some(reason) = self.kind().refusal(WriteAction::Rebase) {
             Some(reason)
         } else if matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
         {

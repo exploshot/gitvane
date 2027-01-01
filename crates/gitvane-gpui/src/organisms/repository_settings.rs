@@ -212,6 +212,7 @@ fn tool_row(
                 on_action,
                 RepositorySettingsAction::SetToolPermission(group, permission),
             ),
+            reason: None,
         })
         .collect();
     setting_row_frame(
@@ -248,6 +249,7 @@ fn switch_row(
                 on_action,
                 action(allowed),
             ),
+            reason: None,
         })
         .collect();
     setting_row_frame(
@@ -361,7 +363,7 @@ fn kept_row(
         ..RowHeading::new(label, &copy::ABOUT_ROW_KEPT_RUN)
     };
     let action_id = move |label| SharedString::from(format!("{key}-{label}"));
-    let controls = action_cells(&actions, action_id, on_action);
+    let controls = action_cells(&actions, action_id, on_action, |_| None);
     settings_row_frame(
         id.to_string(),
         heading,

@@ -1,3 +1,4 @@
+use super::{RepositoryKind, WriteAction};
 use shared_types::LocalChange;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -11,8 +12,10 @@ use super::{
 };
 use crate::copy;
 use crate::shortcuts::{
-    FETCH_REPOSITORY_ID, PULL_REPOSITORY_ID, PUSH_REPOSITORY_ID, REFRESH_REPOSITORY_ID,
-    REPOSITORY_CONTEXT, ShortcutRegistry,
+    COMMIT_STAGED_ID, FETCH_REPOSITORY_ID, MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID,
+    PULL_REPOSITORY_ID, PUSH_REPOSITORY_ID, REDO_REPOSITORY_ID, REFRESH_REPOSITORY_ID,
+    REPOSITORY_CONTEXT, STAGE_SELECTED_ID, ShortcutRegistry, UNDO_REPOSITORY_ID,
+    UNSTAGE_SELECTED_ID,
 };
 use crate::theme;
 
@@ -272,7 +275,7 @@ pub enum PaletteNeed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteRepository {
     Loading,
-    Ready { remote: bool, branch: bool, offered: OfferedOperations },
+    Ready { remote: bool, branch: bool, offered: OfferedOperations, kind: RepositoryKind },
 }
 
 impl PaletteNeed {
@@ -566,6 +569,33 @@ fn command_need(id: &str, group: &str, context: Option<&str>) -> PaletteNeed {
     }
 }
 
+fn write_action(target: &PaletteTarget) -> Option<WriteAction> {
+    match target {
+        PaletteTarget::Command(id) => match *id {
+            COMMIT_STAGED_ID => Some(WriteAction::Commit),
+            STAGE_SELECTED_ID | UNSTAGE_SELECTED_ID => Some(WriteAction::Stage),
+            UNDO_REPOSITORY_ID | REDO_REPOSITORY_ID | MOVE_COMMIT_UP_ID | MOVE_COMMIT_DOWN_ID => {
+                Some(WriteAction::Rebase)
+            }
+            PULL_REPOSITORY_ID => Some(WriteAction::Pull),
+            _ => None,
+        },
+        PaletteTarget::Action(action) => match action {
+            PaletteAction::BranchForm => Some(WriteAction::Branch),
+            PaletteAction::LaunchWorker => Some(WriteAction::Agent),
+            PaletteAction::Surface(RepositorySurface::Stack) => Some(WriteAction::Stack),
+            PaletteAction::Surface(RepositorySurface::HistoryPurge | RepositorySurface::Bisect) => {
+                Some(WriteAction::Rebase)
+            }
+            PaletteAction::Surface(RepositorySurface::Management(ManagementTab::Stashes)) => {
+                Some(WriteAction::Stash)
+            }
+            _ => None,
+        },
+        PaletteTarget::Repository(_) | PaletteTarget::Ref { .. } => None,
+    }
+}
+
 struct CommandRow {
     key: String,
     label: String,
@@ -585,9 +615,9 @@ fn commands(sources: &PaletteSources<'_>, needle: &Needle) -> Vec<PaletteEntry> 
         tokens: command.tokens(platform).iter().map(ToString::to_string).collect(),
         need: command_need(command.id, command.group.as_str(), command.context),
     });
-    let offered = match sources.repository {
-        Some(PaletteRepository::Ready { offered, .. }) => offered,
-        _ => OfferedOperations::default(),
+    let (offered, kind) = match sources.repository {
+        Some(PaletteRepository::Ready { offered, kind, .. }) => (offered, kind),
+        _ => (OfferedOperations::default(), RepositoryKind::default()),
     };
     let shown = ACTIONS.iter().filter(|spec| match spec.need {
         PaletteNeed::Operation(stopped) => is_offered(offered, stopped),
@@ -619,7 +649,10 @@ fn commands(sources: &PaletteSources<'_>, needle: &Needle) -> Vec<PaletteEntry> 
             let mut found =
                 PaletteEntry::new(&row.key, section.as_str(), row.label, matched, row.target);
             found.tokens = row.tokens;
-            found.disabled_reason = row.need.unmet(sources.repository).map(|text| text.as_str());
+            found.disabled_reason = kind
+                .refusal_for(write_action(&found.target))
+                .or_else(|| row.need.unmet(sources.repository))
+                .map(|text| text.as_str());
             Some((errors, found))
         })
         .collect();

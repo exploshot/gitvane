@@ -83,6 +83,9 @@ pub(crate) fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
 }
 
 fn head_label(summary: &RepositorySummary) -> String {
+    if summary.jujutsu {
+        return copy::JUJUTSU_HEAD.as_str().to_owned();
+    }
     match (&summary.head, summary.detached) {
         (_, true) => copy::DETACHED_HEAD.as_str().to_owned(),
         (Some(head), false) if summary.unborn => copy::unborn_branch_label(head),

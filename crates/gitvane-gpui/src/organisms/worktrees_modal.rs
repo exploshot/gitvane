@@ -47,6 +47,7 @@ pub struct WorktreesModal<'a> {
     pub holder: Option<WorktreeCreateNotice>,
     pub branches: &'a [&'a str],
     pub scroll: &'a ScrollHandle,
+    pub refused: Option<SharedString>,
 }
 
 pub type WorktreesContent = (Vec<Div>, ManagementPage);
@@ -109,23 +110,22 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                         .on_enter_action(on_action, WorktreeModalAction::OpenSelected),
                     ),
                 )
-                .child(button(
-                    ButtonKind::Secondary,
-                    WORKTREES_PRUNE_ID,
+                .child(writing_button(
+                    props,
+                    stale,
+                    (ButtonKind::Secondary, WORKTREES_PRUNE_ID),
                     copy::WORKTREES_PRUNE_STALE,
-                    press_if(
-                        stale,
-                        action_click(
-                            on_action,
-                            WorktreeModalAction::Manage(ManagementAction::PruneWorktrees),
-                        ),
+                    action_click(
+                        on_action,
+                        WorktreeModalAction::Manage(ManagementAction::PruneWorktrees),
                     ),
                 ))
-                .child(button(
-                    ButtonKind::Primary,
-                    WORKTREES_NEW_ID,
+                .child(writing_button(
+                    props,
+                    true,
+                    (ButtonKind::Primary, WORKTREES_NEW_ID),
                     copy::WORKTREES_NEW,
-                    press(action_click(on_action, WorktreeModalAction::OpenCreate)),
+                    action_click(on_action, WorktreeModalAction::OpenCreate),
                 )),
         )
         .child(
@@ -204,14 +204,12 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 palette.text_muted,
             ))
         }))
-        .child(button(
-            ButtonKind::Primary,
-            WORKTREES_CREATE_SUBMIT_ID,
+        .child(writing_button(
+            props,
+            !branch.trim().is_empty() && !props.model.adding() && props.holder.is_none(),
+            (ButtonKind::Primary, WORKTREES_CREATE_SUBMIT_ID),
             copy::WORKTREES_CREATE_SUBMIT,
-            press_if(
-                !branch.trim().is_empty() && !props.model.adding() && props.holder.is_none(),
-                action_click(on_action, WorktreeModalAction::SubmitCreate),
-            ),
+            action_click(on_action, WorktreeModalAction::SubmitCreate),
         ))
         .child(button(
             ButtonKind::Ghost,
@@ -284,7 +282,7 @@ fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Di
                 WorktreeListRow::Header(group, count) => group_header(*group, *count),
                 WorktreeListRow::Entry(index) => {
                     let entry = props.entries.iter().find(|entry| entry.index == *index)?;
-                    entry_row(entry, props.model.is_selected(entry), on_action)
+                    entry_row(entry, props, on_action)
                 }
             })
         })
@@ -322,7 +320,24 @@ fn stopping(
     }
 }
 
-fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler) -> Div {
+fn writing_button(
+    props: &WorktreesModal<'_>,
+    ready: bool,
+    (kind, id): (ButtonKind, impl Into<ElementId>),
+    label: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let click = press_if(ready && props.refused.is_none(), on_click);
+    button(kind, id, label, click)
+        .when_some(props.refused.clone(), |button, reason| button.hint(reason))
+}
+
+fn entry_actions(
+    entry: &WorktreeEntry,
+    props: &WorktreesModal<'_>,
+    on_action: &WorktreesHandler,
+) -> Div {
+    let selected = props.model.is_selected(entry);
     let index = entry.index;
     let removable = entry.remove_refusal.is_none();
     div()
@@ -356,21 +371,19 @@ fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHan
                 stopping(action_click(on_action, WorktreeModalAction::Reveal(index))),
             ),
         ))
-        .child(button(
-            ButtonKind::Danger,
-            worktrees_action_id(index, WORKTREE_ACTION_REMOVE),
+        .child(writing_button(
+            props,
+            removable,
+            (ButtonKind::Danger, worktrees_action_id(index, WORKTREE_ACTION_REMOVE)),
             if entry.registration_only {
                 copy::WORKTREE_REMOVE_REGISTRATION
             } else {
                 copy::COMMON_REMOVE
             },
-            press_if(
-                removable,
-                stopping(action_click(
-                    on_action,
-                    WorktreeModalAction::Manage(ManagementAction::RemoveWorktree(index)),
-                )),
-            ),
+            stopping(action_click(
+                on_action,
+                WorktreeModalAction::Manage(ManagementAction::RemoveWorktree(index)),
+            )),
         ))
         .children(entry.leased.then(|| {
             button(
@@ -384,14 +397,15 @@ fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHan
             )
         }))
         .children((removable && entry.dirty()).then(|| {
-            button(
-                ButtonKind::Danger,
-                worktrees_action_id(index, WORKTREE_ACTION_FORCE),
+            writing_button(
+                props,
+                true,
+                (ButtonKind::Danger, worktrees_action_id(index, WORKTREE_ACTION_FORCE)),
                 copy::WORKTREE_FORCE_REMOVE.as_str(),
-                press(stopping(action_click(
+                stopping(action_click(
                     on_action,
                     WorktreeModalAction::Manage(ManagementAction::ForceRemoveWorktree(index)),
-                ))),
+                )),
             )
         }))
 }
@@ -406,7 +420,12 @@ fn changes_cell(entry: &WorktreeEntry) -> Div {
     fixed_column(theme::WORKTREES_CHANGES_WIDTH_PX).truncate().text_color(rgb(color)).child(text)
 }
 
-fn entry_row(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler) -> AnyElement {
+fn entry_row(
+    entry: &WorktreeEntry,
+    props: &WorktreesModal<'_>,
+    on_action: &WorktreesHandler,
+) -> AnyElement {
+    let selected = props.model.is_selected(entry);
     let palette = theme::palette();
     grid_row(theme::WORKTREES_ROW_HEIGHT_PX)
         .relative()
@@ -435,7 +454,7 @@ fn entry_row(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler
         )
         .child(changes_cell(entry))
         .child(worktree_overlap_mark(&entry.path, entry.overlap_hint.as_deref()))
-        .child(entry_actions(entry, selected, on_action))
+        .child(entry_actions(entry, props, on_action))
         .id(worktrees_row_id(entry.index))
         .on_mouse_down(MouseButton::Right, {
             let menu = Rc::clone(on_action);

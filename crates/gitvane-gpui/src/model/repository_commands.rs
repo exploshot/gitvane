@@ -1,3 +1,4 @@
+use super::WriteAction;
 pub use gitvane_core::review_checkout::default_remote_name;
 use std::path::PathBuf;
 
@@ -133,8 +134,12 @@ super::enum_metadata! {
 impl ToolbarAction {
     pub const ALL: [Self; 4] = [Self::Refresh, Self::Commit, Self::Branch, Self::Settings];
 
-    pub fn writes(self) -> bool {
-        matches!(self, Self::Commit | Self::Branch)
+    pub fn write_action(self) -> Option<WriteAction> {
+        match self {
+            Self::Commit => Some(WriteAction::Commit),
+            Self::Branch => Some(WriteAction::Branch),
+            Self::Refresh | Self::Settings => None,
+        }
     }
 
     pub fn enabled(self, readiness: ToolbarReadiness) -> bool {
@@ -200,13 +205,14 @@ pub enum MenuChoice {
 }
 
 impl MenuChoice {
-    pub fn writes(self) -> bool {
+    pub fn write_action(self) -> Option<WriteAction> {
         match self {
-            Self::BranchForm | Self::Operation(_) => true,
+            Self::BranchForm => Some(WriteAction::Branch),
+            Self::Operation(_) => Some(WriteAction::Rebase),
             Self::Command(CommandAction::Run(kind) | CommandAction::Options(kind)) => {
-                kind == CommandKind::Pull
+                (kind == CommandKind::Pull).then_some(WriteAction::Pull)
             }
-            Self::Command(_) | Self::CompareWithCurrent => false,
+            Self::Command(_) | Self::CompareWithCurrent => None,
         }
     }
 }
@@ -304,6 +310,21 @@ pub enum RepositoryShortcut {
     MoveCommit(CommitMoveDirection),
     DiffHunk { forward: bool },
     PullRequestMerge(MergeShortcutKind),
+}
+
+impl RepositoryShortcut {
+    pub fn write_action(self) -> Option<WriteAction> {
+        match self {
+            Self::Commit => Some(WriteAction::Commit),
+            Self::Stage | Self::Unstage => Some(WriteAction::Stage),
+            Self::MoveCommit(_) => Some(WriteAction::Rebase),
+            Self::Run(kind) => (kind == CommandKind::Pull).then_some(WriteAction::Pull),
+            Self::FocusSearch
+            | Self::ToggleBlame
+            | Self::DiffHunk { .. }
+            | Self::PullRequestMerge(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,3 +1,4 @@
+use crate::model::{RepositoryKind, WriteAction};
 use crate::molecules::content_layout as layout;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -51,8 +52,10 @@ fn leaf_row(
     selected: Option<&str>,
     indented: bool,
     confirming: Option<&StashDropPrompt>,
+    kind: RepositoryKind,
     actions: &SidebarActions,
 ) -> Div {
+    let refused = move |action| kind.refusal(action).map(SharedString::from);
     let stash = stash_index(&row.id).filter(|_| row.kind == RefRowKind::Stash);
     let container = div()
         .group(STASH_ROW_GROUP)
@@ -90,7 +93,9 @@ fn leaf_row(
     let pull = (row.kind == RefRowKind::Subtree).then(|| {
         let act = Rc::clone(&actions.row_action);
         let target = row.id.clone();
-        subtree_pull_button(&row.id, move |_, _, cx| act(&target, cx))
+        subtree_pull_button(&row.id, refused(WriteAction::Submodule), move |_, _, cx| {
+            act(&target, cx)
+        })
     });
     let stash_buttons = stash.map(|index| {
         stash_row_actions(
@@ -99,9 +104,11 @@ fn leaf_row(
                 let section = Rc::clone(&actions.section_action);
                 let ask = Rc::clone(&actions.stash_drop);
                 let target = row.id.clone();
-                stash_row_button(action, &row.id, move |_, _, cx| match action.management(index) {
-                    Some(step) => section(step, cx),
-                    None => ask(StashDropStep::Ask, &target, cx),
+                stash_row_button(action, &row.id, refused(WriteAction::Stash), move |_, _, cx| {
+                    match action.management(index) {
+                        Some(step) => section(step, cx),
+                        None => ask(StashDropStep::Ask, &target, cx),
+                    }
                 })
             }),
         )
@@ -163,7 +170,8 @@ fn entry_row(
         }
         RefEntry::Leaf { row, depth } => {
             let confirming = frame.confirming_stash.filter(|prompt| prompt.row == row.id);
-            let leaf = leaf_row(row, *depth, frame.selected, indented, confirming, actions);
+            let kind = frame.kind;
+            let leaf = leaf_row(row, *depth, frame.selected, indented, confirming, kind, actions);
             focus_marked(leaf, SidebarTarget::Row(row.id.clone()), row.label.clone(), frame)
         }
     }
@@ -363,6 +371,7 @@ pub struct SidebarFrame<'a> {
     pub confirming_stash: Option<&'a StashDropPrompt>,
     pub can_fetch: bool,
     pub can_open_menu: bool,
+    pub kind: RepositoryKind,
     pub navigation: Option<SidebarNavigation<'a>>,
 }
 

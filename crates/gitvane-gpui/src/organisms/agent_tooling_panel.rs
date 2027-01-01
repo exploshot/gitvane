@@ -46,6 +46,7 @@ fn scope_row(model: &AgentChannelsModel, on_action: &Handler) -> Div {
                 model.scope().is_some(),
                 action_click(on_action, ChannelAction::SetScope(scope)),
             ),
+            reason: None,
         })
         .collect();
     option_row(copy::AGENT_TOOLING_SCOPE, segmented_control(segments))

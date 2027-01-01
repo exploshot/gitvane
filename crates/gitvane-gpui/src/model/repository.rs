@@ -1395,6 +1395,24 @@ impl RepositorySurfaces<'_> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteAction {
+    Commit,
+    Stage,
+    Branch,
+    Rebase,
+    Pull,
+    Stash,
+    Worktree,
+    Submodule,
+    Remote,
+    TeamDocument,
+    Stack,
+    Agent,
+}
+
+const JUJUTSU_OPEN: &[WriteAction] = &[];
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryKind {
     #[default]
@@ -1408,8 +1426,12 @@ impl RepositoryKind {
         self == Self::Lore
     }
 
-    pub fn write_refusal(self) -> Option<::texts::Text> {
-        (self == Self::Jujutsu).then_some(copy::JUJUTSU_REFUSAL)
+    pub fn refusal(self, action: WriteAction) -> Option<::texts::Text> {
+        (self == Self::Jujutsu && !JUJUTSU_OPEN.contains(&action)).then_some(copy::JUJUTSU_REFUSAL)
+    }
+
+    pub fn refusal_for(self, action: Option<WriteAction>) -> Option<::texts::Text> {
+        action.and_then(|action| self.refusal(action))
     }
 }
 

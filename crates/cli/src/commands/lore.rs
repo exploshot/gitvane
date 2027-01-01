@@ -43,7 +43,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
                 LogArgs {
                     limit,
                     cursor,
-                    graph: false,
+                    graph,
                     author: None,
                     since: None,
                     until: None,
@@ -69,7 +69,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
                 cursor: cursor.clone(),
                 limit,
             };
-            log(&lore, request).map(Some)
+            log(&lore, request, *graph).map(Some)
         }
         Command::Log { .. } => Err(refused(LOG_SELECTION)),
         Command::Show { args: ShowArgs { format: Some(_), .. } } => Err(refused(SHOW_FORMAT)),
@@ -88,10 +88,15 @@ fn refused(reason: &str) -> Failure {
     Error::Validation { reason: reason.to_owned() }.into()
 }
 
-fn log(lore: &LoreRepository, request: GraphPageRequest) -> Result<Output, Failure> {
+fn log(lore: &LoreRepository, request: GraphPageRequest, graph: bool) -> Result<Output, Failure> {
     let result = lore.read(&ReadOperation::GraphPage { request }, &|| Ok(()))?;
     expect_read!(&result, GraphPage(page), LOG_COMMAND);
-    let text = views::log(page, &HashMap::new(), page.has_more);
+    let refs = HashMap::new();
+    let text = if graph {
+        views::graph(&page.nodes, &page.layout, &refs, &page.opening_rails)?
+    } else {
+        views::log(page, &refs, page.has_more)
+    };
     Output::new(LOG_COMMAND, &result, text)
 }
 

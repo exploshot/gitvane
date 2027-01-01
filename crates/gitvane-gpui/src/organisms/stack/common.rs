@@ -103,7 +103,7 @@ pub fn entry_rows(
                 &entry.actions,
                 |label| action_id(index, label),
                 on_action,
-                true,
+                |_| None,
             )
         },
     )))

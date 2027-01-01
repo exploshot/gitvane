@@ -1,3 +1,4 @@
+use crate::model::RepositoryKind;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -49,6 +50,7 @@ pub(super) struct SidebarProps {
     pub collapsed_folders: HashSet<String>,
     pub confirming_stash: Option<StashDropPrompt>,
     pub can_fetch: bool,
+    pub kind: RepositoryKind,
     pub cursor: Option<SidebarTarget>,
     pub focus: FocusHandle,
     pub filter: Entity<InputState>,
@@ -149,6 +151,7 @@ impl Render for HistorySidebar {
             confirming_stash: props.confirming_stash.as_ref(),
             can_fetch: props.can_fetch,
             can_open_menu: true,
+            kind: props.kind,
             navigation: Some(SidebarNavigation {
                 handle: &props.focus,
                 cursor: props.cursor.as_ref(),

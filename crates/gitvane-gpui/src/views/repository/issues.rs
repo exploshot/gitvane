@@ -100,6 +100,9 @@ impl RepositoryView {
             }
             return;
         }
+        if let Some(reason) = self.kind().refusal_for(action.write_action()) {
+            return self.warn(reason.as_str(), None, cx);
+        }
         self.sync_issue_branches();
         match action {
             IssuesAction::Refresh => self.refresh_issues(cx),
@@ -1317,6 +1320,7 @@ impl RepositoryView {
                 let sections = self.triage_detail(detail_issue, composer, stacked, cx);
                 let rich = crate::molecules::detail_columns(sections, stacked);
                 IssueDetail {
+                    kind: self.kind(),
                     index: *index,
                     view,
                     issue,

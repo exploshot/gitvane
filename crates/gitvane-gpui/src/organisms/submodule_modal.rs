@@ -3,13 +3,13 @@ use crate::organisms::{modal, modal_around};
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, div, px, rgb};
+use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, div, px, rgb};
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, AvatarSource, BadgeTone, ButtonKind, IconName, action_click, action_press_if,
-    badge, button, edit_action, meta_text, scrolled_rows, secondary_button, selected_wash,
-    virtual_list,
+    ActionHandler, AvatarSource, BadgeTone, ButtonKind, IconName, TooltipExt, action_click,
+    action_press_if, badge, button, edit_action, meta_text, press_if, scrolled_rows,
+    secondary_button, selected_wash, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,8 +20,8 @@ use crate::element_ids::{
 };
 use crate::model::times::relative_short;
 use crate::model::{
-    ConsequenceView, ManagementAction, ManagementConfirmation, SubmoduleHistory,
-    SubmoduleInspectorView, SubmoduleModalAction, initials, short_oid,
+    ConsequenceView, ManagementAction, ManagementConfirmation, RepositoryKind, SubmoduleHistory,
+    SubmoduleInspectorView, SubmoduleModalAction, WriteAction, initials, short_oid,
 };
 use crate::molecules::{
     author_cell, hash_copy_button, inspector_field_row, sha_text, subject_text, when_text,
@@ -41,6 +41,7 @@ pub struct SubmoduleModal<'a> {
     pub now: i64,
     pub focus: &'a FocusHandle,
     pub scroll: &'a ScrollHandle,
+    pub kind: RepositoryKind,
 }
 
 pub fn submodule_modal(
@@ -230,11 +231,11 @@ fn commit_row(
 fn footer(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
     let view = props.view;
     let actions = view.actions.iter().map(|(action, label)| {
-        secondary_button(
-            submodule_modal_action_id(label),
-            *label,
-            action_click(on_action, SubmoduleModalAction::Manage(*action)),
-        )
+        let reason = props.kind.refusal_for(action.write_action()).map(SharedString::from);
+        let click = action_click(on_action, SubmoduleModalAction::Manage(*action));
+        let press = press_if(reason.is_none(), click);
+        button(ButtonKind::Secondary, submodule_modal_action_id(label), *label, press)
+            .when_some(reason, |button, reason| button.hint(reason))
     });
     let older = props.history.can_grow().then(|| {
         secondary_button(
@@ -243,16 +244,19 @@ fn footer(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
             action_click(on_action, SubmoduleModalAction::LoadMore),
         )
     });
-    hint_footer(actions.chain(older), copy::COMMON_ESC_CLOSES).child(button(
+    let refused = props.kind.refusal(WriteAction::Submodule).map(SharedString::from);
+    let checkout = button(
         ButtonKind::Primary,
         SUBMODULE_MODAL_CHECKOUT_ID,
         copy::SUBMODULE_CHECKOUT_COMMIT,
         action_press_if(
-            props.can_checkout,
+            props.can_checkout && refused.is_none(),
             on_action,
             SubmoduleModalAction::Manage(ManagementAction::CheckoutSubmoduleCommit(
                 view.checkout_index,
             )),
         ),
-    ))
+    )
+    .when_some(refused, |button, reason| button.hint(reason));
+    hint_footer(actions.chain(older), copy::COMMON_ESC_CLOSES).child(checkout)
 }

@@ -11,6 +11,7 @@ use texts::Caption;
 use super::*;
 use crate::element_ids::{KEY_A, KEY_C};
 use crate::model::{DiscardSaveRequired, OperationKind, RangeKey, WorkingRow};
+use crate::molecules::blocked_hunk_action;
 
 pub(super) fn commit_moment() -> CommitMoment {
     let now = chrono::Local::now();
@@ -540,6 +541,9 @@ impl RepositoryView {
 
     pub(super) fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
         self.shown_working_side().filter(|side| side.selects_lines())?;
+        if self.kind().refusal(WriteAction::Stage).is_some() {
+            return None;
+        }
         Some(bind(&cx.entity(), Self::toggle_line))
     }
 
@@ -701,7 +705,28 @@ impl RepositoryView {
         self.revision_target().is_some().then(|| revert_hunk_action(entity, Self::revert_hunk))
     }
 
+    fn refused_hunk_action(&self, reason: ::texts::Text) -> Option<HunkAction> {
+        let side = self.shown_working_side();
+        if side == Some(WorkingGroup::Conflicted)
+            || (side.is_none() && self.revision_target().is_none())
+        {
+            return None;
+        }
+        let label = match side {
+            Some(WorkingGroup::Staged) => copy::HUNK_UNSTAGE,
+            Some(_) => copy::HUNK_STAGE,
+            None => copy::HUNK_REVERT,
+        };
+        Some(Rc::new(move |file: usize, hunk: Option<usize>, _: usize| {
+            let id = hunk_stage_id(file, hunk?);
+            Some(blocked_hunk_action(id, label.as_str(), reason.as_str()).into_any_element())
+        }))
+    }
+
     pub(super) fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
+        if let Some(reason) = self.kind().refusal(WriteAction::Stage) {
+            return self.refused_hunk_action(reason);
+        }
         let Some(side) = self.shown_working_side() else {
             return self.revert_action(cx);
         };
@@ -925,6 +950,7 @@ impl RepositoryView {
                 scroll: &self.working_scroll,
                 title: self.working_title(),
                 path: self.working_path_line(),
+                refused: self.refused(WriteAction::Stage),
             },
             filter,
             &WorkingActions {
@@ -977,7 +1003,7 @@ impl RepositoryView {
                 kind == OperationKind::Merge || step.is_some(),
             ))
         });
-        let refused = self.kind().write_refusal();
+        let refused = self.kind().refusal(WriteAction::Commit);
         let commit_blocked = refused.is_some()
             || self.shown().mutating()
             || self.shown().stored_at().is_some()

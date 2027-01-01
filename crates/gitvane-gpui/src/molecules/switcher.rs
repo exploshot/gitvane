@@ -22,6 +22,7 @@ pub struct Segment {
     pub active: bool,
     pub focus: Option<FocusHandle>,
     pub on_click: Option<ClickHandler>,
+    pub reason: Option<SharedString>,
 }
 
 pub struct Switcher {
@@ -60,11 +61,12 @@ pub fn focus_segment(
     active: bool,
     on_click: Option<ClickHandler>,
 ) -> Segment {
-    Segment { focus: Some(ring.handle(&id, cx)), id, label: label.into(), active, on_click }
+    let focus = Some(ring.handle(&id, cx));
+    Segment { focus, id, label: label.into(), active, on_click, reason: None }
 }
 
 fn segment(segment: Segment) -> AnyElement {
-    let Segment { id, label, active, focus, on_click } = segment;
+    let Segment { id, label, active, focus, on_click, reason } = segment;
     let selector = id.clone();
     let enabled = on_click.is_some();
     let tab = control_chrome(
@@ -79,7 +81,8 @@ fn segment(segment: Segment) -> AnyElement {
             label,
         ),
         enabled && !active,
-    );
+    )
+    .when_some(reason, |tab, reason| tab.hint(reason));
     match focus {
         Some(focus) => focus_ring(tab, &focus).into_any_element(),
         None => tab.into_any_element(),
@@ -108,6 +111,7 @@ pub fn choice_segments<T: Copy + PartialEq, L: Into<SharedString>, A: Clone + 's
                 active: choice == current,
                 focus: None,
                 on_click: action_press(on_action, action(choice)),
+                reason: None,
             })
             .collect(),
     )

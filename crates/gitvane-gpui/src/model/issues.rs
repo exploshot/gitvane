@@ -1,3 +1,4 @@
+use super::WriteAction;
 use crate::symbols;
 use std::cell::{Cell, Ref, RefCell};
 use std::cmp::Reverse;
@@ -180,6 +181,14 @@ pub enum IssuesAction {
 }
 
 impl IssuesAction {
+    pub fn write_action(&self) -> Option<WriteAction> {
+        match self {
+            Self::StartWork(_) => Some(WriteAction::Branch),
+            Self::GiveToAgent(_) => Some(WriteAction::Agent),
+            _ => None,
+        }
+    }
+
     pub fn writes(self) -> bool {
         matches!(
             self,

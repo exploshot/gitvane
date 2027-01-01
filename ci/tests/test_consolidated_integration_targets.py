@@ -17,7 +17,7 @@ EXPECTED_MODULES = {
     'crates/shared-types': ('shared-types', 66),
     'crates/workspace-runtime': ('workspace-runtime', 148),
     'crates/cli': ('cli', 114),
-    'crates/gitvane-gpui': ('gitvane-gpui', 148),
+    'crates/gitvane-gpui': ('gitvane-gpui', 149),
 }
 STANDALONE_TARGETS = {
     'crates/gitvane-gpui': {'tests/language.rs'},

@@ -81,6 +81,7 @@ impl RepositoryView {
         let on_action: SubmoduleModalHandler = bind(&cx.entity(), Self::submodule_modal_action);
         Some(submodule_modal(
             &SubmoduleModal {
+                kind: self.kind(),
                 can_checkout: self.management.can_checkout(view.checkout_index),
                 view: &view,
                 history: &self.management.history,

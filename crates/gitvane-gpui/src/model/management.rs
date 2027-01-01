@@ -1,3 +1,4 @@
+use super::WriteAction;
 use crate::symbols;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -210,6 +211,42 @@ pub enum ManagementAction {
     CloseForm,
     Confirm,
     Cancel,
+}
+
+impl ManagementAction {
+    pub fn write_action(&self) -> Option<WriteAction> {
+        match self {
+            Self::SaveStash | Self::ApplyStash(_) | Self::PopStash(_) | Self::DropStash(_) => {
+                Some(WriteAction::Stash)
+            }
+            Self::CreateBranch | Self::RemoveBranch(_) | Self::RemoveSelected => {
+                Some(WriteAction::Branch)
+            }
+            Self::OpenRemoteAdd
+            | Self::SubmitRemote
+            | Self::EditRemote(_)
+            | Self::RemoveRemote(_) => Some(WriteAction::Remote),
+            Self::CreateTeamDocument | Self::RebindTeamDocument => Some(WriteAction::TeamDocument),
+            Self::RemoveWorktree(_)
+            | Self::ForceRemoveWorktree(_)
+            | Self::RemoveWorktreeWithBranch(_)
+            | Self::PruneWorktrees => Some(WriteAction::Worktree),
+            Self::InitSubmodule(_)
+            | Self::SyncSubmoduleUrl(_)
+            | Self::UpdateSubmodule(_)
+            | Self::RemoveSubmodule(_)
+            | Self::CheckoutSubmoduleCommit(_)
+            | Self::PullSubtree(_)
+            | Self::PushSubtree(_)
+            | Self::SubmitSubtree
+            | Self::AddSubtree
+            | Self::ToggleSubtreeForm
+            | Self::OpenSubmoduleAdd
+            | Self::OpenSubmoduleAddress(_)
+            | Self::SubmitSubmoduleForm => Some(WriteAction::Submodule),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

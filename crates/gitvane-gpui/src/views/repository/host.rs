@@ -1,4 +1,5 @@
 use crate::messages::push_note;
+use crate::model::RepositoryKind;
 use crate::views::bind;
 use std::rc::Rc;
 
@@ -108,6 +109,7 @@ impl RepositoryView {
                 confirming_stash: None,
                 can_fetch: false,
                 can_open_menu: false,
+                kind: RepositoryKind::Lore,
                 navigation: None,
             },
             &actions,

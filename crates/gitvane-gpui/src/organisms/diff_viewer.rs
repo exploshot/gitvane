@@ -778,6 +778,7 @@ fn view_segment(
         active,
         focus: None,
         on_click: press(on_click),
+        reason: None,
     }
 }
 
@@ -987,6 +988,7 @@ fn tool_control(props: &DiffViewer, diff_mode: bool, tool: HeaderTool) -> Option
                 active: selected,
                 focus: None,
                 on_click,
+                reason: None,
             }]);
             return Some(match tool {
                 HeaderTool::Blame => control

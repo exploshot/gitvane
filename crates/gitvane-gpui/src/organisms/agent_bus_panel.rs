@@ -86,6 +86,7 @@ fn mailbox_row(mailbox: &BusMailbox, on_action: &Handler) -> Div {
             active: mailbox.mode == mode,
             focus: None,
             on_click: action_press(on_action, ChannelAction::SetMode(principal.clone(), mode)),
+            reason: None,
         })
         .collect();
     label_actions_row(

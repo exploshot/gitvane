@@ -13,6 +13,7 @@ impl RepositoryView {
                 remote: !data.remotes.is_empty(),
                 branch: data.current_branch().is_some(),
                 offered: self.offered_operations(),
+                kind: self.kind(),
             }),
             RepositoryState::Remote
             | RepositoryState::Unavailable(_)

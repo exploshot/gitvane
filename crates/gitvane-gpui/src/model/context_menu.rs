@@ -1,4 +1,5 @@
 use super::RepositoryKind;
+use super::WriteAction;
 use std::path::{Path, PathBuf};
 
 use shared_types::{
@@ -1080,57 +1081,51 @@ fn offered(kind: RepositoryKind, command: ContextCommand) -> bool {
         || command == C::OpenSettings
 }
 
-fn writes_git(command: ContextCommand) -> bool {
-    matches!(
-        command,
+fn write_action(command: ContextCommand) -> Option<WriteAction> {
+    match command {
+        C::StageFile | C::UnstageFile | C::RestoreFile | C::ApplyPatch | C::PastePatch => {
+            Some(WriteAction::Stage)
+        }
         C::Checkout
-            | C::CheckoutCommit
-            | C::Merge
-            | C::MergeFastForwardOnly
-            | C::Rebase
-            | C::Rename
-            | C::Delete
-            | C::DeleteTag
-            | C::SetUpstream
-            | C::Pull
-            | C::CreateTag
-            | C::CreateAnnotatedTag
-            | C::CreateWorktree
-            | C::CreateBranch
-            | C::EditMessage
-            | C::DropCommit
-            | C::MoveDown
-            | C::MoveUp
-            | C::Revert
-            | C::CherryPick
-            | C::RebaseFromHere
-            | C::ResetCurrent
-            | C::ResetSoft
-            | C::ResetMixed
-            | C::ResetHard
-            | C::ApplyStash
-            | C::PopStash
-            | C::DropStash
-            | C::PurgeHistory
-            | C::StartWork
-            | C::GiveToAgent
-            | C::RunAgentHere
-            | C::Bisect
-            | C::ApplyPatch
-            | C::PastePatch
-            | C::RemoveWorktree
-            | C::RemoveWorktreeWithBranch
-            | C::LockWorktree
-            | C::UnlockWorktree
-            | C::StageFile
-            | C::UnstageFile
-            | C::RestoreFile
-            | C::StashFiles
-            | C::StashUntrackedFiles
-            | C::DeleteFolderBranches
-            | C::EditRemote
-            | C::RemoveRemote
-    )
+        | C::CheckoutCommit
+        | C::Rename
+        | C::Delete
+        | C::DeleteTag
+        | C::SetUpstream
+        | C::CreateTag
+        | C::CreateAnnotatedTag
+        | C::CreateBranch
+        | C::StartWork
+        | C::DeleteFolderBranches => Some(WriteAction::Branch),
+        C::Merge
+        | C::MergeFastForwardOnly
+        | C::Rebase
+        | C::EditMessage
+        | C::DropCommit
+        | C::MoveDown
+        | C::MoveUp
+        | C::Revert
+        | C::CherryPick
+        | C::RebaseFromHere
+        | C::ResetCurrent
+        | C::ResetSoft
+        | C::ResetMixed
+        | C::ResetHard
+        | C::PurgeHistory
+        | C::Bisect => Some(WriteAction::Rebase),
+        C::Pull => Some(WriteAction::Pull),
+        C::ApplyStash | C::PopStash | C::DropStash | C::StashFiles | C::StashUntrackedFiles => {
+            Some(WriteAction::Stash)
+        }
+        C::CreateWorktree
+        | C::RemoveWorktree
+        | C::RemoveWorktreeWithBranch
+        | C::LockWorktree
+        | C::UnlockWorktree => Some(WriteAction::Worktree),
+        C::EditRemote | C::RemoveRemote => Some(WriteAction::Remote),
+        C::GiveToAgent | C::RunAgentHere => Some(WriteAction::Agent),
+        _ => None,
+    }
 }
 
 pub fn items_in(
@@ -1147,9 +1142,8 @@ pub fn items_in(
                 .filter(|command| offered(kind, **command) && !hidden(target, **command))
                 .map(|command| {
                     let reason = kind
-                        .write_refusal()
+                        .refusal_for(write_action(*command))
                         .map(|text| text.as_str())
-                        .filter(|_| writes_git(*command))
                         .or_else(|| blocked(target, *command, head));
                     ContextItem {
                         command: *command,

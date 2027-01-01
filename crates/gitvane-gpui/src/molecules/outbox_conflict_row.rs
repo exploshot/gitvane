@@ -16,6 +16,6 @@ pub fn outbox_conflict_row(
         &view.actions,
         |label| outbox_action_id(&view.idempotency_key, label),
         on_action,
-        true,
+        |_| None,
     )
 }

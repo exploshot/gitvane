@@ -10,7 +10,7 @@ use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_F10, KEY_MENU, KEY_UP};
 use crate::model::{
     HighlightStep, Listing, ManagementAction, ManagementTab, WorktreeEntry, WorktreeListRow,
-    WorktreeModalAction, WorktreeModalModel, worktree_entries, worktree_list_rows,
+    WorktreeModalAction, WorktreeModalModel, WriteAction, worktree_entries, worktree_list_rows,
 };
 use crate::organisms::{WorktreesContent, WorktreesHandler, WorktreesModal, worktrees_page};
 use crate::theme;
@@ -245,6 +245,7 @@ impl RepositoryView {
                 holder: model.branch_holder(self.management.worktree_listing()),
                 scroll: &self.worktrees_modal.modal.scroll,
                 branches: &branches,
+                refused: self.refused(WriteAction::Worktree),
             },
             &on_action,
         ))

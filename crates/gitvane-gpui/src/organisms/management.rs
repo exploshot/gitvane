@@ -4,14 +4,15 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Stateful, Window, div, px, rgb,
+    AnyElement, App, Div, ElementId, FocusHandle, KeyDownEvent, SharedString, Stateful, Window,
+    div, px, rgb,
 };
 use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, ScrollRegion, TooltipExt, action_click,
-    action_press, badge, button, edit_action, press, secondary_button, section_title,
-    skeleton_block, text_action, text_input, toggle,
+    action_press, badge, button, edit_action, press, press_if, section_title, skeleton_block,
+    text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -26,7 +27,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ConsequenceView, DraftEdit, HealthTableRow, ManagementAction, ManagementBody,
-    ManagementConfirmation, ManagementInput, ManagementRow, ManagementTab,
+    ManagementConfirmation, ManagementInput, ManagementRow, ManagementTab, RepositoryKind,
 };
 use crate::molecules::{
     PickerRow, action_cells, action_row, empty_state, field_row, fill_list, option_row,
@@ -40,16 +41,35 @@ use crate::theme::{self, ThemeStyle};
 pub type ManagementHandler = ActionHandler<ManagementAction>;
 
 pub struct ManagementForm<'a> {
+    pub kind: RepositoryKind,
     pub spec: ManagementInput,
     pub drafts: &'a [String],
     pub option_enabled: bool,
 }
 
 pub struct ManagementContent<'a> {
+    pub kind: RepositoryKind,
     pub tab: ManagementTab,
     pub body: &'a ManagementBody,
     pub picker: Option<Div>,
     pub form: Option<Div>,
+}
+
+fn refusal(kind: RepositoryKind, action: &ManagementAction) -> Option<SharedString> {
+    kind.refusal_for(action.write_action()).map(SharedString::from)
+}
+
+fn submit_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    action: ManagementAction,
+    kind: RepositoryKind,
+    on_action: &ManagementHandler,
+) -> Stateful<Div> {
+    let reason = refusal(kind, &action);
+    let click = action_click(on_action, action);
+    button(ButtonKind::Secondary, id, label, press_if(reason.is_none(), click))
+        .when_some(reason, |button, reason| button.hint(reason))
 }
 
 pub struct ManagementPage {
@@ -115,15 +135,15 @@ pub fn management_page(
     content: ManagementContent<'_>,
     on_action: &ManagementHandler,
 ) -> ManagementPage {
-    let ManagementContent { tab, body, picker, form } = content;
+    let ManagementContent { kind, tab, body, picker, form } = content;
     let toolbar = modal_bar()
         .child(section_title(tab.label()).flex_1())
-        .children(section_actions(tab, on_action));
+        .children(section_actions(tab, kind, on_action));
     let scrolled = layout::column(layout::NORMAL)
         .p_3()
         .children(picker)
         .children(form)
-        .child(management_rows(tab, body, on_action));
+        .child(management_rows(tab, body, kind, on_action));
     let body = v_flex()
         .flex_1()
         .min_h_0()
@@ -146,17 +166,28 @@ pub fn management_dialog(
             on_action,
             [MANAGEMENT_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             ManagementAction::CloseForm,
-            secondary_button(
+            submit_button(
                 MANAGEMENT_SUBMIT_ID,
                 spec.submit_label,
-                action_click(on_action, spec.submit),
+                spec.submit,
+                form.kind,
+                on_action,
             ),
         )
         .show()
 }
 
-fn section_actions(tab: ManagementTab, on_action: &ManagementHandler) -> Vec<Stateful<Div>> {
-    let action = |id, label, action| text_action(id, label, press(action_click(on_action, action)));
+fn section_actions(
+    tab: ManagementTab,
+    kind: RepositoryKind,
+    on_action: &ManagementHandler,
+) -> Vec<Stateful<Div>> {
+    let action = |id, label, action| {
+        let reason = refusal(kind, &action);
+        let click = action_click(on_action, action);
+        text_action(id, label, press_if(reason.is_none(), click))
+            .when_some(reason, |button, reason| button.hint(reason))
+    };
     match tab {
         ManagementTab::Submodules => vec![
             action(
@@ -184,7 +215,12 @@ fn section_actions(tab: ManagementTab, on_action: &ManagementHandler) -> Vec<Sta
     }
 }
 
-fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &ManagementHandler) -> Div {
+fn action_rows(
+    tab: ManagementTab,
+    rows: &[ManagementRow],
+    kind: RepositoryKind,
+    on_action: &ManagementHandler,
+) -> Div {
     let scope = tab.slug();
     layout::column(layout::COMPACT).children(rows.iter().enumerate().map(|(index, entry)| {
         action_row(
@@ -194,7 +230,7 @@ fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &Managemen
             &entry.actions,
             |label| management_action_id(index, label),
             on_action,
-            true,
+            |action| refusal(kind, action),
         )
     }))
 }
@@ -240,12 +276,17 @@ fn health_table_row(
     scope: &str,
     index: usize,
     row: &HealthTableRow,
+    kind: RepositoryKind,
     on_action: &ManagementHandler,
 ) -> Div {
     let position = index + HEALTH_ROW_ID_OFFSET;
     let selector = management_row_id(scope, position);
-    let cells =
-        action_cells(&row.actions, |label| management_action_id(position, label), on_action);
+    let cells = action_cells(
+        &row.actions,
+        |label| management_action_id(position, label),
+        on_action,
+        |action| refusal(kind, action),
+    );
     v_flex()
         .debug_selector(move || selector)
         .gap_1()
@@ -267,22 +308,24 @@ fn health_table(
     tab: ManagementTab,
     controls: &ManagementRow,
     rows: &[HealthTableRow],
+    kind: RepositoryKind,
     on_action: &ManagementHandler,
 ) -> Div {
     let scope = tab.slug();
     layout::column(layout::COMPACT)
-        .child(action_rows(tab, std::slice::from_ref(controls), on_action))
+        .child(action_rows(tab, std::slice::from_ref(controls), kind, on_action))
         .child(health_header())
         .children(
             rows.iter()
                 .enumerate()
-                .map(|(index, row)| health_table_row(scope, index, row, on_action)),
+                .map(|(index, row)| health_table_row(scope, index, row, kind, on_action)),
         )
 }
 
 fn management_rows(
     tab: ManagementTab,
     body: &ManagementBody,
+    kind: RepositoryKind,
     on_action: &ManagementHandler,
 ) -> Div {
     let scope = tab.slug();
@@ -291,8 +334,10 @@ fn management_rows(
         ManagementBody::Notice(line) => {
             div().child(empty_state(*line, None, management_notice_selector(scope)))
         }
-        ManagementBody::Rows(rows) => action_rows(tab, rows, on_action),
-        ManagementBody::Health { controls, rows } => health_table(tab, controls, rows, on_action),
+        ManagementBody::Rows(rows) => action_rows(tab, rows, kind, on_action),
+        ManagementBody::Health { controls, rows } => {
+            health_table(tab, controls, rows, kind, on_action)
+        }
         ManagementBody::Incomplete(rows) => layout::column(layout::COMPACT)
             .child(
                 div().flex().child(
@@ -302,7 +347,7 @@ fn management_rows(
                         .hint(copy::SUBTREE_INCOMPLETE.as_str()),
                 ),
             )
-            .child(action_rows(tab, rows, on_action)),
+            .child(action_rows(tab, rows, kind, on_action)),
     }
 }
 
@@ -335,7 +380,7 @@ fn form_fields(
     on_action: &ManagementHandler,
     on_edit: &ActionHandler<DraftEdit>,
 ) -> Vec<AnyElement> {
-    let ManagementForm { spec, drafts, option_enabled } = form;
+    let ManagementForm { spec, drafts, option_enabled, .. } = form;
     let fields =
         spec.fields.iter().zip(drafts.iter()).enumerate().map(|(index, (field, draft))| {
             let id = SharedString::from(management_field_id(index));
@@ -385,18 +430,16 @@ pub fn management_form(
             .justify_end()
             .gap_2()
             .children(spec.secondary.iter().enumerate().map(|(index, (label, action))| {
-                secondary_button(
-                    (MANAGEMENT_SECONDARY_ID, index),
-                    *label,
-                    action_click(on_action, *action),
-                )
-                .flex_shrink_0()
+                let id = (MANAGEMENT_SECONDARY_ID, index);
+                submit_button(id, *label, *action, form.kind, on_action).flex_shrink_0()
             }))
             .child(
-                secondary_button(
+                submit_button(
                     MANAGEMENT_SUBMIT_ID,
                     spec.submit_label,
-                    action_click(on_action, spec.submit),
+                    spec.submit,
+                    form.kind,
+                    on_action,
                 )
                 .flex_shrink_0(),
             ),

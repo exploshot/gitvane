@@ -9,8 +9,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    IconButtonKind, IconName, IconSize, SurfaceVariant, icon_button, icon_sized, muted_text, press,
-    press_if, pressable, scrolled_rows, skeleton_block, surface, virtual_list,
+    IconButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt, icon_button, icon_sized,
+    muted_text, press, press_if, pressable, scrolled_rows, skeleton_block, surface, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -36,6 +36,7 @@ pub struct WorkingTree<'a> {
     pub scroll: &'a ScrollHandle,
     pub title: SharedString,
     pub path: Option<SharedString>,
+    pub refused: Option<SharedString>,
 }
 
 pub struct WorkingActions {
@@ -55,6 +56,7 @@ fn bulk_button(
     group: WorkingGroup,
     filtered: bool,
     enabled: bool,
+    refused: Option<SharedString>,
     on_bulk: WorkingGroupAction,
 ) -> Stateful<Div> {
     let palette = theme::palette();
@@ -73,6 +75,7 @@ fn bulk_button(
         press_if(enabled, move |_, _, cx| on_bulk(group, cx)),
     )
     .when(enabled, |button| button.hover(move |hover| hover.bg(rgb(palette.wash_hover))))
+    .when_some(refused, |button, reason| button.hint(reason))
 }
 
 fn header_row(
@@ -81,6 +84,7 @@ fn header_row(
     filtered: bool,
     collapsed: bool,
     bulk_enabled: bool,
+    refused: Option<SharedString>,
     actions: &WorkingActions,
 ) -> AnyElement {
     let bulk = Rc::clone(&actions.bulk);
@@ -105,7 +109,7 @@ fn header_row(
         ))
         .children(
             (group != WorkingGroup::Untracked)
-                .then(|| bulk_button(group, filtered, bulk_enabled, bulk)),
+                .then(|| bulk_button(group, filtered, bulk_enabled, refused, bulk)),
         )
         .into_any_element()
 }
@@ -113,7 +117,7 @@ fn header_row(
 fn row_action(
     index: usize,
     group: WorkingGroup,
-    enabled: bool,
+    refused: Result<bool, SharedString>,
     toggle: WorkingRowAction,
 ) -> Rc<dyn Fn() -> AnyElement> {
     let palette = theme::palette();
@@ -123,6 +127,7 @@ fn row_action(
     };
     Rc::new(move || {
         let toggle = Rc::clone(&toggle);
+        let enabled = matches!(refused, Ok(true));
         icon_button(
             working_action_id(index),
             glyph,
@@ -133,6 +138,7 @@ fn row_action(
                 toggle(index, cx)
             }),
         )
+        .when_some(refused.clone().err(), |button, reason| button.hint(reason))
         .into_any_element()
     })
 }
@@ -142,7 +148,7 @@ fn file_row(
     index: usize,
     row: &WorkingRow,
     actions: &WorkingActions,
-    enabled: bool,
+    enabled: Result<bool, SharedString>,
 ) -> AnyElement {
     let select = Rc::clone(&actions.select);
     let mark = Rc::clone(&actions.mark);
@@ -193,15 +199,18 @@ enum ListRow<'a> {
 
 fn list_row(row: &ListRow, props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
     let model = props.model;
-    let idle = !model.mutating() && model.stored_at().is_none();
+    let refused = props.refused.clone();
+    let idle = !model.mutating() && model.stored_at().is_none() && refused.is_none();
     match *row {
         ListRow::Heading(section) => {
             let WorkingSection { group, count, filtered, collapsed, .. } = *section;
             let bulk_enabled =
                 idle && group != WorkingGroup::Untracked && model.bulk_count(group) > 0;
-            header_row(group, count, filtered, collapsed, bulk_enabled, actions)
+            header_row(group, count, filtered, collapsed, bulk_enabled, refused, actions)
         }
-        ListRow::File(index, row) => file_row(model, index, row, actions, idle),
+        ListRow::File(index, row) => {
+            file_row(model, index, row, actions, refused.map_or(Ok(idle), Err))
+        }
     }
 }
 

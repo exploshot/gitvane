@@ -23,7 +23,7 @@ impl RepositoryView {
                     ),
                 )
             });
-        let refused = self.kind().write_refusal().map(SharedString::from);
+        let refused = self.refused(WriteAction::Rebase);
         let purge = reason_menu_row(
             HISTORY_PURGE_MENU_ID,
             copy::COMMON_REMOVE_FROM_HISTORY,
@@ -431,7 +431,9 @@ impl RepositoryView {
             }
             return;
         }
-        let refused = self.kind().history_only() && subview != RepositorySubview::History;
+        let action = (subview == RepositorySubview::Stacks).then_some(WriteAction::Stack);
+        let refused = self.kind().history_only() && subview != RepositorySubview::History
+            || self.kind().refusal_for(action).is_some();
         if refused || !self.close_panels(cx) {
             return;
         }
@@ -474,6 +476,7 @@ impl RepositoryView {
             active,
             focus: Some(self.toolbar_focus.handle(&id.into(), cx)),
             on_click: matches!(self.state, RepositoryState::Ready(_)).then_some(on_click),
+            reason: None,
         }
     }
 
@@ -542,6 +545,14 @@ impl RepositoryView {
             ),
         ];
         segments.extend(agents);
+        if let Some(reason) = self.refused(WriteAction::Stack) {
+            for segment in
+                segments.iter_mut().filter(|segment| segment.id.as_ref() == STACK_TOGGLE_ID)
+            {
+                segment.on_click = None;
+                segment.reason = Some(reason.clone());
+            }
+        }
         if self.kind().history_only() {
             segments.truncate(1);
         }
@@ -645,7 +656,7 @@ impl RepositoryView {
             .switcher_open(SwitcherMenu::Repository)
             .then(|| self.switcher_panel(SwitcherMenu::Repository, cx));
         let history_only = self.kind().history_only();
-        let refused = self.kind().write_refusal();
+        let refused = self.kind().refusal(WriteAction::Branch);
         let repository = self.switcher_trigger(
             (SwitcherMenu::Repository, true),
             Switcher {

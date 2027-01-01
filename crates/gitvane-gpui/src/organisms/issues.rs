@@ -1,3 +1,4 @@
+use crate::model::RepositoryKind;
 use crate::molecules::content_layout as layout;
 use crate::symbols;
 use gpui::prelude::*;
@@ -11,8 +12,8 @@ use shared_types::{IssueTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, TextInput, action_click, button,
-    icon_button, muted_text, named, press, press_if, refresh_button, scrollbar_frame,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, TextInput, TooltipExt, action_click,
+    button, icon_button, muted_text, named, press, press_if, refresh_button, scrollbar_frame,
     scrolled_rows, secondary_button, section_title, text_action, virtual_list,
 };
 use crate::copy;
@@ -56,6 +57,7 @@ pub struct JiraInputs {
 }
 
 pub struct IssueDetail<'a> {
+    pub kind: RepositoryKind,
     pub index: usize,
     pub view: &'a IssueView,
     pub issue: &'a TrackerIssuePreview,
@@ -115,7 +117,7 @@ fn connection_rows(rows: &[IssueRow], on_action: &IssuesHandler) -> Div {
             &entry.actions,
             |label| issue_action_id(index, label),
             on_action,
-            true,
+            |_| None,
         )
     }))
 }
@@ -249,6 +251,7 @@ fn jira_section(
 fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &IssueContext) -> Div {
     let on_menu = Rc::clone(on_context);
     let IssueDetail {
+        kind: repository,
         index,
         view,
         issue,
@@ -307,17 +310,28 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
             actions: layout::wrap(layout::NORMAL)
                 .items_center()
                 .min_w_0()
-                .child(button(
-                    ButtonKind::Primary,
-                    ISSUE_DETAIL_START_ID,
-                    copy::ISSUE_START_WORK.as_str(),
-                    press(action_click(on_action, IssuesAction::StartWork(index))),
-                ))
-                .child(secondary_button(
-                    ISSUE_DETAIL_AGENT_ID,
-                    copy::ISSUE_GIVE_TO_AGENT,
-                    action_click(on_action, IssuesAction::GiveToAgent(index)),
-                ))
+                .children(
+                    [
+                        (
+                            ButtonKind::Primary,
+                            ISSUE_DETAIL_START_ID,
+                            copy::ISSUE_START_WORK,
+                            IssuesAction::StartWork(index),
+                        ),
+                        (
+                            ButtonKind::Secondary,
+                            ISSUE_DETAIL_AGENT_ID,
+                            copy::ISSUE_GIVE_TO_AGENT,
+                            IssuesAction::GiveToAgent(index),
+                        ),
+                    ]
+                    .map(|(kind, id, label, action)| {
+                        let refused = repository.refusal_for(action.write_action());
+                        let click = action_click(on_action, action);
+                        button(kind, id, label.as_str(), press_if(refused.is_none(), click))
+                            .when_some(refused, |button, reason| button.hint(reason.as_str()))
+                    }),
+                )
                 .children((!expanded).then(|| {
                     secondary_button(
                         ISSUE_DETAIL_OPEN_ID,

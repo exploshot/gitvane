@@ -2,7 +2,7 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, push_failure,
     push_note, report_syntax_failures,
 };
-use crate::model::RepositoryKind;
+use crate::model::{RepositoryKind, WriteAction};
 use crate::molecules::content_layout as layout;
 use crate::organisms::{Modal, modal, modal_around};
 use crate::views::bind;
@@ -1711,6 +1711,9 @@ impl RepositoryView {
         {
             return;
         }
+        if let Some(reason) = self.kind().refusal_for(shortcut.write_action()) {
+            return self.warn(reason.as_str(), None, cx);
+        }
         match shortcut {
             RepositoryShortcut::FocusSearch => self.focus_surface_search(cx),
             RepositoryShortcut::ToggleBlame => self.toggle_blame(cx),
@@ -1738,6 +1741,10 @@ impl RepositoryView {
             || (self.kind().history_only() && surface != RepositorySurface::Settings)
         {
             return;
+        }
+        let action = matches!(surface, RepositorySurface::Stack).then_some(WriteAction::Stack);
+        if let Some(reason) = self.kind().refusal_for(action) {
+            return self.warn(reason.as_str(), None, cx);
         }
         match surface {
             RepositorySurface::PullRequests => {

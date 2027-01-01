@@ -88,6 +88,7 @@ pub(crate) fn states<A: Clone + 'static>(
             active: option == active,
             focus: None,
             on_click: Some(Box::new(action_click(on_action, select(option)))),
+            reason: None,
         })
         .collect()
 }
@@ -141,6 +142,7 @@ fn facet_tabs(model: &RepositoryPullRequestsModel, on_action: &Handler) -> Div {
                         on_action,
                         RepositoryPullRequestsAction::SetFacetMenu(Some(facet)),
                     ))),
+                    reason: None,
                 }
             })
             .collect(),

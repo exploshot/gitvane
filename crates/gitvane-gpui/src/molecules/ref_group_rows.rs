@@ -112,22 +112,39 @@ fn row_button(
     .hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
 }
 
+fn writing_row_button(
+    selector: String,
+    id: SharedString,
+    icon: IconName,
+    tooltip: &'static str,
+    refused: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    match refused {
+        Some(reason) => row_button(selector, id, icon, reason, None),
+        None => row_button(selector, id, icon, tooltip, press(on_click)),
+    }
+}
+
 pub fn subtree_pull_button(
     row: &str,
+    refused: Option<SharedString>,
     on_pull: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    row_button(
+    writing_row_button(
         subtree_pull_selector(row),
         subtree_pull_id(row),
         IconName::Download,
         copy::SUBTREE_PULL,
-        press(on_pull),
+        refused,
+        on_pull,
     )
 }
 
 pub fn stash_row_button(
     action: StashRowAction,
     row: &str,
+    refused: Option<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let icon = match action {
@@ -135,12 +152,13 @@ pub fn stash_row_button(
         StashRowAction::Pop => IconName::ArchiveRestore,
         StashRowAction::Drop => IconName::Trash,
     };
-    row_button(
+    writing_row_button(
         stash_row_button_selector(action, row),
         stash_row_button_id(action, row),
         icon,
         action.label(),
-        press(on_click),
+        refused,
+        on_click,
     )
 }
 

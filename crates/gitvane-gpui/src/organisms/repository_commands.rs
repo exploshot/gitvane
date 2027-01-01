@@ -1,4 +1,5 @@
 use crate::model::RepositoryKind;
+use crate::model::WriteAction;
 use crate::molecules::content_layout as layout;
 use crate::symbols;
 use std::rc::Rc;
@@ -74,8 +75,13 @@ impl ToolbarState<'_> {
         self.readiness.idle() && self.command_options_ready
     }
 
-    fn gated(&self, writes: bool, tooltip: SharedString, enabled: bool) -> (SharedString, bool) {
-        match self.kind.write_refusal().filter(|_| writes) {
+    fn gated(
+        &self,
+        action: Option<WriteAction>,
+        tooltip: SharedString,
+        enabled: bool,
+    ) -> (SharedString, bool) {
+        match self.kind.refusal_for(action) {
             Some(reason) => (reason.into(), false),
             None => (tooltip, enabled),
         }
@@ -139,7 +145,7 @@ fn toolbar_button(
 ) -> Stateful<Div> {
     let label = action.label();
     let (hint, enabled) = state.gated(
-        action.writes(),
+        action.write_action(),
         tooltip(label, action.shortcut_id(), state),
         action.enabled(state.readiness),
     );
@@ -215,7 +221,7 @@ fn menu_panel(menu: ToolbarMenu, kind: RepositoryKind, on_menu: &MenuHandler) ->
                 .child(reason_menu_row(
                     id,
                     item.label,
-                    kind.write_refusal().filter(|_| item.choice.writes()).map(Into::into),
+                    kind.refusal_for(item.choice.write_action()).map(Into::into),
                     None,
                     item.destructive,
                     action_click(on_menu, MenuAction::Pick(item.choice)),

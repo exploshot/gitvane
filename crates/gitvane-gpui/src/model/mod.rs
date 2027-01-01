@@ -693,7 +693,7 @@ pub use repository::{
     BranchDrag, DivergenceKey, DropPlan, HeadChip, Listing, LoadEffect, LoadGate, OperationKind,
     RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData, RepositoryKind,
     RepositorySubview, RepositorySurface, RepositorySurfaces, SectionStates, StashDropStep,
-    StashRowAction, StickySection, WatchStartEffect, local_branch_row_id,
+    StashRowAction, StickySection, WatchStartEffect, WriteAction, local_branch_row_id,
     mutation_unavailable_reason, names_remote, remote_branch_row_id, remote_name_row_id,
     saved_view_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
     unavailable_reason, watch_start_effect, with_run_titles, with_saved_views,

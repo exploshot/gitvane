@@ -424,6 +424,7 @@ impl RepositoryView {
                                     });
                                 },
                             ),
+                            reason: None,
                         }
                     })
                     .collect(),

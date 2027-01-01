@@ -10,7 +10,7 @@ use crate::element_ids::SIDEBAR_FILTER_ID;
 use crate::model::{
     DropPlan, HeadChip, ManagementAction, ManagementModel, ManagementRefusal, ManagementTab,
     SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropPrompt, StashDropStep,
-    SubtreeMode, sidebar_stops, stash_index,
+    SubtreeMode, WriteAction, sidebar_stops, stash_index,
 };
 use crate::molecules::BranchDropWiring;
 use crate::theme;
@@ -48,6 +48,7 @@ impl RepositoryView {
                 Some(prompt)
             }),
             can_fetch: self.can_fetch_remotes(),
+            kind: self.kind(),
             cursor: self.sidebar_focus.cursor().cloned(),
             focus: self.sidebar_focus_handle.clone(),
             filter,
@@ -135,6 +136,11 @@ impl RepositoryView {
             }
             _ => Err(copy::REFUSAL_TARGET_CHANGED),
         };
+        let resolved = resolved.and_then(|plan| {
+            let integrates = matches!(plan, DropPlan::Integrate { .. });
+            let action = integrates.then_some(WriteAction::Rebase);
+            self.kind().refusal_for(action).map_or(Ok(plan), Err)
+        });
         match resolved {
             Ok(DropPlan::Integrate { source, target }) => {
                 self.spawn_preview(source, target, true, cx)

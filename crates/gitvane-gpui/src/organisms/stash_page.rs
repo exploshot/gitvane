@@ -18,6 +18,7 @@ pub struct StashPage<'a> {
     pub meta: &'a str,
     pub base: &'a str,
     pub drop_prompt: Option<&'a StashDropPrompt>,
+    pub refused: Option<SharedString>,
 }
 
 fn command_button(
@@ -51,18 +52,23 @@ fn drop_confirmation(
         .child(button(ButtonKind::Danger, confirm.id(), confirm.label(), press))
 }
 
-fn action_row(on_command: &ActionHandler<StashCommand>) -> Div {
+fn action_row(refused: Option<&SharedString>, on_command: &ActionHandler<StashCommand>) -> Div {
+    let writing = |kind, command: StashCommand| {
+        let click = action_press_if(refused.is_none(), on_command, command);
+        button(kind, command.id(), command.label(), click)
+            .when_some(refused.cloned(), |button, reason| button.hint(reason))
+    };
     layout::inline(layout::NORMAL)
-        .child(command_button(ButtonKind::Primary, StashCommand::Apply, on_command))
-        .child(command_button(ButtonKind::Secondary, StashCommand::Pop, on_command))
+        .child(writing(ButtonKind::Primary, StashCommand::Apply))
+        .child(writing(ButtonKind::Secondary, StashCommand::Pop))
         .child(command_button(ButtonKind::Secondary, StashCommand::CopyPatch, on_command))
-        .child(command_button(ButtonKind::Danger, StashCommand::AskDrop, on_command))
+        .child(writing(ButtonKind::Danger, StashCommand::AskDrop))
 }
 
 fn header(view: &StashPage<'_>, on_command: &ActionHandler<StashCommand>) -> Div {
     let actions = match view.drop_prompt {
         Some(prompt) => drop_confirmation(view.reference, prompt, on_command),
-        None => action_row(on_command),
+        None => action_row(view.refused.as_ref(), on_command),
     };
     v_flex()
         .debug_selector(|| STASH_PAGE_SELECTOR.to_owned())

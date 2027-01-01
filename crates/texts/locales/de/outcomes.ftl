@@ -38,3 +38,7 @@ kept-content = { $sources }: Inhalt, der nicht geprüft werden konnte, bleibt in
 kept-protected-pack = { $path }, das eine .keep-Datei vor dem Neupacken schützt
 kept-partial-clone-pack = { $path }, das vom Remote eines Partial Clone stammt
 kept-other-repository = { $path }, dem Objektspeicher eines anderen Repositorys
+jujutsu-describes = In einem Jujutsu-Repository beschreibt das den aktuellen Commit (@). Der Commit davor bleibt, wie er ist.
+jujutsu-left-out = Zu groß, deshalb nicht im Commit: { $files }
+jujutsu-stays-out = Nicht versionierte Dateien kommen nicht in den Commit: Sie sind zu groß, oder deine jj-Einstellungen lassen sie aus.
+jujutsu-not-shown = Größer als { $megabytes } MB, deshalb wird der Inhalt nicht gezeigt.

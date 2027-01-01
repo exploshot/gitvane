@@ -246,6 +246,7 @@ impl RepositoryView {
             staged,
             remaining: self.composer.summary_remaining(self.subject_limit),
             committing: self.shown().committing(),
+            jujutsu: self.kind() == RepositoryKind::Jujutsu,
             amend,
             amend_available: head.is_some(),
             amend_moved: self.composer.amend_state(head) == AmendState::Moved,

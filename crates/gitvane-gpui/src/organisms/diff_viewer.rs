@@ -565,7 +565,7 @@ fn row(
             let content = gpui_base::v_flex()
                 .gap_2()
                 .px(px(theme::SPACE_16_PX))
-                .child(muted_text(notice.line))
+                .child(muted_text(notice.line.clone()))
                 .children(lfs_row(notice.old.as_ref(), "old", model, props))
                 .children(lfs_row(notice.new.as_ref(), "new", model, props));
             block_slice(index, *slice, theme::DIFF_BINARY_BLOCK_ROWS, content).into_any_element()

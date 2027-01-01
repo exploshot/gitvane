@@ -38,3 +38,7 @@ kept-content = { $sources }: content that could not be checked stays in { $place
 kept-protected-pack = { $path }, which a .keep file protects from repacking
 kept-partial-clone-pack = { $path }, which came from the remote of a partial clone
 kept-other-repository = the alternate object store { $path }, which belongs to another repository
+jujutsu-describes = In a Jujutsu repository this describes the current commit (@); the commit before it stays as it is.
+jujutsu-left-out = Too large, so not in the commit: { $files }
+jujutsu-stays-out = Untracked files stay out of the commit: they are too large, or your jj settings leave them out.
+jujutsu-not-shown = Larger than { $megabytes } MB, so the content is not shown.

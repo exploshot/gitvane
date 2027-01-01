@@ -434,6 +434,10 @@ pub fn in_progress_operations(repo_path: &str) -> Result<InProgressOperations, E
     })
 }
 
+pub fn paused_merge(repo_path: &str) -> Result<Option<MergeState>, Error> {
+    merge_state(&open_repository(repo_path)?)
+}
+
 fn merge_state(repo: &Repository) -> Result<Option<MergeState>, Error> {
     if repo.state() != RepositoryState::Merge {
         return Ok(None);

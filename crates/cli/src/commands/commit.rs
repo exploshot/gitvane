@@ -20,7 +20,7 @@ use workspace_runtime::reads::ReadOperation;
 const COMMAND: &str = "commit";
 const MESSAGE_HELP: &str =
     "Commit message; required unless --amend, which keeps the old one, or --suggest";
-const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit";
+const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit; in a Jujutsu repository, describe the current commit (@)";
 const AUTHOR_HELP: &str = "Write the commit with this author, as Name <mail>";
 const RESET_AUTHOR_HELP: &str = "Take over the author: your own identity and the time of now";
 const AUTHOR_FORM: &str = "write the author as Name <mail>";

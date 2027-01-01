@@ -828,6 +828,15 @@ impl DiffFile {
         new.or(old).zip(old.or(new))
     }
 
+    pub fn unread_reason(&self) -> Option<&str> {
+        let unread = self.hunks.is_empty()
+            && !self.binary
+            && !self.content_unchanged
+            && self.old_blob.is_none()
+            && self.new_blob.is_none();
+        self.context_unavailable_reason.as_deref().filter(|_| unread)
+    }
+
     pub fn has_provider_line_numbers(&self) -> bool {
         let pointer_lines = self.binary && !self.hunks.is_empty();
         pointer_lines

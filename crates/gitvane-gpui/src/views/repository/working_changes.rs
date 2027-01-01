@@ -448,6 +448,15 @@ impl RepositoryView {
     }
 
     fn report_stage_warnings(&mut self, results: &[MutationResult], cx: &mut Context<Self>) {
+        for result in results {
+            if let MutationResult::CreateCommit(outcome) | MutationResult::AmendCommit(outcome) =
+                result
+                && let Some(left_out) = &outcome.stderr
+                && self.kind() == RepositoryKind::Jujutsu
+            {
+                self.warn(left_out.trim_end(), None, cx);
+            }
+        }
         let lines: Vec<String> = results
             .iter()
             .filter_map(|result| match result {

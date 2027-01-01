@@ -4,22 +4,27 @@ use std::sync::OnceLock;
 use engine_git::GitEnvironmentPolicy;
 use engine_jujutsu::{
     Checkpoint, JujutsuChange, JujutsuChangedFile, JujutsuComparison, JujutsuRepository,
+    MAX_FILE_BYTES,
 };
 use engine_shared::JUJUTSU_DIRECTORY;
-use shared_errors::Error;
+use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{
     AmendedAuthor, CheckoutOutcome, CommitIdentity, CommitMarks, CommitNode, CommitOutcome,
     CommitRequest, DiffFile, DiffFileStats, DiffTarget, RepositoryStatus, SwitchChangesChoice,
     SwitchWithChangesOutcome,
 };
 use store::jujutsu_index::JujutsuIndex;
+use texts::copy;
 
 use crate::app_data::{DataDirectory, app_data_dir};
-use crate::foreign_diff::{DiffBudget, diff_file, stats_of};
+use crate::foreign_diff::{DiffBudget, diff_file, empty_diff_file, stats_of};
 use crate::lease_gate::repository_str;
 use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 use crate::repository_scope::RepositoryAdmission;
+
+const PARENT_SUFFIX: char = '-';
+const BYTES_PER_MEGABYTE: usize = 1024 * 1024;
 
 static INDEX_HOME: OnceLock<DataDirectory> = OnceLock::new();
 
@@ -78,7 +83,11 @@ pub(crate) fn write(
     };
     let changed =
         JujutsuRepository::open_to_write(root, identity.as_ref())?.change(&change, checkpoint)?;
-    let committed = CommitOutcome { commit_oid: changed.commit, stdout: None, stderr: None };
+    let left_out = (!changed.left_out.is_empty())
+        .then(|| format!("{}\n", copy::jujutsu_left_out(changed.left_out.join(", "))));
+    let renamed = matches!(change, JujutsuChange::Describe { .. })
+        .then(|| format!("{}\n", copy::JUJUTSU_DESCRIBES));
+    let committed = CommitOutcome { commit_oid: changed.commit, stdout: renamed, stderr: left_out };
     let checkout = CheckoutOutcome {
         head_oid: Some(changed.working_copy),
         branch_name: None,
@@ -137,6 +146,7 @@ enum Answer {
 }
 
 struct JujutsuReads<'a> {
+    path: &'a str,
     repository: JujutsuRepository,
     checkpoint: Checkpoint<'a>,
 }
@@ -147,18 +157,19 @@ pub fn colocated(root: &Path) -> Result<Option<JujutsuRepository>, Error> {
     {
         return Ok(None);
     }
-    let path = root
-        .to_str()
-        .ok_or_else(|| Error::RepositoryPathUnavailable { path: root.to_path_buf() })?;
-    let metadata = engine_git::repository_metadata(path)?;
+    let metadata = engine_git::repository_metadata(path_of(root)?)?;
     let index = JujutsuIndex::lease(&index_home()?, root)?;
     let repository = JujutsuRepository::open(root, index.path())?;
     Ok(repository.keeps_commits_in(metadata.common())?.then_some(repository))
 }
 
+fn path_of(root: &Path) -> Result<&str, Error> {
+    root.to_str().ok_or_else(|| Error::RepositoryPathUnavailable { path: root.to_path_buf() })
+}
+
 pub fn unnamed_heads(root: &Path) -> Result<Vec<String>, Error> {
     Ok(match colocated(root)? {
-        Some(repository) => repository.heads_without_reference(),
+        Some(repository) => repository.heads_without_reference()?,
         None => Vec::new(),
     })
 }
@@ -169,7 +180,11 @@ pub(crate) fn status(
     git: impl FnOnce() -> Result<RepositoryStatus, Error>,
 ) -> Result<RepositoryStatus, Error> {
     match colocated(root)? {
-        Some(repository) => Ok(repository.status(checkpoint)?.status),
+        Some(repository) => {
+            let mut status = repository.status(checkpoint)?.status;
+            status.merge_state = engine_git::paused_merge(path_of(root)?)?;
+            Ok(status)
+        }
         None => git(),
     }
 }
@@ -186,7 +201,7 @@ pub(crate) fn read(
     let Some(repository) = colocated(root)? else {
         return git(operation);
     };
-    let reads = JujutsuReads { repository, checkpoint };
+    let reads = JujutsuReads { path: path_of(root)?, repository, checkpoint };
     match reads.answer(operation)? {
         Answer::Own(result) => Ok(result),
         Answer::Git(operation) => reads.completed(operation, git),
@@ -325,9 +340,38 @@ impl JujutsuReads<'_> {
     }
 
     fn commit_id(&self, revision: &str) -> Result<Option<String>, Error> {
-        match self.repository.revision(revision) {
+        let name = revision.trim_end_matches(PARENT_SUFFIX);
+        let here = name == engine_jujutsu::WORKING_COPY_REVISION;
+        if !here && let Some(id) = self.commit_git_names(revision)? {
+            return Ok(Some(id));
+        }
+        let parents = &revision[name.len()..];
+        let base = match parents.strip_prefix(PARENT_SUFFIX) {
+            Some(further) if here => self.repository.moved_git_head()?.map(|head| (head, further)),
+            Some(_) => self.commit_git_names(name)?.map(|id| (id, parents)),
+            None => None,
+        };
+        let revision = match base {
+            Some((id, "")) => return Ok(Some(id)),
+            Some((id, parents)) => format!("{id}{parents}"),
+            None => revision.to_owned(),
+        };
+        match self.repository.revision(&revision) {
             Ok(found) => Ok(Some(found.commit.sha)),
             Err(Error::RevisionNotFound { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn commit_git_names(&self, name: &str) -> Result<Option<String>, Error> {
+        match engine_git::resolve_revision(self.path, name) {
+            Ok(id) => Ok(Some(id)),
+            Err(
+                Error::RevisionNotFound { .. }
+                | Error::RevisionNotCommit { .. }
+                | Error::RevisionInvalid { .. }
+                | Error::RevisionAmbiguous { .. },
+            ) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -398,7 +442,16 @@ impl JujutsuReads<'_> {
     ) -> Result<Vec<DiffFile>, Error> {
         let budget = DiffBudget::new(self.checkpoint);
         self.changed(target, wanted, |comparison, file| {
-            let contents = comparison.contents(&file.summary)?;
+            let contents = match comparison.contents(&file.summary) {
+                Ok(contents) => contents,
+                Err(Error::Jujutsu { refusal: JujutsuRefusal::TooLarge, .. }) => {
+                    let mut unread = empty_diff_file(file.summary);
+                    unread.context_unavailable_reason =
+                        Some(copy::jujutsu_not_shown(MAX_FILE_BYTES / BYTES_PER_MEGABYTE));
+                    return Ok(unread);
+                }
+                Err(error) => return Err(error),
+            };
             let sides = [contents.before.as_deref(), contents.after.as_deref()];
             diff_file(file.summary, sides, &budget)
         })

@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JujutsuRefusal {
     FilesInTheWay,
+    GitPaused,
     OtherIndex,
     Published,
     StaleWorkingCopy,
@@ -13,6 +14,9 @@ impl std::fmt::Display for JujutsuRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::FilesInTheWay => "this commit brings files that lie here untracked; move them first",
+            Self::GitPaused => {
+                "Git stopped here in the middle of an action; finish or stop it with Git first"
+            }
             Self::OtherIndex => "another version of jj works on this repository; GitVane only reads it",
             Self::Published => "this commit is already published and stays as it is",
             Self::StaleWorkingCopy => {

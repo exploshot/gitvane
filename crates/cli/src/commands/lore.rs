@@ -127,15 +127,6 @@ fn show(
     if !no_patch {
         text.push_str("\n\n");
         text.push_str(&views::diff_patch(&files, false));
-        for file in &files {
-            let path = match (&file.new_path, &file.old_path) {
-                (Some(path), _) | (None, Some(path)) => path,
-                (None, None) => continue,
-            };
-            if let Some(reason) = &file.context_unavailable_reason {
-                text.push_str(&views::sanitized_line([path, reason]));
-            }
-        }
     }
     let data = ShowResult { commit, mark: None, files, stats: Vec::new(), text: None };
     Output::new(SHOW_COMMAND, &OperationResult { operation: SHOW_COMMAND, data }, text)

@@ -124,6 +124,10 @@ fn render_file(file: &DiffFile, lfs_notice: bool) -> String {
         output.push_str(BINARY_NOTICE);
         return output;
     }
+    if let Some(reason) = file.unread_reason() {
+        output.push_str(&format!("{}\n", sanitize(reason)));
+        return output;
+    }
     let old_side = side(OLD_PREFIX, &old_name, file.status == DiffFileStatus::Added);
     let new_side = side(NEW_PREFIX, &new_name, file.status == DiffFileStatus::Deleted);
     output.push_str(&format!("--- {old_side}\n+++ {new_side}\n"));

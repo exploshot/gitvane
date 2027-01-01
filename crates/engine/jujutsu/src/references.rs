@@ -52,12 +52,24 @@ impl JujutsuRepository {
         })
     }
 
-    pub fn heads_without_reference(&self) -> Vec<String> {
+    pub fn heads_without_reference(&self) -> Result<Vec<String>, Error> {
         let view = self.repo.view();
-        let local = view.local_bookmarks().map(|(_, target)| target);
-        let remote = view.all_remote_bookmarks().map(|(_, remote)| &remote.target);
-        let named: HashSet<&CommitId> =
-            local.chain(remote).filter_map(|target| target.as_normal()).collect();
+        let local = view
+            .local_bookmarks()
+            .map(|(name, target)| (format!("{BOOKMARKS}{}", name.as_str()), target));
+        let remote = view.all_remote_bookmarks().map(|(symbol, remote)| {
+            let name = remote_name(symbol.remote.as_str(), symbol.name);
+            (format!("{REMOTE_BOOKMARKS}{name}"), &remote.target)
+        });
+        let mut named = HashSet::new();
+        for (reference, target) in local.chain(remote) {
+            if let Some(id) = target.as_normal()
+                && view.heads().contains(id)
+                && !self.moved_in_git(&reference)?
+            {
+                named.insert(id);
+            }
+        }
         let root = self.repo.store().root_commit_id();
         let mut heads: Vec<String> = view
             .heads()
@@ -66,7 +78,7 @@ impl JujutsuRepository {
             .map(|id| id.hex())
             .collect();
         heads.sort_unstable();
-        heads
+        Ok(heads)
     }
 
     async fn compare_with_upstream(

@@ -117,3 +117,4 @@ release-target-replaced = { $branch } enthält das Release auf dem Server in ein
 release-target-not-merged = { $branch } steht auf dem Server bei { $found }, ohne den veröffentlichten Commit { $released }. Merge das Release dort zuerst.
 release-too-many-commits = Mit { $ref_name } würden { $total } Commits diesen Computer verlassen. Führe zuerst einen Fetch oder Push aus.
 jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioniert liegen. Verschiebe sie zuerst: { $files }
+jujutsu-git-paused = Git steckt hier mitten in einer Aktion ({ $action }). Schließe sie zuerst mit Git ab oder brich sie ab.

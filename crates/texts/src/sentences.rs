@@ -137,6 +137,9 @@ pub fn of(error: &Error) -> Option<String> {
         Error::Jujutsu { refusal: JujutsuRefusal::FilesInTheWay, detail } => {
             german::jujutsu_files_in_the_way(detail)
         }
+        Error::Jujutsu { refusal: JujutsuRefusal::GitPaused, detail } => {
+            german::jujutsu_git_paused(detail)
+        }
         Error::SigningFailed { detail, program, .. } => german::signing_failed(program, detail),
         Error::ProgramMissing { configured_by, program, .. } => {
             german::program_missing(program, configured_by)

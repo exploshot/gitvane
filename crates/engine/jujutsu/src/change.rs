@@ -5,16 +5,17 @@ use std::path::Path;
 use jj_lib::commit::Commit;
 use jj_lib::default_backend_factories::default_backend_factories;
 use jj_lib::git::{self, GitImportOptions};
-use jj_lib::git_backend::{GitBackend, GitRepoAtWorkdirError};
+use jj_lib::git_backend::GitBackend;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, RemoteRefSymbol, WorkspaceNameBuf};
 use jj_lib::repo::{MutableRepo, Repo as _};
-use jj_lib::working_copy::LockedWorkingCopy;
+use jj_lib::working_copy::{LockedWorkingCopy, SnapshotStats, UntrackedReason};
 use jj_lib::workspace::WorkingCopyFreshness;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::CommitIdentity;
 
+use crate::beside_git::unreadable_git;
 use crate::history::HEAD_REVISION;
 use crate::read::{contained, refused, unreadable};
 use crate::references::REMOTE_BOOKMARKS;
@@ -27,7 +28,6 @@ const INDEX_VERSION: u32 = 6;
 const INDEX_OF_ANOTHER_VERSION: &str = "the commit index has another version";
 const BEHIND: &str = "the working copy is behind the operation log";
 const TRUNKS: [&str; 3] = ["main", "master", "trunk"];
-const VISIBLE_GIT: &str = ".git";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JujutsuChange {
@@ -42,11 +42,17 @@ pub struct JujutsuChanged {
     pub operation: String,
     pub commit: String,
     pub working_copy: String,
+    pub left_out: Vec<String>,
 }
 
 struct Applied {
     commit: Commit,
     description: String,
+}
+
+struct Written {
+    commit: Commit,
+    left_out: Vec<String>,
 }
 
 impl JujutsuRepository {
@@ -73,8 +79,8 @@ impl JujutsuRepository {
             checkpoint()?;
             let outcome = self.changed(locked.as_mut(), change, checkpoint).await;
             let operation = self.repo.op_id().clone();
-            let commit = match outcome {
-                Ok(commit) => commit,
+            let written = match outcome {
+                Ok(written) => written,
                 Err(error) => {
                     locked.finish(operation).await.map_err(unreadable)?;
                     return Err(error);
@@ -85,8 +91,9 @@ impl JujutsuRepository {
             locked.finish(operation).await.map_err(unreadable)?;
             Ok(JujutsuChanged {
                 operation: self.operation(),
-                commit: commit.id().hex(),
+                commit: written.commit.id().hex(),
                 working_copy: working_copy.id().hex(),
+                left_out: written.left_out,
             })
         })
     }
@@ -111,13 +118,16 @@ impl JujutsuRepository {
         locked: &mut dyn LockedWorkingCopy,
         change: &JujutsuChange,
         checkpoint: Checkpoint<'_>,
-    ) -> Result<Commit, Error> {
-        let beside_git = self.is_beside_git()?;
-        if beside_git {
+    ) -> Result<Written, Error> {
+        let git = self.visible_git()?;
+        let beside_git = git.is_some();
+        if let Some(git) = git {
+            git.require_idle()?;
             self.take_over_git_head(locked).await?;
             self.take_over_git_references().await?;
         }
-        let (folder, _) = self.snapshot(locked).await?;
+        let (folder, seen) = self.snapshot(locked).await?;
+        let left_out = too_large(seen);
         if let JujutsuChange::New { revision } | JujutsuChange::Edit { revision } = change
             && let Err(refusal) = self.require_reachable(change, revision, &folder).await
         {
@@ -139,7 +149,7 @@ impl JujutsuRepository {
             self.require_unpublished(&target).await?;
         }
         if matches!(change, JujutsuChange::Edit { .. }) && target.id() == current.id() {
-            return Ok(current);
+            return Ok(Written { commit: current, left_out });
         }
         if matches!(change, JujutsuChange::New { .. } | JujutsuChange::Edit { .. }) {
             self.require_free_places(&current.tree(), &target.tree()).await?;
@@ -152,22 +162,7 @@ impl JujutsuRepository {
             self.hand_to_git(transaction.repo_mut(), &name, &current).await?;
         }
         self.repo = transaction.commit(applied.description).await.map_err(unreadable)?;
-        Ok(applied.commit)
-    }
-
-    fn is_beside_git(&self) -> Result<bool, Error> {
-        let root = self.workspace.workspace_root();
-        let Some(backend) = self.repo.store().backend_impl::<GitBackend>() else {
-            return Ok(false);
-        };
-        if !root.join(VISIBLE_GIT).exists() {
-            return Ok(false);
-        }
-        match backend.open_git_repo_at_workdir(root) {
-            Ok(_) => Ok(true),
-            Err(GitRepoAtWorkdirError::Unrelated { .. }) => Ok(false),
-            Err(error) => Err(unreadable(error)),
-        }
+        Ok(Written { commit: applied.commit, left_out })
     }
 
     async fn take_over_git_head(
@@ -308,7 +303,7 @@ impl JujutsuRepository {
         let git = backend.git_repo();
         let head = git
             .try_find_reference(format!("{remote}{HEAD_REVISION}").as_str())
-            .map_err(|error| refused(JujutsuRefusal::Unreadable, error.to_string()))?;
+            .map_err(unreadable_git)?;
         let Some(head) = head else {
             return Ok(false);
         };
@@ -354,6 +349,14 @@ async fn apply(
             Applied { commit: target.clone(), description: format!("edit commit {short}") }
         }
     })
+}
+
+fn too_large(seen: SnapshotStats) -> Vec<String> {
+    seen.untracked_paths
+        .into_iter()
+        .filter(|(_, reason)| matches!(reason, UntrackedReason::FileTooLarge { .. }))
+        .map(|(path, _)| path.into_internal_string())
+        .collect()
 }
 
 fn described(message: &str, before: &Commit) -> String {

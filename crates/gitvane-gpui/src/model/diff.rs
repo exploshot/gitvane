@@ -725,7 +725,7 @@ fn file_entry(file: &DiffFile) -> FileEntry {
         path: SharedString::from(current_path(&file.old_path, &file.new_path)),
         status: StatusCode::from(file.status),
         stats: file_stats(file),
-        stats_reason: None,
+        stats_reason: file.unread_reason().map(|reason| SharedString::from(reason.to_owned())),
     }
 }
 
@@ -775,7 +775,7 @@ fn clip_long_lines(rows: &mut [DiffRow], whole: &BTreeSet<(usize, bool, Option<u
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinaryNotice {
-    pub line: &'static str,
+    pub line: SharedString,
     pub old: Option<LfsDownloadTarget>,
     pub new: Option<LfsDownloadTarget>,
 }
@@ -799,7 +799,10 @@ fn binary_row(file: &DiffFile) -> BinaryNotice {
         Some(LfsBlobStatus::Found { .. }) | None => copy::DIFF_BINARY,
     };
     BinaryNotice {
-        line: line.as_str(),
+        line: match file.unread_reason() {
+            Some(reason) => SharedString::from(reason.to_owned()),
+            None => SharedString::from(line),
+        },
         old: lfs_download_target(&file.old_blob, LfsPreviewUse::Text),
         new: lfs_download_target(&file.new_blob, LfsPreviewUse::Text),
     }
@@ -811,6 +814,9 @@ fn file_stats(file: &DiffFile) -> FileStats {
             Some(status) => FileStats::Lfs(status),
             None => FileStats::Binary,
         };
+    }
+    if file.unread_reason().is_some() {
+        return FileStats::Unavailable;
     }
     let count = |origin: DiffLineOrigin| {
         let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
@@ -1147,7 +1153,7 @@ pub fn flatten(
                     before_target: before_target.clone(),
                     after_target: after_target.clone(),
                 }));
-            } else if entry.binary {
+            } else if entry.binary || entry.unread_reason().is_some() {
                 let notice = binary_row(entry);
                 rows.extend(
                     (0..binary_block_rows(entry))

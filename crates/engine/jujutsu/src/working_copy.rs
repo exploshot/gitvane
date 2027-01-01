@@ -100,10 +100,10 @@ impl JujutsuRepository {
             WorkingCopyFreshness::WorkingCopyStale | WorkingCopyFreshness::SiblingOperation
         );
         let (now, left_out) = self.snapshot(locked.as_mut()).await?;
-        let before = if stale {
-            locked.old_tree().clone()
-        } else {
-            commit.parent_tree(self.repo.index()).await.map_err(unreadable)?
+        let before = match self.unseen_git_head()? {
+            _ if stale => locked.old_tree().clone(),
+            Some(head) => self.tree_at(&head).await?,
+            None => commit.parent_tree(self.repo.index()).await.map_err(unreadable)?,
         };
         let untracked =
             left_out.untracked_paths.into_keys().map(|path| path.into_internal_string()).collect();

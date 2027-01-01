@@ -1,7 +1,7 @@
 use std::mem::discriminant;
 
 use futures_util::StreamExt as _;
-use jj_lib::backend::{MergedTreeValue, MergedTreeValueExt as _, TreeValue};
+use jj_lib::backend::{CommitId, MergedTreeValue, MergedTreeValueExt as _, TreeValue};
 use jj_lib::conflicts::{
     ConflictMarkerStyle, ConflictMaterializeOptions, MaterializedTreeValue,
     materialize_merge_result_to_bytes, materialize_tree_value,
@@ -18,6 +18,7 @@ use jj_lib::store::Store;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{DiffFileStatus, DiffFileSummary, DiffTarget};
 
+use crate::beside_git::unreadable_git;
 use crate::read::{contained, refused, unreadable};
 use crate::{Checkpoint, JujutsuRepository};
 
@@ -76,7 +77,7 @@ impl JujutsuRepository {
                     (files.before, files.now)
                 }
                 DiffTarget::TreeToWorkdir { sha } => {
-                    (self.resolve(sha).await?.tree(), self.working_files().await?.now)
+                    (self.tree_named(sha).await?, self.working_files().await?.now)
                 }
                 DiffTarget::IndexToHead | DiffTarget::TreeToIndex { .. } => {
                     return Err(Error::Validation { reason: NO_STAGING_AREA.to_owned() });
@@ -84,6 +85,15 @@ impl JujutsuRepository {
             };
             Ok(JujutsuComparison::without_renames(before, after))
         })
+    }
+
+    async fn tree_named(&self, revision: &str) -> Result<MergedTree, Error> {
+        match CommitId::try_from_hex(revision)
+            .filter(|id| id.as_bytes().len() == self.repo.store().commit_id_length())
+        {
+            Some(id) => self.tree_at(&id).await,
+            None => Ok(self.resolve(revision).await?.tree()),
+        }
     }
 
     pub fn file_at(&self, revision: &str, path: &str) -> Result<Option<Vec<u8>>, Error> {
@@ -203,9 +213,7 @@ fn require_small(store: &Store, path: &RepoPath, value: &MergedTreeValue) -> Res
         };
         let mut id = git.object_hash().null();
         id.as_mut_slice().copy_from_slice(bytes);
-        let header = git
-            .find_header(id)
-            .map_err(|error| refused(JujutsuRefusal::Unreadable, error.to_string()))?;
+        let header = git.find_header(id).map_err(unreadable_git)?;
         length = length.saturating_add(header.size());
     }
     require_length(path, length)

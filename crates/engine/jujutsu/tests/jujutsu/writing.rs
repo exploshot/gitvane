@@ -6,10 +6,12 @@ use engine_jujutsu::{JujutsuChange, JujutsuChanged, JujutsuRepository};
 use jj_lib::commit::Commit;
 use jj_lib::object_id::ObjectId as _;
 use shared_errors::{Error, JujutsuRefusal};
-use shared_types::CommitIdentity;
+use shared_types::{CommitIdentity, WorkingTreeStatus};
 
 const LOCAL_FILE: &str = ".env";
 const NOTE: &str = "note";
+const LARGE_FILE: &str = "large";
+const MAX_NEW_FILE_BYTES: usize = 1024 * 1024;
 const UNSAVED: &str = "unsaved";
 const OPERATIONS: &str = ".jj/repo/op_store/operations";
 const OPERATION_HEADS: &str = ".jj/repo/op_heads/heads";
@@ -210,4 +212,26 @@ fn an_index_of_another_version_refuses_writing() {
     let refusal = write(root, &describe).unwrap_err();
     assert!(matches!(refusal, Error::Jujutsu { refusal: JujutsuRefusal::OtherIndex, .. }));
     assert_eq!(operations(root), before);
+}
+
+#[test]
+fn a_new_file_too_large_for_the_commit_is_named_and_stays_in_the_folder() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    fixture.commit("First");
+    fixture.write(NOTE, "two\n");
+    fixture.write(LARGE_FILE, &"x".repeat(MAX_NEW_FILE_BYTES + 1));
+    let root = fixture.root();
+    let commit = JujutsuChange::Commit { message: "Second".to_owned(), author: identity() };
+    assert_eq!(write(root, &commit).unwrap().left_out, [LARGE_FILE]);
+
+    assert_eq!(open(root).file_at("@-", LARGE_FILE).unwrap(), None);
+    let status = open(root).status(&|| Ok(())).unwrap().status;
+    let [left] = status.entries.as_slice() else {
+        panic!("{:?}", status.entries);
+    };
+    assert_eq!(
+        (left.path.as_str(), left.worktree_status),
+        (LARGE_FILE, WorkingTreeStatus::Untracked)
+    );
 }

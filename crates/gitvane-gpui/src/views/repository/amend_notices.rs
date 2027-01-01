@@ -5,7 +5,7 @@ use super::coupling::COUPLING_MESSAGE_GROUP;
 use super::{REPOSITORY_UNAVAILABLE_GROUP, RepositoryView};
 use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity};
-use crate::model::{AmendState, ConsequenceRead, Notice};
+use crate::model::{AmendState, ConsequenceRead, Notice, RepositoryKind};
 
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
 pub(super) const MESSAGE_INSIGHTS_NOTICE_GROUP: &str = "composer-message-insights";
@@ -94,7 +94,12 @@ impl RepositoryView {
         let notices = match state {
             AmendState::Off => Vec::new(),
             AmendState::Current => {
-                vec![Notice::line(MessageSeverity::Warning, copy::COMPOSER_AMEND_WARNING)]
+                let line = if self.kind() == RepositoryKind::Jujutsu {
+                    copy::JUJUTSU_DESCRIBES
+                } else {
+                    copy::COMPOSER_AMEND_WARNING
+                };
+                vec![Notice::line(MessageSeverity::Warning, line)]
             }
             AmendState::Unknown => {
                 vec![Notice::line(MessageSeverity::Error, copy::COMPOSER_AMEND_HEAD_UNKNOWN)]

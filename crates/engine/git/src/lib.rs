@@ -501,7 +501,7 @@ pub use status::{
     MAX_STATUS_SNAPSHOT_PATHS, OpenSequence, STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot,
     get_refreshing_repository_status, get_repository_status, get_repository_status_with_checkpoint,
     get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths, in_progress_operations,
-    status_of_named_paths,
+    paused_merge, status_of_named_paths,
 };
 pub use submodules::{
     add_submodule, checkout_submodule_commit, init_submodule, inspect_submodule, list_submodules,

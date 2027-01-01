@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use jj_lib::commit::Commit;
 use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
+use jj_lib::git;
 use jj_lib::gitignore::GitIgnoreFile;
 use jj_lib::matchers::{EverythingMatcher, NothingMatcher};
 use jj_lib::op_store::RefTarget;
@@ -82,8 +83,14 @@ impl Fixture {
                 .write()
                 .await
                 .unwrap();
-            change.repo_mut().check_out(name, &commit).await.unwrap();
+            let working_copy = change.repo_mut().check_out(name.clone(), &commit).await.unwrap();
             change.repo_mut().rebase_descendants().await.unwrap();
+            if self.root().join(".git").exists() {
+                let root = self.workspace.workspace_root();
+                git::reset_head(change.repo_mut(), &name, root, (None, &working_copy))
+                    .await
+                    .unwrap();
+            }
             self.repo = change.commit(description).await.unwrap();
             locked.finish(self.repo.op_id().clone()).await.unwrap();
             commit

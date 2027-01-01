@@ -81,6 +81,10 @@ pub fn render(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, 
         copy::COMMON_PATH_HEADER.as_str(),
     ];
     output.push_str(&render_table(&copy::COMMON_CHANGES, headers, rows));
+    let untracked = |entry: &StatusEntry| entry.worktree_status == WorkingTreeStatus::Untracked;
+    if status.jujutsu && status.entries.iter().any(untracked) {
+        output.push_str(&format!("{}\n", copy::JUJUTSU_STAYS_OUT));
+    }
     Ok(output)
 }
 

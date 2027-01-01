@@ -342,7 +342,12 @@ fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
                 WorkingTreeStatus::Untracked => WorkingGroup::Untracked,
                 _ => WorkingGroup::Unstaged,
             };
-            rows.push(row(group, &entry.path, &None, code));
+            let mut row = row(group, &entry.path, &None, code);
+            if status.jujutsu && group == WorkingGroup::Untracked {
+                row.entry.stats = FileStats::Unavailable;
+                row.entry.stats_reason = Some(SharedString::from(copy::JUJUTSU_STAYS_OUT));
+            }
+            rows.push(row);
         }
     }
     rows.sort_by_key(|row| (row.group.section() as u8, row.group as u8));
@@ -495,6 +500,7 @@ impl WorkingTreeModel {
         for row in &mut self.source {
             if std::mem::discriminant(&row.group.diff_target()) != std::mem::discriminant(target)
                 || only.is_some_and(|only| !only.contains(&row.path))
+                || (self.jujutsu && row.group == WorkingGroup::Untracked)
             {
                 continue;
             }
@@ -892,7 +898,12 @@ impl WorkingTreeModel {
     }
 
     pub fn staged_count(&self) -> usize {
-        self.source.iter().filter(|row| self.jujutsu || row.group == WorkingGroup::Staged).count()
+        let counted = |group| match group {
+            WorkingGroup::Staged => true,
+            WorkingGroup::Untracked => false,
+            WorkingGroup::Unstaged | WorkingGroup::Conflicted => self.jujutsu,
+        };
+        self.source.iter().filter(|row| counted(row.group)).count()
     }
 
     pub fn select(&mut self, index: usize) -> Option<&WorkingRow> {

@@ -30,6 +30,7 @@ use workspace_runtime::repository_scope::{
 
 const NOTE: &str = "note";
 const EXTRA: &str = "extra";
+const KEPT_COMMITS: &str = "refs/jj/keep/";
 const PUBLISHED_BRANCH: &str = "refs/remotes/origin/develop";
 const PUBLISHED_HEAD: &str = "refs/remotes/origin/HEAD";
 
@@ -293,6 +294,14 @@ async fn a_commit_takes_the_folder_and_what_git_did_meanwhile() {
     let outside = git.commit(Some("HEAD"), &author, &author, "By Git", &tree, &[&parent]).unwrap();
     fixture.write(NOTE, "two\n");
 
+    let status = opened.read(ReadOperation::Status {}).await.unwrap().into_status().unwrap();
+    let paths = status.entries.iter().map(|entry| entry.path.as_str()).collect::<Vec<_>>();
+    assert_eq!(paths, [NOTE]);
+    for name in ["@-", "HEAD"] {
+        assert_eq!(opened.resolve(name).await.unwrap(), outside.to_string(), "{name}");
+    }
+    assert!(git.find_reference(&format!("{KEPT_COMMITS}{outside}")).is_err());
+
     let request = commit_request("Second");
     let outcome = opened.write(MutationOperation::CreateCommit { request }).await;
     let MutationResult::CreateCommit(written) = outcome.unwrap() else {
@@ -311,6 +320,62 @@ async fn a_commit_takes_the_folder_and_what_git_did_meanwhile() {
     let refused = opened.write(edit).await.unwrap_err();
     assert!(matches!(refused, Error::Jujutsu { refusal: JujutsuRefusal::Published, .. }));
     assert_eq!(opened.resolve("@-").await.unwrap(), written.commit_oid);
+}
+
+#[tokio::test]
+async fn a_paused_git_action_is_shown_and_survives_a_refused_write() {
+    for (action, mark) in [("merge", "MERGE_HEAD"), ("rebase", "rebase-merge")] {
+        let mut fixture = Fixture::beside_git();
+        fixture.write(NOTE, "one\n");
+        fixture.commit("First");
+        let opened = Opened::new(fixture.root());
+        fixture.write(NOTE, "two\n");
+        let request = commit_request("Second");
+        opened.write(MutationOperation::CreateCommit { request }).await.unwrap();
+        let git = git2::Repository::open(fixture.root()).unwrap();
+        let head = git.head().unwrap().peel_to_commit().unwrap();
+        let first = head.parent(0).unwrap();
+        let author = git2::Signature::now("Ada", "ada@example.com").unwrap();
+        let tree = first.tree().unwrap();
+        let other = git.commit(None, &author, &author, "Other", &tree, &[&first]).unwrap();
+        let other = git.find_annotated_commit(other).unwrap();
+        if action == "merge" {
+            git.merge(&[&other], None, None).unwrap();
+        } else {
+            let onto = git.find_annotated_commit(head.id()).unwrap();
+            git.rebase(Some(&other), Some(&onto), None, None).unwrap();
+        }
+        assert!(git.path().join(mark).exists());
+
+        let request = commit_request("Third");
+        let refused = opened.write(MutationOperation::CreateCommit { request }).await;
+        assert!(matches!(
+            refused,
+            Err(Error::Jujutsu { refusal: JujutsuRefusal::GitPaused, detail }) if detail == action
+        ));
+        assert!(git.path().join(mark).exists());
+        let status = opened.read(ReadOperation::Status {}).await.unwrap().into_status().unwrap();
+        assert_eq!(status.merge_state.is_some(), action == "merge");
+    }
+}
+
+#[tokio::test]
+async fn one_file_too_large_to_compare_leaves_the_others_readable() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    fixture.write("large", "small\n");
+    fixture.commit("First");
+    fixture.write(NOTE, "two\n");
+    fixture.write("large", &"x".repeat(engine_jujutsu::MAX_FILE_BYTES + 1));
+    let opened = Opened::new(fixture.root());
+
+    let target = DiffTarget::WorkdirToIndex;
+    let files = opened.read(ReadOperation::Diff { target }).await.unwrap().into_diff().unwrap();
+    let [large, note] = files.as_slice() else {
+        panic!("{files:?}");
+    };
+    assert!(large.unread_reason().is_some());
+    assert_eq!((note.unread_reason(), note.hunks.len()), (None, 1));
 }
 
 #[test]

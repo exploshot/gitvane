@@ -68,6 +68,7 @@ pub struct CommitDock {
     pub staged: usize,
     pub remaining: i64,
     pub committing: bool,
+    pub jujutsu: bool,
     pub amend: bool,
     pub amend_available: bool,
     pub amend_moved: bool,
@@ -179,6 +180,11 @@ fn tab_row(props: &CommitDock, on: &ActionHandler<DockAction>) -> Div {
         .child(tab(COMPOSER_TAB_STASH_ID, copy::COMPOSER_TAB_STASH, DockTab::Stash, props.tab, on))
         .child(div().flex_1());
     let tools = (props.tab == DockTab::Commit).then(|| {
+        let (toggle, hint) = if props.jujutsu {
+            (copy::COMPOSER_DESCRIBE_TOGGLE, copy::JUJUTSU_DESCRIBES)
+        } else {
+            (copy::COMPOSER_AMEND_TOGGLE, copy::COMPOSER_AMEND)
+        };
         let kind = if props.amend { ButtonKind::Pressed } else { ButtonKind::Ghost };
         let amendable = !props.committing && (props.amend_available || props.amend);
         layout::inline(px(theme::SPACE_4_PX))
@@ -186,10 +192,10 @@ fn tab_row(props: &CommitDock, on: &ActionHandler<DockAction>) -> Div {
                 button(
                     kind,
                     COMPOSER_AMEND_ID,
-                    copy::COMPOSER_AMEND_TOGGLE,
+                    toggle,
                     action_press_if(amendable, on, DockAction::Amend),
                 )
-                .hint(copy::COMPOSER_AMEND),
+                .hint(hint),
             )
             .child(hinted_icon_button(
                 COMPOSER_SPLIT_ID,
@@ -489,6 +495,7 @@ fn commit_row(props: &CommitDock, on: &ActionHandler<DockAction>) -> Div {
     let label = match (props.committing, props.amend, props.staged) {
         _ if props.unfinished.is_some() => SharedString::from(copy::COMMON_CONTINUE),
         (true, _, _) => SharedString::from(copy::COMPOSER_COMMITTING),
+        (false, true, _) if props.jujutsu => SharedString::from(copy::COMPOSER_DESCRIBE),
         (false, true, _) => SharedString::from(copy::COMPOSER_AMEND),
         (false, false, 0) => SharedString::from(copy::COMPOSER_NOTHING_STAGED_LABEL),
         (false, false, staged) if props.push_after => {

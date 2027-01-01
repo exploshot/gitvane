@@ -1365,7 +1365,7 @@ impl NodeFacts {
         Ok(NodeState { status, advisories, troubled, licence_gap, license })
     }
 
-    fn help_lines(&self, direct: bool, chain: &[String]) -> Vec<String> {
+    fn help_lines(&self, ecosystem: Ecosystem, direct: bool, chain: &[String]) -> Vec<String> {
         let need = self.need();
         let fix = match need {
             NeedGroup::Unmaintained => Some(copy::DEPENDENCY_HELP_UNMAINTAINED.to_string()),
@@ -1376,7 +1376,7 @@ impl NodeFacts {
             }),
             _ => None,
         };
-        let stays = self.fixed_from.is_some().then(|| self.unfixable()).flatten();
+        let stays = self.fixed_from.as_deref().and_then(|chosen| self.staying(ecosystem, chosen));
         let licence = self
             .licence
             .as_ref()
@@ -1389,12 +1389,12 @@ impl NodeFacts {
         fix.into_iter().chain(stays).chain(licence).chain(through).collect()
     }
 
-    fn unfixable(&self) -> Option<String> {
+    fn staying(&self, ecosystem: Ecosystem, chosen: &str) -> Option<String> {
         let mut open = self
             .findings
             .iter()
             .map(|card| &card.record)
-            .filter(|record| record.fixed_versions.is_empty())
+            .filter(|record| !clears_advisory(ecosystem, record, chosen).is_ok_and(|clears| clears))
             .peekable();
         open.peek()?;
         let unmaintained = open.all(|record| record.notice == Some(AdvisoryNotice::Unmaintained));
@@ -2092,8 +2092,7 @@ fn node_facts(
     };
     let findings = insight.map_or_else(Vec::new, advisory_cards);
     let (facet, risk, shown) = matched;
-    let records =
-        findings.iter().map(|card| &card.record).filter(|record| !record.fixed_versions.is_empty());
+    let records = findings.iter().map(|card| &card.record).filter(|record| has_remedy(record));
     let fixed_from = first_clear_version(node.identity.ecosystem, records, &node.resolved_version)
         .map(str::to_owned);
     NodeFacts {
@@ -2119,6 +2118,15 @@ fn node_facts(
         declared: insight.map(|insight| insight.declared.raw.clone()),
         search: node.identity.name.to_lowercase(),
     }
+}
+
+fn has_remedy(record: &AdvisoryFinding) -> bool {
+    let bounded = record
+        .affected_ranges
+        .iter()
+        .all(|range| range.fixed.is_some() || range.last_affected.is_some());
+    let listed = !record.affected_ranges.is_empty() || !record.affected_versions.is_empty();
+    listed && bounded
 }
 
 pub(super) fn only_unmaintained(findings: &[AdvisoryFinding]) -> bool {
@@ -2495,7 +2503,10 @@ impl DependencyInsightsModel {
 
     pub fn delta_detail_view(&self) -> Option<DependencyDeltaDetailView> {
         let result = self.inventory.result()?;
-        let mut view = result.deltas.get(self.inventory.compare_selected?).map(delta_detail)?;
+        let entry = result.deltas.get(self.inventory.compare_selected?)?;
+        let relation =
+            head_profile(&self.inventory.load, &entry.delta.identity).map(|held| held.relation);
+        let mut view = delta_detail(entry, relation);
         view.facts = self.package_facts();
         if view.facts.as_ref().is_some_and(|facts| !facts.changelog.is_empty()) {
             view.blocks.retain(|(title, _)| *title != copy::DEPENDENCY_DELTA_CHANGELOG_TITLE);
@@ -3466,7 +3477,11 @@ impl DependencyInsightsModel {
                     .filter(|concern| !concern.does_not_fit())
                     .and_then(|concern| licence_reason(held, concern))
             }),
-            help: facts.help_lines(matches!(node.relation, DependencyRelation::Direct), &chain),
+            help: facts.help_lines(
+                node.identity.ecosystem,
+                matches!(node.relation, DependencyRelation::Direct),
+                &chain,
+            ),
             hidden_manifests: total - manifests.len(),
             manifests,
             versions,

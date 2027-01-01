@@ -940,6 +940,13 @@ fn the_fixed_version_is_the_lowest_one_that_clears_every_advisory() {
         advisory("RUSTSEC-2", [("0", "5.19.1"), ("6.0.0", "6.9.0")]),
         advisory("RUSTSEC-3", [("0", "5.19.2"), ("6.0.0", "6.10.0")]),
         AdvisoryFinding {
+            affected_ranges: vec![AdvisoryVersionRange {
+                kind: AdvisoryRangeKind::Semver,
+                introduced: "0".to_owned(),
+                fixed: None,
+                last_affected: None,
+                limit: None,
+            }],
             fixed_versions: Vec::new(),
             notice: Some(AdvisoryNotice::Unmaintained),
             ..advisory("RUSTSEC-4", [("0", "9.0.0"), ("10.0.0", "10.1.0")])

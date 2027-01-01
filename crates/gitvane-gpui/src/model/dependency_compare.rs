@@ -177,7 +177,7 @@ fn rank_of(profile: Option<DeltaProfile>, delta: &DependencyDelta) -> (NeedGroup
             (profile.need, profile.risk, profile.cell.status)
         });
     let need = match delta_state(need, status, delta).0 {
-        NeedGroup::NotChecked | NeedGroup::Fine if delta.from.is_none() => NeedGroup::Added,
+        NeedGroup::Fine if delta.from.is_none() => NeedGroup::Added,
         need => need,
     };
     (need, risk)
@@ -315,10 +315,13 @@ fn version_lines(version: Option<&str>) -> Vec<String> {
     vec![version.map_or_else(|| symbols::DEPENDENCY_CELL_EMPTY.to_owned(), str::to_owned)]
 }
 
-pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
+pub fn delta_detail(
+    entry: &ClassifiedDelta,
+    relation: Option<RelationFacet>,
+) -> DependencyDeltaDetailView {
     let delta = &entry.delta;
     let mut blocks = if entry.kind == DeltaKind::Added {
-        arrival_blocks(delta)
+        arrival_blocks(delta, relation)
     } else {
         vec![
             (copy::COMMON_BASE.as_str(), version_lines(delta.from.as_deref())),
@@ -351,7 +354,10 @@ pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
     }
 }
 
-fn arrival_blocks(delta: &DependencyDelta) -> Vec<(&'static str, Vec<String>)> {
+fn arrival_blocks(
+    delta: &DependencyDelta,
+    relation: Option<RelationFacet>,
+) -> Vec<(&'static str, Vec<String>)> {
     let license = delta.license.as_ref();
     let after = license.and_then(|license| license.after.as_deref());
     let named = licence_label(after, None).or_else(|| after.map(str::to_owned));
@@ -359,14 +365,14 @@ fn arrival_blocks(delta: &DependencyDelta) -> Vec<(&'static str, Vec<String>)> {
     let hops: Vec<&str> =
         license.into_iter().flat_map(|license| &license.through).map(|hop| &*hop.name).collect();
     let way = if hops.is_empty() {
-        copy::dependency_why_direct(manifest)
+        (relation == Some(RelationFacet::Direct)).then(|| copy::dependency_why_direct(manifest))
     } else {
         let arrow = format!(" {} ", symbols::ARROW);
-        format!("{manifest}{arrow}{}", hops.join(&arrow))
+        Some(format!("{manifest}{arrow}{}", hops.join(&arrow)))
     };
     vec![
         (copy::COMMON_LICENCE.as_str(), named.into_iter().collect()),
-        (copy::DEPENDENCY_WHY_TITLE.as_str(), vec![way]),
+        (copy::DEPENDENCY_WHY_TITLE.as_str(), way.into_iter().collect()),
     ]
 }
 

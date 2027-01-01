@@ -232,3 +232,5 @@ Crates.io archive SHA-256:
 Remove a local patch only when an upstream release provides equivalent behavior
 and the corresponding transport regression checks pass. Keep the remaining
 patches and their bindings until their upstream equivalents are available too.
+
+`ConfigEntry::origin_path` names the file a configuration value was read from.

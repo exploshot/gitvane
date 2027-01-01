@@ -624,6 +624,15 @@ impl<'cfg> ConfigEntry<'cfg> {
         ConfigLevel::from_raw(unsafe { (*self.raw).level })
     }
 
+    /// The file this entry was read from.
+    pub fn origin_path(&self) -> Option<&str> {
+        let raw = unsafe { (*self.raw).origin_path };
+        if raw.is_null() {
+            return None;
+        }
+        unsafe { std::ffi::CStr::from_ptr(raw) }.to_str().ok()
+    }
+
     /// Depth of includes where this variable was found
     pub fn include_depth(&self) -> u32 {
         unsafe { (*self.raw).include_depth as u32 }

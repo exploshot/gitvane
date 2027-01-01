@@ -251,8 +251,8 @@ pub fn signing_effective(effective: &SourcedSigningValue) -> String {
         None => COMMON_NOT_SET.as_str(),
     };
     let source = match &effective.level {
-        Some(level) => level.as_str(),
-        None => COMMON_DEFAULT_STANDARD.as_str(),
+        Some(level) => super::home_relative(level),
+        None => COMMON_DEFAULT_STANDARD.as_str().to_owned(),
     };
     format!("{value} ({source})")
 }

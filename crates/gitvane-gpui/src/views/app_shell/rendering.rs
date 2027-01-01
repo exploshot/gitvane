@@ -211,6 +211,7 @@ impl Render for AppShell {
                 }))
                 .show()
         });
+        let identity_overlay = self.commit_identity_overlay(cx);
         let sign_in = self.settings.as_ref().map(|view| view.read(cx).sign_in_window());
         gpui_base::v_flex()
             .relative()
@@ -300,11 +301,9 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &crate::messages::OpenSandboxingSettings, _, cx| {
                 this.open_settings(SettingsDestination::Category(SettingCategory::Sandboxing), cx)
             }))
-            .on_action(cx.listener(
-                |this, _: &crate::messages::OpenCommitIdentitySettings, _, cx| {
-                    this.open_settings(SettingsDestination::Category(SettingCategory::Git), cx)
-                },
-            ))
+            .on_action(cx.listener(|this, _: &crate::messages::AskCommitIdentity, _, cx| {
+                this.open_commit_identity(cx)
+            }))
             .on_action(cx.listener(|this, _: &ShowRepository, _, cx| {
                 this.run_action(PaletteAction::Repository, cx)
             }))
@@ -503,6 +502,7 @@ impl Render for AppShell {
             .children(self.updates.clone())
             .children(lfs_consent)
             .child(self.feedback.clone())
+            .children(identity_overlay)
             .children(self.terminal_question(cx))
             .children(window_resize_edges(window))
             .children(sign_in)

@@ -18,7 +18,7 @@ use providers::feedback::FEEDBACK_PROVIDER;
 use shared_errors::{
     AgentRunError, AiHelpRefusal, CredentialStoreUnavailableReason, Error, GuestFetchFailure,
     InvalidRequestSite, MicroVmRefusal, PUSH_REJECTED_CODE, PreviewSourceUnavailableReason,
-    SSH_HOST_KEY_OPERATION, StderrTail, says_newer_writer,
+    SSH_HOST_KEY_OPERATION, StderrTail, SubtreeMutationRefusal, says_newer_writer,
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
@@ -40,7 +40,11 @@ use crate::model::{
 use crate::molecules::{ToastCardProps, ToastKind, copy_notice, toast_card, toast_overflow};
 use crate::theme;
 
-gpui::actions!(gitvane, [OpenSandboxingSettings, OpenCommitIdentitySettings]);
+gpui::actions!(gitvane, [OpenSandboxingSettings, AskCommitIdentity]);
+
+pub fn ask_commit_identity(window: &mut Window, cx: &mut App) {
+    window.dispatch_action(Box::new(AskCommitIdentity), cx)
+}
 
 const CLIPBOARD_GROUP: &str = "clipboard";
 const TOAST_GROUP: &str = "toast";
@@ -284,6 +288,10 @@ fn plain_line(text: &str) -> String {
     middle_ellipsis(&redact_tool_text_credentials(&line), theme::MESSAGE_NOTE_CHARS)
 }
 
+fn identity_remedy() -> ToastAction {
+    ToastAction::new(copy::COMMON_OPEN_IDENTITY_SETTINGS, ask_commit_identity)
+}
+
 fn remedy_action(error: &Error) -> Option<ToastAction> {
     match root_cause(error) {
         Error::ProviderSignOnRequired { url: Some(url), .. } => {
@@ -297,9 +305,15 @@ fn remedy_action(error: &Error) -> Option<ToastAction> {
             window.dispatch_action(Box::new(OpenSandboxingSettings), cx)
         })),
         Error::Commit { detail, .. } if detail == git_engine::COMMIT_IDENTITY_MISSING => {
-            Some(ToastAction::new(copy::COMMON_OPEN_IDENTITY_SETTINGS, |window, cx| {
-                window.dispatch_action(Box::new(OpenCommitIdentitySettings), cx)
-            }))
+            Some(identity_remedy())
+        }
+        Error::SubtreeMutationRefused {
+            reason: SubtreeMutationRefusal::MissingIdentity, ..
+        } => Some(identity_remedy()),
+        Error::Validation { reason }
+            if reason == copy::DEPENDENCY_POLICY_IDENTITY_MISSING.as_str() =>
+        {
+            Some(identity_remedy())
         }
         _ => None,
     }

@@ -41,6 +41,8 @@ pub enum ConfigCommand {
 struct Entry {
     key: String,
     value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
 }
 
 pub fn run(command: ConfigCommand, target: &Target) -> Result<Output, Failure> {
@@ -51,17 +53,19 @@ pub fn run(command: ConfigCommand, target: &Target) -> Result<Output, Failure> {
             let value = git_engine::local_config_value(repository, &key)?;
             let found = value.is_some();
             let text = value.iter().map(|value| format!("{value}\n")).collect();
-            settled(GET_COMMAND, "get", Entry { key, value }, text, found)
+            let source = git_engine::included_local_value_source(repository, &key)?;
+            settled(GET_COMMAND, "get", Entry { key, value, source }, text, found)
         }
         ConfigCommand::Set { key, value, yes } => {
             guarded(local, || git_engine::set_local_config_value(repository, &key, &value, yes))?;
-            let entry = Entry { key, value: Some(value) };
+            let entry = Entry { key, value: Some(value), source: None };
             settled(SET_COMMAND, "set", entry, String::new(), true)
         }
         ConfigCommand::Unset { key } => {
             let removed =
                 guarded(local, || git_engine::unset_local_config_value(repository, &key))?;
-            settled(UNSET_COMMAND, "unset", Entry { key, value: None }, String::new(), removed)
+            let entry = Entry { key, value: None, source: None };
+            settled(UNSET_COMMAND, "unset", entry, String::new(), removed)
         }
     }
 }

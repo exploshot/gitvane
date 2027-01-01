@@ -623,6 +623,10 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(crate) fn use_commit_author(&mut self, identity: CommitIdentity, cx: &mut Context<Self>) {
+        self.edit_composer(cx, |composer| composer.use_author(identity));
+    }
+
     fn edit_composer(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut ComposerModel)) {
         edit(&mut self.composer);
         cx.notify();

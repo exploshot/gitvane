@@ -1352,7 +1352,9 @@ impl SettingsView {
         };
         let write = cx.background_spawn(async move {
             match change {
-                SettingChange::Set(value) => signing_rows::save(key, value, repository.as_deref()),
+                SettingChange::Set(value) => {
+                    signing_rows::write_commit_setting(key, value, repository.as_deref())
+                }
                 SettingChange::Ecosystems(_)
                 | SettingChange::Derivations(_)
                 | SettingChange::Binding(_)

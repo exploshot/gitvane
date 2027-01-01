@@ -760,6 +760,15 @@ pub const COMPOSER_AMEND_ID: &str = "composer-amend";
 pub const COMPOSER_AMEND_WARNING_ID: &str = "composer-amend-warning";
 pub const COMPOSER_COMMIT_ID: &str = "composer-commit";
 pub const COMPOSER_IDENTITY_SETTINGS_ID: &str = "composer-identity-settings";
+pub const IDENTITY_MODAL_ID: &str = "commit-identity";
+pub const IDENTITY_NAME_ID: &str = "commit-identity-name";
+pub const IDENTITY_EMAIL_ID: &str = "commit-identity-email";
+pub const IDENTITY_CANCEL_ID: &str = "commit-identity-cancel";
+pub const IDENTITY_SAVE_ID: &str = "commit-identity-save";
+
+pub fn identity_scope_id(index: usize) -> SharedString {
+    format!("commit-identity-scope-{index}").into()
+}
 pub const COMPOSER_RETARGET_ID: &str = "composer-amend-retarget";
 pub const COMPOSER_SUGGESTION_ID: &str = "composer-suggestion";
 pub const COMPOSER_OPTIONS_ID: &str = "composer-options";

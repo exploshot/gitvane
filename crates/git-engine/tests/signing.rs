@@ -3,7 +3,7 @@ use std::path::Path;
 
 use git_engine::{
     GitEnvironmentPolicy, create_commit, create_tag, get_commit_identity, get_signing_settings,
-    set_global_signing_value,
+    set_global_signing_value, set_local_config_value,
 };
 use git2::Repository;
 use shared_errors::{Error, SettingsEditRejection};
@@ -237,9 +237,18 @@ fn included_identity_child() {
         get_signing_settings(Some(&path), GitEnvironmentPolicy::ScrubInherited).expect("settings");
     let name = settings.effective.expect("effective").name;
     assert_eq!(name.value.as_deref(), Some("Included Person"));
-    assert_eq!(name.level.as_deref(), Some("include"));
+    assert!(name.level.expect("source").ends_with("work.inc"));
     assert!(matches!(
         set_global_signing_value("user.name", "Other Person"),
+        Err(Error::SettingsEdit { reason: SettingsEditRejection::DefinedElsewhere, .. })
+    ));
+    let local = Path::new(&path).join(".git");
+    std::fs::write(local.join("own.inc"), "[user]\n\temail = included@example.test\n")
+        .expect("included file");
+    let mut config = git2::Config::open(&local.join("config")).expect("local config");
+    config.set_str("include.path", "own.inc").expect("include");
+    assert!(matches!(
+        set_local_config_value(&path, "user.email", "other@example.test", false),
         Err(Error::SettingsEdit { reason: SettingsEditRejection::DefinedElsewhere, .. })
     ));
     let settings = get_signing_settings(None, GitEnvironmentPolicy::ScrubInherited)

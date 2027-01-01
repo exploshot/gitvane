@@ -1,4 +1,4 @@
-use git2::{Config, ConfigLevel, ErrorCode};
+use git2::{Config, ConfigEntry, ConfigLevel, ErrorCode};
 use shared_errors::{Error, SettingsEditRejection};
 use shared_types::{
     EffectiveSigningValues, IdentityValues, SigningFormat, SigningSettings, SigningValues,
@@ -11,7 +11,6 @@ use crate::repository::git_err;
 const OPERATION: &str = "signing_configuration";
 pub const USER_NAME_KEY: &str = "user.name";
 pub const USER_EMAIL_KEY: &str = "user.email";
-const INCLUDE_SOURCE: &str = "include";
 pub const FORMAT_KEY: &str = "gpg.format";
 pub const KEY_KEY: &str = "user.signingkey";
 pub const COMMIT_KEY: &str = "commit.gpgsign";
@@ -76,6 +75,10 @@ fn values(config: &Config) -> Result<SigningValues, Error> {
     })
 }
 
+fn included_from(entry: &ConfigEntry<'_>) -> Option<String> {
+    (entry.include_depth() > 0).then(|| entry.origin_path().map(str::to_owned)).flatten()
+}
+
 fn sourced(config: &Config, key: &str) -> Result<SourcedSigningValue, Error> {
     match config.get_entry(key) {
         Ok(entry) => Ok(SourcedSigningValue {
@@ -84,16 +87,18 @@ fn sourced(config: &Config, key: &str) -> Result<SourcedSigningValue, Error> {
             } else {
                 Some(TRUE.to_owned())
             },
-            level: Some(
-                match entry.level() {
-                    _ if entry.include_depth() > 0 => INCLUDE_SOURCE,
-                    ConfigLevel::Local | ConfigLevel::Worktree => "local",
-                    ConfigLevel::Global | ConfigLevel::XDG => "global",
-                    ConfigLevel::System => "system",
-                    ConfigLevel::App | ConfigLevel::Highest => "application",
-                }
-                .to_owned(),
-            ),
+            level: match included_from(&entry) {
+                Some(file) => Some(file),
+                None => Some(
+                    match entry.level() {
+                        ConfigLevel::Local | ConfigLevel::Worktree => "local",
+                        ConfigLevel::Global | ConfigLevel::XDG => "global",
+                        ConfigLevel::System => "system",
+                        ConfigLevel::App | ConfigLevel::Highest => "application",
+                    }
+                    .to_owned(),
+                ),
+            },
         }),
         Err(error) if error.code() == ErrorCode::NotFound => {
             Ok(SourcedSigningValue { value: None, level: None })
@@ -157,10 +162,10 @@ fn valid_program(value: &str) -> bool {
 }
 
 fn identity_key(key: &str) -> Option<&'static str> {
-    [USER_NAME_KEY, USER_EMAIL_KEY].into_iter().find(|identity| *identity == key)
+    [USER_NAME_KEY, USER_EMAIL_KEY].into_iter().find(|identity| identity.eq_ignore_ascii_case(key))
 }
 
-fn refuse_included(config: &Config, key: &str) -> Result<(), Error> {
+pub(crate) fn refuse_included(config: &Config, key: &str) -> Result<(), Error> {
     let Some(key) = identity_key(key) else { return Ok(()) };
     match config.get_entry(key) {
         Ok(entry) if entry.include_depth() > 0 => {
@@ -176,13 +181,18 @@ pub fn set_repository_identity_value(repo_path: &str, key: &str, value: &str) ->
     if identity_key(key).is_none() || value.chars().any(char::is_control) {
         return Err(invalid("invalid commit identity value"));
     }
-    let repo = crate::repository::open_repository(repo_path)?;
-    let own = repo.config().and_then(|config| config.open_level(ConfigLevel::Local));
-    refuse_included(&own.map_err(|error| git_err(OPERATION, error))?, key)?;
     if value.is_empty() {
         crate::local_config::unset_local_config_value(repo_path, key).map(drop)
     } else {
         crate::local_config::set_local_config_value(repo_path, key, value, false)
+    }
+}
+
+pub fn included_local_value_source(repo_path: &str, key: &str) -> Result<Option<String>, Error> {
+    match crate::local_config::local_config(repo_path)?.get_entry(key) {
+        Ok(entry) => Ok(included_from(&entry)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
     }
 }
 

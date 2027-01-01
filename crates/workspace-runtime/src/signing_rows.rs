@@ -7,7 +7,9 @@ use git_engine::signing::{
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::SettingScope;
-use shared_types::{SigningFormat, SigningSettings, SourcedSigningValue};
+use shared_types::{
+    CommitIdentity, IdentityValues, SigningFormat, SigningSettings, SourcedSigningValue,
+};
 use store::SqlStore;
 
 use crate::settings_document::{SettingDisplay, SettingValue};
@@ -156,6 +158,22 @@ fn readable(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: PATH_UNREADABLE.to_owned() })
 }
 
+pub fn current_identity(repository: Option<&Path>) -> Result<IdentityValues> {
+    let path = repository.map(readable).transpose()?;
+    let settings = git_engine::get_signing_settings(path, GitEnvironmentPolicy::ScrubInherited)?;
+    Ok(match settings.effective {
+        Some(effective) => {
+            IdentityValues { name: effective.name.value, email: effective.email.value }
+        }
+        None => settings.global.identity,
+    })
+}
+
+pub fn write_commit_identity(identity: CommitIdentity, repository: Option<&Path>) -> Result<()> {
+    write_commit_setting(SigningKey::UserName, SettingValue::Text(identity.name), repository)?;
+    write_commit_setting(SigningKey::UserEmail, SettingValue::Text(identity.email), repository)
+}
+
 pub async fn noreply_addresses(store: &SqlStore) -> Result<Vec<String>> {
     let mut addresses = Vec::new();
     for account in store.list_provider_accounts().await? {
@@ -174,7 +192,11 @@ pub async fn noreply_addresses(store: &SqlStore) -> Result<Vec<String>> {
     Ok(addresses)
 }
 
-pub fn save(key: SigningKey, value: SettingValue, repository: Option<&Path>) -> Result<()> {
+pub fn write_commit_setting(
+    key: SigningKey,
+    value: SettingValue,
+    repository: Option<&Path>,
+) -> Result<()> {
     let config_key = key.config_key();
     let written = match value {
         SettingValue::Toggle(true) => TRUE.to_owned(),

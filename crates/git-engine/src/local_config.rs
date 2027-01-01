@@ -66,7 +66,7 @@ fn runs_program(key: &str, value: &str) -> bool {
             && value.starts_with(SHELL_UPDATE_PREFIX))
 }
 
-fn local_config(repo_path: &str) -> Result<Config, Error> {
+pub(crate) fn local_config(repo_path: &str) -> Result<Config, Error> {
     let repository = open_repository(repo_path)?;
     Config::open(&repository.commondir().join(LOCAL_CONFIG_FILE))
         .map_err(|error| git_err(OPERATION, error))
@@ -87,11 +87,15 @@ pub fn set_local_config_value(
             reason: format!("'{key}' makes Git run a program; pass --yes to set it"),
         });
     }
-    local_config(repo_path)?.set_str(key, value).map_err(|error| git_err(OPERATION, error))
+    let mut config = local_config(repo_path)?;
+    crate::signing::refuse_included(&config, key)?;
+    config.set_str(key, value).map_err(|error| git_err(OPERATION, error))
 }
 
 pub fn unset_local_config_value(repo_path: &str, key: &str) -> Result<bool, Error> {
-    match local_config(repo_path)?.remove(key) {
+    let mut config = local_config(repo_path)?;
+    crate::signing::refuse_included(&config, key)?;
+    match config.remove(key) {
         Ok(()) => Ok(true),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
         Err(error) => Err(git_err(OPERATION, error)),

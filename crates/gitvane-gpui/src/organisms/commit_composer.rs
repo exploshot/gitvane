@@ -19,7 +19,7 @@ use crate::element_ids::{
     COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID, COMPOSER_SELECTOR, COMPOSER_SKIP_HOOKS_ID,
     COMPOSER_SPLIT_ID, COMPOSER_SUGGESTION_ID,
 };
-use crate::messages::OpenCommitIdentitySettings;
+use crate::messages::ask_commit_identity;
 use crate::model::{AmendState, AskPhase, RemoteRewriteNote};
 use crate::molecules::option_row;
 use crate::theme::{self, ThemeStyle};
@@ -389,9 +389,7 @@ pub fn commit_composer(
                 text_action(
                     COMPOSER_IDENTITY_SETTINGS_ID,
                     copy::COMMON_OPEN_IDENTITY_SETTINGS,
-                    press(|_, window, cx| {
-                        window.dispatch_action(Box::new(OpenCommitIdentitySettings), cx)
-                    }),
+                    press(|_, window, cx| ask_commit_identity(window, cx)),
                 )
             }))
             .children(props.unfinished.clone().map(muted_text))

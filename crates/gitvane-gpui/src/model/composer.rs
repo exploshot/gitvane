@@ -204,6 +204,13 @@ impl ComposerModel {
         }
     }
 
+    pub fn use_author(&mut self, identity: CommitIdentity) {
+        self.author_editing = true;
+        self.author_typed = true;
+        self.author_name = identity.name;
+        self.author_email = identity.email;
+    }
+
     fn clear_author(&mut self) {
         self.author_name.clear();
         self.author_email.clear();

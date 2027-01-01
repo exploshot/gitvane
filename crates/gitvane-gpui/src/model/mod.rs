@@ -58,6 +58,7 @@ mod code_search;
 mod command_palette;
 mod comment_body;
 mod commit_card;
+mod commit_identity;
 mod commit_selection;
 mod commit_suggestion;
 mod companion;
@@ -936,3 +937,4 @@ impl DashboardModel {
         self.rows.iter().find(|row| row.path == path)
     }
 }
+pub use commit_identity::{IdentityAction, IdentityForm, IdentityScope};

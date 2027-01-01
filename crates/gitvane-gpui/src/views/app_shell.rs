@@ -5,6 +5,7 @@ mod terminal;
 mod trust;
 
 mod account_watch;
+mod commit_identity;
 mod lfs_questions;
 mod notifications;
 mod palette;
@@ -306,6 +307,8 @@ pub struct AppShell {
     pending_feedback_capture_arm: bool,
     clone_target_focus: FocusRing,
     source_focus: FocusHandle,
+    identity_dialog: Option<commit_identity::IdentityDialog>,
+    identity_focus: FocusHandle,
     focus_source: bool,
     settings: Option<Entity<SettingsView>>,
     updates: Option<Entity<AppUpdates>>,
@@ -422,6 +425,8 @@ impl AppShell {
             pending_feedback_capture_arm: false,
             clone_target_focus: FocusRing::default(),
             source_focus: cx.focus_handle(),
+            identity_dialog: None,
+            identity_focus: cx.focus_handle(),
             focus_source: false,
             settings: None,
             updates: None,

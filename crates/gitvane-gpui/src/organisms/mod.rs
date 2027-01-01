@@ -30,6 +30,7 @@ mod command_palette;
 mod commit_composer;
 mod commit_detail;
 mod commit_graph;
+mod commit_identity_modal;
 mod companion_modal;
 mod compare_form;
 mod consent_dialog;
@@ -187,6 +188,7 @@ pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
     CommitSelect, RefAct, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
 };
+pub use commit_identity_modal::commit_identity_modal;
 pub use companion_modal::{CompanionModalContent, companion_modal};
 pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;

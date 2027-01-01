@@ -870,6 +870,7 @@ lore-failed = Lore konnte die Arbeit nicht abschließen.
 lore-helper-not-installed = Das Programm, mit dem GitVane Lore-Repositorys ändert, ist nicht installiert.
 lore-helper-unavailable = Das Hilfsprogramm von GitVane für Lore konnte nicht starten.
 lore-in-use = Ein anderes Programm benutzt dieses Lore-Repository gerade. Versuche es gleich noch einmal.
+lore-link-in-path = Dieser Pfad führt über einen Link. GitVane hat dort nichts geändert.
 lore-not-on-this-computer = Der Inhalt dieses Lore-Repositorys ist nicht auf diesem Computer.
 lore-nothing-staged = In diesem Lore-Repository ist nichts gestagt.
 lore-shared-store = Lore-Repositorys mit gemeinsamem Speicher kann GitVane nicht lesen.

@@ -1,5 +1,6 @@
 mod calls;
 mod format;
+mod paths;
 mod scan;
 
 use engine_lore_wire::{LoreCall, LoreOutcome, LoreRequest};

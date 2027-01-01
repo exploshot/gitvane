@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -146,6 +147,51 @@ impl Workspace {
             }
         }
         found
+    }
+}
+
+struct Outside {
+    folder: TempDir,
+}
+
+impl Outside {
+    const FILES: [&str; 2] = ["file", "other"];
+    const CONTENT: &[u8] = b"outside\n";
+
+    fn linked_into(workspace: &Workspace) -> Self {
+        let outside = Self { folder: TempDir::new().unwrap() };
+        for name in Self::FILES {
+            std::fs::write(outside.folder.path().join(name), Self::CONTENT).unwrap();
+        }
+        workspace.write("folder/file", b"folder\n");
+        workspace.write("single", b"single\n");
+        workspace.committed(&["folder/file", "single"], "a folder and a file");
+        let root = workspace.root();
+        std::fs::remove_dir_all(root.join("folder")).unwrap();
+        std::fs::remove_file(root.join("single")).unwrap();
+        symlink(outside.folder.path(), root.join("folder")).unwrap();
+        symlink(outside.folder.path().join("file"), root.join("single")).unwrap();
+        outside
+    }
+
+    fn assert_untouched(&self) {
+        for name in Self::FILES {
+            assert_eq!(std::fs::read(self.folder.path().join(name)).unwrap(), Self::CONTENT);
+        }
+        assert_eq!(std::fs::read_dir(self.folder.path()).unwrap().count(), Self::FILES.len());
+    }
+}
+
+const THROUGH_LINKS: [&str; 4] = ["folder", "folder/file", "folder/other", "single"];
+
+#[test]
+fn a_discard_never_follows_a_link_out_of_the_repository() {
+    let workspace = Workspace::create();
+    let outside = Outside::linked_into(&workspace);
+    for path in THROUGH_LINKS {
+        let discarded = workspace.discard(&[path]);
+        outside.assert_untouched();
+        assert_eq!(refusal(discarded), LoreRefusal::LinkInPath, "{path}");
     }
 }
 

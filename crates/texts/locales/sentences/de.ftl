@@ -118,3 +118,4 @@ release-target-not-merged = { $branch } steht auf dem Server bei { $found }, ohn
 release-too-many-commits = Mit { $ref_name } würden { $total } Commits diesen Computer verlassen. Führe zuerst einen Fetch oder Push aus.
 jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioniert liegen. Verschiebe sie zuerst: { $files }
 jujutsu-git-paused = Git steckt hier mitten in einer Aktion ({ $action }). Schließe sie zuerst mit Git ab oder brich sie ab.
+lore-link-in-path = { $path } führt über einen Link. GitVane hat dort nichts geändert.

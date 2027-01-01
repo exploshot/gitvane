@@ -1,6 +1,6 @@
 use shared_errors::{
     AccessRefusal, AgentRunError, BYTES_PER_MEGABYTE, CredentialHelperFailure, Error, HelperAnswer,
-    JujutsuRefusal, MicroVmRefusal, PreviewImageRefusal, RebasedLeft, TransportCause,
+    JujutsuRefusal, LoreRefusal, MicroVmRefusal, PreviewImageRefusal, RebasedLeft, TransportCause,
     holders_in_held_reason, local_network_may_block,
 };
 
@@ -139,6 +139,9 @@ pub fn of(error: &Error) -> Option<String> {
         }
         Error::Jujutsu { refusal: JujutsuRefusal::GitPaused, detail } => {
             german::jujutsu_git_paused(detail)
+        }
+        Error::Lore { refusal: LoreRefusal::LinkInPath, detail } => {
+            german::lore_link_in_path(detail)
         }
         Error::SigningFailed { detail, program, .. } => german::signing_failed(program, detail),
         Error::ProgramMissing { configured_by, program, .. } => {

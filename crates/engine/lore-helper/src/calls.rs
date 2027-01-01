@@ -1,15 +1,16 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use engine_lore_wire::{LoreAction, LoreEntry, LoreOutcome, LoreWorkingTree, refused};
 use lore::interface::{
-    LoreArray, LoreEvent, LoreEventCallback, LoreFileAction, LoreGlobalArgs, LoreNodeType,
+    LoreEvent, LoreEventCallback, LoreFileAction, LoreGlobalArgs, LoreNodeType,
     LoreSharedStoreMode, LoreString,
 };
 use lore::repository::{LoreRepositoryCreateArgs, LoreVfsType};
 use lore_base::error::LoreErrorCode;
 use shared_errors::{LoreRefusal, Result};
 
+use crate::paths::{named, require_no_link};
 use crate::scan::scanned;
 
 const ON: u8 = 1;
@@ -78,7 +79,7 @@ impl Session {
     }
 
     pub fn unstage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
-        let args = lore::file::LoreFileUnstageArgs { paths: all_inside(root, paths)? };
+        let args = lore::file::LoreFileUnstageArgs { paths: named(root, paths)? };
         self.run(root, String::new(), |globals, callback| {
             lore::file::unstage(globals, args, callback)
         })?;
@@ -90,10 +91,11 @@ impl Session {
             return Err(refused(LoreRefusal::Failed, format!("{folder:?} is a folder")));
         }
         let args = lore::file::LoreFileResetArgs {
-            paths: all_inside(root, paths)?,
+            paths: named(root, paths)?,
             revision: LoreString::default(),
             purge: ON,
         };
+        require_no_link(root, paths)?;
         self.run(root, String::new(), |globals, callback| {
             lore::file::reset(globals, args, callback)
         })?;
@@ -102,7 +104,7 @@ impl Session {
 
     pub fn stage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
         let args = lore::file::LoreFileStageArgs {
-            paths: all_inside(root, paths)?,
+            paths: named(root, paths)?,
             case_change: CASE_CHANGE_IS_AN_ERROR,
             scan: ON,
         };
@@ -220,18 +222,4 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
 
 fn is_folder(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
-}
-
-fn all_inside(root: &Path, paths: &[PathBuf]) -> Result<LoreArray<LoreString>> {
-    let paths = paths.iter().map(|path| inside(root, path)).collect::<Result<Vec<_>>>()?;
-    Ok(LoreArray::from_vec(paths))
-}
-
-fn inside(root: &Path, path: &Path) -> Result<LoreString> {
-    let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
-    if plain && path.to_str().is_some() {
-        let whole = path.as_os_str().is_empty();
-        return Ok(if whole { root.into() } else { root.join(path).into() });
-    }
-    Err(refused(LoreRefusal::Failed, format!("{path:?} is not a path inside the repository")))
 }

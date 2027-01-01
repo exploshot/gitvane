@@ -38,7 +38,7 @@ use crate::runtime::run_on;
 use crate::shortcuts::{OPEN_SHORTCUTS_ID, ShortcutRegistry, ToggleTerminalPanel};
 use crate::theme;
 use crate::views::{AppUpdates, DashboardView};
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 const PROFILE_WRITER_STATE_GROUP: &str = "profile-writer-state";
 const PROFILE_WRITER_REFRESH_GROUP: &str = "profile-writer-refresh";
@@ -282,9 +282,7 @@ impl StatusFooter {
             count => SharedString::from(format!("{} ({count})", copy::TERMINAL_FOOTER_LABEL)),
         };
         let tab_count = summary.tab_count;
-        let body = div()
-            .flex()
-            .items_center()
+        let body = h_flex()
             .gap(px(theme::SPACE_4_PX))
             .w(px(theme::TERMINAL_FOOTER_BUTTON_WIDTH_PX))
             .child(icon_sized(IconName::Terminal, IconSize::Status, theme::palette().text_muted))

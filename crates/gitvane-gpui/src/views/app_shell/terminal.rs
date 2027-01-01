@@ -957,9 +957,7 @@ impl AppShell {
                     &on_action,
                 ))
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    gpui_base::v_flex()
                         .flex_1()
                         .min_h_0()
                         .child(div().flex_1().min_h_0().child(body))

@@ -167,7 +167,7 @@ use crate::views::BlameHost;
 use crate::views::agents::AgentsView;
 use crate::views::diff_images::DiffMediaHost;
 use crate::views::scoped_view::ScopedView;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use worktree_inspection::{InspectedWorktree, WatchSignal, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
@@ -1255,13 +1255,7 @@ impl RepositoryView {
             .collect();
         (!panels.is_empty()).then(|| {
             self.page_modal(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .scroll_y(PANEL_MODAL_SCROLL_ID)
-                    .children(panels),
+                v_flex().flex_1().min_h_0().scroll_y(PANEL_MODAL_SCROLL_ID).children(panels),
             )
         })
     }

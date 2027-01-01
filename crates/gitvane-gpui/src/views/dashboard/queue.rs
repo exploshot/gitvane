@@ -23,7 +23,7 @@ use crate::model::{
 use crate::molecules::{empty_state, filter_tabs, offline_actions, panel_header};
 use crate::theme::{self, ThemeStyle};
 use crate::views::PullRequestPanel;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 impl DashboardView {
     fn pull_request_state(&self, cx: &gpui::App) -> Option<PullRequestSummaryState> {
@@ -159,10 +159,8 @@ impl DashboardView {
             .py(px(palette.row_padding_y_px))
             .when(selected, |row| row.shadow(vec![theme::focus_ring_shadow()]))
             .child(
-                div()
+                h_flex()
                     .flex_none()
-                    .flex()
-                    .items_center()
                     .justify_center()
                     .size(px(theme::QUEUE_ROW_ICON_PX))
                     .child(icon(item.kind.icon(), item.kind.tone().color())),
@@ -229,10 +227,8 @@ impl DashboardView {
             None => meta_text(copy::QUEUE_FOOTER_UNAVAILABLE).into_any_element(),
         };
         let inbox_empty = unconnected && self.without_repositories();
-        div()
+        h_flex()
             .debug_selector(|| QUEUE_FOOTER_ID.to_owned())
-            .flex()
-            .items_center()
             .justify_between()
             .gap_2()
             .px(px(theme::SPACE_16_PX))

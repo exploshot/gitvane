@@ -1322,10 +1322,8 @@ impl Render for DashboardView {
                     .min_h_0()
                     .gap(px(theme::GRID_GAP_PX))
                     .child(
-                        div()
+                        gpui_base::v_flex()
                             .debug_selector(|| DASHBOARD_QUEUE_COLUMN_SELECTOR.to_owned())
-                            .flex()
-                            .flex_col()
                             .min_h_0()
                             .flex_grow_1()
                             .flex_basis(px(theme::QUEUE_COLUMN_BASIS_PX))
@@ -1333,10 +1331,8 @@ impl Render for DashboardView {
                             .child(self.render_queue(queue_focused, cx)),
                     )
                     .child(
-                        div()
+                        gpui_base::v_flex()
                             .debug_selector(|| DASHBOARD_ASIDE_COLUMN_SELECTOR.to_owned())
-                            .flex()
-                            .flex_col()
                             .min_h_0()
                             .flex_grow_1()
                             .flex_basis(px(theme::PANE_CENTRE_MIN_PX))

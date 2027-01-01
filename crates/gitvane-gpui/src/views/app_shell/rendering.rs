@@ -212,7 +212,7 @@ impl Render for AppShell {
                 .show()
         });
         let sign_in = self.settings.as_ref().map(|view| view.read(cx).sign_in_window());
-        div()
+        gpui_base::v_flex()
             .relative()
             .key_context(APP_SHELL_CONTEXT)
             .track_focus(&self.root_focus)
@@ -435,8 +435,6 @@ impl Render for AppShell {
                 InterfaceZoom::Reset,
                 cx,
             ))
-            .flex()
-            .flex_col()
             .size_full()
             .bg(rgb(theme::palette().background))
             .text_color(rgb(theme::palette().text))

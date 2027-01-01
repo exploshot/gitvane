@@ -1099,10 +1099,8 @@ impl RepositoryView {
                 }),
             },
         );
-        div()
+        v_flex()
             .debug_selector(|| WORKING_PANEL_SELECTOR.to_owned())
-            .flex()
-            .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()

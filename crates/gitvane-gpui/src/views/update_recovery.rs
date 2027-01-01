@@ -5,7 +5,7 @@ use gitvane_core::app_install::{
     BundleTools, MacTools, Starting, go_back_to_copy, try_update_again,
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Div, Render, SharedString, Window, div, px, rgb};
+use gpui::{AnyElement, App, Context, Div, Render, SharedString, Window, px, rgb};
 use shared_errors::Result;
 
 use crate::atoms::{ButtonKind, button, muted_text, section_title};
@@ -39,10 +39,8 @@ impl Render for AlreadyRunning {
 }
 
 pub(super) fn notice(title: &'static str) -> Div {
-    div()
+    gpui_base::v_flex()
         .size_full()
-        .flex()
-        .flex_col()
         .items_start()
         .justify_center()
         .gap(px(theme::SPACE_12_PX))

@@ -19,10 +19,8 @@ impl DashboardView {
     pub(super) fn render_header(&self, cx: &Context<Self>) -> Div {
         let refreshing = self.model.refreshing;
         let without_repositories = self.without_repositories();
-        div()
-            .flex()
+        gpui_base::h_flex()
             .flex_wrap()
-            .items_center()
             .justify_between()
             .gap_3()
             .child(heading(copy::TAB_DASHBOARD))

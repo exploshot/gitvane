@@ -706,10 +706,8 @@ impl RepositoryView {
                 &self.operation_handler(cx),
             )
         });
-        let start = div()
-            .flex()
+        let start = h_flex()
             .flex_shrink_1()
-            .items_center()
             .gap(px(theme::SPACE_8_PX))
             .min_w_0()
             .children(self.parent_link(cx))
@@ -1171,10 +1169,8 @@ impl RepositoryView {
     }
 
     pub(super) fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {
-        div()
+        v_flex()
             .debug_selector(|| REPOSITORY_SUBVIEW_ID.to_owned())
-            .flex()
-            .flex_col()
             .flex_1()
             .min_h_0()
             .scroll_y((REPOSITORY_SUBVIEW_ID, subview as usize))
@@ -1182,11 +1178,9 @@ impl RepositoryView {
     }
 
     pub(super) fn fixed_subview_body(subview: RepositorySubview, panel: Div) -> Stateful<Div> {
-        div()
+        v_flex()
             .id((REPOSITORY_SUBVIEW_ID, subview as usize))
             .debug_selector(|| REPOSITORY_SUBVIEW_ID.to_owned())
-            .flex()
-            .flex_col()
             .flex_1()
             .min_h_0()
             .child(panel)

@@ -139,7 +139,7 @@ impl Render for RepositoryView {
         let account_modal = self.account_modal(window, cx);
         let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let lfs_push = self.lfs_push_consent.as_mut().map(|question| question.render(window, cx));
-        let view = div()
+        let view = v_flex()
             .key_context(self.key_context(window, cx))
             .track_focus(&self.root_focus)
             .on_action(cx.listener(|this, _: &crate::shortcuts::UndoRepository, _, cx| {
@@ -187,8 +187,6 @@ impl Render for RepositoryView {
                 this.dismiss_ticket_card(cx);
             }))
             .size_full()
-            .flex()
-            .flex_col()
             .gap(px(theme::ISLAND_GAP_PX))
             .bg(rgb(theme::palette().background))
             .on_mouse_move(

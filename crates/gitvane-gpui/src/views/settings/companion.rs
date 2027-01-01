@@ -440,12 +440,10 @@ impl SettingsView {
             .items_center()
             .pt_3()
             .child(
-                div()
+                gpui_base::h_flex()
                     .h(px(theme::QR_SIDE_PX))
                     .flex_none()
                     .w_full()
-                    .flex()
-                    .items_center()
                     .justify_center()
                     .child(slot),
             )

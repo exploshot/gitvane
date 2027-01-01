@@ -560,9 +560,7 @@ impl Render for ReviewView {
                     .and_then(WeakEntity::upgrade)
                     .is_some_and(|repository| repository.read(cx).ai_help_offered());
                 let help = fit_help(&self.fit_panel(offered), &bind(&entity, Self::fit_action));
-                div()
-                    .flex()
-                    .flex_col()
+                gpui_base::v_flex()
                     .flex_1()
                     .min_h_0()
                     .child(review_fit_list(&list, &on_canvas).flex_1())

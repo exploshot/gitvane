@@ -1,17 +1,19 @@
 use crate::commands::log::{DEFAULT_LIMIT, parse_limit};
 use crate::commands::transport::TokenArgs;
 use crate::copy;
-use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
+use crate::reply::{
+    Failure, Output, expect_mutation, expect_read, expect_variant, result_mismatch,
+};
 use crate::target::Target;
 use crate::views;
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
-    LeftBehind, SubmoduleAddRequest, SubmoduleCheckout, SubmoduleHead, SubmoduleListing,
-    SubmoduleMetadata, SubmoduleUrlScheme, is_relative_address, resolve_address, resolve_recorded,
+    LeftBehind, SubmoduleAddRequest, SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata,
+    SubmodulePresence, SubmoduleUrlScheme, is_relative_address, resolve_address, resolve_recorded,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -28,6 +30,11 @@ const UPDATE_COMMAND: &str = "submodule.update";
 const LOG_COMMAND: &str = "submodule.log";
 const CHECKOUT_COMMAND: &str = "submodule.checkout";
 const REMOVE_COMMAND: &str = "submodule.remove";
+const CHECKED_OUT_FIELD: &str = "checkedOut";
+const LISTING_TRUNCATED: &str = "the submodule list is cut off; update them by path";
+const UPDATE_PATH_HELP: &str = "Submodule path; every submodule without it";
+const UPDATE_INIT_HELP: &str = "Initialize before updating";
+const INIT_ARGUMENT: &str = "init";
 const HEAD_UNAVAILABLE: &str = "submodule has no checked-out head";
 const TOKEN_MCP_UNSUPPORTED: &str = "token flags are unavailable for MCP submodule updates";
 
@@ -66,6 +73,26 @@ enum SubmoduleMutationOperation {
 struct SubmoduleMutationReply {
     operation: SubmoduleMutationOperation,
     data: SubmoduleMutationData,
+}
+
+#[derive(Clone, Serialize)]
+struct SubmodulesUpdatedReply {
+    operation: SubmoduleMutationOperation,
+    data: Vec<SubmoduleMutationData>,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct SubmoduleUpdateArgs {
+    #[arg(
+        help = UPDATE_PATH_HELP,
+        value_parser = crate::parse_text,
+        required_unless_present = INIT_ARGUMENT
+    )]
+    pub path: Option<String>,
+    #[arg(long, help = UPDATE_INIT_HELP)]
+    pub init: bool,
+    #[command(flatten)]
+    pub token: TokenArgs,
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -107,10 +134,8 @@ pub enum SubmoduleCommand {
     },
     #[command(about = "Update a submodule to its recorded commit")]
     Update {
-        #[arg(help = "Submodule path", value_parser = crate::parse_text)]
-        path: String,
         #[command(flatten)]
-        token: TokenArgs,
+        args: SubmoduleUpdateArgs,
     },
     #[command(about = "List a submodule's commit history")]
     Log {
@@ -185,7 +210,7 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
         SubmoduleCommand::List => {
             let result = target.read(ReadOperation::Submodules {}).await?;
             expect_read!(&result, Submodules(listing), LIST_COMMAND);
-            Output::new(LIST_COMMAND, &result, views::submodules(listing))
+            list(target, &result, listing).await
         }
         SubmoduleCommand::Inspect { path } => {
             let submodule_path = target.subproject_path_argument(&path)?;
@@ -194,7 +219,7 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             Output::new(INSPECT_COMMAND, &result, views::submodule_inspect(inspection))
         }
         SubmoduleCommand::Init { path } => {
-            mutate(target, path, INIT_COMMAND, copy::submodule_initialized, mcp, |submodule_path| {
+            mutate(target, path, INIT_COMMAND, copy::submodule_initialized, |submodule_path| {
                 MutationOperation::InitSubmodule { submodule_path }
             })
             .await
@@ -204,71 +229,31 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
         }
         SubmoduleCommand::SetUrl { path, url } => {
             let resolved_url = announce_resolved(target, &url, SET_URL_COMMAND).await?;
-            mutate(
-                target,
-                path,
-                SET_URL_COMMAND,
-                copy::submodule_url_changed,
-                mcp,
-                |submodule_path| MutationOperation::SetSubmoduleUrl {
-                    submodule_path,
-                    url,
-                    resolved_url,
-                },
-            )
+            mutate(target, path, SET_URL_COMMAND, copy::submodule_url_changed, |submodule_path| {
+                MutationOperation::SetSubmoduleUrl { submodule_path, url, resolved_url }
+            })
             .await
         }
         SubmoduleCommand::Sync { path } => {
-            announce_recorded(target, &path, SYNC_URL_COMMAND).await?;
-            mutate(
-                target,
-                path,
-                SYNC_URL_COMMAND,
-                copy::submodule_synchronized,
-                mcp,
-                |submodule_path| MutationOperation::SyncSubmoduleUrl { submodule_path },
-            )
+            let recorded = target.subproject_path_argument(&path)?;
+            announce_recorded(target, &recorded, SYNC_URL_COMMAND).await?;
+            mutate(target, path, SYNC_URL_COMMAND, copy::submodule_synchronized, |submodule_path| {
+                MutationOperation::SyncSubmoduleUrl { submodule_path }
+            })
             .await
         }
-        SubmoduleCommand::Update { path, token } => {
-            announce_recorded(target, &path, UPDATE_COMMAND).await?;
-            if mcp {
-                if token.selected() {
-                    return Err(
-                        Error::Validation { reason: TOKEN_MCP_UNSUPPORTED.to_owned() }.into()
-                    );
-                }
-                mutate(
-                    target,
-                    path,
-                    UPDATE_COMMAND,
-                    copy::submodule_updated,
-                    mcp,
-                    |submodule_path| MutationOperation::UpdateSubmoduleToRecordedCommit {
-                        submodule_path,
-                    },
-                )
-                .await
-            } else {
-                update(target, path, &token).await
-            }
-        }
+        SubmoduleCommand::Update { args } => update(target, args, mcp).await,
         SubmoduleCommand::Log { path, limit } => {
             let submodule_path = target.subproject_path_argument(&path)?;
             let inspected = target
                 .read(ReadOperation::SubmoduleInspection { submodule_path: submodule_path.clone() })
                 .await?;
             expect_read!(&inspected, SubmoduleInspection(inspection), LOG_COMMAND);
-            let SubmoduleCheckout::Available {
-                head:
-                    SubmoduleHead::Detached { oid: head } | SubmoduleHead::Branch { oid: head, .. },
-                ..
-            } = &inspection.checkout
-            else {
+            let Some(head) = inspection.checkout.head_oid() else {
                 return Err(Error::Validation { reason: HEAD_UNAVAILABLE.to_owned() }.into());
             };
             let operation =
-                ReadOperation::SubmoduleHistory { submodule_path, head: head.clone(), limit };
+                ReadOperation::SubmoduleHistory { submodule_path, head: head.to_owned(), limit };
             let result = target.read(operation).await?;
             expect_variant!(&result, ReadResult::LogPage { page, .. }, LOG_COMMAND);
             let mut text = views::log(page, &HashMap::new(), false);
@@ -278,21 +263,13 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             Output::new(LOG_COMMAND, &result, text)
         }
         SubmoduleCommand::Checkout { path, commit } => {
-            mutate(
-                target,
-                path,
-                CHECKOUT_COMMAND,
-                copy::submodule_checked_out,
-                mcp,
-                |submodule_path| MutationOperation::CheckoutSubmoduleCommit {
-                    submodule_path,
-                    commit_oid: commit,
-                },
-            )
+            mutate(target, path, CHECKOUT_COMMAND, copy::submodule_checked_out, |submodule_path| {
+                MutationOperation::CheckoutSubmoduleCommit { submodule_path, commit_oid: commit }
+            })
             .await
         }
         SubmoduleCommand::Remove { path } => {
-            mutate(target, path, REMOVE_COMMAND, copy::submodule_removed, mcp, |submodule_path| {
+            mutate(target, path, REMOVE_COMMAND, copy::submodule_removed, |submodule_path| {
                 MutationOperation::RemoveSubmodule { submodule_path }
             })
             .await
@@ -300,23 +277,96 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
     }
 }
 
-async fn update(target: &Target, path: String, token: &TokenArgs) -> Result<Output, Failure> {
-    let submodule_path = target.subproject_path_argument(&path)?;
-    let response = target
-        .transport(
-            TransportOperation::UpdateSubmodule { submodule_path: submodule_path.clone() },
-            token,
-        )
-        .await?;
+async fn list(
+    target: &Target,
+    result: &ReadResult,
+    listing: &SubmoduleListing,
+) -> Result<Output, Failure> {
+    let mut checked_out = BTreeMap::new();
+    for entry in &listing.entries {
+        if entry.presence != SubmodulePresence::Present {
+            continue;
+        }
+        let submodule_path = entry.path.clone();
+        let inspected = target.read(ReadOperation::SubmoduleInspection { submodule_path }).await?;
+        expect_read!(&inspected, SubmoduleInspection(inspection), LIST_COMMAND);
+        if let Some(oid) = inspection.checkout.head_oid() {
+            checked_out.insert(entry.path.clone(), oid.to_owned());
+        }
+    }
+    let text = views::submodules(listing, &checked_out);
+    let mut output = Output::new(LIST_COMMAND, result, text)?;
+    let Some(listed) = output.result["data"]["entries"].as_array_mut() else {
+        return Err(result_mismatch(LIST_COMMAND));
+    };
+    for (value, entry) in listed.iter_mut().zip(&listing.entries) {
+        value[CHECKED_OUT_FIELD] = checked_out.get(&entry.path).cloned().into();
+    }
+    Ok(output)
+}
+
+async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result<Output, Failure> {
+    let SubmoduleUpdateArgs { path, init, token } = args;
+    if mcp && token.selected() {
+        return Err(Error::Validation { reason: TOKEN_MCP_UNSUPPORTED.to_owned() }.into());
+    }
+    if let Some(path) = path {
+        let submodule_path = target.subproject_path_argument(&path)?;
+        let warning = update_one(target, &submodule_path, init, &token, mcp).await?;
+        return transported(
+            UPDATE_COMMAND,
+            copy::submodule_updated,
+            SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
+            SubmoduleMutationOutcome::UpdatedToRecordedCommit,
+            submodule_path,
+            warning,
+        );
+    }
+    let listing = addressed_listing(target, UPDATE_COMMAND).await?;
+    if listing.truncation.is_some() {
+        return Err(Error::Validation { reason: LISTING_TRUNCATED.to_owned() }.into());
+    }
+    let mut data = Vec::new();
+    let mut human = String::new();
+    let mut warnings = Vec::new();
+    for entry in listing.entries {
+        if matches!(entry.index_pin, SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink) {
+            continue;
+        }
+        warnings.extend(update_one(target, &entry.path, init, &token, mcp).await?);
+        human.push_str(&format!("{}\n", copy::submodule_updated(views::sanitize(&entry.path))));
+        let outcome = SubmoduleMutationOutcome::UpdatedToRecordedCommit;
+        data.push(SubmoduleMutationData { path: entry.path, outcome });
+    }
+    let operation = SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit;
+    let reply = SubmodulesUpdatedReply { operation, data };
+    let warning = (!warnings.is_empty()).then(|| warnings.join("\n"));
+    Ok(Output::new(UPDATE_COMMAND, &reply, human)?.with_warning(warning))
+}
+
+async fn update_one(
+    target: &Target,
+    submodule_path: &str,
+    init: bool,
+    token: &TokenArgs,
+    mcp: bool,
+) -> Result<Option<String>, Failure> {
+    let submodule_path = submodule_path.to_owned();
+    if init {
+        let operation = MutationOperation::InitSubmodule { submodule_path: submodule_path.clone() };
+        let result = target.mutate(operation).await?;
+        expect_mutation!(result, InitSubmodule(_), INIT_COMMAND);
+    }
+    announce_recorded(target, &submodule_path, UPDATE_COMMAND).await?;
+    if mcp {
+        let result = target.update_mcp_submodule(submodule_path).await?;
+        expect_mutation!(result, UpdateSubmoduleToRecordedCommit(_), UPDATE_COMMAND);
+        return Ok(None);
+    }
+    let operation = TransportOperation::UpdateSubmodule { submodule_path };
+    let response = target.transport(operation, token).await?;
     expect_variant!(response.result, TransportResult::UpdateSubmodule(()), UPDATE_COMMAND);
-    transported(
-        UPDATE_COMMAND,
-        copy::submodule_updated,
-        SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
-        SubmoduleMutationOutcome::UpdatedToRecordedCommit,
-        submodule_path,
-        response.warning,
-    )
+    Ok(response.warning)
 }
 
 async fn addressed_listing(
@@ -351,10 +401,9 @@ async fn announce_resolved(
 
 async fn announce_recorded(
     target: &Target,
-    path: &str,
+    submodule_path: &str,
     command: &'static str,
 ) -> Result<(), Failure> {
-    let submodule_path = target.subproject_path_argument(path)?;
     let listing = addressed_listing(target, command).await?;
     let recorded = listing.entries.iter().find(|entry| entry.path == submodule_path);
     if let Some(base) = &listing.address_base
@@ -409,15 +458,10 @@ async fn mutate(
     path: String,
     command: &'static str,
     complete: Completed,
-    mcp: bool,
     operation: impl FnOnce(String) -> MutationOperation,
 ) -> Result<Output, Failure> {
     let submodule_path = target.subproject_path_argument(&path)?;
-    let result = if mcp && command == UPDATE_COMMAND {
-        target.update_mcp_submodule(submodule_path.clone()).await?
-    } else {
-        target.mutate(operation(submodule_path.clone())).await?
-    };
+    let result = target.mutate(operation(submodule_path.clone())).await?;
     let (operation, outcome) = match (&result, command) {
         (MutationResult::InitSubmodule(_), INIT_COMMAND) => {
             (SubmoduleMutationOperation::InitSubmodule, SubmoduleMutationOutcome::Initialized)
@@ -429,10 +473,6 @@ async fn mutate(
         (MutationResult::SetSubmoduleUrl(_), SET_URL_COMMAND) => {
             (SubmoduleMutationOperation::SetSubmoduleUrl, SubmoduleMutationOutcome::UrlChanged)
         }
-        (MutationResult::UpdateSubmoduleToRecordedCommit(_), UPDATE_COMMAND) => (
-            SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
-            SubmoduleMutationOutcome::UpdatedToRecordedCommit,
-        ),
         (MutationResult::CheckoutSubmoduleCommit(_), CHECKOUT_COMMAND) => (
             SubmoduleMutationOperation::CheckoutSubmoduleCommit,
             SubmoduleMutationOutcome::CommitCheckedOut,

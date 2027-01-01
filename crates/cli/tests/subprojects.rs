@@ -70,6 +70,24 @@ fn assert_submodule_mutation(reply: &Value, command: &str, operation: &str, outc
 }
 
 #[test]
+fn submodule_update_init_covers_every_submodule_and_list_names_the_checkout() {
+    let remote = remote_repository();
+    let parent = submodule_repository(&remote);
+    let recorded = remote.repo.head().unwrap().target().unwrap().to_string();
+    std::fs::remove_dir_all(parent.path.join(SUBMODULE_PATH)).unwrap();
+
+    let (exit, updated) = json_in(&parent.path, ["submodule", "update", "--init"]);
+    assert_eq!(exit, 0, "{updated}");
+    assert_eq!(updated["result"]["data"][0]["path"], SUBMODULE_PATH);
+
+    let (exit, listed) = json_in(&parent.path, ["submodule", "list"]);
+    assert_eq!(exit, 0, "{listed}");
+    assert_eq!(listed["result"]["data"]["entries"][0]["checkedOut"], recorded);
+    let human = gv_in(&parent.path, ["submodule", "list"]);
+    assert!(String::from_utf8(human.stdout).unwrap().contains(&recorded));
+}
+
+#[test]
 fn submodule_list_inspect_init_sync_update_and_remove_share_runtime_operations() {
     let remote = remote_repository();
     let parent = submodule_repository(&remote);

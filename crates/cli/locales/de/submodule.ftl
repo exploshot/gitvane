@@ -2,6 +2,7 @@ submodule-title = Submodules
 submodule-header-path = PFAD
 submodule-header-remote = REMOTE
 submodule-header-presence = STATUS
+submodule-header-commit = COMMIT
 submodule-none = Keine Submodules.
 submodule-incomplete = Die Liste der Submodules ist nicht verfügbar oder unvollständig.
 submodule-truncated = Liste gekürzt.

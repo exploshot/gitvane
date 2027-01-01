@@ -162,6 +162,16 @@ pub struct SubmoduleInspection {
 }
 
 impl SubmoduleCheckout {
+    pub fn head_oid(&self) -> Option<&str> {
+        match self {
+            Self::Available {
+                head: SubmoduleHead::Detached { oid } | SubmoduleHead::Branch { oid, .. },
+                ..
+            } => Some(oid),
+            _ => None,
+        }
+    }
+
     pub fn left_behind(&self, earlier: Option<&str>) -> Option<LeftBehind> {
         let Self::Available { head, dirty, matches_head_pin: Some(false), .. } = self else {
             return None;

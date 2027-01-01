@@ -742,7 +742,8 @@ async fn the_installed_version_licence_is_read_from_its_own_document() {
         <licenses><license><name>MIT</name></license></licenses></project>";
     let hostile = b"<!DOCTYPE project [<!ENTITY a SYSTEM \"file:///etc/passwd\">]>\
         <project><artifactId>demo</artifactId></project>";
-    let cases: [(Ecosystem, &str, Vec<&[u8]>, Option<&str>, &[&str]); 2] = [
+    type Case<'a> = (Ecosystem, &'a str, Vec<&'a [u8]>, Option<&'a str>, &'a [&'a str]);
+    let cases: [Case<'_>; 2] = [
         (
             Ecosystem::PyPi,
             "demo",

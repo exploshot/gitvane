@@ -160,10 +160,7 @@ impl LoreRepository {
             request.limit as usize,
             checkpoint,
         )?;
-        let snapshot_id = match history.head {
-            Some(head) => head,
-            None => String::new(),
-        };
+        let snapshot_id: String = history.head.into_iter().collect();
         if let Some(cursor) = request.cursor.as_ref().filter(|one| one.snapshot_id != snapshot_id) {
             return Err(Error::GraphCursorExpired { snapshot_id: cursor.snapshot_id.clone() });
         }

@@ -292,7 +292,7 @@ pub fn awaits_installed_license(node: &DependencyNode) -> bool {
     node.license.is_none()
         && node.lockfile.is_some()
         && node.identity.ecosystem == Ecosystem::Npm
-        && node.identity.source == PackageSource::Registry
+        && node.identity.source != PackageSource::Path
 }
 
 pub fn local_node_licenses(

@@ -1,7 +1,7 @@
 use crate::element_ids;
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, dismiss_group,
-    escape_control, guest_image_refused, live_detail, live_note, push_severity,
+    escape_control, guest_image_refused, live_detail, live_note, push_note, push_severity,
 };
 use crate::views::bind;
 use std::cell::Cell;
@@ -42,9 +42,10 @@ use crate::model::{
     CanvasBounds, ChangesTarget, ChecksForm, ControlRequest, DecisionGate, DecisionRequest,
     DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
     FlowWindow, IssueTarget, IssueTicket, ManagedPage, ModelSignIn, PendingAgentStart, Rect,
-    ReplayOutcome, RepositoryChoice, RunControl, RunRow, Selection, SourceState, SplitSide,
-    TaskBase, TaskDrafts, TerminalTabKind, TerminalWriters, Worktrees, canvas_centre,
-    is_included_flow, needs_agent_choice, output_note, publish_notice, run_title, step_target,
+    ReplayOutcome, RepositoryChoice, RepositoryKind, RunControl, RunRow, Selection, SourceState,
+    SplitSide, TaskBase, TaskDrafts, TerminalTabKind, TerminalWriters, Worktrees, WriteAction,
+    canvas_centre, is_included_flow, needs_agent_choice, output_note, publish_notice, run_title,
+    step_target,
 };
 use crate::molecules::{DialogFocus, PickerRow};
 use crate::organisms::{
@@ -153,6 +154,7 @@ pub struct AgentsView {
     task_repository: Option<PathBuf>,
     open_repositories: Vec<RepositoryChoice>,
     recent_repositories: Vec<RepositoryChoice>,
+    jujutsu_repositories: HashSet<PathBuf>,
     repository_picker: bool,
     shown: bool,
     poll_in_flight: bool,
@@ -223,6 +225,7 @@ impl AgentsView {
             task_repository: None,
             open_repositories: Vec::new(),
             recent_repositories: Vec::new(),
+            jujutsu_repositories: HashSet::new(),
             repository_picker: false,
             shown: false,
             poll_in_flight: false,
@@ -282,6 +285,19 @@ impl AgentsView {
             self.offer_flow_repositories(active.as_deref());
             cx.notify();
         }
+    }
+
+    pub fn set_jujutsu_repositories(&mut self, paths: HashSet<PathBuf>, cx: &mut Context<Self>) {
+        if self.jujutsu_repositories != paths {
+            self.jujutsu_repositories = paths;
+            cx.notify();
+        }
+    }
+
+    fn task_refusal(&self, repository: &Path) -> Option<::texts::Text> {
+        let jujutsu = self.jujutsu_repositories.contains(repository);
+        let kind = if jujutsu { RepositoryKind::Jujutsu } else { RepositoryKind::Git };
+        kind.refusal(WriteAction::Agent)
     }
 
     pub fn ticket_runs<'a>(
@@ -1507,7 +1523,9 @@ impl AgentsView {
     }
 
     pub fn prepare_ticket(&mut self, ticket: &IssueTicket, cx: &mut Context<Self>) {
-        if !self.task_pending() {
+        if let Some(reason) = self.task_refusal(&ticket.repository) {
+            push_note(&self.messages, reason, None, cx);
+        } else if !self.task_pending() {
             self.open_task(ticket.repository.clone(), cx);
             let resumed = self.task.replace(AgentTaskDraft::for_ticket(ticket));
             self.task_drafts.keep(Some(&ticket.repository), resumed);
@@ -2313,11 +2331,15 @@ impl Render for AgentsView {
             rows.map(|(index, choice)| PickerRow {
                 id: agent_new_run_repository_id(index),
                 label: escape_control(&choice.label).into(),
+                refused: self.task_refusal(&choice.path).map(SharedString::from),
             })
             .collect()
         });
-        let header = (self.runs.mode == AgentsMode::Runs)
-            .then(|| agent_mode_header(&self.runs, repository.clone(), picker, &on_run_action));
+        let header = (self.runs.mode == AgentsMode::Runs).then(|| {
+            let refused = self.repository.as_deref().and_then(|path| self.task_refusal(path));
+            let refused = refused.map(SharedString::from);
+            agent_mode_header(&self.runs, repository.clone(), picker, refused, &on_run_action)
+        });
         let body = match self.runs.mode {
             AgentsMode::Runs => {
                 let width = self.model.panes.rail().rendered_width();

@@ -582,6 +582,7 @@ fn write_action(target: &PaletteTarget) -> Option<WriteAction> {
         PaletteTarget::Action(action) => match action {
             PaletteAction::BranchForm => Some(WriteAction::Branch),
             PaletteAction::LaunchWorker => Some(WriteAction::Agent),
+            PaletteAction::Surface(RepositorySurface::Discards) => Some(WriteAction::Stage),
             PaletteAction::Surface(RepositorySurface::Stack) => Some(WriteAction::Stack),
             PaletteAction::Surface(RepositorySurface::HistoryPurge | RepositorySurface::Bisect) => {
                 Some(WriteAction::Rebase)

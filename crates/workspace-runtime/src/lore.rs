@@ -182,6 +182,7 @@ impl LoreRepository {
         }
         let has_more = !history.awaited.is_empty();
         let nodes: Vec<_> = history.revisions.into_iter().map(commit_node).collect();
+        let opening_rails = engine_shared::streamed_opening_rails(lanes, &nodes, row, nodes.len());
         let (layout, mut lanes) = engine_shared::layout_streamed(&nodes, None, row, lanes);
         while lanes.last().is_some_and(Option::is_none) {
             lanes.pop();
@@ -197,7 +198,7 @@ impl LoreRepository {
             open_lanes: open_lanes(&nodes, &layout, &lanes),
             nodes,
             layout,
-            opening_rails: Vec::new(),
+            opening_rails,
             has_more,
             truncation: None,
         })

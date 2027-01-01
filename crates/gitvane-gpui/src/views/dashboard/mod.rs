@@ -225,6 +225,13 @@ impl DashboardView {
         DashboardModel::every_row(&self.snapshot, &Local)
     }
 
+    pub fn jujutsu_paths(&self) -> HashSet<PathBuf> {
+        let rows = self.snapshot.rows.iter();
+        rows.filter(|row| row.summary().is_some_and(|summary| summary.jujutsu))
+            .map(|row| PathBuf::from(row.path()))
+            .collect()
+    }
+
     pub fn footer_unavailable(&self) -> bool {
         let current = self.filter.current.as_deref();
         self.snapshot

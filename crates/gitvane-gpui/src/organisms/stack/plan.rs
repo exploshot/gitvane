@@ -69,6 +69,7 @@ fn branch_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -
             .map(|name| PickerRow {
                 id: stack_plan_layer_id(layer.id, name).into(),
                 label: name.clone().into(),
+                refused: None,
             })
             .collect()
     });

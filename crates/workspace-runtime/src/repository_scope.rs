@@ -1246,7 +1246,7 @@ impl RepositoryAdmission {
     pub fn common(&self) -> &Path {
         self.metadata.common()
     }
-    pub(crate) fn require_without_jujutsu(&self) -> shared_errors::Result<()> {
+    pub fn require_without_jujutsu(&self) -> shared_errors::Result<()> {
         engine_shared::require_without_jujutsu(
             self.canonical(),
             self.common(),

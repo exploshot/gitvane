@@ -206,7 +206,7 @@ pub use diff_viewer::{
     AgentMarkers, BlameTools, ChoiceAction, CloseAction, ComposerBuilder, DependencyLens,
     DiffTools, DiffViewer, FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction,
     LfsDownloadAction, LineAction, LineMenuAction, LineNotes, ModeAction, Relation,
-    ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
+    ReviewMarkControl, blocked_revert_action, diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,

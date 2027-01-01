@@ -12,6 +12,7 @@ use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
 use workspace_runtime::reads::ReadOperation;
 
 use super::{RepositoryRuntime, RuntimeFuture, is_remote_path};
+use crate::model::RepositoryKind;
 use crate::pull_requests::now_seconds;
 
 fn hotspot_files(hotspots: FileHotspots) -> Vec<FileHotspot> {
@@ -28,6 +29,7 @@ fn hotspot_files(hotspots: FileHotspots) -> Vec<FileHotspot> {
 pub struct LinkedRepository {
     pub path: PathBuf,
     pub common: PathBuf,
+    pub kind: RepositoryKind,
 }
 
 impl RepositoryRuntime {
@@ -50,12 +52,20 @@ impl RepositoryRuntime {
             let (_, repository, _) =
                 resolve_review_repository_record(&review, store, environment.provider()).await?;
             let scope = session.repository_scope();
-            Ok(admitted_linked_review_repository(&repository.id, store, &scope).await?.map(
-                |(_, admission)| LinkedRepository {
-                    path: admission.local().to_path_buf(),
-                    common: admission.common().to_path_buf(),
-                },
-            ))
+            let linked = admitted_linked_review_repository(&repository.id, store, &scope).await?;
+            let Some((_, admission)) = linked else {
+                return Ok(None);
+            };
+            let kind = match admission.require_without_jujutsu() {
+                Ok(()) => RepositoryKind::Git,
+                Err(Error::JujutsuRepository) => RepositoryKind::Jujutsu,
+                Err(error) => return Err(error),
+            };
+            Ok(Some(LinkedRepository {
+                path: admission.local().to_path_buf(),
+                common: admission.common().to_path_buf(),
+                kind,
+            }))
         })
     }
 

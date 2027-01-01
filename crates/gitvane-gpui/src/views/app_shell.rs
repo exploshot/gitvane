@@ -2031,7 +2031,11 @@ impl AppShell {
             .filter(|row| !is_remote_endpoint(&row.path))
             .map(|row| RepositoryChoice { path: PathBuf::from(row.path), label: row.title })
             .collect();
-        agents.update(cx, |view, cx| view.set_recent_repositories(recent, cx));
+        let jujutsu = self.dashboard.read(cx).jujutsu_paths();
+        agents.update(cx, |view, cx| {
+            view.set_jujutsu_repositories(jujutsu, cx);
+            view.set_recent_repositories(recent, cx)
+        });
     }
 
     fn select_repository_agents(&mut self, cx: &mut Context<Self>) {

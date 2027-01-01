@@ -7,8 +7,8 @@ use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point,
-    ScrollHandle, SharedString, Stateful, Window, div, px, rgb,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent, MouseButton,
+    Pixels, Point, ScrollHandle, SharedString, Stateful, Window, div, px, rgb,
 };
 use shared_types::{DiffLineOrigin, DiffSide, LfsBlobStatus};
 
@@ -63,6 +63,25 @@ pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, Option<usize>, usize) -> Option<AnyElement>>;
 pub type LfsDownloadAction = ChoiceAction<LfsDownloadTarget>;
 
+fn revert_id(file: usize, hunk: Option<usize>) -> impl Into<ElementId> {
+    match hunk {
+        Some(hunk) => hunk_revert_id(file, hunk),
+        None => file_revert_id(file),
+    }
+}
+
+fn revert_label(hunk: Option<usize>) -> ::texts::Text {
+    if hunk.is_some() { copy::HUNK_REVERT } else { copy::FILE_REVERT }
+}
+
+pub fn blocked_revert_action(reason: ::texts::Text) -> HunkAction {
+    Rc::new(move |file: usize, hunk: Option<usize>, _chosen: usize| {
+        let label = revert_label(hunk).as_str();
+        let blocked = blocked_hunk_action(revert_id(file, hunk), label, reason.as_str());
+        Some(blocked.into_any_element())
+    })
+}
+
 pub fn revert_hunk_action<V: 'static>(
     entity: Entity<V>,
     revert: fn(&mut V, usize, Option<usize>, &mut Context<V>),
@@ -71,11 +90,8 @@ pub fn revert_hunk_action<V: 'static>(
         let entity = entity.clone();
         Some(
             hunk_actions(
-                match hunk {
-                    Some(hunk) => hunk_revert_id(file, hunk),
-                    None => file_revert_id(file),
-                },
-                if hunk.is_some() { copy::HUNK_REVERT } else { copy::FILE_REVERT },
+                revert_id(file, hunk),
+                revert_label(hunk),
                 move |_, _, cx| entity.update(cx, |view, cx| revert(view, file, hunk, cx)),
                 None,
                 None,

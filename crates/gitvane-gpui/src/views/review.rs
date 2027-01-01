@@ -59,6 +59,7 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, track_routine, trac
 use crate::managed::ManagedBackend;
 use crate::model::FitAsk;
 use crate::model::RepositoryPullRequestsAction;
+use crate::model::WriteAction;
 use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
@@ -91,10 +92,10 @@ use crate::organisms::{
     HunkStepAction, LayoutAction, LfsDownloadAction, NodeCanvas, PendingEdit, PullRequestDetail,
     RepositoryPullRequestsHandler, RerunUi, ReviewAction, ReviewFitList, ReviewGutters,
     ReviewHandler, ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace,
-    VerdictControl, check_log_modal, diff_viewer, node_canvas, preview_install_confirmation,
-    pull_request_detail, pull_request_detail_loading, revert_hunk_action, review_fit_list,
-    review_preview_dock, review_submit_dialog, review_workspace, stack_modal, step_hunk,
-    unsent_confirmation,
+    VerdictControl, blocked_revert_action, check_log_modal, diff_viewer, node_canvas,
+    preview_install_confirmation, pull_request_detail, pull_request_detail_loading,
+    revert_hunk_action, review_fit_list, review_preview_dock, review_submit_dialog,
+    review_workspace, stack_modal, step_hunk, unsent_confirmation,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;

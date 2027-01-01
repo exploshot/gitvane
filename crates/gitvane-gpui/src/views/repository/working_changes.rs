@@ -845,12 +845,19 @@ impl RepositoryView {
             }));
         let open_discards = (!self.kind().is_lore()).then(|| {
             let entity = entity.clone();
-            icon_button(
+            let refused = self.refused(WriteAction::Stage);
+            let enabled = refused.is_none();
+            let hint = match refused {
+                Some(reason) => reason,
+                None => copy::COMMON_DISCARDED_CHANGES.into(),
+            };
+            hinted_icon_button(
                 WORKING_DISCARDS_OPEN_ID,
                 IconName::ArchiveRestore,
                 copy::COMMON_DISCARDED_CHANGES,
+                hint,
                 IconButtonKind::Compact,
-                press(move |_, _, cx| {
+                press_if(enabled, move |_, _, cx| {
                     entity
                         .update(cx, |view, cx| view.open_surface(RepositorySurface::Discards, cx));
                 }),

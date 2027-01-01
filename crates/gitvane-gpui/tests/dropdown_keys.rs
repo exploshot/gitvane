@@ -189,7 +189,7 @@ impl Render for PickerHost {
         });
         let rows: Option<Vec<PickerRow>> = self.open.then(|| {
             ["picker-main", "picker-topic"]
-                .map(|name| PickerRow { id: name.into(), label: name.into() })
+                .map(|name| PickerRow { id: name.into(), label: name.into(), refused: None })
                 .into()
         });
         div().size_full().child(picker_dropdown(

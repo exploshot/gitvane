@@ -50,10 +50,10 @@ use super::pull_request_text::{PullRequestTextEditor, PullRequestTextHost};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
     RunOpen, ScrollRegion, SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field,
-    counted_input_field, flow_width_px, icon_button, icon_sized, jump_to_row, keep_top, muted_text,
-    press, press_if, reveal_row, reveal_row_covered, scrolled_rows, scrolled_top, secondary_button,
-    split_gutter, split_pane_handle, surface, text_action, text_input, toolbar_divider,
-    viewport_rows,
+    counted_input_field, flow_width_px, hinted_icon_button, icon_button, icon_sized, jump_to_row,
+    keep_top, muted_text, press, press_if, reveal_row, reveal_row_covered, scrolled_rows,
+    scrolled_top, secondary_button, split_gutter, split_pane_handle, surface, text_action,
+    text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{

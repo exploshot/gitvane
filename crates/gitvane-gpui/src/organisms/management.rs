@@ -369,6 +369,7 @@ pub fn health_base_picker(
             .map(|(index, (name, _))| PickerRow {
                 id: management_health_base_item_id(index),
                 label: SharedString::from(name.clone()),
+                refused: None,
             })
             .collect()
     });

@@ -327,27 +327,6 @@ pub(super) fn encode_streamed_position(
     Ok(format!("{unsigned}-{checksum}"))
 }
 
-pub(super) fn streamed_opening_rails(
-    lanes: &[Option<String>],
-    nodes: &[CommitNode],
-    start: usize,
-    count: usize,
-) -> Vec<Option<usize>> {
-    lanes
-        .iter()
-        .map(|occupant| {
-            occupant.as_ref().map(|sha| {
-                let relative = match nodes.iter().position(|node| node.sha.as_str() == sha.as_str())
-                {
-                    Some(row) => row,
-                    None => count,
-                };
-                start + relative
-            })
-        })
-        .collect()
-}
-
 pub(super) fn decode_streamed_position(
     repo: &Repository,
     cursor: &GraphCursor,

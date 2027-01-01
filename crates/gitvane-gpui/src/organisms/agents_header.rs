@@ -4,7 +4,9 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{ActionHandler, ButtonKind, action_press_if, button, meta_text, section_title};
+use crate::atoms::{
+    ActionHandler, ButtonKind, TooltipExt, action_press_if, button, meta_text, section_title,
+};
 use crate::copy;
 use crate::element_ids::{AGENT_MODE_FLOWS_ID, AGENT_RUNS_NEW_ID, AGENT_SETUP_REOPEN_ID};
 use crate::model::{AgentRunAction, AgentRunsModel, AgentWindow, AgentsMode, AgentsScope};
@@ -15,6 +17,7 @@ pub fn agent_mode_header(
     model: &AgentRunsModel,
     repository: Option<SharedString>,
     picker: Option<Vec<PickerRow>>,
+    refused: Option<SharedString>,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
     let toolbar = layout::inline(layout::NORMAL)
@@ -55,10 +58,17 @@ pub fn agent_mode_header(
             copy::AGENT_PAGE_REPOSITORY_SETUP.as_str(),
             AgentRunAction::OpenWindow(AgentWindow::Setup),
         ))
-        .child(button(
-            ButtonKind::Primary,
-            AGENT_RUNS_NEW_ID,
-            copy::AGENT_RUNS_NEW,
-            action_press_if(!model.unavailable(), on_action, AgentRunAction::NewTask),
-        ))
+        .child(
+            button(
+                ButtonKind::Primary,
+                AGENT_RUNS_NEW_ID,
+                copy::AGENT_RUNS_NEW,
+                action_press_if(
+                    !model.unavailable() && refused.is_none(),
+                    on_action,
+                    AgentRunAction::NewTask,
+                ),
+            )
+            .when_some(refused, |button, reason| button.hint(reason)),
+        )
 }

@@ -87,6 +87,7 @@ fn a_merge_keeps_its_lanes_across_history_pages() {
     let lore = LoreRepository::at(&fixture.root().canonicalize().unwrap()).unwrap();
     let mut rows = GraphRows::starting_at(0);
     let mut cursor = None;
+    let mut rail_ends = Vec::new();
 
     for _ in 0..2 {
         let request = GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 2 };
@@ -95,10 +96,13 @@ fn a_merge_keeps_its_lanes_across_history_pages() {
             panic!("not a history page");
         };
         cursor = page.next_cursor.clone();
+        rail_ends.extend(page.opening_rails.iter().flatten().copied());
         rows.append(page, 10).unwrap();
     }
 
     assert!(cursor.is_none());
+    assert!(!rail_ends.is_empty());
+    assert!(rail_ends.iter().all(|end| (2..=4).contains(end)), "{rail_ends:?}");
     let shown: Vec<&str> = rows.nodes().iter().map(|node| node.summary.as_str()).collect();
     assert_eq!(shown, ["merge", "revision 3", "revision 2", "revision 1"]);
     assert_eq!(rows.nodes()[0].parents.len(), 2);

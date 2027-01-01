@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ScrollRegion, action_press_if, button, edit_action, muted_text,
-    section_title, text_input,
+    ActionHandler, ButtonKind, ScrollRegion, TooltipExt, action_press_if, button, edit_action,
+    muted_text, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -39,6 +39,7 @@ pub struct WorkerPanel<'a> {
     pub load_failed: bool,
     pub pending: bool,
     pub blocked: bool,
+    pub refused: Option<SharedString>,
     pub launchable: bool,
     pub run: Option<&'a WorkerRun>,
 }
@@ -116,12 +117,19 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
                 ),
             )
             .children(panel.blocked.then(|| muted_row(copy::WORKER_BUSY)))
-            .child(button(
-                ButtonKind::Secondary,
-                WORKER_LAUNCH_ID,
-                copy::WORKER_LAUNCH,
-                action_press_if(panel.launchable && editable, on_action, WorkerAction::Launch),
-            ))
+            .child(
+                button(
+                    ButtonKind::Secondary,
+                    WORKER_LAUNCH_ID,
+                    copy::WORKER_LAUNCH,
+                    action_press_if(
+                        panel.launchable && editable && panel.refused.is_none(),
+                        on_action,
+                        WorkerAction::Launch,
+                    ),
+                )
+                .when_some(panel.refused.clone(), |button, reason| button.hint(reason)),
+            )
     });
     div()
         .flex()

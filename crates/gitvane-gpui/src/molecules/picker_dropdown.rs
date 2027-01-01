@@ -3,13 +3,14 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, div};
 
-use crate::atoms::{ActionHandler, action_click, press, secondary_button};
-use crate::molecules::{DropdownAlign, dropdown_host, menu_list, menu_row, open_on_arrows};
+use crate::atoms::{ActionHandler, action_click, secondary_button};
+use crate::molecules::{DropdownAlign, dropdown_host, menu_list, open_on_arrows, reason_menu_row};
 use crate::theme;
 
 pub struct PickerRow {
     pub id: SharedString,
     pub label: SharedString,
+    pub refused: Option<SharedString>,
 }
 
 pub fn picker_dropdown(
@@ -28,8 +29,10 @@ pub fn picker_dropdown(
     let panel = rows.map(|rows| {
         let rows = rows.into_iter().enumerate().map(|(index, row)| {
             let pick = Rc::clone(on_pick);
-            menu_row(row.id, row.label, false, press(move |_, _, cx| pick(index, cx)))
-                .into_any_element()
+            reason_menu_row(row.id, row.label, row.refused, None, false, move |_, _, cx| {
+                pick(index, cx)
+            })
+            .into_any_element()
         });
         menu_list(format!("{id}-rows"), rows.collect(), None)
     });

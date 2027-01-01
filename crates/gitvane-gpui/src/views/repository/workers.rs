@@ -19,7 +19,7 @@ use super::RepositoryView;
 use crate::atoms::dialog_panel;
 use crate::copy;
 use crate::jobs::JobOutcome;
-use crate::model::{RemoteWorkersModel, SessionKey};
+use crate::model::{RemoteWorkersModel, SessionKey, WriteAction};
 use crate::organisms::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 use crate::remote::{RemoteRuntime, WorkerOutput};
 use crate::theme;
@@ -413,6 +413,7 @@ impl RepositoryView {
             load_failed: model.profiles_error(&endpoint).is_some(),
             pending: model.pending(&endpoint),
             blocked: self.workers.blocked,
+            refused: self.refused(WriteAction::Agent),
             launchable: model.can_launch(
                 &endpoint,
                 ResourceBundleStatus::Available,

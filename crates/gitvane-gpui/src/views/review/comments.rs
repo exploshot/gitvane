@@ -152,9 +152,12 @@ impl ReviewView {
     }
 
     pub(super) fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
-        let entity = cx.entity();
-        (self.linked.is_some() && self.revert_target().is_some())
-            .then(|| revert_hunk_action(entity, Self::revert_hunk))
+        let kind = self.linked.as_ref()?.kind;
+        self.revert_target()?;
+        Some(match kind.refusal(WriteAction::Stage) {
+            Some(reason) => blocked_revert_action(reason),
+            None => revert_hunk_action(cx.entity(), Self::revert_hunk),
+        })
     }
 
     pub(super) fn save_draft_comment(&mut self, announce: bool, cx: &mut Context<Self>) {

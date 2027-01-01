@@ -344,7 +344,12 @@ impl GraphPageStore {
                 position.index,
                 &opening_lanes,
             );
-            let rails = streamed_opening_rails(&opening_lanes, &nodes[..end], position.index, end);
+            let rails = engine_shared::streamed_opening_rails(
+                &opening_lanes,
+                &nodes[..end],
+                position.index,
+                end,
+            );
             let mut bytes = response_envelope_bytes + encoded_size(&rails)?;
             let mut fitting = 0;
             for (node, row) in nodes[..end].iter().zip(&candidate) {

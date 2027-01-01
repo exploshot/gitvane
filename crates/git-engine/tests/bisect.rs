@@ -1,12 +1,14 @@
 use git2::{Oid, Repository};
 use shared_errors::{BisectRejection, Error};
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectRequest, BisectState, BisectVerdict};
+use std::io::Write;
 use std::path::Path;
 use test_support::{commit_blob_tree, commit_child_tree, git, init_repo, test_signature};
 
 const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
 const TRACKED_FILE: &str = "tracked.txt";
 const MAX_BISECT_STEPS: usize = 32;
+const MEMORY_BACKEND_PRIORITY: i32 = 1_000;
 
 fn request(good: Oid, bad: Oid) -> BisectRequest {
     BisectRequest {
@@ -569,7 +571,10 @@ fn a_full_bisect_run_over_ten_thousand_commits_finds_the_predetermined_bug() {
     const TOTAL: usize = 10_000;
     const FIRST_BAD_INDEX: usize = 6_000;
     let scratch = init_repo("bisect-scale");
-    let repo = &scratch.repo;
+    let repo = Repository::open(&scratch.path).unwrap();
+    let objects = repo.odb().unwrap();
+    let in_memory = objects.add_new_mempack_backend(MEMORY_BACKEND_PRIORITY).unwrap();
+    let repo = &repo;
     let sig = test_signature();
     let good = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "c0", &sig);
     let mut tip = good;
@@ -585,6 +590,12 @@ fn a_full_bisect_run_over_ten_thousand_commits_finds_the_predetermined_bug() {
         );
         commits.push(tip);
     }
+    let mut pack = git2::Buf::new();
+    in_memory.dump(repo, &mut pack).unwrap();
+    let mut writer = objects.packwriter().unwrap();
+    writer.write_all(&pack).unwrap();
+    writer.commit().unwrap();
+    let repo = &scratch.repo;
     let bug = commits[FIRST_BAD_INDEX];
     let bad = tip;
     let repo_path = scratch.path();

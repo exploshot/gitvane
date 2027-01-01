@@ -331,7 +331,7 @@ impl ComposerModel {
             no_verify: self.skip_hooks,
         };
         Ok(if self.amend {
-            MutationOperation::AmendCommit { request }
+            MutationOperation::AmendCommit { request, author: Default::default() }
         } else {
             MutationOperation::CreateCommit { request }
         })

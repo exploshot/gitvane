@@ -1,6 +1,6 @@
 use git2::{ErrorCode, Repository, RepositoryState};
 use shared_errors::{CommitCause, Error};
-use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
+use shared_types::{AmendedAuthor, CommitIdentity, CommitOutcome, CommitRequest, Signature};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::commit_writer::{
@@ -94,7 +94,7 @@ pub fn create_commit(
     request: &CommitRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    write_commit(repo_path, request, false, environment, &mut |_| Ok(()))
+    write_commit(repo_path, request, None, environment, &mut |_| Ok(()))
 }
 
 pub(crate) fn create_recorded_commit(
@@ -103,7 +103,7 @@ pub(crate) fn create_recorded_commit(
     environment: GitEnvironmentPolicy,
     before_move: BeforeMove<'_>,
 ) -> Result<CommitOutcome, Error> {
-    write_commit(repo_path, request, false, environment, before_move)
+    write_commit(repo_path, request, None, environment, before_move)
 }
 
 pub fn amend_commit(
@@ -111,7 +111,16 @@ pub fn amend_commit(
     request: &CommitRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    write_commit(repo_path, request, true, environment, &mut |_| Ok(()))
+    amend_commit_as(repo_path, request, AmendedAuthor::Kept, environment)
+}
+
+pub fn amend_commit_as(
+    repo_path: &str,
+    request: &CommitRequest,
+    author: AmendedAuthor,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    write_commit(repo_path, request, Some(author), environment, &mut |_| Ok(()))
 }
 
 pub fn head_commit_message(repo_path: &str) -> Result<Option<String>, Error> {
@@ -211,10 +220,11 @@ fn typed_committer(author: &Signature, date: Option<&str>) -> Result<RawIdentity
 fn write_commit(
     repo_path: &str,
     request: &CommitRequest,
-    amend: bool,
+    amended: Option<AmendedAuthor>,
     environment: GitEnvironmentPolicy,
     before_move: BeforeMove<'_>,
 ) -> Result<CommitOutcome, Error> {
+    let amend = amended.is_some();
     let keeps_message = amend && request.message.is_empty();
     if (!keeps_message && request.message.trim().is_empty()) || request.message.contains('\0') {
         return Err(commit_error(EMPTY_MESSAGE));
@@ -264,7 +274,15 @@ fn write_commit(
         CommitKind::New
     };
     let mut author = match (&head, &picked) {
-        (Some(head), _) if amend => RawIdentity::from_commit_author_utf8(head)?,
+        (Some(head), _) if amend => match amended {
+            Some(AmendedAuthor::Reset) => RawIdentity::from_signature(&signature),
+            Some(AmendedAuthor::Named) => {
+                let kept = RawIdentity::from_commit_author_utf8(head)?;
+                let named = RawIdentity::from_signature(&signature);
+                RawIdentity { seconds: kept.seconds, offset: kept.offset, ..named }
+            }
+            Some(AmendedAuthor::Kept) | None => RawIdentity::from_commit_author_utf8(head)?,
+        },
         (_, Some(picked)) => picked_author(&repo, &signature, picked, environment)?,
         _ => RawIdentity::from_signature(&signature),
     };

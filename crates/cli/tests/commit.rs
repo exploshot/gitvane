@@ -134,6 +134,30 @@ fn commit_amend_replaces_head_message_and_tree() {
 }
 
 #[test]
+fn commit_amend_reset_author_takes_over_the_author_and_keeps_the_message() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let original = fixture.repo.find_commit(fixture.head).unwrap().message().unwrap().to_owned();
+    let amend = |arguments: [&str; 2]| {
+        let [flag, value] = arguments;
+        let command = ["commit", "--amend", "--yes", flag, value];
+        let command = command.into_iter().filter(|argument| !argument.is_empty());
+        let (exit, reply) = json_in(&fixture.path, command.collect::<Vec<_>>());
+        assert_eq!(exit, 0, "{reply}");
+        let oid = reply["result"]["data"]["commitOid"].as_str().unwrap();
+        let commit = fixture.repo.find_commit(git2::Oid::from_str(oid).unwrap()).unwrap();
+        assert_eq!(commit.message().unwrap(), original);
+        let author = commit.author();
+        format!("{} <{}>", author.name().unwrap(), author.email().unwrap())
+    };
+    let named = "Named Person <named@example.test>";
+    assert_eq!(amend(["--author", named]), named);
+    let own = fixture.repo.signature().unwrap();
+    let own = format!("{} <{}>", own.name().unwrap(), own.email().unwrap());
+    assert_eq!(amend(["--reset-author", ""]), own);
+}
+
+#[test]
 fn commit_amend_warns_on_stderr_when_head_is_already_on_a_remote() {
     let fixture = repository();
     configure_identity(&fixture.repo);

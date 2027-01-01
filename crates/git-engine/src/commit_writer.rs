@@ -1,6 +1,8 @@
 use std::{collections::HashMap, ffi::OsString, fs};
 
-use git2::{Config, ErrorCode, ObjectType, Oid, Reflog, Repository, Signature, Sort};
+use git2::{
+    Commit, Config, ErrorCode, ObjectType, Oid, Reflog, Repository, Revwalk, Signature, Sort,
+};
 use shared_errors::{CommitCause, Error};
 use shared_types::SwitchReturnOutcome;
 
@@ -274,10 +276,9 @@ pub(crate) fn sign_rewritten(
     tips: &mut [&mut Oid],
 ) -> Result<HashMap<Oid, Oid>, Error> {
     let failed = |error| git_err(OPERATION, error);
-    let mut moved = HashMap::<Oid, Oid>::new();
     let config = repo.config().map_err(failed)?;
     if tips.is_empty() || !signing_wanted(&config, SignedObject::Commit)? {
-        return Ok(moved);
+        return Ok(HashMap::new());
     }
     let committer = identity(repo, policy, false, None)?;
     let mut walk = repo.revwalk().map_err(failed)?;
@@ -288,13 +289,33 @@ pub(crate) fn sign_rewritten(
     for glob in PUBLISHED_REF_GLOBS {
         walk.hide_glob(glob).map_err(failed)?;
     }
+    let moved = rewrite_commits(repo, policy, walk, |original, remapped, kept| {
+        let signed = |header| original.header_field_bytes(header).is_ok();
+        Ok((remapped || !(signed("gpgsig") || signed("gpgsig-sha256"))).then(|| CommitDraft {
+            committer: committer.clone(),
+            sign: true,
+            ..kept
+        }))
+    })?;
+    for tip in tips {
+        if let Some(new) = moved.get(&**tip) {
+            **tip = *new;
+        }
+    }
+    Ok(moved)
+}
+
+pub(crate) fn rewrite_commits(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    walk: Revwalk<'_>,
+    mut redraft: impl FnMut(&Commit<'_>, bool, CommitDraft) -> Result<Option<CommitDraft>, Error>,
+) -> Result<HashMap<Oid, Oid>, Error> {
+    let failed = |error| git_err(OPERATION, error);
+    let mut moved = HashMap::<Oid, Oid>::new();
     for oid in walk {
         let original = repo.find_commit(oid.map_err(failed)?).map_err(failed)?;
         let remapped = original.parent_ids().any(|parent| moved.contains_key(&parent));
-        let signed = |header| original.header_field_bytes(header).is_ok();
-        if !remapped && (signed("gpgsig") || signed("gpgsig-sha256")) {
-            continue;
-        }
         let parents = original
             .parent_ids()
             .map(|parent| match moved.get(&parent) {
@@ -302,21 +323,18 @@ pub(crate) fn sign_rewritten(
                 None => parent,
             })
             .collect();
-        let draft = CommitDraft {
+        let kept = CommitDraft {
             tree: original.tree_id(),
             parents,
             author: RawIdentity::from_signature(&original.author()),
-            committer: committer.clone(),
+            committer: RawIdentity::from_signature(&original.committer()),
             message: original.message_raw_bytes().to_vec(),
             encoding: original.message_encoding().map_err(failed)?.map(str::to_owned),
             extra_headers: Vec::new(),
-            sign: true,
+            sign: false,
         };
-        moved.insert(original.id(), write_commit_object(repo, policy, &draft, None)?);
-    }
-    for tip in tips {
-        if let Some(new) = moved.get(&**tip) {
-            **tip = *new;
+        if let Some(draft) = redraft(&original, remapped, kept)? {
+            moved.insert(original.id(), write_commit_object(repo, policy, &draft, None)?);
         }
     }
     Ok(moved)

@@ -30,8 +30,8 @@ use shared_types::{
 use tokio::sync::watch;
 
 use crate::agent_author::{
-    AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason, author_delivery,
-    close_run_instructions,
+    AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason, adopt_author_commits,
+    author_delivery, close_run_instructions,
 };
 use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::{
@@ -1133,6 +1133,14 @@ impl LiveFlowRunner {
             }
         }
         let record = self.store.get_agent_run(run_id).await?;
+        let artifact = self.with_repository(execution, || {
+            adopt_author_commits(
+                &execution.package.repository_path,
+                &record,
+                artifact,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+        })?;
         let delivery = author_delivery(&record, &artifact)?;
         admit_agent_commit(self.store.as_ref(), &record.run, &artifact)?;
         let local_pull_request_id = match artifact {

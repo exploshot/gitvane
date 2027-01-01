@@ -254,7 +254,7 @@ pub use cherry_pick::{
 #[cfg(unix)]
 pub use clone_process::{CloneCancelHandle, CloneProcess};
 pub use commit::{
-    amend_commit, author_signature_at, create_commit, current_author_signature,
+    amend_commit, amend_commit_as, author_signature_at, create_commit, current_author_signature,
     get_commit_identity, head_commit_message, require_commit_identity, staged_fingerprint,
 };
 pub use commit_graph::{
@@ -386,7 +386,9 @@ pub use object_inspection::{ObjectRead, read_object, read_object_batch};
 pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges_bounded,
 };
-pub use own_commits::{amended_commits, is_own_commit, worktree_created_commits};
+pub use own_commits::{
+    adopt_agent_commits, amended_commits, is_own_commit, worktree_created_commits,
+};
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{
     is_raw_path_identity, literal_path_identity, marked_name, readable_path, shown_path,

@@ -23,7 +23,7 @@ const UNRECORDED_DELIVERY: &str = "the pull request of an agent run could not be
 const UNRECORDED_COMMITS: &str = "the commits of an agent run could not be recorded";
 const OPERATION: &str = "settle_agent_run_deliveries";
 const MAX_RANGE_COMMITS: usize = 5_000;
-const MILLIS_PER_SECOND: i64 = 1_000;
+pub(crate) const MILLIS_PER_SECOND: i64 = 1_000;
 const LINK_WINDOW_SECONDS: i64 = 14 * 24 * 60 * 60;
 
 pub(crate) async fn record_delivery(

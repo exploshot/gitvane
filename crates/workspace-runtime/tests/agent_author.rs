@@ -332,3 +332,71 @@ async fn publishing_commits_leftover_files_unless_they_hold_a_sign_in_token() {
         AuthorPublishOutcome::Published { .. }
     ));
 }
+
+#[tokio::test]
+async fn published_agent_commits_carry_the_identity_of_the_person() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().canonicalize().expect("canonical").join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let mut config = repository.config().expect("config");
+    config.set_str("user.name", "Person").expect("name");
+    config.set_str("user.email", "person@example.test").expect("email");
+    config.set_bool("commit.gpgsign", false).expect("unsigned");
+    let base = commit(&repository, None, "base");
+    repository.set_head("refs/heads/main").expect("head");
+    let repository_path = path.to_str().expect("repository path");
+    let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
+    let mut run = record(format!("author:{base}:Review"), RunState::Completed);
+    run.run.created_at_ms = 0;
+    let identity = git_engine::create_agent_worktree(
+        repository_path,
+        run.run.run_id,
+        WorktreeId::from_bytes([2; 16]),
+    )
+    .expect("agent worktree");
+    run.run.repository_id = identity.repository_id.clone();
+    run.run.worktree_path = identity.canonical_path.to_str().map(str::to_owned);
+    run.worktree_admin_identity = Some(identity.admin_identity.clone());
+    let linked = Repository::open(&identity.canonical_path).expect("linked");
+    linked.set_head_detached(base).expect("detach");
+    let base_tree = linked.find_commit(base).expect("base").tree().expect("tree");
+    let mut entries = linked.treebuilder(Some(&base_tree)).expect("entries");
+    let blob = linked.blob(b"written").expect("blob");
+    entries.insert("written.txt", blob, 0o100_644).expect("entry");
+    let tree = linked.find_tree(entries.write().expect("write")).expect("tree");
+    let time = git2::Time::new(1_000, 60);
+    let by = |name: &str, email: &str| git2::Signature::new(name, email, &time).expect("signature");
+    let agent = by("GitVane Agent", "gitvane-agent@localhost");
+    let other = by("Other", "other@example.test");
+    let mut head = base;
+    for (who, message) in [(&agent, "first\n"), (&other, "foreign\n"), (&agent, "last\n")] {
+        let parent = linked.find_commit(head).expect("parent");
+        head = linked
+            .commit(Some("HEAD"), who, who, message, &tree, &[&parent])
+            .expect("agent commit");
+    }
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    linked.checkout_head(Some(checkout.force())).expect("checkout");
+
+    let publish =
+        || publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited);
+    assert!(matches!(publish().await.expect("publish"), AuthorPublishOutcome::Published { .. }));
+    let tip = linked.head().expect("head").target().expect("tip");
+    assert!(matches!(publish().await.expect("again"), AuthorPublishOutcome::Published { .. }));
+    assert_eq!(linked.head().expect("head").target(), Some(tip));
+
+    let mut walk = repository.revwalk().expect("walk");
+    walk.push(tip).expect("tip");
+    walk.hide(base).expect("base");
+    let written: Vec<_> =
+        walk.map(|oid| repository.find_commit(oid.expect("oid")).expect("commit")).collect();
+    let messages: Vec<_> = written.iter().map(|commit| commit.message().expect("text")).collect();
+    assert_eq!(messages, ["last\n", "foreign\n", "first\n"]);
+    let authors: Vec<_> =
+        written.iter().map(|commit| commit.author().email().expect("email").to_owned()).collect();
+    assert_eq!(authors, ["person@example.test", "other@example.test", "person@example.test"]);
+    assert_eq!(written[0].committer().email().expect("email"), "person@example.test");
+    assert_eq!(written[1].committer().email().expect("email"), "other@example.test");
+    assert_eq!(written[2].author().when(), time);
+    assert_eq!(written[2].tree_id(), tree.id());
+}

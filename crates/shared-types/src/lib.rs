@@ -1395,6 +1395,15 @@ pub struct WorktreeStateRead {
     pub unavailable_reason: Option<WorktreeUnavailableReason>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AmendedAuthor {
+    #[default]
+    Kept,
+    Named,
+    Reset,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]

@@ -840,9 +840,12 @@ async fn all_ten_mutations_preserve_real_git_effects() {
     let first = run!(MutationOperation::CreateCommit { request: commit("created") })
         .into_create_commit()
         .unwrap();
-    let reworded = run!(MutationOperation::AmendCommit { request: commit("reworded") })
-        .into_amend_commit()
-        .unwrap();
+    let reworded = run!(MutationOperation::AmendCommit {
+        request: commit("reworded"),
+        author: Default::default(),
+    })
+    .into_amend_commit()
+    .unwrap();
     assert_ne!(reworded.commit_oid, first.commit_oid);
     let reworded_repo = git2::Repository::open(&path).unwrap();
     let created =
@@ -856,9 +859,12 @@ async fn all_ten_mutations_preserve_real_git_effects() {
     assert_eq!(rewritten.summary(), Ok(Some("reworded")));
     std::fs::write(path.join("file.txt"), "amended content\n").unwrap();
     run!(MutationOperation::StageFile { path: "file.txt".into() });
-    let amended = run!(MutationOperation::AmendCommit { request: commit("amended") })
-        .into_amend_commit()
-        .unwrap();
+    let amended = run!(MutationOperation::AmendCommit {
+        request: commit("amended"),
+        author: Default::default(),
+    })
+    .into_amend_commit()
+    .unwrap();
     assert_ne!(reworded.commit_oid, amended.commit_oid);
     let amended_repo = git2::Repository::open(&path).unwrap();
     let amended_tree = amended_repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();

@@ -21,7 +21,7 @@ use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewP
 use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits};
 
 use crate::agent_commit_marks::agent_commit_marks;
-use crate::agent_deliveries::record_delivery;
+use crate::agent_deliveries::{MILLIS_PER_SECOND, record_delivery};
 use crate::agent_runs::{RunServices, admit_agent_commit, recorded_worktree_identity};
 use crate::blocking::run_blocking;
 use crate::code_index::secrets::holds_sign_in_token;
@@ -772,6 +772,7 @@ pub async fn publish_author_run(
     } else {
         author_artifact(repo_path, record)?
     };
+    let artifact = adopt_author_commits(repo_path, record, artifact, environment)?;
     let delivery = author_delivery(record, &artifact)?;
     admit_agent_commit(store, &record.run, &artifact)?;
     let outcome = publish_author_artifact(repo_path, artifact, environment)?;
@@ -783,6 +784,28 @@ pub async fn publish_author_run(
         record_delivery(store, &record.run, delivery).await;
     }
     Ok(outcome)
+}
+
+pub(crate) fn adopt_author_commits(
+    repo_path: &str,
+    record: &AgentRunRecord,
+    mut artifact: AuthorArtifact,
+    environment: GitEnvironmentPolicy,
+) -> Result<AuthorArtifact> {
+    if let AuthorArtifact::New { head_oid, .. } | AuthorArtifact::Revision { head_oid, .. } =
+        &mut artifact
+    {
+        let task = parse_author_task(&record.task_ref)?.ok_or_else(unavailable)?;
+        let (AuthorTask::New { base_oid, .. } | AuthorTask::Revision { base_oid, .. }) = task;
+        *head_oid = git_engine::adopt_agent_commits(
+            repo_path,
+            &recorded_worktree_identity(record)?,
+            &base_oid,
+            record.run.created_at_ms / MILLIS_PER_SECOND,
+            environment,
+        )?;
+    }
+    Ok(artifact)
 }
 
 pub(crate) fn author_delivery(

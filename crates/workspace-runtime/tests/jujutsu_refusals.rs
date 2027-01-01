@@ -57,7 +57,7 @@ fn refused_mutations() -> Vec<MutationOperation> {
         MutationOperation::IntentToAddPaths { paths: vec![text("a")] },
         MutationOperation::StagePathspec { paths: vec![text("a")], force: false },
         MutationOperation::CreateCommit { request: commit.clone() },
-        MutationOperation::AmendCommit { request: commit },
+        MutationOperation::AmendCommit { request: commit, author: Default::default() },
         MutationOperation::Checkout { request: CheckoutRequest { target: text("main") } },
         MutationOperation::CheckoutCommit { commit_oid: "a".repeat(40) },
         MutationOperation::DeleteTag { name: text("v1") },

@@ -10,7 +10,8 @@ use git_engine::{InProgressOperations, current_author_signature};
 use shared_errors::Error;
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
 use shared_types::{
-    CommitIdentity, CommitRequest, DestructiveOperation, MessageAvailability, MessageWarning,
+    AmendedAuthor, CommitIdentity, CommitRequest, DestructiveOperation, MessageAvailability,
+    MessageWarning,
 };
 use texts::Text;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -20,6 +21,9 @@ const COMMAND: &str = "commit";
 const MESSAGE_HELP: &str =
     "Commit message; required unless --amend, which keeps the old one, or --suggest";
 const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit";
+const AUTHOR_HELP: &str = "Write the commit with this author, as Name <mail>";
+const RESET_AUTHOR_HELP: &str = "Take over the author: your own identity and the time of now";
+const AUTHOR_FORM: &str = "write the author as Name <mail>";
 const NO_VERIFY_HELP: &str = "Skip pre-commit and commit-msg hooks";
 const LINT_HELP: &str = "Show advisory commit-message warnings";
 const UNFINISHED_LEAD: &str = "an operation is in progress; finish it with ";
@@ -68,6 +72,10 @@ pub struct CommitArgs {
     pub lint: bool,
     #[arg(long, help = AMEND_HELP)]
     pub amend: bool,
+    #[arg(long, value_name = "AUTHOR", help = AUTHOR_HELP, value_parser = parse_author)]
+    pub author: Option<CommitIdentity>,
+    #[arg(long, help = RESET_AUTHOR_HELP, requires = "amend", conflicts_with = "author")]
+    pub reset_author: bool,
     #[arg(long, help = views::REWRITE_CONFIRM_HELP)]
     pub yes: bool,
     #[arg(long, help = NO_VERIFY_HELP)]
@@ -95,6 +103,16 @@ pub struct CommitArgs {
         value_parser = parse_text,
     )]
     pub suggest_previous: Option<String>,
+}
+
+fn parse_author(value: &str) -> Result<CommitIdentity, String> {
+    let parts = value.trim().strip_suffix('>').and_then(|rest| rest.split_once('<'));
+    match parts.map(|(name, email)| (name.trim(), email.trim())) {
+        Some((name, email)) if !name.is_empty() && !email.is_empty() => {
+            Ok(CommitIdentity { name: name.to_owned(), email: email.to_owned() })
+        }
+        _ => Err(AUTHOR_FORM.to_owned()),
+    }
 }
 
 pub(crate) async fn configured_identity(
@@ -126,10 +144,19 @@ pub(crate) async fn create(
     identity: CommitIdentity,
     message: String,
 ) -> Result<Output, Failure> {
-    let author = current_author_signature(
-        identity_override(AUTHOR_NAME_ENV, identity.name)?,
-        identity_override(AUTHOR_EMAIL_ENV, identity.email)?,
-    )?;
+    let amended_author = match (&args.author, args.reset_author) {
+        (Some(_), _) => AmendedAuthor::Named,
+        (None, true) => AmendedAuthor::Reset,
+        (None, false) => AmendedAuthor::Kept,
+    };
+    let (name, email) = match args.author {
+        Some(named) => (named.name, named.email),
+        None => (
+            identity_override(AUTHOR_NAME_ENV, identity.name)?,
+            identity_override(AUTHOR_EMAIL_ENV, identity.email)?,
+        ),
+    };
+    let author = current_author_signature(name, email)?;
     let request = CommitRequest {
         message,
         author,
@@ -146,7 +173,7 @@ pub(crate) async fn create(
     refuse_unfinished(target, command).await?;
     let amend = args.amend;
     let operation = if amend {
-        MutationOperation::AmendCommit { request }
+        MutationOperation::AmendCommit { request, author: amended_author }
     } else {
         MutationOperation::CreateCommit { request }
     };

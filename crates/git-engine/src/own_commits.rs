@@ -2,14 +2,19 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::Path;
 
-use git2::{BranchType, Direction, Oid, ReferenceType, Remote, Repository};
+use git2::{BranchType, Direction, Oid, ReferenceType, Remote, Repository, Sort};
 use shared_errors::Error;
 
 use crate::agent_snapshot::GUEST_AGENT_EMAIL;
+use crate::agent_worktrees::AgentWorktreeIdentity;
+use crate::commit_writer::{RawIdentity, identity, rewrite_commits};
+use crate::git_environment::GitEnvironmentPolicy;
+use crate::programs::signer::{SignedObject, signing_wanted};
 use crate::push_target::DEFAULT_REMOTE;
 use crate::remotes::effective_remotes;
 use crate::repository::{
-    git_err, open_admitted_linked_worktree, open_repository, open_repository_from_worktree,
+    git_err, open_admitted_linked_worktree, open_admitted_linked_worktree_for_write,
+    open_repository, open_repository_from_worktree,
 };
 use crate::{
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
@@ -17,6 +22,7 @@ use crate::{
 };
 
 const OPERATION: &str = "is_own_commit";
+const ADOPT_OPERATION: &str = "adopt_agent_commits";
 const HEAD_REF: &str = "HEAD";
 const MAX_UNPUBLISHED_COMMITS: usize = 10_000;
 const AMEND_MESSAGE: &[u8] = b"commit (amend):";
@@ -24,7 +30,8 @@ const MADE_HERE_MESSAGES: [&[u8]; 4] =
     [b"commit:", AMEND_MESSAGE, b"commit (initial):", b"commit (merge):"];
 
 const SANDBOX_MESSAGE: &str = "sandbox commit: carried";
-const CREATING_MESSAGES: [&[u8]; 16] = [
+const ADOPTED_MESSAGE: &str = "sandbox commit: adopted";
+const CREATING_MESSAGES: [&[u8]; 17] = [
     b"am:",
     b"pull --rebase (pick):",
     b"commit:",
@@ -41,6 +48,7 @@ const CREATING_MESSAGES: [&[u8]; 16] = [
     b"rebase (fixup):",
     b"rebase (continue):",
     SANDBOX_MESSAGE.as_bytes(),
+    ADOPTED_MESSAGE.as_bytes(),
 ];
 const FAST_FORWARD_SUFFIX: &[u8] = b": fast-forward";
 const MERGE_PREFIXES: [&[u8]; 2] = [b"merge ", b"pull"];
@@ -89,14 +97,69 @@ pub fn worktree_created_commits(
         let commit = repo.find_commit(entry.id_new()).map_err(failed)?;
         let (author, committer) = (commit.author(), commit.committer());
         let identity = committer.email_bytes();
+        let adopted = entry.message_bytes() == Some(ADOPTED_MESSAGE.as_bytes());
         if commit.time().seconds() >= since_seconds
-            && author.email_bytes() == identity
-            && (!sandboxed || identity == GUEST_AGENT_EMAIL.as_bytes())
+            && (adopted
+                || author.email_bytes() == identity
+                    && (!sandboxed || identity == GUEST_AGENT_EMAIL.as_bytes()))
         {
             created.insert(commit.id().to_string());
         }
     }
     Ok(created.into_iter().collect())
+}
+
+pub fn adopt_agent_commits(
+    repo_path: &str,
+    agent: &AgentWorktreeIdentity,
+    base_oid: &str,
+    since_seconds: i64,
+    policy: GitEnvironmentPolicy,
+) -> Result<String, Error> {
+    let change = crate::open_change::OpenChange::begin(ADOPT_OPERATION)?;
+    let (worktree, _guard) =
+        open_admitted_linked_worktree_for_write(&agent.canonical_path, ADOPT_OPERATION)?;
+    let repo = crate::caller_config::open(repo_path, policy)?;
+    let head = worktree.head().and_then(|head| head.peel_to_commit()).map_err(failed)?.id();
+    let mut walk = repo.revwalk().map_err(failed)?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(failed)?;
+    walk.push(head).map_err(failed)?;
+    walk.hide(Oid::from_str(base_oid).map_err(failed)?).map_err(failed)?;
+    let config = repo.config().map_err(failed)?;
+    let mut adopted = Vec::new();
+    let moved = rewrite_commits(&repo, policy, walk, |original, remapped, mut draft| {
+        let recent = original.time().seconds() >= since_seconds;
+        let [wrote, committed] = [original.author(), original.committer()]
+            .map(|who| recent && who.email_bytes() == GUEST_AGENT_EMAIL.as_bytes());
+        if wrote {
+            let person = identity(&repo, policy, true, None)?;
+            let (seconds, offset) = (draft.author.seconds, draft.author.offset);
+            draft.author = RawIdentity { seconds, offset, ..person };
+        }
+        if committed {
+            draft.committer = identity(&repo, policy, false, None)?;
+            draft.sign = signing_wanted(&config, SignedObject::Commit)?;
+        }
+        if wrote || committed {
+            adopted.push(original.id());
+        }
+        Ok((wrote || committed || remapped).then_some(draft))
+    })?;
+    let tip = match moved.get(&head) {
+        Some(tip) => *tip,
+        None => head,
+    };
+    if tip != head {
+        let mut log = worktree.reflog(HEAD_REF).map_err(failed)?;
+        for new in adopted.iter().filter_map(|old| moved.get(old)) {
+            let commit = repo.find_commit(*new).map_err(failed)?;
+            log.append(*new, &commit.committer(), Some(ADOPTED_MESSAGE)).map_err(failed)?;
+        }
+        log.write().map_err(failed)?;
+        worktree.set_head_detached(tip).map_err(failed)?;
+    }
+    change.complete();
+    Ok(tip.to_string())
 }
 
 fn refuse_oversized_log(repo: &Repository) -> Result<(), Error> {

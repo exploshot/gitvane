@@ -12,10 +12,10 @@ use shared_types::RebaseStepMessage;
 use shared_types::WorkingTreeStatus;
 use shared_types::history_purge::{PurgeFinalized, PurgeReport, PurgeRequest};
 use shared_types::{
-    BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
-    BranchRemovalOutcome, BranchRemovalRequest, BranchRenameRequest, BranchUpstreamRequest,
-    CheckoutOutcome, CheckoutRequest, CherryPickOutcome, CommitOutcome, CommitRequest, DiffTarget,
-    HunkSelection, JobId,
+    AmendedAuthor, BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome,
+    BranchFastForwardRequest, BranchRemovalOutcome, BranchRemovalRequest, BranchRenameRequest,
+    BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest, CherryPickOutcome, CommitOutcome,
+    CommitRequest, DiffTarget, HunkSelection, JobId,
 };
 use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
@@ -392,6 +392,8 @@ pub enum MutationOperation {
     },
     AmendCommit {
         request: CommitRequest,
+        #[serde(default)]
+        author: AmendedAuthor,
     },
     Checkout {
         request: CheckoutRequest,
@@ -2098,8 +2100,9 @@ fn dispatch_mutation(
         MutationOperation::CreateCommit { request } => {
             git_engine::create_commit(path, &request, environment).map(MutationResult::CreateCommit)
         }
-        MutationOperation::AmendCommit { request } => {
-            git_engine::amend_commit(path, &request, environment).map(MutationResult::AmendCommit)
+        MutationOperation::AmendCommit { request, author } => {
+            git_engine::amend_commit_as(path, &request, author, environment)
+                .map(MutationResult::AmendCommit)
         }
         MutationOperation::Checkout { request } => {
             git_engine::checkout_branch(path, &request, environment).map(MutationResult::Checkout)

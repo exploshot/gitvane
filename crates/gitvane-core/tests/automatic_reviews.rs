@@ -15,9 +15,9 @@ use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::ProviderKind;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{
-    CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, RecordId, RepositoryRecord, ReviewBudget, ReviewRepository,
-    StoredDeployment, StoredProviderKind, open_app_sql_store, start_automatic_review,
+    CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
+    RepositoryRecord, ReviewBudget, ReviewRepository, StoredDeployment, StoredProviderKind,
+    open_app_sql_store, start_automatic_review,
 };
 use tempfile::TempDir;
 use workspace_runtime::automatic_review::{set_default_review_settings, stored_review};
@@ -60,11 +60,8 @@ async fn fixture(enabled: bool) -> Fixture {
     store
         .persist_repository_provider_link(
             RepositoryRecord {
-                id: RecordId::generate().unwrap(),
-                canonical_git_dir: LocalDirectoryPath::parse(git_dir.to_str().unwrap()).unwrap(),
                 display_name: "clone".to_owned(),
-                last_opened_at: 1,
-                pinned_rank: None,
+                ..crate::record_seed::open_repository(RecordId::generate().unwrap(), &git_dir)
             },
             ProviderRepositoryRecord {
                 id: RecordId::generate().unwrap(),

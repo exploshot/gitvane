@@ -768,21 +768,15 @@ async fn published_pull_request_lookup_saves_refused_comments_and_ignores_unrela
         .await
         .expect("cache");
     let mut request = store::PullRequestRecord {
-        id: store::RecordId::generate().expect("PR id"),
-        provider_repository_id: cache.repository.id.clone(),
         remote_pull_request_id: "pr-12".to_owned(),
         number: 12,
         title: "Published".to_owned(),
-        state: store::PullRequestState::Open,
-        head_oid: store::CommitOid::parse(&head.to_string()).expect("head"),
         fetched_at: BASE_TIME,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            store::RecordId::generate().expect("PR id"),
+            cache.repository.id.clone(),
+            store::CommitOid::parse(&head.to_string()).expect("head"),
+        )
     };
     fixture.store.upsert_pull_request(request.clone()).await.expect("published PR");
     request.id = store::RecordId::generate().expect("fork PR id");

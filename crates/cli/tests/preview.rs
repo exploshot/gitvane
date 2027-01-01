@@ -437,14 +437,8 @@ fn linked_pull_request_with_after_seed<T>(
         sql.seed_provider_repository(provider.clone()).await.expect("provider");
         sql.persist_repository_provider_link(
             store::RepositoryRecord {
-                id: local_id,
-                canonical_git_dir: store::LocalDirectoryPath::parse(
-                    common.to_str().expect("common path"),
-                )
-                .expect("local path"),
                 display_name: "preview fixture".to_owned(),
-                last_opened_at: 1,
-                pinned_rank: None,
+                ..crate::record_seed::open_repository(local_id, &common)
             },
             provider,
             1,
@@ -452,21 +446,14 @@ fn linked_pull_request_with_after_seed<T>(
         .await
         .expect("link");
         sql.upsert_pull_request(store::PullRequestRecord {
-            id: pull_id.clone(),
-            provider_repository_id: provider_id.clone(),
             remote_pull_request_id: "preview-pr".to_owned(),
-            number: 1,
             title: "preview fixture".to_owned(),
-            state: store::PullRequestState::Open,
-            head_oid: store::CommitOid::parse(head).expect("head"),
-            fetched_at: 1,
             base_oid: base.map(store::CommitOid::parse).transpose().expect("base"),
-            author: None,
-            labels: None,
-            review_decision: None,
-            provider_updated_at: None,
-            facts: Default::default(),
-            display: Default::default(),
+            ..crate::record_seed::open_pull_request(
+                pull_id.clone(),
+                provider_id.clone(),
+                store::CommitOid::parse(head).expect("head"),
+            )
         })
         .await
         .expect("pull request");

@@ -17,9 +17,9 @@ use shared_types::provider::{
     ProviderReviewSubmit,
 };
 use store::{
-    CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
-    ReviewDraftRecord, ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
+    CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
+    PullRequestRecord, PullRequestState, RecordId, RepositoryRecord, ReviewDraftRecord,
+    ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
 };
 
 const NOW: i64 = 1_700_000_000;
@@ -104,12 +104,11 @@ async fn seeded(
 ) -> (store::SqlStore, String) {
     let sql = store::open_app_sql_store(directory).expect("fixture store");
     sql.seed_repository(RepositoryRecord {
-        id: RecordId::generate().expect("repository id"),
-        canonical_git_dir: LocalDirectoryPath::parse(directory.to_str().expect("path"))
-            .expect("git dir"),
-        display_name: "repository".to_owned(),
         last_opened_at: NOW,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(
+            RecordId::generate().expect("repository id"),
+            directory,
+        )
     })
     .await
     .expect("repository stored");
@@ -141,21 +140,15 @@ async fn seeded(
     .expect("provider repository stored");
     let pull_request_id = RecordId::generate().expect("pull request id");
     sql.upsert_pull_request(PullRequestRecord {
-        id: pull_request_id.clone(),
-        provider_repository_id,
         remote_pull_request_id: "request-1".to_owned(),
         number: 7,
-        title: "Review".to_owned(),
         state,
-        head_oid: CommitOid::parse(head).expect("head"),
         fetched_at: NOW,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            pull_request_id.clone(),
+            provider_repository_id,
+            CommitOid::parse(head).expect("head"),
+        )
     })
     .await
     .expect("pull request stored");

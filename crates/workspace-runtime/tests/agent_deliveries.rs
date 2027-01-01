@@ -4,7 +4,7 @@ use git2::{Oid, Repository};
 use shared_types::RunState;
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, PullRequestFacts, PullRequestRecord, PullRequestState, RecordId,
+    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
     RepositoryProviderLinkOutcome, RepositoryRecord, SqlStore, StoredAgentRunDelivery,
     StoredDeliveredCommits, StoredDeployment, StoredProviderKind,
 };
@@ -34,21 +34,17 @@ fn delivery(repository: &str, run: &str, base: Oid, head: Oid) -> StoredAgentRun
 fn pull_request(repository: &RecordId, number: i32, base: Oid, head: Oid) -> PullRequestRecord {
     let now = now_ms().expect("clock") / 1_000;
     PullRequestRecord {
-        id: RecordId::generate().expect("id"),
-        provider_repository_id: repository.clone(),
         remote_pull_request_id: number.to_string(),
         number,
         title: format!("PR {number}"),
-        state: PullRequestState::Open,
-        head_oid: CommitOid::parse(&head.to_string()).expect("head"),
         fetched_at: now,
         base_oid: Some(CommitOid::parse(&base.to_string()).expect("base")),
-        author: None,
-        labels: None,
-        review_decision: None,
         provider_updated_at: Some(now),
-        facts: PullRequestFacts::default(),
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            RecordId::generate().expect("id"),
+            repository.clone(),
+            CommitOid::parse(&head.to_string()).expect("head"),
+        )
     }
 }
 

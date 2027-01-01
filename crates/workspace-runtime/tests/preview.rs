@@ -1056,12 +1056,8 @@ fn launch_fixture_from(
     let pull_id =
         store::RecordId::parse(&"44".repeat(store::RECORD_ID_LENGTH / 2)).expect("pull request id");
     let local = store::RepositoryRecord {
-        id: repository_id,
-        canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().expect("common path"))
-            .expect("local path"),
         display_name: "preview fixture".to_owned(),
-        last_opened_at: 1,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(repository_id, &common)
     };
     let account = store::ProviderAccountRecord {
         id: account_id.clone(),
@@ -1082,21 +1078,14 @@ fn launch_fixture_from(
         full_path: "fixture/repository".to_owned(),
     };
     let pull_request = store::PullRequestRecord {
-        id: pull_id.clone(),
-        provider_repository_id: provider_id.clone(),
         remote_pull_request_id: "fixture-pr".to_owned(),
-        number: 1,
         title: "preview fixture".to_owned(),
-        state: store::PullRequestState::Open,
-        head_oid: store::CommitOid::parse(&revision.to_string()).expect("head oid"),
-        fetched_at: 1,
         base_oid: Some(store::CommitOid::parse(&base).expect("base oid")),
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            pull_id.clone(),
+            provider_id.clone(),
+            store::CommitOid::parse(&revision.to_string()).expect("head oid"),
+        )
     };
     let data = tempfile::tempdir().expect("app data");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));

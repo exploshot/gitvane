@@ -19,9 +19,8 @@ use shared_types::pull_request_snapshot::{
 };
 use shared_types::{PresenceSettings, TeamRelay};
 use store::{
-    CredentialReference, DocumentHolding, ForeignOwner, LocalDirectoryPath, ProviderAccountRecord,
-    ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment,
-    StoredProviderKind,
+    CredentialReference, DocumentHolding, ForeignOwner, ProviderAccountRecord, ProviderHost,
+    ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment, StoredProviderKind,
 };
 use team_docs::{
     DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, ProgrammeGroup,
@@ -358,11 +357,8 @@ async fn link_provider(data_dir: &Path, repository: &Path) -> String {
     };
     store.seed_provider_repository(provider.clone()).await.unwrap();
     let local = RepositoryRecord {
-        id: RecordId::generate().unwrap(),
-        canonical_git_dir: LocalDirectoryPath::parse(common.to_str().unwrap()).unwrap(),
         display_name: "widgets".to_owned(),
-        last_opened_at: 1,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(RecordId::generate().unwrap(), &common)
     };
     store.persist_repository_provider_link(local, provider.clone(), 1).await.unwrap();
     let resources = SnapshotResource::ALL.into_iter().map(SnapshotResourceState::pending).collect();

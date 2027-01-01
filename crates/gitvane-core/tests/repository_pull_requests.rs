@@ -61,21 +61,16 @@ fn linked_resolutions_connect_with_their_remote_id() {
 
 fn cached(number: i32, state: PullRequestState, repository: &RecordId) -> PullRequestRecord {
     PullRequestRecord {
-        id: RecordId::generate().expect("pull request id"),
-        provider_repository_id: repository.clone(),
         remote_pull_request_id: format!("request-{number}"),
         number,
         title: format!("Pull request {number}"),
         state,
-        head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
         fetched_at: 0,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            RecordId::generate().expect("pull request id"),
+            repository.clone(),
+            CommitOid::parse(HEAD_OID).expect("head oid"),
+        )
     }
 }
 

@@ -10,25 +10,20 @@ const OID: &str = "1111111111111111111111111111111111111111";
 
 fn synced_record(number: i32, head: Option<&str>, base: &str) -> store::PullRequestRecord {
     store::PullRequestRecord {
-        id: store::RecordId::generate().expect("id"),
-        provider_repository_id: store::RecordId::generate().expect("repository id"),
         remote_pull_request_id: format!("remote-{number}"),
         number,
         title: format!("change {number}"),
-        state: store::PullRequestState::Open,
-        head_oid: store::CommitOid::parse(OID).expect("oid"),
         fetched_at: 0,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
         facts: store::PullRequestFacts {
             head_ref_name: head.map(str::to_owned),
             base_ref_name: Some(base.to_owned()),
             ..Default::default()
         },
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            store::RecordId::generate().expect("id"),
+            store::RecordId::generate().expect("repository id"),
+            store::CommitOid::parse(OID).expect("oid"),
+        )
     }
 }
 

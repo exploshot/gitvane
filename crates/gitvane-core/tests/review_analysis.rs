@@ -342,14 +342,11 @@ async fn linked_repository_fixture()
     let git_dir = git_engine::repository_identity(checkout.to_str().expect("checkout path"))
         .expect("repository identity");
     let local = store::RepositoryRecord {
-        id: store::RecordId::generate().expect("local repository id"),
-        canonical_git_dir: store::LocalDirectoryPath::parse(
-            git_dir.to_str().expect("git directory"),
-        )
-        .expect("local path"),
         display_name: "checkout".to_owned(),
-        last_opened_at: 1,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(
+            store::RecordId::generate().expect("local repository id"),
+            &git_dir,
+        )
     };
     store.seed_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");

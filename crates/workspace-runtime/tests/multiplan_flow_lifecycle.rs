@@ -38,14 +38,11 @@ impl Fixture {
         let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
         store
             .seed_repository(store::RepositoryRecord {
-                id: store::RecordId::parse(REPOSITORY).expect("repository ID"),
-                canonical_git_dir: store::LocalDirectoryPath::parse(
-                    git.path().canonicalize().expect("Git directory").to_str().expect("path"),
-                )
-                .expect("directory path"),
                 display_name: "Fixture".to_owned(),
-                last_opened_at: 1,
-                pinned_rank: None,
+                ..crate::record_seed::open_repository(
+                    store::RecordId::parse(REPOSITORY).expect("repository ID"),
+                    &git.path().canonicalize().expect("Gitdirectory"),
+                )
             })
             .await
             .expect("repository record");

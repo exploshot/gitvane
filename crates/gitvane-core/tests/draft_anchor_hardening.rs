@@ -22,11 +22,11 @@ use shared_types::provider::{
 };
 use shared_types::{AnchorResolution, STACK_SCHEMA_VERSION};
 use store::{
-    CommitOid, CredentialReference, DraftCommentRecord, LocalDirectoryPath, OutboxState,
-    ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftVerdict, StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord,
-    StackRecord, StoredDeployment, StoredProviderKind, StoredStackOperationKind,
+    CommitOid, CredentialReference, DraftCommentRecord, OutboxState, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, RecordId, RepoRelativePath,
+    RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict, StackOperationRecord,
+    StackOperationStateRecord, StackProvenanceRecord, StackRecord, StoredDeployment,
+    StoredProviderKind, StoredStackOperationKind,
 };
 
 const HOST: &str = "git.example.test";
@@ -185,14 +185,8 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
     let sql = Arc::new(store::open_app_sql_store(root.path()).expect("fixture store"));
     let local_id = RecordId::generate().expect("local repository id");
     sql.seed_repository(RepositoryRecord {
-        id: local_id.clone(),
-        canonical_git_dir: LocalDirectoryPath::parse(
-            root.path().to_str().expect("fixture root path"),
-        )
-        .expect("canonical path"),
-        display_name: "repository".to_owned(),
         last_opened_at: INITIAL_TIMESTAMP,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(local_id.clone(), root.path())
     })
     .await
     .expect("local repository stored");
@@ -210,22 +204,13 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
     .expect("provider repository stored");
     let pull_request_id = RecordId::generate().expect("pull request id");
     sql.upsert_pull_request(PullRequestRecord {
-        id: pull_request_id.clone(),
-        provider_repository_id,
         remote_pull_request_id: "request-1183".to_owned(),
-        number: 1,
-        title: "Review".to_owned(),
-        state: PullRequestState::Open,
-        head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
         fetched_at: INITIAL_TIMESTAMP,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            pull_request_id.clone(),
+            provider_repository_id,
+            CommitOid::parse(HEAD_OID).expect("head oid"),
+        )
     })
     .await
     .expect("pull request stored");
@@ -316,12 +301,8 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
     let sql = store::open_app_sql_store(root.path()).expect("fixture store");
     let local_id = RecordId::generate().expect("local repository id");
     sql.seed_repository(RepositoryRecord {
-        id: local_id.clone(),
-        canonical_git_dir: LocalDirectoryPath::parse(repo_path.to_str().expect("repository path"))
-            .expect("canonical path"),
-        display_name: "repository".to_owned(),
         last_opened_at: INITIAL_TIMESTAMP,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(local_id.clone(), &repo_path)
     })
     .await
     .expect("local repository stored");
@@ -339,22 +320,13 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
     .expect("provider repository stored");
     let pull_request_id = RecordId::generate().expect("pull request id");
     sql.upsert_pull_request(PullRequestRecord {
-        id: pull_request_id.clone(),
-        provider_repository_id,
         remote_pull_request_id: "request-1379".to_owned(),
-        number: 1,
-        title: "Review".to_owned(),
-        state: PullRequestState::Open,
-        head_oid: CommitOid::parse(&target_head.to_string()).expect("head oid"),
         fetched_at: INITIAL_TIMESTAMP,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            pull_request_id.clone(),
+            provider_repository_id,
+            CommitOid::parse(&target_head.to_string()).expect("head oid"),
+        )
     })
     .await
     .expect("pull request stored");

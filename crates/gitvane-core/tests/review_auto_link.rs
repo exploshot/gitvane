@@ -11,7 +11,7 @@ use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use std::path::Path;
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderAccountRecord,
-    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
+    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, RecordId,
     RepositoryProviderLinkOutcome, RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict,
     SqlStore, StoredDeployment, StoredProviderKind, WorktreePresence, WorktreeRecord,
     open_app_sql_store,
@@ -173,12 +173,8 @@ async fn known_clone(
     let id = RecordId::generate().expect("local repository id");
     store
         .seed_repository(RepositoryRecord {
-            id: id.clone(),
-            canonical_git_dir: LocalDirectoryPath::parse(canonical.to_str().expect("git dir"))
-                .expect("local directory"),
             display_name: name.to_string(),
-            last_opened_at: 1,
-            pinned_rank: None,
+            ..crate::record_seed::open_repository(id.clone(), &canonical)
         })
         .await
         .expect("known repository stored");
@@ -466,22 +462,14 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
     let head_oid = CommitOid::parse(HEAD_OID).expect("head oid");
     store
         .upsert_pull_request(PullRequestRecord {
-            id: pull_request_id.clone(),
-            provider_repository_id: provider_id.clone(),
             remote_pull_request_id: "pr-14".to_string(),
             number: 14,
             title: "review draft relink".to_string(),
-            state: PullRequestState::Open,
-            head_oid: head_oid.clone(),
-            fetched_at: 1,
-            base_oid: None,
-            author: None,
-            labels: None,
-            review_decision: None,
-            provider_updated_at: None,
-            facts: Default::default(),
-
-            display: Default::default(),
+            ..crate::record_seed::open_pull_request(
+                pull_request_id.clone(),
+                provider_id.clone(),
+                head_oid.clone(),
+            )
         })
         .await
         .expect("pull request stored");
@@ -610,22 +598,15 @@ async fn selected_resolution_preserves_missing_link_owned_outside_scope_and_its_
     let head_oid = CommitOid::parse(HEAD_OID).expect("head oid");
     store
         .upsert_pull_request(PullRequestRecord {
-            id: pull_request_id.clone(),
-            provider_repository_id: provider_id.clone(),
             remote_pull_request_id: REMOTE_ID.to_string(),
             number: REVIEW_FIXTURE_NUMBER,
             title: "selected resolution scope".to_string(),
-            state: PullRequestState::Open,
-            head_oid: head_oid.clone(),
             fetched_at: REVIEW_FIXTURE_TIMESTAMP,
-            base_oid: None,
-            author: None,
-            labels: None,
-            review_decision: None,
-            provider_updated_at: None,
-            facts: Default::default(),
-
-            display: Default::default(),
+            ..crate::record_seed::open_pull_request(
+                pull_request_id.clone(),
+                provider_id.clone(),
+                head_oid.clone(),
+            )
         })
         .await
         .expect("pull request stored");

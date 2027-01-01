@@ -260,21 +260,14 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
     .await
     .expect("repository stored");
     let mut pull_request = store::PullRequestRecord {
-        id: store::RecordId::generate().expect("pull request id"),
-        provider_repository_id: repository_id,
         remote_pull_request_id: REVIEW_NUMBER.to_string(),
         number: i32::try_from(REVIEW_NUMBER).expect("review number"),
-        title: "Review".to_owned(),
-        state: store::PullRequestState::Open,
-        head_oid: store::CommitOid::parse(FIRST_HEAD_OID).expect("first head"),
-        fetched_at: 1,
         base_oid: Some(store::CommitOid::parse(BASE_OID).expect("base")),
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            store::RecordId::generate().expect("pull request id"),
+            repository_id,
+            store::CommitOid::parse(FIRST_HEAD_OID).expect("first head"),
+        )
     };
     sql.upsert_pull_request(pull_request.clone()).await.expect("first head stored");
     let (_, _, before) =

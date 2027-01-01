@@ -1,14 +1,51 @@
 #![allow(dead_code)]
 
 use shared_errors::Result;
+use std::path::Path;
 use store::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_REPOSITORIES, PROVIDER_REPOSITORIES_BY_FULL_PATH,
     PROVIDER_REPOSITORIES_BY_REMOTE_ID, PULL_REQUEST_CACHE_REVISIONS, REPOSITORIES,
     REPOSITORY_BY_GIT_DIR, RecordKey, WriteSet,
 };
 use store::{
-    ProviderRepositoryHistoryRecord, ProviderRepositoryRecord, RepositoryRecord, SqlStore,
+    CommitOid, LocalDirectoryPath, ProviderRepositoryHistoryRecord, ProviderRepositoryRecord,
+    PullRequestRecord, PullRequestState, RecordId, RepositoryRecord, SqlStore,
 };
+
+pub(crate) fn open_repository(id: RecordId, git_dir: &Path) -> RepositoryRecord {
+    RepositoryRecord {
+        id,
+        canonical_git_dir: LocalDirectoryPath::parse(git_dir.to_str().expect("repository path"))
+            .expect("canonical path"),
+        display_name: "repository".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    }
+}
+
+pub(crate) fn open_pull_request(
+    id: RecordId,
+    provider_repository_id: RecordId,
+    head_oid: CommitOid,
+) -> PullRequestRecord {
+    PullRequestRecord {
+        id,
+        provider_repository_id,
+        remote_pull_request_id: "1".to_owned(),
+        number: 1,
+        title: "Review".to_owned(),
+        state: PullRequestState::Open,
+        head_oid,
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+        display: Default::default(),
+    }
+}
 
 pub(crate) trait SeedStore {
     async fn seed_repository(&self, record: RepositoryRecord) -> Result<()>;

@@ -78,7 +78,7 @@ use shared_types::{
 use shared_types::{SwitchChangesChoice, SwitchWithChangesRequest};
 use store::{
     AgentRunRecord, CommitOid, LocalDirectoryPath, OutboxState, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestState, RecordId, RepositoryRecord, SqlStore,
+    PullRequestRecord, RecordId, RepositoryRecord, SqlStore,
 };
 use team_docs::{DeviceId, KeyVault};
 use tokio::sync::mpsc;
@@ -999,21 +999,13 @@ async fn reviewed_with(provided: Provided) -> Reviewed {
         .unwrap();
     let key = hold_pull_request(&desktop.store, &provider, Arc::clone(&github)).await;
     let record = PullRequestRecord {
-        id: RecordId::generate().unwrap(),
-        provider_repository_id: RecordId::parse(&key.provider_repository_id).unwrap(),
         remote_pull_request_id: "900".to_owned(),
         number: 7,
-        title: "Review".to_owned(),
-        state: PullRequestState::Open,
-        head_oid: CommitOid::parse(HEAD).unwrap(),
-        fetched_at: 1,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            RecordId::generate().unwrap(),
+            RecordId::parse(&key.provider_repository_id).unwrap(),
+            CommitOid::parse(HEAD).unwrap(),
+        )
     };
     desktop.store.upsert_pull_request(record).await.unwrap();
     let repository = first_repository(&desktop.host, phone).await;

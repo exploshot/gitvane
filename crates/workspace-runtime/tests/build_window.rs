@@ -96,14 +96,11 @@ impl Fixture {
         let repository = store::RecordId::parse(REPOSITORY).expect("repository ID");
         store
             .seed_repository(store::RepositoryRecord {
-                id: repository.clone(),
-                canonical_git_dir: store::LocalDirectoryPath::parse(
-                    git.path().canonicalize().expect("Git directory").to_str().expect("path"),
-                )
-                .expect("directory path"),
                 display_name: "Fixture".to_owned(),
-                last_opened_at: 1,
-                pinned_rank: None,
+                ..crate::record_seed::open_repository(
+                    repository.clone(),
+                    &git.path().canonicalize().expect("Gitdirectory"),
+                )
             })
             .await
             .expect("repository record");

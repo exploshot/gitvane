@@ -25,8 +25,8 @@ use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 use store::{
-    CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, PullRequestFacts,
-    PullRequestRecord, PullRequestState, RecordId, StoredDeployment, StoredProviderKind,
+    CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, PullRequestRecord,
+    RecordId, StoredDeployment, StoredProviderKind,
 };
 
 const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
@@ -283,21 +283,14 @@ async fn a_stored_list_is_shown_while_the_provider_never_answers() {
     fixture
         .store
         .upsert_pull_request(PullRequestRecord {
-            id: RecordId::generate().expect("pull request id"),
-            provider_repository_id: stored.id,
             remote_pull_request_id: "7".to_owned(),
             number: 7,
             title: PULL_REQUEST_TITLE.to_owned(),
-            state: PullRequestState::Open,
-            head_oid: CommitOid::parse(HEAD_OID).expect("head"),
-            fetched_at: 1,
-            base_oid: None,
-            author: None,
-            labels: None,
-            review_decision: None,
-            provider_updated_at: None,
-            facts: PullRequestFacts::default(),
-            display: Default::default(),
+            ..crate::record_seed::open_pull_request(
+                RecordId::generate().expect("pull request id"),
+                stored.id,
+                CommitOid::parse(HEAD_OID).expect("head"),
+            )
         })
         .await
         .expect("stored pull request");

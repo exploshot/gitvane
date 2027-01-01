@@ -386,12 +386,8 @@ async fn linked_submission_fixture() -> LinkedSubmissionFixture {
     sql.seed_provider_repository(first.clone()).await.expect("first repository");
     let common = local.admission().expect("admission").common().to_path_buf();
     let repository = store::RepositoryRecord {
-        id: local_id,
-        canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().expect("git dir"))
-            .expect("local path"),
         display_name: "fixture".to_owned(),
-        last_opened_at: 1,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(local_id, &common)
     };
     let expected = match sql
         .persist_repository_provider_link(repository, first.clone(), 1)
@@ -770,11 +766,8 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     let common = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
     runtime.block_on(async {
         sql.seed_repository(store::RepositoryRecord {
-            id: local_id.clone(),
-            canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().unwrap()).unwrap(),
             display_name: "fixture".to_owned(),
-            last_opened_at: 1,
-            pinned_rank: None,
+            ..crate::record_seed::open_repository(local_id.clone(), &common)
         })
         .await
         .unwrap();
@@ -800,22 +793,15 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
         .await
         .unwrap();
         sql.upsert_pull_request(store::PullRequestRecord {
-            id: pull_request_id.clone(),
-            provider_repository_id: repository_id,
             remote_pull_request_id: "7".to_owned(),
             number: 7,
             title: "fixture review".to_owned(),
-            state: store::PullRequestState::Open,
-            head_oid: oid.clone(),
-            fetched_at: 1,
             base_oid: Some(oid.clone()),
-            author: None,
-            labels: None,
-            review_decision: None,
-            provider_updated_at: None,
-            facts: Default::default(),
-
-            display: Default::default(),
+            ..crate::record_seed::open_pull_request(
+                pull_request_id.clone(),
+                repository_id,
+                oid.clone(),
+            )
         })
         .await
         .unwrap();
@@ -1028,31 +1014,21 @@ fn pending_review() -> PendingReview {
             .await
             .unwrap();
         sql.seed_repository(store::RepositoryRecord {
-            id: local_id,
-            canonical_git_dir: store::LocalDirectoryPath::parse(common_dir.to_str().unwrap())
-                .unwrap(),
             display_name: "fixture".to_owned(),
-            last_opened_at: 1,
-            pinned_rank: None,
+            ..crate::record_seed::open_repository(local_id, &common_dir)
         })
         .await
         .unwrap();
         sql.upsert_pull_request(store::PullRequestRecord {
-            id: pull_request_id,
-            provider_repository_id: registered.repository.id,
             remote_pull_request_id: "7".to_owned(),
             number: 7,
             title: "fixture review".to_owned(),
-            state: store::PullRequestState::Open,
-            head_oid: oid.clone(),
-            fetched_at: 1,
             base_oid: Some(oid),
-            author: None,
-            labels: None,
-            review_decision: None,
-            provider_updated_at: None,
-            facts: Default::default(),
-            display: Default::default(),
+            ..crate::record_seed::open_pull_request(
+                pull_request_id,
+                registered.repository.id,
+                oid.clone(),
+            )
         })
         .await
         .unwrap();

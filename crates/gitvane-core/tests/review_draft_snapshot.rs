@@ -23,10 +23,10 @@ use shared_types::review_draft_ipc::{
     SaveReviewDraftRequest, SubmitReviewDraftRequest,
 };
 use store::{
-    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath, OutboxState,
-    ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
+    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, OutboxState,
+    ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord, RecordId,
+    RepoRelativePath, RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict, StoredDeployment,
+    StoredProviderKind,
 };
 
 const ORIGIN: &str = "https://github.com";
@@ -211,12 +211,8 @@ async fn seed_pull_request(
 ) -> (RecordId, RecordId) {
     let local_repository_id = RecordId::generate().expect("local repository id");
     sql.seed_repository(RepositoryRecord {
-        id: local_repository_id.clone(),
-        canonical_git_dir: LocalDirectoryPath::parse(directory.to_str().expect("fixture path"))
-            .expect("local repository path"),
-        display_name: "repository".to_owned(),
         last_opened_at: NOW,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(local_repository_id.clone(), directory)
     })
     .await
     .expect("local repository stored");
@@ -249,22 +245,15 @@ async fn seed_pull_request(
 
     let pull_request_id = RecordId::generate().expect("pull request id");
     sql.upsert_pull_request(PullRequestRecord {
-        id: pull_request_id.clone(),
-        provider_repository_id,
         remote_pull_request_id: "request-1050".to_owned(),
         number: i32::try_from(PULL_REQUEST_NUMBER).expect("pull request number"),
-        title: "Review".to_owned(),
-        state: PullRequestState::Open,
-        head_oid: CommitOid::parse(head).expect("head oid"),
         fetched_at: NOW,
         base_oid: base.map(|oid| CommitOid::parse(oid).expect("base oid")),
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            pull_request_id.clone(),
+            provider_repository_id,
+            CommitOid::parse(head).expect("head oid"),
+        )
     })
     .await
     .expect("pull request stored");
@@ -333,14 +322,9 @@ async fn submission_snapshot(refusal: Option<(Error, OutboxState)>) {
     let other_directory = tempfile::tempdir().expect("other checkout");
     let other_repository_id = RecordId::generate().expect("other repository id");
     sql.seed_repository(RepositoryRecord {
-        id: other_repository_id,
-        canonical_git_dir: LocalDirectoryPath::parse(
-            other_directory.path().to_str().expect("other checkout path"),
-        )
-        .expect("other local repository path"),
         display_name: "other repository".to_owned(),
         last_opened_at: NOW,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(other_repository_id, other_directory.path())
     })
     .await
     .expect("other repository stored");
@@ -405,14 +389,8 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
     let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
     let local_repository_id = RecordId::generate().expect("local repository id");
     sql.seed_repository(RepositoryRecord {
-        id: local_repository_id.clone(),
-        canonical_git_dir: LocalDirectoryPath::parse(
-            directory.path().to_str().expect("fixture path"),
-        )
-        .expect("local repository path"),
-        display_name: "repository".to_owned(),
         last_opened_at: NOW,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(local_repository_id.clone(), directory.path())
     })
     .await
     .expect("local repository stored");
@@ -445,22 +423,14 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
 
     let pull_request_id = RecordId::generate().expect("pull request id");
     let first_pull_request = PullRequestRecord {
-        id: pull_request_id.clone(),
-        provider_repository_id,
         remote_pull_request_id: "request-1050".to_owned(),
         number: i32::try_from(PULL_REQUEST_NUMBER).expect("pull request number"),
-        title: "Review".to_owned(),
-        state: PullRequestState::Open,
-        head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
         fetched_at: NOW,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            pull_request_id.clone(),
+            provider_repository_id,
+            CommitOid::parse(HEAD_OID).expect("head oid"),
+        )
     };
     sql.upsert_pull_request(first_pull_request.clone()).await.expect("first pull request stored");
     let other_pull_request_id = RecordId::generate().expect("other pull request id");

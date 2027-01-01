@@ -14,25 +14,20 @@ fn record(
     repository: &store::RecordId,
 ) -> store::PullRequestRecord {
     store::PullRequestRecord {
-        id: store::RecordId::generate().unwrap(),
-        provider_repository_id: repository.clone(),
         remote_pull_request_id: format!("remote-{number}"),
         number,
         title: format!("change {number}"),
-        state: store::PullRequestState::Open,
-        head_oid: store::CommitOid::parse(OID).unwrap(),
         fetched_at: 0,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
         facts: store::PullRequestFacts {
             head_ref_name: Some(head.to_owned()),
             base_ref_name: Some(base.to_owned()),
             ..Default::default()
         },
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            store::RecordId::generate().unwrap(),
+            repository.clone(),
+            store::CommitOid::parse(OID).unwrap(),
+        )
     }
 }
 

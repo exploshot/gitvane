@@ -32,8 +32,8 @@ use shared_types::provider::{
     ProviderReviewReceipt, ProviderReviewSubmit,
 };
 use store::{
-    CredentialReference, LocalDirectoryPath, RecordId, RepositoryProviderLinkOutcome,
-    RepositoryRecord, SqlStore, open_app_sql_store,
+    CredentialReference, RecordId, RepositoryProviderLinkOutcome, RepositoryRecord, SqlStore,
+    open_app_sql_store,
 };
 use tempfile::TempDir;
 
@@ -480,11 +480,9 @@ async fn linked_fixture(source: &RenamedSource) -> LinkedFixture {
     assert_eq!(provider_repository.full_path, OLD_PATH);
     let clone_directory = root.path().join("clone.git");
     let local = RepositoryRecord {
-        id: RecordId::generate().unwrap(),
-        canonical_git_dir: LocalDirectoryPath::parse(clone_directory.to_str().unwrap()).unwrap(),
         display_name: "clone".to_owned(),
         last_opened_at: TEST_TIMESTAMP,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(RecordId::generate().unwrap(), &clone_directory)
     };
     let outcome = sql
         .persist_repository_provider_link(local.clone(), provider_repository, TEST_TIMESTAMP)

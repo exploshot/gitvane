@@ -398,12 +398,8 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
     let common = git_engine::repository_identity(fixture.path.to_str().expect("path"))
         .expect("common git directory");
     let local = store::RepositoryRecord {
-        id: local_id,
-        canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().expect("common path"))
-            .expect("local path"),
         display_name: "fixture".to_owned(),
-        last_opened_at: 1,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(local_id, &common)
     };
     let account = store::ProviderAccountRecord {
         id: account_id.clone(),
@@ -427,21 +423,14 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
     sql.seed_provider_repository(provider.clone()).await.expect("provider");
     sql.persist_repository_provider_link(local, provider, 1).await.expect("link");
     sql.upsert_pull_request(store::PullRequestRecord {
-        id: pull_id.clone(),
-        provider_repository_id: provider_id.clone(),
         remote_pull_request_id: "7".to_owned(),
         number: 7,
         title: "fixture preview".to_owned(),
-        state: store::PullRequestState::Open,
-        head_oid: store::CommitOid::parse(&fixture.head.to_string()).expect("head"),
-        fetched_at: 1,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
-        facts: Default::default(),
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            pull_id.clone(),
+            provider_id.clone(),
+            store::CommitOid::parse(&fixture.head.to_string()).expect("head"),
+        )
     })
     .await
     .expect("pull request");

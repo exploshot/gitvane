@@ -363,14 +363,11 @@ async fn build_fixture() -> BuildFixture {
     let git = git2::Repository::init(&repository_path).expect("repository");
     let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
     let repository = store::RepositoryRecord {
-        id: store::RecordId::parse(REPOSITORY_ID).expect("repository ID"),
-        canonical_git_dir: store::LocalDirectoryPath::parse(
-            git.path().canonicalize().expect("Git directory").to_str().expect("Git directory path"),
-        )
-        .expect("local directory"),
         display_name: "Fixture".to_owned(),
-        last_opened_at: 1,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(
+            store::RecordId::parse(REPOSITORY_ID).expect("repository ID"),
+            &git.path().canonicalize().expect("Gitdirectory"),
+        )
     };
     store.seed_repository(repository).await.expect("repository record");
     let mut snapshot = fixture();

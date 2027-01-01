@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
     CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestState, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
+    PullRequestRecord, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
     open_app_sql_store,
 };
 use workspace_runtime::pull_request_snapshot::{
@@ -266,21 +266,15 @@ async fn seed_repository(store: &SqlStore) -> RecordId {
 async fn cache_pull_request(store: &SqlStore, repository: &RecordId, number: u64) {
     store
         .upsert_pull_request(PullRequestRecord {
-            id: RecordId::generate().expect("pull request id"),
-            provider_repository_id: repository.clone(),
             remote_pull_request_id: format!("pr-{number}"),
             number: i32::try_from(number).expect("number"),
             title: "snapshot".to_owned(),
-            state: PullRequestState::Open,
-            head_oid: CommitOid::parse(CACHED_HEAD).expect("head"),
             fetched_at: OPENED_AT,
-            base_oid: None,
-            author: None,
-            labels: None,
-            review_decision: None,
-            provider_updated_at: None,
-            facts: Default::default(),
-            display: Default::default(),
+            ..crate::record_seed::open_pull_request(
+                RecordId::generate().expect("pull request id"),
+                repository.clone(),
+                CommitOid::parse(CACHED_HEAD).expect("head"),
+            )
         })
         .await
         .expect("pull request");

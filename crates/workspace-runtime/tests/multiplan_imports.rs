@@ -162,24 +162,19 @@ async fn bind_parent(
         .expect("register provider");
     let parent = stack.nodes.iter_mut().find(|node| node.branch_name == "parent").expect("parent");
     let cached = store::PullRequestRecord {
-        id: RecordId::generate().expect("PR id"),
-        provider_repository_id: registered.repository.id,
         remote_pull_request_id: "remote-parent".to_owned(),
-        number: 1,
         title: "Parent".to_owned(),
         state,
-        head_oid: parent.tip_oid.clone(),
-        fetched_at: 1,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
         facts: store::PullRequestFacts {
             ci_status: ci_status.map(str::to_owned),
             ..store::PullRequestFacts::default()
         },
         display: shared_types::PullRequestDisplay::default(),
+        ..crate::record_seed::open_pull_request(
+            RecordId::generate().expect("PR id"),
+            registered.repository.id,
+            parent.tip_oid.clone(),
+        )
     };
     store.upsert_pull_request(cached.clone()).await.expect("cached parent");
     parent.provider_binding = Some(store::StackProviderBindingDetails {

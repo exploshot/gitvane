@@ -8,7 +8,7 @@ use shared_types::multiplan::{
     MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
 };
 use std::process::Command as ProcessCommand;
-use store::{LocalDirectoryPath, RecordId, RepositoryRecord, SqlStore};
+use store::{RecordId, RepositoryRecord, SqlStore};
 
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REPOSITORY_ID: &str = "11111111111111111111111111111111";
@@ -19,14 +19,11 @@ async fn multiplan_approve_cli_persists_a_per_pr_receipt() {
     let git_directory = git_repository.path().canonicalize().expect("canonical Git directory");
     let store = store::open_app_sql_store(directory.path()).expect("store");
     let repository = store::RepositoryRecord {
-        id: store::RecordId::parse(REPOSITORY_ID).expect("repository ID"),
-        canonical_git_dir: store::LocalDirectoryPath::parse(
-            git_directory.to_str().expect("Git directory path"),
-        )
-        .expect("local directory"),
         display_name: "Fixture".to_owned(),
-        last_opened_at: 1,
-        pinned_rank: None,
+        ..crate::record_seed::open_repository(
+            store::RecordId::parse(REPOSITORY_ID).expect("repository ID"),
+            &git_directory,
+        )
     };
     store.seed_repository(repository).await.expect("repository");
     let mut snapshot = MultiplanSnapshot {
@@ -152,14 +149,8 @@ async fn multiplan_list_repo_resolves_registered_repository_from_root_subdirecto
             .expect("repository identity");
         store
             .seed_repository(RepositoryRecord {
-                id: id.clone(),
-                canonical_git_dir: LocalDirectoryPath::parse(
-                    identity.to_str().expect("identity path"),
-                )
-                .expect("stored identity"),
                 display_name: "Repository".to_owned(),
-                last_opened_at: 1,
-                pinned_rank: None,
+                ..crate::record_seed::open_repository(id.clone(), &identity)
             })
             .await
             .expect("register repository");
@@ -333,14 +324,11 @@ async fn register_plan_repositories(data_dir: &std::path::Path, checkouts: &std:
         let git_directory = checkout.path().canonicalize().expect("canonical Git directory");
         store
             .seed_repository(RepositoryRecord {
-                id: RecordId::parse(repository.id).expect("repository ID"),
-                canonical_git_dir: LocalDirectoryPath::parse(
-                    git_directory.to_str().expect("Git directory path"),
-                )
-                .expect("local directory"),
                 display_name: repository.directory.to_owned(),
-                last_opened_at: 1,
-                pinned_rank: None,
+                ..crate::record_seed::open_repository(
+                    RecordId::parse(repository.id).expect("repository ID"),
+                    &git_directory,
+                )
             })
             .await
             .expect("repository");

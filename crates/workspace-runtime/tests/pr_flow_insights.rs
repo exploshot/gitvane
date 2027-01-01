@@ -7,21 +7,17 @@ const HEAD_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn record(number: i32, state: PullRequestState, facts: PullRequestFacts) -> PullRequestRecord {
     PullRequestRecord {
-        id: RecordId::parse(&format!("{number:032x}")).unwrap(),
-        provider_repository_id: RecordId::parse(REPOSITORY_ID).unwrap(),
         remote_pull_request_id: number.to_string(),
         number,
         title: format!("PR {number}"),
         state,
-        head_oid: CommitOid::parse(HEAD_OID).unwrap(),
         fetched_at: 500,
-        base_oid: None,
-        author: None,
-        labels: None,
-        review_decision: None,
-        provider_updated_at: None,
         facts,
-        display: Default::default(),
+        ..crate::record_seed::open_pull_request(
+            RecordId::parse(&format!("{number:032x}")).unwrap(),
+            RecordId::parse(REPOSITORY_ID).unwrap(),
+            CommitOid::parse(HEAD_OID).unwrap(),
+        )
     }
 }
 

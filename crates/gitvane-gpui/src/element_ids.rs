@@ -2506,6 +2506,7 @@ pub const AGENT_TASK_BASE_BRANCH_ID: &str = "agent-task-base-branch";
 pub const AGENT_TASK_ACCOUNT_ID: &str = "agent-task-account";
 pub const AGENT_TASK_HEAD_ID: &str = "agent-task-head";
 pub const AGENT_TASK_START_ID: &str = "agent-task-start";
+pub const AGENT_TASK_RETRY_ID: &str = "agent-task-retry";
 pub const AGENT_TASK_BASE_CLEAR_ID: &str = "agent-task-base-clear";
 pub const AGENT_TASK_CANCEL_ID: &str = "agent-task-cancel";
 pub const AGENT_ACCESS_MODAL_BODY_ID: &str = "agent-access-modal-body";

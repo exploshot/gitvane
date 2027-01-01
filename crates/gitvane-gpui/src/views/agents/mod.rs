@@ -92,6 +92,7 @@ impl EventEmitter<AgentWorktreeRequested> for AgentsView {}
 pub struct AgentTicketRequested {
     pub repository: PathBuf,
     pub key: String,
+    pub describe: bool,
 }
 
 impl EventEmitter<AgentTicketRequested> for AgentsView {}
@@ -1337,7 +1338,13 @@ impl AgentsView {
             }
             AgentRunAction::OpenTicket(key) => {
                 if let Some(repository) = self.selected_folder() {
-                    cx.emit(AgentTicketRequested { repository, key });
+                    cx.emit(AgentTicketRequested { repository, key, describe: false });
+                }
+            }
+            AgentRunAction::RetryTicketDescription => {
+                let key = self.task.as_mut().and_then(AgentTaskDraft::retry_description);
+                if let Some((repository, key)) = self.task_repository.clone().zip(key) {
+                    cx.emit(AgentTicketRequested { repository, key, describe: true });
                 }
             }
             AgentRunAction::SetTaskFlowMenu(open) => {
@@ -1462,7 +1469,7 @@ impl AgentsView {
         &mut self,
         repository: &Path,
         key: &str,
-        description: Option<String>,
+        description: Option<Option<String>>,
         cx: &mut Context<Self>,
     ) {
         if self.task_repository.as_deref() == Some(repository) {

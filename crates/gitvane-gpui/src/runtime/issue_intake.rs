@@ -116,7 +116,12 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move {
             let issues = issues?;
             let repository = repository_text(&path)?;
-            let configured = tracker_bindings(&session, &issues, &path).await?;
+            let stored =
+                stored_tracker_bindings(&issues, repository, &connection_id, &issue_id).await?;
+            let configured = match stored {
+                Some(stored) => stored,
+                None => tracker_bindings(&session, &issues, &path).await?,
+            };
             issues.preview(repository, &connection_id, &issue_id, configured).await
         })
     }

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use providers::issue_tracker::TrackerIssueQuery;
@@ -171,6 +172,26 @@ pub async fn read_tracker_bindings(
     })
     .await
     .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
+}
+
+pub async fn stored_tracker_bindings(
+    intake: &IssueIntake,
+    repo_path: &str,
+    connection_id: &str,
+    issue_id: &str,
+) -> Result<Option<Vec<RepositoryTrackerBinding>>> {
+    let prefix = crate::issue_trackers::issue_prefix(issue_id)?.to_owned();
+    let store = Arc::clone(&intake.store);
+    let repo_path = repo_path.to_owned();
+    let stored = tokio::task::spawn_blocking(move || {
+        store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
+    })
+    .await
+    .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })??;
+    let bound = stored.iter().any(|binding| {
+        binding.connection_id == connection_id && binding.prefixes.contains(&prefix)
+    });
+    Ok(bound.then_some(stored))
 }
 
 fn sources(

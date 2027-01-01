@@ -87,6 +87,12 @@ pub struct IssueTicket {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum AwaitedDescription {
+    Loading(String),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowPick {
     pub id: String,
     pub version: u32,
@@ -136,13 +142,14 @@ pub struct AgentTaskDraft {
     pending: bool,
     base: Option<TaskBase>,
     branches: Vec<String>,
+    branches_loaded: bool,
     base_branch: Option<String>,
     review_branch: Option<String>,
     branch_menu: Option<BranchSlot>,
     account: Option<AccountId>,
     pub account_menu: bool,
     from_ticket: bool,
-    describing: Option<String>,
+    awaited: Option<AwaitedDescription>,
     flow: Option<FlowPick>,
     pub flow_menu: bool,
 }
@@ -154,19 +161,40 @@ impl AgentTaskDraft {
         if let Some(description) = &ticket.description {
             draft.set(TaskField::Instructions, description.clone());
         }
-        draft.describing = ticket.describing.then(|| ticket.key.clone());
+        draft.awaited = ticket.describing.then(|| AwaitedDescription::Loading(ticket.key.clone()));
         draft
     }
 
     pub fn describing(&self) -> bool {
-        self.describing.is_some()
+        matches!(self.awaited, Some(AwaitedDescription::Loading(_)))
     }
 
-    pub fn described(&mut self, key: &str, description: Option<String>) {
-        if self.describing.as_deref() != Some(key) {
+    pub fn description_failed(&self) -> bool {
+        matches!(self.awaited, Some(AwaitedDescription::Failed(_)))
+    }
+
+    pub fn retry_description(&mut self) -> Option<String> {
+        let Some(AwaitedDescription::Failed(key)) = &self.awaited else { return None };
+        let key = key.clone();
+        self.awaited = Some(AwaitedDescription::Loading(key.clone()));
+        Some(key)
+    }
+
+    pub fn described(&mut self, key: &str, loaded: Option<Option<String>>) {
+        let awaited = match &self.awaited {
+            Some(AwaitedDescription::Loading(awaited) | AwaitedDescription::Failed(awaited)) => {
+                awaited
+            }
+            None => return,
+        };
+        if awaited != key {
             return;
         }
-        self.describing = None;
+        let Some(description) = loaded else {
+            self.awaited = Some(AwaitedDescription::Failed(key.to_owned()));
+            return;
+        };
+        self.awaited = None;
         if let Some(mut full) = description {
             let typed = self.trimmed(TaskField::Instructions);
             if !typed.is_empty() {
@@ -212,6 +240,11 @@ impl AgentTaskDraft {
         let local = || branches.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch));
         self.base_branch = local().find(|branch| branch.is_head).map(|branch| branch.name.clone());
         self.branches = local().map(|branch| branch.name.clone()).collect();
+        self.branches_loaded = true;
+    }
+
+    pub fn branches_loaded(&self) -> bool {
+        self.branches_loaded
     }
 
     pub fn branches(&self) -> &[String] {
@@ -309,7 +342,7 @@ impl AgentTaskDraft {
             Some(copy::AGENT_TASK_NEEDS_TITLE)
         } else if self.describing() {
             Some(copy::AGENT_TASK_LOADING_DESCRIPTION)
-        } else if self.text(TaskField::Instructions).trim().is_empty() {
+        } else if !self.from_ticket && self.text(TaskField::Instructions).trim().is_empty() {
             Some(copy::AGENT_TASK_NEEDS_INSTRUCTIONS)
         } else if self.lacks_target() || self.flow.is_some() && self.base_branch.is_none() {
             Some(copy::AGENT_TASK_NEEDS_TARGET)
@@ -320,6 +353,9 @@ impl AgentTaskDraft {
 
     pub fn submission(&self) -> Option<TaskSubmission> {
         let mut instructions = self.trimmed(TaskField::Instructions);
+        if instructions.is_empty() {
+            instructions = self.trimmed(TaskField::Title);
+        }
         if self.from_ticket && self.flow.is_none() {
             instructions = ticket_task(&instructions);
         }

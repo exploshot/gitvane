@@ -61,6 +61,7 @@ use gitvane_core::forge_repositories::list_forge_repositories;
 use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueMarks, IssueScope, cached_provider_issue_page,
     post_provider_issue_comment, read_tracker_bindings, refresh_provider_issue_page,
+    stored_tracker_bindings,
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::lfs_checkout::LfsQuestion;

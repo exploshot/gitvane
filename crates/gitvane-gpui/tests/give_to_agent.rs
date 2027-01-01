@@ -41,8 +41,24 @@ fn a_ticket_fills_the_agent_form_once_its_description_is_there() {
     });
     assert_eq!(filled.text(TaskField::Title), "PROJ-1: Alpha");
     assert_eq!(filled.blocker(), Some(copy::AGENT_TASK_LOADING_DESCRIPTION));
-    filled.described("PROJ-1", Some(long.to_owned()));
+    filled.described("PROJ-1", Some(Some(long.to_owned())));
     assert_eq!(filled.text(TaskField::Instructions), long);
+}
+
+#[test]
+fn a_ticket_can_start_with_its_title_once_the_description_could_not_be_loaded() {
+    let mut draft = AgentTaskDraft::for_ticket(&IssueTicket {
+        repository: Path::new("/repository").to_owned(),
+        key: "PROJ-1".to_owned(),
+        summary: "Alpha".to_owned(),
+        description: None,
+        describing: true,
+    });
+    draft.described("PROJ-1", None);
+    assert_eq!(draft.blocker(), None);
+    assert!(draft.description_failed());
+    assert_eq!(draft.retry_description().as_deref(), Some("PROJ-1"));
+    assert_eq!(draft.blocker(), Some(copy::AGENT_TASK_LOADING_DESCRIPTION));
 }
 
 #[test]

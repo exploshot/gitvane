@@ -297,7 +297,7 @@ pub enum RepositoryEvent {
     OpenAccountSettings,
     OpenAiHelpSettings,
     GiveToAgent(IssueTicket),
-    TicketDescribed { repository: PathBuf, key: String, description: Option<String> },
+    TicketDescribed { repository: PathBuf, key: String, description: Option<Option<String>> },
     SubviewChanged,
     OpenReview(ReviewTarget),
     OpenChecks(ReviewTarget),

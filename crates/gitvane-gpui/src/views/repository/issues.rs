@@ -889,21 +889,43 @@ impl RepositoryView {
         target: IssueTarget,
         cx: &mut Context<Self>,
     ) {
-        self.read_issue_description(target, cx, move |view, issue, _| {
+        let key = target.issue_id.clone();
+        self.read_issue_description(target, cx, move |view, issue, cx| {
+            view.ticket_described(key, issue.as_deref(), cx);
             view.issues.settle_description(generation, issue)
         });
     }
 
+    fn ticket_described(
+        &self,
+        key: String,
+        issue: Option<&TrackerIssuePreview>,
+        cx: &mut Context<Self>,
+    ) {
+        let (repository, description) = (self.path.clone(), issue.map(full_description));
+        cx.emit(RepositoryEvent::TicketDescribed { repository, key, description });
+    }
+
+    fn describe_for_ticket(&mut self, target: IssueTarget, cx: &mut Context<Self>) {
+        let key = target.issue_id.clone();
+        self.read_issue_description(target, cx, move |view, issue, cx| {
+            view.ticket_described(key, issue.as_deref(), cx);
+            true
+        });
+    }
+
+    pub(crate) fn describe_ticket_again(&mut self, key: String, cx: &mut Context<Self>) {
+        match self.issues.index_of(&key).and_then(|index| self.issues.target(index)) {
+            Some(target) => self.describe_for_ticket(target, cx),
+            None => self.ticket_described(key, None, cx),
+        }
+    }
+
     pub(super) fn give_to_agent(&mut self, issue: &TrackerIssuePreview, cx: &mut Context<Self>) {
         let (ticket, pending) = self.issues.ticket_of(issue, self.path.clone());
-        let (repository, key) = (ticket.repository.clone(), ticket.key.clone());
         cx.emit(RepositoryEvent::GiveToAgent(ticket));
-        if let Some(target) = pending {
-            self.read_issue_description(target, cx, move |_, issue, cx| {
-                let description = issue.as_deref().and_then(full_description);
-                cx.emit(RepositoryEvent::TicketDescribed { repository, key, description });
-                true
-            });
+        if let Some(target) = pending.filter(|target| !self.issues.awaits_description(target)) {
+            self.describe_for_ticket(target, cx);
         }
     }
 

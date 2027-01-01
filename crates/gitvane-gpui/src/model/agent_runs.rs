@@ -635,6 +635,7 @@ pub enum AgentRunAction {
     SubmitTask,
     CloseTask,
     ClearTaskBase,
+    RetryTicketDescription,
     SetTaskBranchMenu(BranchSlot, bool),
     PickTaskBranch(BranchSlot, String),
     AnswerToolCall { call_id: String, approve: bool },

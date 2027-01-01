@@ -16,8 +16,8 @@ use crate::element_ids::{
     AGENT_TASK_ACCOUNT_ID, AGENT_TASK_BASE_BRANCH_ID, AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID,
     AGENT_TASK_BASE_PICK_ID, AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_BODY_ID,
     AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID, AGENT_TASK_HEAD_PICK_ID,
-    AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_ROLE_KEY, AGENT_TASK_RUNNER_ID, AGENT_TASK_START_ID,
-    AGENT_TASK_TITLE_ID, agent_task_kind_id,
+    AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_RETRY_ID, AGENT_TASK_ROLE_KEY, AGENT_TASK_RUNNER_ID,
+    AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
 };
 use crate::model::{
     AgentRunAction, AgentTaskDraft, BranchSlot, FlowPick, REVIEW_TARGET_KINDS, ReviewTargetKind,
@@ -169,11 +169,16 @@ fn review_target_picker(
 }
 
 fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
+    let unchosen = if draft.branches_loaded() {
+        copy::AGENT_TASK_BASE_BRANCH_DETACHED
+    } else {
+        copy::JOB_LOADING_TASK_BRANCHES
+    };
     task_branch_select(
         draft,
         BranchSlot::Base,
         (AGENT_TASK_BASE_BRANCH_ID, Some(copy::AGENT_TASK_BASE_BRANCH_LABEL.into())),
-        (draft.base_branch(), Some(copy::AGENT_TASK_BASE_BRANCH_DETACHED.into())),
+        (draft.base_branch(), Some(unchosen.into())),
         on_action,
     )
 }
@@ -281,9 +286,20 @@ fn task_body(
         .child(fields.flex_1().min_h_0().scroll_y(AGENT_TASK_DIALOG_BODY_ID))
 }
 
+fn footer_note(draft: &AgentTaskDraft) -> Option<::texts::Text> {
+    draft.blocker().or_else(|| draft.description_failed().then_some(copy::ISSUE_DESCRIPTION_FAILED))
+}
+
 fn task_footer(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
     modal_footer()
-        .child(div().flex_1().min_w_0().children(draft.blocker().map(muted_text)))
+        .child(div().flex_1().min_w_0().children(footer_note(draft).map(muted_text)))
+        .children(draft.description_failed().then(|| {
+            secondary_button(
+                AGENT_TASK_RETRY_ID,
+                copy::RETRY,
+                action_click(on_action, AgentRunAction::RetryTicketDescription),
+            )
+        }))
         .child(button(
             ButtonKind::Secondary,
             AGENT_TASK_CANCEL_ID,

@@ -1853,6 +1853,10 @@ impl IssuesModel {
         matches!(self.description, Description::Loading)
     }
 
+    pub fn awaits_description(&self, target: &IssueTarget) -> bool {
+        self.description_loading() && self.selected.as_ref() == Some(target)
+    }
+
     pub fn detail_expanded(&self) -> bool {
         self.detail_expanded
     }

@@ -304,7 +304,9 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
             ),
             title: SharedString::from(view.summary.clone()).into_any_element(),
             state: Some(state_pill(issue).into_any_element()),
-            actions: layout::inline(layout::NORMAL)
+            actions: layout::wrap(layout::NORMAL)
+                .items_center()
+                .min_w_0()
                 .child(button(
                     ButtonKind::Primary,
                     ISSUE_DETAIL_START_ID,

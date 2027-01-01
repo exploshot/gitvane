@@ -209,6 +209,38 @@ async fn background_admission_reserves_capacity_for_interactive_work() {
     tokio::time::timeout(DEADLINE, waiting).await.unwrap().unwrap().unwrap();
 }
 
+#[tokio::test]
+async fn a_waited_for_read_starts_while_history_status_and_index_jobs_run() {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 8, records: 16, result_bytes: 1024 })
+            .unwrap();
+    let kinds = [
+        GitOperationKind::InitialGraph,
+        GitOperationKind::BackgroundRead,
+        GitOperationKind::IndexBuild,
+        GitOperationKind::CodeIndexBuild,
+    ];
+    let mut held = Vec::new();
+    for (index, kind) in kinds.into_iter().enumerate() {
+        let (handle, started, release) =
+            hold_read(scheduler.clone(), kind, "repository", &format!("held-{index}"));
+        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        held.push((handle, release));
+    }
+    assert_eq!(held.len(), kinds.len());
+    let waited = scheduler.run(
+        GitOperationKind::Read,
+        Some(PathBuf::from("repository")),
+        Some(job("waited-for")),
+        |_| Ok(()),
+    );
+    tokio::time::timeout(DEADLINE, waited).await.unwrap().unwrap();
+    for (handle, release) in held {
+        release.send(()).unwrap();
+        handle.await.unwrap().unwrap();
+    }
+}
+
 type HeldRead = (
     tokio::task::JoinHandle<Result<(), Error>>,
     tokio::sync::oneshot::Receiver<()>,

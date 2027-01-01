@@ -8,6 +8,7 @@ pub use land::{StackLandDialog, StackLandLine, landing_summary};
 use std::path::PathBuf;
 
 use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
+use gitvane_core::repository_pull_requests::NotLinkedReason;
 use gitvane_core::stack_commands::{
     AdoptedRewrite, ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 };
@@ -712,7 +713,13 @@ pub fn remote_stack_notice(gap: &RemoteStackGap, keychain_open: bool) -> Option<
             | RemoteStackGap::CacheIncomplete
             | RemoteStackGap::Failed(_)
     );
-    if keychain_open && unread {
+    let no_account = matches!(
+        gap,
+        RemoteStackGap::Unlinked(
+            NotLinkedReason::UnconnectedHost | NotLinkedReason::UnconnectedAccount
+        )
+    );
+    if no_account || keychain_open && unread {
         return None;
     }
     let (code, detail) = match gap {

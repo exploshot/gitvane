@@ -465,10 +465,13 @@ fn a_candidates_pull_request_number_asks_for_that_pull_request() {
 #[test]
 fn a_stack_gap_says_nothing_while_the_keychain_question_is_open() {
     use gitvane_core::remote_stacks::RemoteStackGap;
+    use gitvane_core::repository_pull_requests::NotLinkedReason;
     use gitvane_gpui::model::remote_stack_notice;
 
     let unread = RemoteStackGap::CacheNotSynced;
     assert!(remote_stack_notice(&unread, true).is_none());
     assert!(remote_stack_notice(&unread, false).is_some());
     assert!(remote_stack_notice(&RemoteStackGap::AmbiguousRemotes, true).is_some());
+    let no_account = RemoteStackGap::Unlinked(NotLinkedReason::UnconnectedHost);
+    assert!(remote_stack_notice(&no_account, false).is_none());
 }

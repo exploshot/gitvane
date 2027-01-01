@@ -1153,7 +1153,7 @@ pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnav
 }
 
 async fn local_agent_lease_host() -> Result<HostClient, Failure> {
-    live_agent_lease_host().await?.ok_or_else(agent_lease_registry_unavailable)
+    live_agent_lease_host().await?.ok_or_else(|| Error::AgentLeaseOwnerStale.into())
 }
 
 async fn live_agent_lease_host() -> Result<Option<HostClient>, Failure> {
@@ -1162,16 +1162,12 @@ async fn live_agent_lease_host() -> Result<Option<HostClient>, Failure> {
         Error::ProcessStateUnavailable { .. } | Error::AgentLeaseOwnerStale => {
             Failure::Local(error)
         }
-        _ => agent_lease_registry_untrusted(),
+        _ => Error::ProcessStateUnavailable {
+            state: AGENT_LEASE_REGISTRY,
+            owner: UNTRUSTED_GUI_HOST,
+        }
+        .into(),
     })
-}
-
-fn agent_lease_registry_untrusted() -> Failure {
-    Error::ProcessStateUnavailable { state: AGENT_LEASE_REGISTRY, owner: UNTRUSTED_GUI_HOST }.into()
-}
-
-fn agent_lease_registry_unavailable() -> Failure {
-    Error::AgentLeaseOwnerStale.into()
 }
 
 fn agent_lease_host_error(error: HostDispatchError) -> Failure {

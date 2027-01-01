@@ -31,10 +31,6 @@ pub enum PrIssueCommand {
     },
 }
 
-fn keys_text(keys: &[String]) -> String {
-    keys.iter().map(|key| format!("{}\n", views::sanitize(key))).collect()
-}
-
 pub async fn run(command: PrIssueCommand, sql: &store::SqlStore) -> Result<Output, Failure> {
     let (name, keys) = match command {
         PrIssueCommand::Link { id, issue_key } => {
@@ -50,5 +46,5 @@ pub async fn run(command: PrIssueCommand, sql: &store::SqlStore) -> Result<Outpu
             (LIST_COMMAND, sql.list_pull_request_issues(scope).await?)
         }
     };
-    Output::new(name, &keys, keys_text(&keys))
+    Output::new(name, &keys, keys.iter().map(|key| format!("{}\n", views::sanitize(key))).collect())
 }

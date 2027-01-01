@@ -261,11 +261,7 @@ fn decode<T: serde::de::DeserializeOwned>(token: &str) -> Result<T, Failure> {
 }
 
 fn stale() -> Failure {
-    stale_error().into()
-}
-
-fn stale_error() -> Error {
-    Error::Validation { reason: copy::STACK_RECOVERY_TOKEN_STALE.to_owned() }
+    Error::Validation { reason: copy::STACK_RECOVERY_TOKEN_STALE.to_owned() }.into()
 }
 
 fn stale_import(tool: ForeignStackTool) -> Failure {

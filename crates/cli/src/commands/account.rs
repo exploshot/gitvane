@@ -345,14 +345,6 @@ fn set_run_limit(
     Ok(store::AccountRegistryMutation::SetRunLimit { account, limit: limit.amount() })
 }
 
-fn model_store() -> Result<Arc<store::SqlStore>, Failure> {
-    Ok(Arc::new(provider_store()?))
-}
-
-fn model_root() -> Result<std::path::PathBuf, Failure> {
-    Ok(gitvane_core::model_providers::model_provider_profile_root(&data_dir::app_data_dir()?))
-}
-
 fn login_text(status: &ModelProviderLoginStatus) -> String {
     match status.account_id.as_deref() {
         Some(id) => format!("{id}  {}\n", texts::words(&status.phase)),
@@ -658,8 +650,9 @@ fn sign_in_places(
 }
 
 async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
-    let store = model_store()?;
-    let root = model_root()?;
+    let store = Arc::new(provider_store()?);
+    let root =
+        gitvane_core::model_providers::model_provider_profile_root(&data_dir::app_data_dir()?);
     match gitvane_core::vm_sign_in::delete_old_copies(Arc::clone(&store), root.clone()).await {
         Ok(accounts) if accounts.is_empty() => {}
         Ok(accounts) => eprintln!("{}", copy::account_sign_in_again(accounts.join(", "))),

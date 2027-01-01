@@ -36,10 +36,6 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
-fn ai_store() -> Result<Arc<store::SqlStore>, Failure> {
-    Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))
-}
-
 fn saved_answers() -> Result<ExplainAnswers, Failure> {
     Ok(ExplainAnswers::File(data_dir::app_data_dir()?))
 }
@@ -465,7 +461,7 @@ pub enum AiCommand {
 }
 
 pub async fn run(command: AiCommand) -> Result<Output, Failure> {
-    let store = ai_store()?;
+    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
         AiCommand::Set(args) => {
             let settings = args.settings()?;

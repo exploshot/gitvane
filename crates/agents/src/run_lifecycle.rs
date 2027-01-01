@@ -933,7 +933,8 @@ pub fn apply_run_transition(
         (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
         (Paused | Idle, RunTransition::ResumeQueued) => (Queued, RunStepKind::Reconcile),
         (
-            Queued | Preparing | Running | Idle | Paused | RecoveryBlocked | WaitingForAccount,
+            Queued | Preparing | Running | Pausing | Idle | Paused | RecoveryBlocked
+            | WaitingForAccount,
             RunTransition::CancelRequested,
         ) => (Cancelling, RunStepKind::Stop),
         (Cancelling | Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),

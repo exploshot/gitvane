@@ -62,10 +62,15 @@ impl RunServices {
                 continue;
             }
             let record = self.store.get_agent_run(run.run_id).await?;
-            if self.admit_record(&record).is_ok()
-                && let Some(settled) = self.settle_lost(run.run_id).await?
+            if self.admit_record(&record).is_err()
+                || self.backend.borrow().runner_for(record.run.required_isolation).is_none()
             {
-                *run = settled;
+                continue;
+            }
+            match self.settle_lost(run.run_id).await {
+                Ok(Some(settled)) => *run = settled,
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, "a lost agent run could not be settled"),
             }
         }
         self.release_ended_accounts().await;

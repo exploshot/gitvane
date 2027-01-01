@@ -531,28 +531,43 @@ async fn a_run_left_preparing_by_a_closed_app_is_ended_when_the_next_app_lists_i
     let run_id = queued.run.run_id;
     let lease = released_lease(&fixture, run_id);
     seed_worktree(&fixture, repository_path(&fixture), &queued, &lease).await;
+    let unreadable = queued_run(&fixture).await;
+    let lease = released_lease(&fixture, unreadable.run.run_id);
+    let unreadable =
+        seed_worktree(&fixture, repository_path(&fixture), &unreadable, &lease).await.record;
+    let control = format!("gitvane-lease-run-{}-control", unreadable.run.run_id.to_hex());
+    std::fs::write(fixture.path.join(".git").join(control), b"damaged").expect("damaged control");
 
     let restarted = with_guest_runner(&fixture).with_owned_command_runs();
     let overview = restarted.overview(None).await.expect("listed runs");
 
-    assert_eq!(overview.runs.len(), 1);
+    assert_eq!(overview.runs.len(), 2);
+    assert_eq!(stored(&fixture, unreadable.run.run_id).await.run, unreadable.run);
     assert_ended(&fixture, run_id, RunFailure::AppClosed).await;
 }
 
 #[tokio::test]
 async fn a_cancelled_run_without_an_owner_ends_as_cancelled() {
-    let fixture = fixture().await;
-    let queued = queued_run(&fixture).await;
-    let lease = released_lease(&fixture, queued.run.run_id);
-    let ActiveWorktreeRun { record, .. } =
-        seed_worktree(&fixture, repository_path(&fixture), &queued, &lease).await;
+    for pausing in [false, true] {
+        let fixture = fixture().await;
+        let queued = queued_run(&fixture).await;
+        let lease = released_lease(&fixture, queued.run.run_id);
+        let ActiveWorktreeRun { mut record, .. } =
+            seed_worktree(&fixture, repository_path(&fixture), &queued, &lease).await;
+        if pausing {
+            let started = RunTransition::Started(IsolationClass::MicroVm);
+            record = apply_transition(&fixture.store, &record, &started).await;
+            let pause = RunTransition::PauseRequested;
+            record = apply_transition(&fixture.store, &record, &pause).await;
+        }
 
-    let restarted = with_guest_runner(&fixture).with_owned_command_runs();
-    let cancelled =
-        restarted.cancel(record.run.run_id, record.run.revision).await.expect("cancelled run");
+        let restarted = with_guest_runner(&fixture).with_owned_command_runs();
+        let cancelled =
+            restarted.cancel(record.run.run_id, record.run.revision).await.expect("cancelled run");
 
-    assert_eq!(cancelled.state, RunState::Cancelled);
-    assert_eq!(cancelled.failure, None);
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        assert_eq!(cancelled.failure, None);
+    }
 }
 
 #[tokio::test]

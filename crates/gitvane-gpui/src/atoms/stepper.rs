@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div};
+use gpui::{Div, SharedString, Stateful};
 
 use crate::atoms::{ClickHandler, FocusWire, IconButtonKind, IconName, icon_button};
 use crate::copy;
@@ -28,9 +28,7 @@ pub fn stepper(
     focus: Option<FocusWire<'_>>,
     (on_decrease, on_increase): (Option<ClickHandler>, Option<ClickHandler>),
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
+    gpui_base::h_flex()
         .gap_2()
         .child(step(
             key,

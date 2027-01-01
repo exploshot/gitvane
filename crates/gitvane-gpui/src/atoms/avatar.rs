@@ -56,10 +56,8 @@ impl RenderOnce for Avatar {
 
 pub fn avatar(initials: impl Into<SharedString>, size_px: f32) -> Avatar {
     let palette = theme::palette();
-    let base = div()
-        .flex()
+    let base = gpui_base::h_flex()
         .flex_none()
-        .items_center()
         .justify_center()
         .size(px(size_px))
         .rounded_full()

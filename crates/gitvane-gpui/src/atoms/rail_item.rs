@@ -1,14 +1,12 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, Stateful, div, px, rgb};
+use gpui::{Div, ElementId, Stateful, px, rgb};
 
 use crate::atoms::{IconName, IconSize, count_badge, icon_sized, selected_row};
 use crate::theme::{self, ThemeStyle};
 
 pub fn rail_item(id: impl Into<ElementId>, name: IconName, active: bool) -> Stateful<Div> {
-    let rail = div()
+    let rail = gpui_base::h_flex()
         .id(id)
-        .flex()
-        .items_center()
         .justify_center()
         .size(px(theme::RAIL_ITEM_SIZE_PX))
         .radius_md()

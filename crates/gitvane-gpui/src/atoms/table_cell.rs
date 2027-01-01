@@ -1,14 +1,12 @@
 use gpui::prelude::*;
-use gpui::{Div, div, px, rgb};
+use gpui::{Div, px, rgb};
 
 use crate::model::table_width_px;
 use crate::theme;
 
 pub fn table_cell(chars: usize, background: u32) -> Div {
-    div()
-        .flex()
+    gpui_base::h_flex()
         .flex_none()
-        .items_center()
         .gap(px(theme::SPACE_6_PX))
         .h_full()
         .w(px(table_width_px(chars, 1)))

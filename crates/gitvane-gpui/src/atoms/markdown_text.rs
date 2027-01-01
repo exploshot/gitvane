@@ -118,16 +118,12 @@ fn extensions_with(preserve_hard_wraps: bool, pictures: Pictures) -> MarkdownExt
                 ));
                 let state = window
                     .use_keyed_state(id, cx, |_, cx| TextViewState::markdown(body.as_str(), cx));
-                div()
-                    .flex()
-                    .flex_col()
+                gpui_base::v_flex()
                     .border_l_2()
                     .border_color(rgb(colour))
                     .pl(px(theme::SPACE_12_PX))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
+                        gpui_base::h_flex()
                             .gap(px(theme::SPACE_8_PX))
                             .text_color(rgb(colour))
                             .child(icon_sized(icon, IconSize::Chip, colour))

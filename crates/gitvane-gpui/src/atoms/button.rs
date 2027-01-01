@@ -44,9 +44,7 @@ pub fn button(
     let label = label.into();
     let label_selector = selector.clone();
     control(
-        div()
-            .flex()
-            .items_center()
+        gpui_base::h_flex()
             .justify_center()
             .min_h(px(theme::sized(theme::BUTTON_H_PX)))
             .px(px(theme::SPACE_12_PX))
@@ -150,9 +148,7 @@ fn control_surface(
     let enabled = on_click.is_some();
     control_chrome(
         pressable(
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .gap(px(theme::SPACE_4_PX))
                 .px(px(theme::SPACE_8_PX))
                 .py(px(theme::SPACE_4_PX))

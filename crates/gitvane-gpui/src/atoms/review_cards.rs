@@ -1,8 +1,8 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, rgb};
+use gpui::{Div, FontWeight, SharedString, px, rgb};
 
 use crate::theme;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 
 pub fn side_card() -> Div {
     let palette = theme::palette();
@@ -28,10 +28,8 @@ pub fn highlight_card() -> Div {
 
 pub fn order_circle(order: u32) -> Div {
     let palette = theme::palette();
-    div()
-        .flex()
+    h_flex()
         .flex_none()
-        .items_center()
         .justify_center()
         .size(px(theme::REVIEW_ORDER_CIRCLE_PX))
         .rounded_full()

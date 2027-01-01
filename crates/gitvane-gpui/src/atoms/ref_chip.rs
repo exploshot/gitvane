@@ -35,9 +35,7 @@ pub fn ref_chip(label: impl Into<SharedString>, color: Option<usize>, kind: RefR
             )
         }
     };
-    div()
-        .flex()
-        .items_center()
+    gpui_base::h_flex()
         .max_w_full()
         .min_w_0()
         .h(px(theme::sized(theme::REF_CHIP_HEIGHT_PX)))

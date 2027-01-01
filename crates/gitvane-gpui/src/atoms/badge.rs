@@ -92,10 +92,8 @@ fn frame(tone: BadgeTone) -> Div {
 }
 
 fn frame_with(colors: PillColors) -> Div {
-    div()
-        .flex()
+    gpui_base::h_flex()
         .flex_none()
-        .items_center()
         .h(px(theme::STATUS_PILL_HEIGHT_PX))
         .px(px(theme::CHIP_PADDING_X_PX))
         .rounded(px(theme::RADIUS_FULL_PX))

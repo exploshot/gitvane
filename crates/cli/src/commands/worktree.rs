@@ -180,8 +180,15 @@ async fn add(
         }
         _ => None,
     };
-    let detaches = start.is_some() || matches!(target, Target::Local(_)) && git_worktrees.is_none();
-    let at_revision = new_branch.is_none() && branch.is_none() && detaches;
+    let names_nothing = new_branch.is_none() && branch.is_none();
+    let jujutsu = match target {
+        Target::Local(_) => git_worktrees.is_none(),
+        Target::Remote(_) if names_nothing && start.is_none() => {
+            target.read(ReadOperation::Status {}).await?.into_status()?.jujutsu
+        }
+        Target::Remote(_) => false,
+    };
+    let at_revision = names_nothing && (start.is_some() || jujutsu);
     let start = match start {
         Some(start) => start,
         None => DEFAULT_START.to_owned(),

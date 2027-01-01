@@ -227,7 +227,7 @@ impl JujutsuRepository {
         Ok(Written { commit, left_out, unexported, parts, conflicted })
     }
 
-    async fn take_over_git_head(
+    pub(crate) async fn take_over_git_head(
         &mut self,
         locked: &mut dyn LockedWorkingCopy,
     ) -> Result<(), Error> {
@@ -269,7 +269,11 @@ impl JujutsuRepository {
         self.require_free_places(folder, &target.tree()).await
     }
 
-    async fn record_folder(&mut self, tree: MergedTree, beside_git: bool) -> Result<(), Error> {
+    pub(crate) async fn record_folder(
+        &mut self,
+        tree: MergedTree,
+        beside_git: bool,
+    ) -> Result<(), Error> {
         let before = self.working_copy_commit().await?;
         if tree.tree_ids_and_labels() == before.tree().tree_ids_and_labels() {
             return Ok(());

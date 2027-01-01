@@ -81,6 +81,8 @@ pub(crate) fn writes(operation: &MutationOperation) -> bool {
             | MutationOperation::AddWorktreeAtRevision { .. }
             | MutationOperation::AddDetachedWorktree { .. }
             | MutationOperation::RemoveWorktreeRegistration { .. }
+            | MutationOperation::RemoveWorktree { .. }
+            | MutationOperation::PruneWorktrees { .. }
     )
 }
 

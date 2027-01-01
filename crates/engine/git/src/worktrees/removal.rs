@@ -4,6 +4,7 @@ use crate::external_filter::filtered_statuses;
 enum LocalChanges<'a> {
     Backup(Option<&'a [String]>),
     Drop,
+    Recorded,
 }
 
 pub(crate) fn remove_worktree(
@@ -33,6 +34,20 @@ pub fn stage_worktree_removal(
 ) -> Result<WorktreeState, Error> {
     let changes = LocalChanges::Backup(confirmation);
     remove_worktree_internal(repo_path, worktree_path, force, false, None, None, changes).map(
+        |removed| {
+            *staged = removed.staged;
+            removed.state
+        },
+    )
+}
+
+pub fn stage_recorded_worktree_removal(
+    repo_path: &str,
+    worktree_path: &str,
+    staged: &mut Option<StagedWorktreeRemoval>,
+) -> Result<WorktreeState, Error> {
+    let changes = LocalChanges::Recorded;
+    remove_worktree_internal(repo_path, worktree_path, 0, false, None, None, changes).map(
         |removed| {
             *staged = removed.staged;
             removed.state
@@ -429,7 +444,7 @@ fn remove_worktree_internal(
                 &format!("{NESTED_REPOSITORY_BLOCKER}: {}: {block}", checkout.display()),
             ));
         }
-        if modified + untracked > 0 {
+        if modified + untracked > 0 && !matches!(changes, LocalChanges::Recorded) {
             return Err(Error::WorktreeRemoveDirtyCounts {
                 worktree_path: worktree_path.to_string(),
                 modified,

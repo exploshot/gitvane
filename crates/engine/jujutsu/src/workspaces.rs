@@ -19,6 +19,7 @@ use crate::repository::at_latest_operation;
 use crate::{Checkpoint, JujutsuChange, JujutsuChanged, JujutsuRepository};
 
 const CONTROL: &str = ".jj";
+const REPOSITORY: &str = "repo";
 const VISIBLE_GIT: &str = ".git";
 const CONTROL_IGNORE: &str = ".gitignore";
 const IGNORE_EVERYTHING: &str = "/*\n";
@@ -65,24 +66,67 @@ impl JujutsuRepository {
         })
     }
 
-    pub fn forget_workspace(
-        self,
-        path: &Path,
-        checkpoint: Checkpoint<'_>,
-    ) -> Result<JujutsuWorkspace, Error> {
-        let workspace = self
-            .workspaces()?
-            .into_iter()
-            .find(|workspace| !workspace.current && workspace.path == path)
-            .ok_or_else(|| Error::WorktreeNotAWorkingTree {
-                worktree_path: path.display().to_string(),
-            })?;
-        let store = self.workspace.repo_loader().workspace_store().clone();
-        let forget = JujutsuChange::ForgetWorkspace { name: workspace.name.clone() };
-        self.change(&forget, checkpoint)?;
-        let name = WorkspaceNameBuf::from(workspace.name.as_str());
-        store.forget(&[&name]).map_err(unreadable)?;
+    pub fn removable_workspace(&self, folder: &Path) -> Result<JujutsuWorkspace, Error> {
+        let folder = match folder.canonicalize() {
+            Ok(folder) => folder,
+            Err(error) if error.kind() == ErrorKind::NotFound => folder.to_owned(),
+            Err(error) => return Err(unreadable(error)),
+        };
+        let workspace =
+            self.workspaces()?.into_iter().find(|workspace| workspace.path == folder).ok_or_else(
+                || Error::WorktreeNotAWorkingTree { worktree_path: folder.display().to_string() },
+            )?;
+        if workspace.current || workspace.path.join(CONTROL).join(REPOSITORY).is_dir() {
+            return Err(refused(JujutsuRefusal::WorkspaceInUse, workspace.name));
+        }
         Ok(workspace)
+    }
+
+    pub fn record_changes(mut self, checkpoint: Checkpoint<'_>) -> Result<(), Error> {
+        contained(async {
+            let mut locked =
+                self.workspace.working_copy().start_mutation().await.map_err(unreadable)?;
+            self.repo = at_latest_operation(&self.workspace).await?;
+            let current = self.working_copy_commit().await?;
+            let freshness =
+                WorkingCopyFreshness::check_stale(locked.as_ref(), &current, &self.repo)
+                    .await
+                    .map_err(unreadable)?;
+            checkpoint()?;
+            let seen = if matches!(
+                freshness,
+                WorkingCopyFreshness::WorkingCopyStale | WorkingCopyFreshness::SiblingOperation
+            ) {
+                let (seen, _) = self.keep_folder(locked.as_mut(), &current).await?;
+                locked.check_out(&current).await.map_err(unreadable)?;
+                seen
+            } else {
+                let beside_git = match self.visible_git()? {
+                    Some(git) => {
+                        git.require_idle()?;
+                        self.take_over_git_head(locked.as_mut()).await?;
+                        self.take_over_git_references(|_, _| true).await?;
+                        true
+                    }
+                    None => false,
+                };
+                let (folder, seen) = self.snapshot(locked.as_mut()).await?;
+                self.record_folder(folder, beside_git).await?;
+                seen
+            };
+            locked.finish(self.repo.op_id().clone()).await.map_err(unreadable)?;
+            match seen.untracked_paths.into_keys().next() {
+                Some(path) => Err(refused(JujutsuRefusal::Unrecorded, path.into_internal_string())),
+                None => Ok(()),
+            }
+        })
+    }
+
+    pub fn forget_workspace(self, name: &str, checkpoint: Checkpoint<'_>) -> Result<(), Error> {
+        let store = self.workspace.repo_loader().workspace_store().clone();
+        let forget = JujutsuChange::ForgetWorkspace { name: name.to_owned() };
+        self.change(&forget, checkpoint)?;
+        store.forget(&[&WorkspaceNameBuf::from(name)]).map_err(unreadable)
     }
 
     pub fn add_workspace(
@@ -103,7 +147,7 @@ impl JujutsuRepository {
             self.take_over_git_references(|_, _| true).await?;
             let target = self.resolve(revision).await?;
             if target.has_conflict() {
-                return Err(refused(JujutsuRefusal::CommitConflicted, target.id().hex()));
+                return Err(refused(JujutsuRefusal::StartConflicted, target.id().hex()));
             }
             std::fs::create_dir_all(root).map_err(unreadable)?;
             let control = root.join(CONTROL);
@@ -259,6 +303,24 @@ impl JujutsuRepository {
         }
         Ok((stats, unexported))
     }
+}
+
+pub fn require_no_inner_repository(root: &Path) -> Result<(), Error> {
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).map_err(unreadable)? {
+            let entry = entry.map_err(unreadable)?;
+            if entry.file_name() == *CONTROL || entry.file_name() == *VISIBLE_GIT {
+                if folder != root {
+                    let inner = folder.display().to_string();
+                    return Err(refused(JujutsuRefusal::Unrecorded, inner));
+                }
+            } else if entry.file_type().map_err(unreadable)?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn require_free_folder(root: &Path) -> Result<(), Error> {

@@ -1143,11 +1143,10 @@ fn write_action(command: ContextCommand) -> Option<WriteAction> {
         C::ApplyStash | C::PopStash | C::DropStash | C::StashFiles | C::StashUntrackedFiles => {
             Some(WriteAction::Stash)
         }
-        C::CreateWorktree
-        | C::RemoveWorktree
-        | C::RemoveWorktreeWithBranch
-        | C::LockWorktree
-        | C::UnlockWorktree => Some(WriteAction::Worktree),
+        C::RemoveWorktree => Some(WriteAction::Workspace),
+        C::CreateWorktree | C::RemoveWorktreeWithBranch | C::LockWorktree | C::UnlockWorktree => {
+            Some(WriteAction::Worktree)
+        }
         C::EditRemote | C::RemoveRemote => Some(WriteAction::Remote),
         C::GiveToAgent | C::RunAgentHere => Some(WriteAction::Agent),
         _ => None,

@@ -1456,20 +1456,16 @@ impl ManagementModel {
 
     pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {
         let (title, warning, confirm, subject) = match self.pending? {
-            Pending::RemoveWorktree(index) if self.workspaces => {
-                let worktree = self.pending_worktree(index)?;
-                (
-                    copy::WORKSPACE_FORGET_TITLE.as_str(),
-                    copy::WORKSPACE_FORGET_WARNING.as_str(),
-                    copy::WORKSPACE_FORGET.as_str(),
-                    copy::remove_subject(&worktree.path),
-                )
-            }
             Pending::RemoveWorktree(index) => {
                 let worktree = self.pending_worktree(index)?;
+                let warning = if self.workspaces {
+                    copy::WORKSPACE_REMOVE_WARNING
+                } else {
+                    copy::REMOVE_WORKTREE_WARNING
+                };
                 (
                     copy::REMOVE_WORKTREE_TITLE.as_str(),
-                    copy::REMOVE_WORKTREE_WARNING.as_str(),
+                    warning.as_str(),
                     copy::COMMON_REMOVE.as_str(),
                     copy::remove_subject(&worktree.path),
                 )
@@ -1601,9 +1597,7 @@ impl ManagementModel {
         self.consequence = None;
         match pending {
             Pending::RemoveWorktree(index) => {
-                let plan =
-                    if self.workspaces { forget_workspace_plan } else { remove_worktree_plan };
-                self.worktrees.as_ref()?.listed()?.get(index).map(plan)
+                self.worktrees.as_ref()?.listed()?.get(index).map(remove_worktree_plan)
             }
             Pending::ForceRemoveWorktree(index) => {
                 self.worktrees.as_ref()?.listed()?.get(index).map(|worktree| {
@@ -2219,16 +2213,6 @@ pub fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> ::texts::
 
 pub fn remove_worktree_plan(worktree: &Worktree) -> ManagementPlan {
     remove_worktree_plan_forced(worktree, WORKTREE_REMOVE_WITHOUT_FORCE)
-}
-
-fn forget_workspace_plan(worktree: &Worktree) -> ManagementPlan {
-    ManagementPlan {
-        operation: MutationOperation::RemoveWorktreeRegistration {
-            worktree_path: worktree.path.clone(),
-        },
-        job: copy::JOB_REMOVING_WORKTREE,
-        failure: copy::WORKTREE_REMOVE_FAILED,
-    }
 }
 
 fn remove_worktree_plan_forced(worktree: &Worktree, force: u8) -> ManagementPlan {

@@ -60,7 +60,7 @@ fn two_workspaces_commit_without_losing_work_and_forgetting_deletes_nothing() {
         assert!(summaries.contains(&"Theirs") && summaries.contains(&"Mine"));
         assert_eq!(open(root).workspaces().unwrap().len(), 2);
 
-        writable(root).forget_workspace(&second, &|| Ok(())).unwrap();
+        writable(root).forget_workspace(SECOND, &|| Ok(())).unwrap();
         assert_eq!(open(root).workspaces().unwrap().len(), 1);
         assert_eq!(read(&second, OTHER), "theirs\n");
     }

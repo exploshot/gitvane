@@ -25,6 +25,6 @@ pub use references::JujutsuReference;
 pub use repository::JujutsuRepository;
 pub use rewrite::{JujutsuPart, JujutsuRewrite, JujutsuSplit};
 pub use working_copy::JujutsuStatus;
-pub use workspaces::JujutsuWorkspace;
+pub use workspaces::{JujutsuWorkspace, require_no_inner_repository};
 
 pub type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;

@@ -20,6 +20,4 @@ worktrees-with-changes = { $count } with changes
 worktrees-stale = { $count } stale
 workspace-stale = This folder is behind the repository
 workspace-update = Bring up to date
-workspace-forget = Forget
-workspace-forget-title = Forget this workspace?
-workspace-forget-warning = The folder and its files stay. The repository stops tracking it as a workspace.
+workspace-remove-warning = Local changes are recorded in Jujutsu before the folder is removed. Ignored files are not saved.

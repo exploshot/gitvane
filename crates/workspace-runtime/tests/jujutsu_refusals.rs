@@ -7,7 +7,7 @@ use shared_types::{
     DeleteRemoteBranchRequest, FetchRequest, MissingContents, PullPolicy, PullRequest,
     PushRefspecRequest, PushRequest, SubmoduleAddRequest, SubtreeAddRequest, SubtreePullRequest,
     SubtreePushRequest, SwitchChangesChoice, SwitchWithChangesRequest, WorkingFileSaveRequest,
-    WorkingFileVersion,
+    WorkingFileVersion, WorktreeLockRequest,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -53,7 +53,9 @@ fn refused_mutations() -> Vec<MutationOperation> {
         MutationOperation::InitSubmodule { submodule_path: text("sub") },
         MutationOperation::RestoreDiscard { id: text("id") },
         MutationOperation::DeleteDiscard { id: text("id") },
-        MutationOperation::PruneWorktrees { abandon_cleanup: None },
+        MutationOperation::WorktreeLock {
+            request: WorktreeLockRequest { worktree_path: text("a"), locked: false, reason: None },
+        },
     ]
 }
 

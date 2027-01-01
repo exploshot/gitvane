@@ -499,3 +499,45 @@ async fn a_repository_without_a_visible_git_folder_shows_its_own_branches_and_he
     opened.write(MutationOperation::HistoryEdit { edit }).await.unwrap();
     assert_eq!(opened.resolve("main").await.unwrap(), first);
 }
+
+#[tokio::test]
+async fn a_workspace_is_added_and_removed_with_its_git_worktree() {
+    const SECOND: &str = "second";
+    const KEPT: &str = "kept";
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First").id().hex();
+    let opened = Opened::new(fixture.root());
+    let outside = tempfile::tempdir().unwrap();
+    let folder = outside.path().canonicalize().unwrap().join(SECOND);
+    let add = MutationOperation::AddWorktreeAtRevision {
+        name: SECOND.to_owned(),
+        worktree_path: folder.to_str().unwrap().to_owned(),
+        start_point: first,
+        placement: engine_git::WorktreePlacement::UserChosenPath,
+    };
+    opened.write(add).await.unwrap();
+    let git = git2::Repository::open(fixture.root()).unwrap();
+    assert_eq!(git.worktrees().unwrap().len(), 1);
+    std::fs::write(folder.join(KEPT), "unsaved\n").unwrap();
+
+    let remove = |path: &Path| MutationOperation::RemoveWorktree {
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+        worktree_path: path.to_str().unwrap().to_owned(),
+        force: 0,
+    };
+    let main = opened.write(remove(&opened.path)).await;
+    assert!(matches!(main, Err(Error::Jujutsu { refusal: JujutsuRefusal::WorkspaceInUse, .. })));
+    opened.write(remove(&folder)).await.unwrap();
+
+    assert!(!folder.exists());
+    assert!(git.worktrees().unwrap().is_empty());
+    let worktrees = opened.read(ReadOperation::Worktrees {}).await.unwrap();
+    assert_eq!(worktrees.into_list_worktrees().unwrap().len(), 1);
+    let recorded = git
+        .references_glob(&format!("{KEPT_COMMITS}*"))
+        .unwrap()
+        .any(|reference| reference.unwrap().peel_to_tree().unwrap().get_name(KEPT).is_some());
+    assert!(recorded);
+}

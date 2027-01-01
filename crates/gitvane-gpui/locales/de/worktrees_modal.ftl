@@ -20,6 +20,4 @@ worktrees-with-changes = { $count } mit Änderungen
 worktrees-stale = { $count } veraltet
 workspace-stale = Dieser Ordner hängt hinter dem Repository zurück
 workspace-update = Auf den neuen Stand bringen
-workspace-forget = Vergessen
-workspace-forget-title = Diesen Arbeitsbereich vergessen?
-workspace-forget-warning = Der Ordner und seine Dateien bleiben. Das Repository führt ihn nicht mehr als Arbeitsbereich.
+workspace-remove-warning = Lokale Änderungen werden in Jujutsu festgehalten, bevor der Ordner entfernt wird. Ignorierte Dateien werden nicht gesichert.

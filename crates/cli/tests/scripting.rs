@@ -191,6 +191,19 @@ fn ls_files_matches_pathspec_magic_or_refuses_it() {
 }
 
 #[test]
+fn rev_parse_peels_to_a_tree_or_a_commit() {
+    let fixture = common::repository();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+
+    for (revision, expected) in [("HEAD^{tree}", commit.tree_id()), ("HEAD^{commit}", commit.id())]
+    {
+        let output = gv_in(&fixture.path, ["rev-parse", revision]);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("{expected}\n"));
+    }
+}
+
+#[test]
 fn settings_unset_restores_the_default() {
     let data = tempfile::tempdir().unwrap();
     let key = "app.automaticFetch.prune";

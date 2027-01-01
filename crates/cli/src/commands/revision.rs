@@ -21,6 +21,7 @@ pub async fn resolve_revision(
 }
 
 const REV_PARSE_COMMAND: &str = "rev-parse";
+const TREE_PEEL: &str = "^{tree}";
 const SHOW_TOPLEVEL_OPERATION: &str = "showToplevel";
 const COMMON_DIRECTORY_OPERATION: &str = "gitCommonDir";
 const GIT_PATH_OPERATION: &str = "gitPath";
@@ -50,6 +51,10 @@ pub struct RevParseArgs {
 
 pub async fn rev_parse(target: &Target, args: RevParseArgs) -> Result<Output, Failure> {
     let (operation, data) = match args {
+        RevParseArgs { revision: Some(revision), .. } if revision.ends_with(TREE_PEEL) => {
+            let repository = target.local()?.repository_path()?;
+            (REV_PARSE_COMMAND, git_engine::resolve_object_id(repository, &revision)?)
+        }
         RevParseArgs { revision: Some(revision), .. } => {
             (REV_PARSE_COMMAND, resolve_revision(target, REV_PARSE_COMMAND, &revision).await?)
         }

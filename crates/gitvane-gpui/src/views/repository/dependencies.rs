@@ -312,6 +312,7 @@ impl RepositoryView {
             | DependencyAction::OpenUsage(_)
             | DependencyAction::OpenAdvisory(_)
             | DependencyAction::ShowManifests
+            | DependencyAction::ShowAllUsages
             | DependencyAction::ChooseFixedBump
             | DependencyAction::PlanFixedBump(_)
             | DependencyAction::PlanBump

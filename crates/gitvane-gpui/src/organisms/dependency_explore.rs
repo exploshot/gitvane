@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px};
+use shared_types::dependency_actions::MAX_USAGES;
 
 use super::dependency_package_facts::{listed_section, section};
 use crate::atoms::{
@@ -56,7 +57,13 @@ fn usage_group(group: &UsageGroupView, on_action: &ActionHandler<DependencyActio
                 ))
                 .child(mono_text(SharedString::from(row.text.clone()), palette.text_secondary))
         }))
-        .children((group.hidden > 0).then(|| meta_text(copy::dependency_usage_more(group.hidden))))
+        .children((group.hidden > 0).then(|| {
+            text_action(
+                dependencies_part_id(DEPENDENCIES_PART_USAGE, group.title),
+                SharedString::from(copy::dependency_usage_more(group.hidden)),
+                action_press(on_action, DependencyAction::ShowAllUsages),
+            )
+        }))
         .into_any_element()
 }
 
@@ -96,8 +103,10 @@ fn fix_body(fix: &FixView, on_action: &ActionHandler<DependencyAction>) -> Vec<A
         )
         .into_any_element()
     };
-    let mut choices =
-        vec![plan("plan", copy::DEPENDENCY_FIX_PLAN.as_str(), DependencyAction::PlanBump)];
+    let mut choices = Vec::new();
+    if fix.latest_offered {
+        choices.push(plan("plan", copy::DEPENDENCY_FIX_PLAN.as_str(), DependencyAction::PlanBump));
+    }
     if fix.wanted_offered {
         choices.push(plan(
             "plan-wanted",
@@ -153,12 +162,17 @@ pub fn dependency_fix_dialog(fix: &FixView, on_action: &ActionHandler<Dependency
         ))
 }
 
-pub fn dependency_fix_section(
+pub(super) fn dependency_help_section(
+    help: &[String],
     fix: &FixView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Option<Div> {
-    fix.offered
-        .then(|| section(copy::DEPENDENCY_HELPS_TITLE.as_str(), fix_body(fix, on_action), None))
+    let lines = help.iter().map(|line| muted_text(SharedString::from(line.clone())));
+    let choices = fix.offered.then(|| fix_body(fix, on_action));
+    listed_section(
+        copy::DEPENDENCY_HELPS_TITLE.as_str(),
+        lines.map(IntoElement::into_any_element).chain(choices.into_iter().flatten()).collect(),
+    )
 }
 
 pub(super) fn dependency_usage_section(
@@ -172,15 +186,17 @@ pub(super) fn dependency_usage_section(
             vec![skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH).into_any_element()],
             None,
         )),
-        UsagesView::Found { groups, total, truncated, not_declared } => Some(section(
+        UsagesView::Found { groups, total, truncated, skipped, not_declared } => Some(section(
             &copy::dependency_usages_heading(*total),
             groups
                 .iter()
                 .map(|group| usage_group(group, on_action))
-                .chain(
-                    truncated
-                        .then(|| meta_text(copy::DEPENDENCY_USAGES_TRUNCATED).into_any_element()),
-                )
+                .chain(truncated.then(|| {
+                    meta_text(copy::dependency_usages_truncated(MAX_USAGES)).into_any_element()
+                }))
+                .chain((*skipped > 0).then(|| {
+                    meta_text(copy::dependency_usages_skipped(*skipped)).into_any_element()
+                }))
                 .collect(),
             Some(if *not_declared {
                 copy::DEPENDENCY_USAGES_NOT_DECLARED.as_str()

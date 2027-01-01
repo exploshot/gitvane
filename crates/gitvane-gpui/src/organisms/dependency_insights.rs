@@ -218,6 +218,7 @@ fn project_overview(view: &DependencyInventoryView) -> Div {
         view.risk.iter().map(|&(_, count, tone)| (count, tone.color())).collect();
     empty_state(copy::DEPENDENCY_PROJECT_RISK, None, DEPENDENCY_DETAIL_SELECTOR)
         .child(muted_text(copy::dependency_project_count(packages, view.manifests)))
+        .children(view.advisories_status.clone().map(muted_text))
         .child(share_bar(&segments))
         .children(view.risk.iter().map(|&(label, count, tone)| {
             layout::inline(layout::NORMAL)

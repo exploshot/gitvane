@@ -256,6 +256,8 @@ pub struct ChangelogLineView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFactsView {
     pub license: Option<String>,
+    pub licence_problem: Option<String>,
+    pub help: Vec<String>,
     pub manifests: Vec<String>,
     pub hidden_manifests: usize,
     pub versions: Vec<VersionRowView>,

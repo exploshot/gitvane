@@ -435,7 +435,7 @@ pub fn dependency_tree_cells(
     let version = (!tree.version.is_empty())
         .then(|| version_text(Some(&tree.version), palette.text_secondary));
     let license = tree.license.clone().map(|license| meta_text(SharedString::from(license)));
-    let mark = mark.filter(|_| !tree.reference || tree.advisories > 0);
+    let mark = mark.filter(|_| !tree.reference || tree.troubled);
     let name = tree_name(tree).py(px(theme::SPACE_4_PX));
     let cells = if compact {
         vec![

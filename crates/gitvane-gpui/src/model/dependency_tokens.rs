@@ -172,7 +172,8 @@ impl CardContext<'_> {
             let known = self
                 .concerns
                 .iter()
-                .find(|known| known.identity == current.identity && known.version == version)?;
+                .find(|known| known.identity == current.identity && known.version == version)
+                .filter(|known| known.concern.does_not_fit())?;
             let before = before.filter(|before| **before != after).cloned();
             Some(CardMisfit { before, after, concern: known.concern.clone() })
         });

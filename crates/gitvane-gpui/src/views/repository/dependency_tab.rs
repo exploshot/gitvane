@@ -792,6 +792,7 @@ impl RepositoryView {
                 cx,
             ),
             DependencyAction::ShowManifests => self.history_deps_mut().show_manifests(),
+            DependencyAction::ShowAllUsages => self.history_deps_mut().show_all_usages(),
             DependencyAction::ChooseFixedBump => {
                 let versions =
                     self.history_deps().fix_view().map(|fix| fix.versions).ok_or_else(|| {

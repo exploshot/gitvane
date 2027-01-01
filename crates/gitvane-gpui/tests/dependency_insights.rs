@@ -35,6 +35,7 @@ use shared_types::{
     DependencyTreeView, Ecosystem, PackageSource, PolicyKind, ReleaseAvailability, ResolutionState,
     ResolvedVersion, SourceSpan,
 };
+use shared_types::{LicenseConcern, PackageLicenseConcern};
 
 const HEAD: &str = "abc";
 const PARENT: &str = "def";
@@ -903,6 +904,14 @@ fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
 }
 
 fn forest_model(edges: &[&[u32]], roots: Vec<u32>) -> DependencyInsightsModel {
+    judged_forest_model(edges, roots, &[])
+}
+
+fn judged_forest_model(
+    edges: &[&[u32]],
+    roots: Vec<u32>,
+    misfits: &[usize],
+) -> DependencyInsightsModel {
     let identities: Vec<_> = (0..edges.len())
         .map(|index| DependencyIdentity {
             name: format!("package-{index}"),
@@ -930,7 +939,19 @@ fn forest_model(edges: &[&[u32]], roots: Vec<u32>) -> DependencyInsightsModel {
     };
     let mut model = scoped();
     let load = model.begin_inventory();
-    let _ = model.apply_inventory(load.generation, forest_inventory(&tree));
+    let mut inventory = forest_inventory(&tree);
+    let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
+        panic!("a matched inventory is ready");
+    };
+    read.license_concerns = misfits
+        .iter()
+        .map(|&index| PackageLicenseConcern {
+            identity: tree.nodes[index].identity.clone(),
+            version: tree.nodes[index].version.clone(),
+            concern: LicenseConcern::NotOpenSource,
+        })
+        .collect();
+    let _ = model.apply_inventory(load.generation, inventory);
     assert!(!model.tree_mode());
     model.set_tree_mode(true);
     let loads = model.begin_forest();
@@ -1283,6 +1304,8 @@ const PACKAGE_FACTS_HOST_FOCUS_ID: &str = "package-facts-host-focus";
 fn minimal_package_facts(why: Vec<String>) -> PackageFactsView {
     PackageFactsView {
         license: None,
+        licence_problem: None,
+        help: Vec::new(),
         manifests: Vec::new(),
         hidden_manifests: 0,
         versions: Vec::new(),
@@ -1669,4 +1692,54 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
         })
         .collect();
     assert_eq!(places, [2]);
+}
+
+fn unread_root_licence(inventory: &mut MatchedInventory) {
+    let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
+        panic!("a matched inventory is ready");
+    };
+    read.license_concerns = vec![PackageLicenseConcern {
+        identity: root_identity(),
+        version: "2.0.0".to_owned(),
+        concern: LicenseConcern::Unknown,
+    }];
+}
+
+#[test]
+fn a_package_that_was_not_looked_up_is_never_fine() {
+    let mut offline = clear_inventory();
+    let DependencyInventoryOutcome::Ready(read) = &mut offline.outcome else {
+        panic!("a matched inventory is ready");
+    };
+    read.direct[0].status = DependencyInsightStatus::Offline;
+    let mut unread = clear_inventory();
+    unread_root_licence(&mut unread);
+    for (inventory, label) in [
+        (offline, copy::DEPENDENCY_STATUS_NOT_CHECKED),
+        (unread, copy::DEPENDENCY_STATUS_LICENCE_UNREAD),
+    ] {
+        let mut model = DependencyInsightsModel::default();
+        let load = model.begin_inventory();
+        let _ = model.apply_inventory(load.generation, inventory);
+        let _ = model.apply_releases(
+            load.generation,
+            evaluated(UpdateStatus::UpToDate, RiskGroup::UpToDate),
+        );
+        model.finish_releases(load.generation);
+        check_single(&model, RiskGroup::Unassessed, StatusFacet::Unassessed, label.as_str());
+    }
+}
+
+#[test]
+fn the_tree_names_a_licence_problem_deep_inside() {
+    let mut model = judged_forest_model(&[&[1], &[2], &[], &[]], vec![0, 3], &[2]);
+    let rows = forest_rows(&model);
+    let names: Vec<_> = rows.iter().map(|(_, row)| row.name.as_str()).collect();
+    assert_eq!(names, ["package-0", "package-1", "package-2"]);
+    assert_eq!(rows[0].1.inside, 1);
+    assert!(rows[2].1.troubled);
+    assert_eq!(rows[2].1.status.text, copy::DEPENDENCY_STATUS_LICENCE.as_str());
+    model.toggle_only_problems();
+    project_forest(&mut model);
+    assert_eq!(forest_rows(&model).len(), 4);
 }

@@ -157,7 +157,7 @@ fn misfit_lines(misfit: &CardMisfit) -> Div {
         LicenseConcern::StrongerThanRepository { repository } => {
             Some(copy::dependency_card_repository(repository))
         }
-        concern => licence_reason(&misfit.after, concern),
+        concern => licence_reason(Some(&misfit.after), concern),
     };
     let pills = layout::inline(layout::NORMAL)
         .flex_wrap()
@@ -174,14 +174,25 @@ fn misfit_lines(misfit: &CardMisfit) -> Div {
     )
 }
 
+fn decision_lines(view: &DependencyCardView) -> Vec<Div> {
+    let mut lines = verdict_lines(view);
+    let first = match &view.verdict {
+        AdvisoryVerdict::Affected(cards) => cards.len(),
+        AdvisoryVerdict::Clean { .. } | AdvisoryVerdict::Unchecked(_) => 0,
+    };
+    if let Some(misfit) = &view.misfit {
+        lines.insert(first, misfit_lines(misfit));
+    }
+    lines
+}
+
 fn card_body(view: &DependencyCardView) -> impl IntoElement {
     let muted = theme::palette().text_muted;
     let fact = |glyph: IconName, text: String| card_line(glyph, muted, text, None, None);
     let rows = scroll_column(DEPENDENCY_CARD_BODY_ID)
         .gap(layout::NORMAL)
         .children(view.from.as_deref().map(|from| version_change(from, &view.version)))
-        .children(verdict_lines(view))
-        .children(view.misfit.as_ref().map(misfit_lines))
+        .children(decision_lines(view))
         .children(
             view.licence
                 .clone()

@@ -68,6 +68,10 @@ impl NeedGroup {
             RiskGroup::UpToDate | RiskGroup::NoKnownProblem => Self::Fine,
         }
     }
+
+    pub fn is_problem(self) -> bool {
+        matches!(self, Self::Problem | Self::Licence | Self::Unmaintained)
+    }
 }
 
 #[derive(Debug, Default)]

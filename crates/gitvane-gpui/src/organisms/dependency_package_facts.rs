@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use super::dependency_explore::{
-    dependency_brings_section, dependency_declared_section, dependency_fix_section,
+    dependency_brings_section, dependency_declared_section, dependency_help_section,
     dependency_usage_section,
 };
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
@@ -268,12 +268,14 @@ pub fn dependency_package_facts(
         .chain(facts.why.iter().map(|entry| line(entry)))
         .chain(origin);
     let license = facts.license.iter().map(|license| line(license));
+    let problem = facts.licence_problem.iter().map(|problem| line(problem));
     v_flex()
         .children(listed_section(
             &copy::dependency_advisories_heading(facts.advisories.len()),
             advisories.collect(),
         ))
-        .children(dependency_fix_section(&facts.explore.fix, on_action))
+        .children(listed_section(copy::DEPENDENCY_LICENSE_TITLE.as_str(), problem.collect()))
+        .children(dependency_help_section(&facts.help, &facts.explore.fix, on_action))
         .children(listed_section(
             copy::DEPENDENCY_VERSIONS_TITLE.as_str(),
             versions.into_iter().flatten().collect(),

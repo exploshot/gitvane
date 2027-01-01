@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::dependency_explore::{
-    BranchMembers, Fold, TreeInvalid, TreeRowView, child_guides, family_split,
+    BranchMembers, Fold, NodeState, TreeInvalid, TreeRowView, child_guides, family_split,
+    problems_within,
 };
 use shared_types::DependencyTreeView;
 use std::collections::HashSet;
@@ -155,7 +156,7 @@ impl DependencyInsightsModel {
         let any = self
             .inventory
             .data()
-            .is_some_and(|data| data.facts.iter().any(|facts| !facts.findings.is_empty()));
+            .is_some_and(|data| data.facts.iter().any(|facts| facts.need().is_problem()));
         (self.tree_mode() && any).then_some(!self.inventory.forest.all)
     }
 
@@ -545,7 +546,7 @@ impl DependencyInsightsModel {
             .inventory
             .data()
             .and_then(|data| data.facts.get(key))
-            .is_some_and(|facts| facts.findings.is_empty());
+            .is_some_and(|facts| !facts.need().is_problem());
         if clean && self.only_problems() == Some(true) {
             self.toggle_only_problems();
         }
@@ -622,6 +623,7 @@ pub struct PreparedTree {
     nodes: Arc<Vec<DependencyNode>>,
     facts: Arc<Vec<NodeFacts>>,
     keys: Vec<usize>,
+    resolved: Vec<NodeState>,
     rows: Vec<TreeRowView>,
 }
 
@@ -646,7 +648,7 @@ impl PreparedTree {
             .iter()
             .map(|&key| {
                 let facts = facts.get(key).ok_or_else(invalid)?;
-                Ok((facts.status, u32::try_from(facts.findings.len()).map_err(|_| invalid())?))
+                facts.node_state().map_err(|_| invalid())
             })
             .collect::<Result<Vec<_>>>()?;
         let mut uses = vec![0; tree.nodes.len()];
@@ -703,7 +705,8 @@ impl PreparedTree {
                     .map(|&child| path.iter().copied().chain([child as usize]).collect()),
             );
         }
-        Ok(Self { tree, nodes: Arc::clone(nodes), facts: Arc::clone(facts), keys, rows })
+        let (nodes, facts) = (Arc::clone(nodes), Arc::clone(facts));
+        Ok(Self { tree, nodes, facts, keys, resolved, rows })
     }
 }
 
@@ -717,7 +720,7 @@ struct Pending {
     path: Vec<usize>,
     guides: Vec<bool>,
     last: bool,
-    family: Option<usize>,
+    family: Option<(usize, usize)>,
 }
 
 fn project_manifest(
@@ -740,7 +743,7 @@ fn project_manifest(
     if only_problems && filter.is_none() {
         let retained = Arc::make_mut(&mut retained);
         for (index, row) in prepared.rows.iter().enumerate() {
-            retained[index] = row.advisories > 0 || row.inside > 0;
+            retained[index] = row.troubled || row.inside > 0;
         }
     }
     if let Some(filter) = &filter {
@@ -771,10 +774,10 @@ fn project_manifest(
             return Ok(None);
         }
         let depth = path.len() - 1;
-        if let Some(count) = family {
+        if let Some((count, inside)) = family {
             let parent = prepared.identity_path(&path).ok_or_else(invalid)?;
             let open = opened.families.contains(&parent);
-            let mut row = TreeRowView::folded(Fold::Family(count), open);
+            let mut row = TreeRowView::folded(Fold::Family(count), open, inside);
             (row.depth, row.guides, row.last) = (depth + 1, guides, last);
             projection.lines.push(ForestLine::Family { parent, row: Box::new(row) });
             continue;
@@ -820,7 +823,11 @@ fn project_manifest(
                     path: path.clone(),
                     guides: nested.clone(),
                     last: !open,
-                    family: Some(members.len()),
+                    family: Some((
+                        members.len(),
+                        problems_within(tree, &members, &prepared.resolved)
+                            .map_err(|TreeInvalid| invalid())?,
+                    )),
                 });
             }
             for (position, &next) in rest.iter().enumerate().rev() {
@@ -829,7 +836,7 @@ fn project_manifest(
         }
         row.guides = guides;
         row.path = path;
-        row.status = facts.get(prepared.keys[index]).ok_or_else(invalid)?.status;
+        row.status = facts.get(prepared.keys[index]).ok_or_else(invalid)?.shown();
         let position = projection.lines.len();
         projection.keys.entry(tree.nodes[index].identity.clone()).or_insert(position);
         projection.paths.insert(identity_path, position);

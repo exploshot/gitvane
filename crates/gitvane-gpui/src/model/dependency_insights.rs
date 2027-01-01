@@ -43,7 +43,7 @@ use super::dependency_compare::{
     DependencyDeltaDetailView, DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body,
     delta_detail,
 };
-use super::dependency_explore::{ExploreData, ExploreState, ExploreView, LocationKind};
+use super::dependency_explore::{ExploreData, ExploreState, ExploreView, LocationKind, NodeState};
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroup, FacetGroupView, FacetSubject, FacetValue,
     NeedGroup, PackageId, Packages, RelationFacet, StatusFacet, policy_applies, policy_views,
@@ -144,6 +144,7 @@ pub enum DependencyAction {
     OpenUsage(usize),
     OpenAdvisory(usize),
     ShowManifests,
+    ShowAllUsages,
     PlanBump,
     PlanWantedBump,
     ChooseFixedBump,
@@ -1110,6 +1111,9 @@ fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts
     let mut view = state
         .explore
         .view(matches!(node.relation, DependencyRelation::Direct) && node.identity.rewritable());
+    view.fix.latest_offered = facts
+        .latest()
+        .is_some_and(|latest| compare_versions(latest, &node.resolved_version).is_gt());
     view.fix.wanted_offered =
         facts.declared.as_deref().zip(facts.wanted()).is_some_and(|(declared, wanted)| {
             Some(wanted) != facts.latest()
@@ -1287,6 +1291,9 @@ const UNMAINTAINED_STATUS: DependencyStatus =
 const LICENCE_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_STATUS_LICENCE, BadgeTone::Warning, IconName::Scale);
 
+const LICENCE_UNREAD_STATUS: DependencyStatus =
+    status_badge(copy::DEPENDENCY_STATUS_LICENCE_UNREAD, BadgeTone::Neutral, IconName::Scale);
+
 const UP_TO_DATE_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Success, IconName::Check);
 
@@ -1299,14 +1306,75 @@ const POLICY_FAILED_STATUS: DependencyStatus = status_badge(
     IconName::TriangleAlert,
 );
 
+pub(super) fn package_state(
+    need: NeedGroup,
+    status: DependencyStatus,
+    licence: Option<&LicenseConcern>,
+) -> (NeedGroup, DependencyStatus) {
+    match licence {
+        _ if need == NeedGroup::Problem => (need, status),
+        Some(concern) if concern.does_not_fit() => (NeedGroup::Licence, LICENCE_STATUS),
+        Some(_) if need == NeedGroup::Fine => (NeedGroup::NotChecked, LICENCE_UNREAD_STATUS),
+        _ => (need, status),
+    }
+}
+
 impl NodeFacts {
+    fn state(&self) -> (NeedGroup, DependencyStatus) {
+        let need = match NeedGroup::of(self.risk) {
+            NeedGroup::Fine if self.facet == StatusFacet::Unmaintained => NeedGroup::Unmaintained,
+            need => need,
+        };
+        package_state(need, self.status, self.licence.as_ref())
+    }
+
     fn need(&self) -> NeedGroup {
-        match NeedGroup::of(self.risk) {
-            NeedGroup::Problem => NeedGroup::Problem,
-            _ if self.licence.is_some() => NeedGroup::Licence,
-            _ if self.facet == StatusFacet::Unmaintained => NeedGroup::Unmaintained,
-            other => other,
-        }
+        self.state().0
+    }
+
+    fn shown(&self) -> DependencyStatus {
+        self.state().1
+    }
+
+    fn node_state(&self) -> std::result::Result<NodeState, std::num::TryFromIntError> {
+        let (need, status) = self.state();
+        let advisories = u32::try_from(self.findings.len())?;
+        Ok(NodeState { status, advisories, troubled: need.is_problem() })
+    }
+
+    fn fixed_from(&self) -> Option<&String> {
+        let all_fixable = self.findings.iter().all(|card| !card.fixed_in.is_empty());
+        self.findings
+            .iter()
+            .flat_map(|card| &card.fixed_in)
+            .max_by(|left, right| compare_versions(left, right))
+            .filter(|_| all_fixable)
+    }
+
+    fn help_lines(&self, direct: bool, chain: &[String]) -> Vec<String> {
+        let need = self.need();
+        let fix = match need {
+            NeedGroup::Unmaintained => Some(copy::DEPENDENCY_HELP_UNMAINTAINED.to_string()),
+            NeedGroup::Problem => Some(match self.fixed_from() {
+                Some(version) if direct => copy::dependency_help_update(version),
+                Some(version) => copy::dependency_help_fixed(version),
+                None => copy::DEPENDENCY_HELP_NO_FIX.to_string(),
+            }),
+            _ => None,
+        };
+        let licence = self.licence.as_ref().and_then(|concern| {
+            if concern.does_not_fit() {
+                Some(copy::DEPENDENCY_HELP_LICENCE.to_string())
+            } else {
+                (need == NeedGroup::NotChecked)
+                    .then(|| copy::DEPENDENCY_HELP_LICENCE_UNREAD.to_string())
+            }
+        });
+        let through = chain
+            .get(1)
+            .filter(|_| !direct && need.is_problem())
+            .map(|parent| copy::dependency_help_through(parent));
+        fix.into_iter().chain(licence).chain(through).collect()
     }
 
     fn forget_release_status(&mut self) {
@@ -1359,6 +1427,7 @@ impl NodeFacts {
             manifest: &node.identity.manifest_path,
             status: match self.need() {
                 NeedGroup::Licence => StatusFacet::Licence,
+                NeedGroup::NotChecked => StatusFacet::Unassessed,
                 _ => self.facet,
             },
             update: self.update(),
@@ -1380,7 +1449,9 @@ impl NodeFacts {
                 self.risk = RiskGroup::EvaluationFailed;
             }
             ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {
-                if self.facet != StatusFacet::Vulnerable && (self.unreported || !self.unchecked) {
+                if self.facet != StatusFacet::Vulnerable
+                    && self.matched.0 == StatusFacet::NoKnownProblem
+                {
                     self.facet = StatusFacet::UpToDate;
                     self.status = UP_TO_DATE_STATUS;
                     self.risk = RiskGroup::UpToDate;
@@ -1498,11 +1569,11 @@ impl InventoryData {
             risk: facts.risk,
             status: facts.facet,
             relation: RelationFacet::of(&node.relation),
-            cell: DeltaStatus { status: facts.status, unreported: facts.status_unreported() },
+            cell: DeltaStatus { status: facts.shown(), unreported: facts.status_unreported() },
         })
     }
 
-    fn node_status(&self, identity: &DependencyIdentity) -> Result<(DependencyStatus, u32)> {
+    fn node_state(&self, identity: &DependencyIdentity) -> Result<NodeState> {
         use shared_errors::DependencyInsightsRejection as Rejection;
         let missing = || Error::DependencyInsights {
             reason: Rejection::InventoryIdentityMissing { package: identity.name.clone() },
@@ -1511,9 +1582,7 @@ impl InventoryData {
             reason: Rejection::InventoryStatusInvalid { package: identity.name.clone() },
         };
         let key = *self.by_identity.get(identity).ok_or_else(missing)?;
-        let facts = self.facts.get(key).ok_or_else(invalid)?;
-        let advisories = u32::try_from(facts.findings.len()).map_err(|_| invalid())?;
-        Ok((facts.status, advisories))
+        self.facts.get(key).ok_or_else(invalid)?.node_state().map_err(|_| invalid())
     }
 
     fn refresh_risk(&mut self) {
@@ -1552,11 +1621,14 @@ impl InventoryData {
         } else if self.advisories_missing || !self.advisories_matched {
             Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
         } else if self.releases_offline {
-            Some(copy::DEPENDENCY_DATA_LOCAL.to_owned())
+            let local = self.data_millis().map_or_else(
+                || copy::DEPENDENCY_DATA_LOCAL.to_owned(),
+                |millis| format!("{}, {}", copy::DEPENDENCY_DATA_LOCAL, age_of(millis)),
+            );
+            Some(format!("{local}, {}", copy::DEPENDENCY_VERSIONS_UNKNOWN))
         } else {
             self.releases_checked_millis.map(|millis| {
-                let checked =
-                    relative_short(millis / MILLIS_PER_SECOND, epoch_seconds(SystemTime::now()));
+                let checked = age_of(millis);
                 match self.releases_unchecked {
                     0 => checked,
                     count => {
@@ -1565,6 +1637,17 @@ impl InventoryData {
                 }
             })
         };
+    }
+
+    fn data_millis(&self) -> Option<i64> {
+        self.releases_checked_millis.or_else(|| {
+            self.loaded
+                .direct
+                .iter()
+                .chain(&self.transitive)
+                .filter_map(|insight| insight.provenance.fetched_at_millis)
+                .max()
+        })
     }
 
     fn unchecked_reason(&self, state: &InventoryState) -> Option<::texts::Text> {
@@ -1907,6 +1990,10 @@ pub struct DependencyInventoryView {
     pub unchecked_reason: Option<&'static str>,
 }
 
+fn age_of(millis: i64) -> String {
+    relative_short(millis / MILLIS_PER_SECOND, epoch_seconds(SystemTime::now()))
+}
+
 fn node_facts(
     node: &DependencyNode,
     insights: &HashMap<&str, Vec<&DependencyInsight>>,
@@ -1965,14 +2052,17 @@ pub(super) fn only_unmaintained(findings: &[AdvisoryFinding]) -> bool {
         && live.all(|finding| finding.notice == Some(AdvisoryNotice::Unmaintained))
 }
 
-pub fn licence_reason(license: &str, concern: &LicenseConcern) -> Option<String> {
+pub fn licence_reason(license: Option<&str>, concern: &LicenseConcern) -> Option<String> {
     match concern {
         LicenseConcern::StrongerThanRepository { repository } => {
-            Some(copy::dependency_why_licence_stronger(license, repository))
+            license.map(|license| copy::dependency_why_licence_stronger(license, repository))
         }
-        LicenseConcern::RefusedByDenyToml => Some(copy::dependency_why_licence_refused(license)),
-        LicenseConcern::NotOpenSource => Some(copy::dependency_why_licence_closed(license)),
-        LicenseConcern::RepositoryUnknown | LicenseConcern::Unknown => None,
+        LicenseConcern::RefusedByDenyToml => license.map(copy::dependency_why_licence_refused),
+        LicenseConcern::NotOpenSource => license.map(copy::dependency_why_licence_closed),
+        LicenseConcern::RepositoryUnknown => {
+            license.map(copy::dependency_why_licence_repository_unknown)
+        }
+        LicenseConcern::Unknown => Some(copy::DEPENDENCY_WHY_LICENCE_UNKNOWN.to_string()),
     }
 }
 
@@ -2047,17 +2137,11 @@ fn inventory_row_view(
     let pending = state.checking() || (awaited && facts.risk == RiskGroup::Unassessed);
     let packages = state.data().map(|data| &data.packages);
     let places = packages.map(|packages| packages.places(key)).filter(|places| places.len() > 1);
-    let fixed_from = facts
-        .findings
-        .iter()
-        .flat_map(|card| &card.fixed_in)
-        .max_by(|left, right| compare_versions(left, right))
-        .cloned();
     DependencyInventoryRowView {
         places: places.map(<[String]>::to_vec),
         places_open: state.places == Some(key),
         why: if pending { None } else { why_line(facts, node.license.as_deref(), state) },
-        fixed_from,
+        fixed_from: facts.fixed_from().cloned(),
         versions: state
             .data()
             .is_some_and(|data| data.facts.iter().any(|facts| facts.release.is_some())),
@@ -2078,10 +2162,8 @@ fn inventory_row_view(
         policy_actions: policy_actions(state, &node.resolved_version, facts),
         status: if pending {
             status_badge(copy::DEPENDENCY_FACET_SYNCING, BadgeTone::Neutral, IconName::Clock)
-        } else if facts.need() == NeedGroup::Licence {
-            LICENCE_STATUS
         } else {
-            facts.status
+            facts.shown()
         },
         advisories_unchecked: state.checking() || facts.unchecked,
         status_unreported: pending || facts.status_unreported(),
@@ -2096,10 +2178,9 @@ fn inventory_row_view(
 }
 
 fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) -> Option<String> {
+    let licence = || facts.licence.as_ref().and_then(|concern| licence_reason(license, concern));
     if facts.need() == NeedGroup::Licence {
-        return license
-            .zip(facts.licence.as_ref())
-            .and_then(|(license, concern)| licence_reason(license, concern));
+        return licence();
     }
     if let Some(card) = facts.findings.iter().max_by_key(|card| card.band) {
         return (!card.summary.is_empty()).then(|| card.summary.clone());
@@ -2107,6 +2188,7 @@ fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) ->
     match facts.need() {
         NeedGroup::Problem | NeedGroup::Licence | NeedGroup::Unmaintained | NeedGroup::Fine => None,
         NeedGroup::Update => facts.latest().map(copy::dependency_why_newer),
+        NeedGroup::NotChecked if facts.status.is_fine() => licence(),
         NeedGroup::NotChecked => {
             let reason = state
                 .data()
@@ -2417,6 +2499,10 @@ impl DependencyInsightsModel {
 
     pub fn grouping_by_risk(&self) -> bool {
         !self.inventory.flat
+    }
+
+    pub fn show_all_usages(&mut self) {
+        self.inventory.explore.show_all_usages();
     }
 
     pub fn show_manifests(&mut self) {
@@ -2906,7 +2992,7 @@ impl DependencyInsightsModel {
             self.selected_node().is_none_or(|(node, _)| node.identity != selected.identity)
         }) || self.inventory.explore.tree().is_some_and(|tree| {
             self.inventory.data().is_none_or(|data| {
-                tree.nodes.iter().any(|node| data.node_status(&node.identity).is_err())
+                tree.nodes.iter().any(|node| data.node_state(&node.identity).is_err())
             })
         });
         if moved {
@@ -2949,7 +3035,7 @@ impl DependencyInsightsModel {
                 self.inventory
                     .data()
                     .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID.as_str()))?
-                    .node_status(&node.identity)
+                    .node_state(&node.identity)
             })
             .collect::<Result<Vec<_>>>();
         match resolved {
@@ -3097,7 +3183,7 @@ impl DependencyInsightsModel {
                     self.inventory
                         .data()
                         .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID.as_str()))?
-                        .node_status(&node.identity)
+                        .node_state(&node.identity)
                 })
                 .collect::<Result<Vec<_>>>(),
             _ => Ok(Vec::new()),
@@ -3218,19 +3304,9 @@ impl DependencyInsightsModel {
             None => (Vec::new(), false),
         };
         let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
-        let mut manifests: Vec<String> = self
-            .inventory
-            .data()?
-            .nodes
-            .iter()
-            .filter(|other| {
-                other.identity.ecosystem == node.identity.ecosystem
-                    && other.identity.name == node.identity.name
-            })
-            .map(|other| other.manifest.clone())
-            .collect();
-        manifests.sort();
-        manifests.dedup();
+        let data = self.inventory.data()?;
+        let key = *data.by_identity.get(&node.identity)?;
+        let mut manifests = data.packages.places(key).to_vec();
         let total = manifests.len();
         if !state.manifests_open {
             manifests.truncate(MANIFEST_PREVIEW_COUNT);
@@ -3239,14 +3315,13 @@ impl DependencyInsightsModel {
             license: node
                 .license
                 .as_deref()
-                .map(|license| bounded_line(license, shared_types::MAX_DEPENDENCY_LICENSE_BYTES))
-                .map(|license| {
-                    facts
-                        .licence
-                        .as_ref()
-                        .and_then(|concern| licence_reason(&license, concern))
-                        .map_or(license, |reason| reason)
-                }),
+                .map(|license| bounded_line(license, shared_types::MAX_DEPENDENCY_LICENSE_BYTES)),
+            licence_problem: facts
+                .licence
+                .as_ref()
+                .filter(|concern| concern.does_not_fit() || facts.need() == NeedGroup::NotChecked)
+                .and_then(|concern| licence_reason(node.license.as_deref(), concern)),
+            help: facts.help_lines(matches!(node.relation, DependencyRelation::Direct), &chain),
             hidden_manifests: total - manifests.len(),
             manifests,
             versions,
@@ -3378,7 +3453,7 @@ impl DependencyInsightsModel {
         let mut view =
             detail_view(detail, &selected.identity.name, selected.identity.version.as_deref());
         let (node, facts) = self.selected_node()?;
-        view.status = facts.status;
+        view.status = facts.shown();
         view.row = Some(inventory_row_view(selected.key, node, facts, &self.inventory));
         view.facts = self.package_facts();
         view.origin = Some(match &self.inventory.origin {

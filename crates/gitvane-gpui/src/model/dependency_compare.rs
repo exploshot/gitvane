@@ -6,8 +6,7 @@ use gitvane_core::dependency_policy::{
     RiskGroup, UpdateKind, change_update_kind, compare_versions,
 };
 use shared_types::{
-    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff,
-    LicenseConcern, PolicyKind,
+    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff, PolicyKind,
 };
 
 use super::dependency_facets::{
@@ -17,6 +16,7 @@ use super::dependency_facets::{
 use super::dependency_insights::{
     DependencyColumn, DependencyGroupView, DependencyInventoryBody, DependencyLineView,
     DependencyStatus, Line, compare_optional_versions, ecosystem_tag, ecosystem_tone,
+    package_state,
 };
 use super::dependency_policy_form::PackageFactsView;
 use crate::atoms::BadgeTone;
@@ -162,20 +162,15 @@ impl CompareResult {
     }
 }
 
+fn delta_state(profile: &DeltaProfile, delta: &DependencyDelta) -> (NeedGroup, DependencyStatus) {
+    let concern = delta.license.as_ref().and_then(|license| license.concern.as_ref());
+    package_state(profile.need, profile.cell.status, concern)
+}
+
 fn rank_of(profile: Option<DeltaProfile>, delta: &DependencyDelta) -> (NeedGroup, RiskGroup) {
-    let (need, risk) = profile.map_or((NeedGroup::NotChecked, RiskGroup::Unassessed), |profile| {
-        (profile.need, profile.risk)
-    });
-    let misfit = delta
-        .license
-        .as_ref()
-        .and_then(|license| license.concern.as_ref())
-        .is_some_and(LicenseConcern::does_not_fit);
-    match need {
-        NeedGroup::Problem => (need, risk),
-        _ if misfit => (NeedGroup::Licence, risk),
-        _ => (need, risk),
-    }
+    profile.map_or((NeedGroup::NotChecked, RiskGroup::Unassessed), |profile| {
+        (delta_state(&profile, delta).0, profile.risk)
+    })
 }
 
 fn licence_change(delta: &DependencyDelta) -> Option<String> {
@@ -388,7 +383,10 @@ pub fn delta_body(
         kind: entry.kind,
         from: entry.delta.from.clone(),
         to: entry.delta.to.clone(),
-        status: (filter.profile)(&entry.delta.identity).map(|profile| profile.cell),
+        status: (filter.profile)(&entry.delta.identity).map(|profile| {
+            let (_, status) = delta_state(&profile, &entry.delta);
+            DeltaStatus { status, ..profile.cell }
+        }),
         licence: licence_change(&entry.delta),
         introduced: advisory_lines(&entry.delta.introduced),
         fixed: advisory_lines(&entry.delta.fixed),

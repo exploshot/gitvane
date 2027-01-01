@@ -156,7 +156,7 @@ fn a_name_table_shared_by_many_blocks_is_too_large() {
         .map(|slot| {
             let next = if slot + 1 < blocks { (slot + 1) * (BLOCK_NODES + 1) } else { 0 };
             let (child, sibling) = if slot == 0 { (next, 0) } else { (0, next) };
-            Node { file: slot > 0, child, sibling, name: [0, 4], content, id: [0; 16] }
+            Node { file: slot > 0, child, sibling, name: [0, 4], content, ..Node::default() }
         })
         .collect();
 
@@ -179,7 +179,7 @@ fn long_paths_in_a_deep_tree_are_too_large() {
                 sibling,
                 name: [0, NAME_LIMIT],
                 content,
-                id: [0; 16],
+                ..Node::default()
             }
         })
         .collect();

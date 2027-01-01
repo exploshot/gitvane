@@ -8,7 +8,7 @@ use engine_lore_wire::{LoreCall, LoreOutcome, LoreRequest, LoreServer, refused};
 use shared_errors::{LoreRefusal, Result};
 
 pub use calls::{Session, finish};
-pub use paths::{require_no_git, require_no_git_inside};
+pub use paths::{require_known_links, require_no_git, require_no_git_inside};
 
 pub fn answer(session: &Session, request: LoreRequest) -> Result<LoreOutcome> {
     let LoreRequest { root, call, server, .. } = request.accept()?;

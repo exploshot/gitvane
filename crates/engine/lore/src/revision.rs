@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use shared_errors::Error;
 
@@ -54,6 +54,14 @@ pub(crate) struct FileNode {
     pub(crate) id: Id,
     pub(crate) mode: u16,
     pub(crate) marks: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LoreLink {
+    pub path: String,
+    pub repository: Id,
+    pub revision: Hash,
+    pub folder: u32,
 }
 
 pub(crate) type Files = BTreeMap<String, FileNode>;
@@ -114,8 +122,35 @@ impl State {
 
     pub(crate) fn files(&self, store: &Store<'_>) -> Result<Files, Error> {
         let mut files = Files::new();
+        self.walk(store, |path, node, above| {
+            if node.flags & FILE_NODE != 0 {
+                let file = FileNode { marks: marks(node.flags, above), ..node.file };
+                if !file.is_deleted() || !files.contains_key(&path) {
+                    files.insert(path, file);
+                }
+            }
+        })?;
+        Ok(files)
+    }
+
+    pub(crate) fn links(&self, store: &Store<'_>) -> Result<BTreeSet<LoreLink>, Error> {
+        let mut links = BTreeSet::new();
+        self.walk(store, |path, node, _| {
+            if node.flags & LINK_NODE != 0 {
+                let FileNode { id: repository, content: revision, .. } = node.file;
+                links.insert(LoreLink { path, repository, revision, folder: node.child });
+            }
+        })?;
+        Ok(links)
+    }
+
+    fn walk(
+        &self,
+        store: &Store<'_>,
+        mut visit: impl FnMut(String, &Node, u16),
+    ) -> Result<(), Error> {
         if self.tree == Hash::default() {
-            return Ok(files);
+            return Ok(());
         }
         let mut tree = Tree::load(store, &self.tree)?;
         let mut seen = HashSet::new();
@@ -135,12 +170,7 @@ impl State {
                 let node = tree.node(next)?.ok_or_else(|| unreadable("a tree entry is missing"))?;
                 let path = format!("{prefix}{}", node.name);
                 tree.budget.take(path.len())?;
-                if node.flags & FILE_NODE != 0 {
-                    let file = FileNode { marks: marks(node.flags, above), ..node.file };
-                    if !file.is_deleted() || !files.contains_key(&path) {
-                        files.insert(path, file);
-                    }
-                } else if node.flags & LINK_NODE == 0 {
+                if node.flags & (FILE_NODE | LINK_NODE) == 0 {
                     if depth >= MAX_PATH_DEPTH {
                         return Err(too_large("the tree is too deep"));
                     }
@@ -150,10 +180,11 @@ impl State {
                     };
                     directories.push((node.child, format!("{path}/"), depth + 1, below));
                 }
+                visit(path, &node, above);
                 next = node.sibling;
             }
         }
-        Ok(files)
+        Ok(())
     }
 }
 

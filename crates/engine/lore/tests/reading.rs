@@ -1,7 +1,9 @@
 mod fixture;
 
-use engine_lore::{LoreFileAction, LorePosition, LoreWork, changed_files, file_contents, history};
-use fixture::Fixture;
+use engine_lore::{
+    LoreFileAction, LoreLink, LorePosition, LoreWork, changed_files, file_contents, history, links,
+};
+use fixture::{Fixture, Node};
 use shared_errors::{Error, LoreRefusal};
 
 #[test]
@@ -29,6 +31,35 @@ fn history_changes_and_contents_come_from_the_local_store() {
     let contents = file_contents(fixture.root(), id, "new", &|| Ok(())).unwrap();
     assert_eq!(contents.before, None);
     assert_eq!(contents.after, Some(large));
+}
+
+#[test]
+fn a_linked_repository_is_listed_with_its_target_and_its_pin() {
+    let mut fixture = Fixture::new();
+    assert!(links(fixture.root(), None, &|| Ok(())).unwrap().is_empty());
+    let names = fixture.store(b"filelib");
+    let nodes = [
+        Node { child: 1, ..Node::default() },
+        Node { file: true, sibling: 2, name: [0, 4], ..Node::default() },
+        Node { child: 3, name: [4, 3], ..Node::default() },
+        Node {
+            link: true,
+            child: 7,
+            name: [4, 3],
+            content: [8; 32],
+            id: [9; 16],
+            ..Node::default()
+        },
+    ];
+    let block = fixture.block(&nodes, &names);
+    let (tree, metadata) = (fixture.tree_of(&[block]), fixture.metadata(b"link"));
+    let revision = fixture.state(1, [0; 32], tree, metadata);
+    fixture.commit(&revision);
+
+    let linked =
+        LoreLink { path: "lib/lib".to_owned(), repository: [9; 16], revision: [8; 32], folder: 7 };
+    let found = links(fixture.root(), None, &|| Ok(())).unwrap();
+    assert_eq!(found.into_iter().collect::<Vec<_>>(), [linked]);
 }
 
 #[test]

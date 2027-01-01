@@ -21,7 +21,9 @@ use shared_errors::{Error, LoreRefusal, Result};
 
 use crate::calls::{OFF, ON, Seen, Session, failed, only_looking};
 use crate::format::require_known;
-use crate::paths::{require_free, require_no_git, require_no_git_inside, require_no_link};
+use crate::paths::{
+    require_free, require_known_links, require_no_git, require_no_git_inside, require_no_link,
+};
 use crate::scan::{located, scanned};
 
 const CLONE_FOLDER: &str = "clone";
@@ -160,6 +162,9 @@ impl Session {
             require_nothing_staged(&changed)?;
             let (revision, _) = &arriving;
             self.prefetch(root, server, revision).await?;
+            self.settled(root).await?;
+            let links = |revision| engine_lore::links(root, revision, &|| Ok(()));
+            require_known_links(&links(None)?, &links(Some(revision.as_str()))?)?;
             let planned = self.sync(root, server, revision, ON).await?;
             require_branch(&planned, &at.id)?;
             require_no_git(written(&planned).map(|(path, _)| path))?;

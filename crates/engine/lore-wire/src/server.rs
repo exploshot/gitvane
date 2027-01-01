@@ -7,7 +7,8 @@ use url::Url;
 use crate::refused;
 
 const PROTECTED_SCHEME: &str = "lores";
-const SCHEMES: [&str; 2] = [PROTECTED_SCHEME, "lore"];
+const OPEN_SCHEME: &str = "lore";
+const SCHEMES: [&str; 2] = [PROTECTED_SCHEME, OPEN_SCHEME];
 const PROTECTED_SIGN_IN_SCHEME: &str = "ucs-auth";
 const PROTECTED_SCHEME_END: char = 's';
 const DEFAULT_PORT: u16 = 41337;
@@ -90,7 +91,7 @@ impl LoreAddress {
         let invalid = || refused(LoreRefusal::NoServer, NOT_AN_ADDRESS);
         let url = Url::parse(text.trim()).map_err(|_| invalid())?;
         let host = url.host_str().filter(|host| !host.is_empty()).ok_or_else(invalid)?;
-        let (host, name) = (host.to_ascii_lowercase(), name_of(host, &url));
+        let (host, name) = (host.to_ascii_lowercase(), name_of(host, &url)?);
         let is_plain = url.username().is_empty()
             && url.password().is_none()
             && url.query().is_none()
@@ -147,7 +148,7 @@ impl LoreServer {
         let Some(host) = parsed.host_str().filter(|host| !host.is_empty()) else {
             return Err(refused(LoreRefusal::Failed, url));
         };
-        let (name, server) = (name_of(host, &parsed), LoreAddress::parse(&self.url)?);
+        let (name, server) = (name_of(host, &parsed)?, LoreAddress::parse(&self.url)?);
         self.require_confirmed(&name, || format!("{}{NAMED_BY}{name}", server.host()))?;
         let is_protected = parsed.scheme().ends_with(PROTECTED_SCHEME_END)
             || (signs_in && parsed.scheme() == PROTECTED_SIGN_IN_SCHEME)
@@ -170,15 +171,16 @@ fn plain(host: &str) -> String {
     host.trim_matches(IPV6_BRACKETS).to_ascii_lowercase()
 }
 
-fn name_of(host: &str, url: &Url) -> String {
+fn name_of(host: &str, url: &Url) -> Result<String> {
     if !is_this_computer(host) {
-        return plain(host);
+        return Ok(plain(host));
     }
     let port = match url.port_or_known_default() {
         Some(port) => port,
-        None => DEFAULT_PORT,
+        None if url.scheme() == OPEN_SCHEME => DEFAULT_PORT,
+        None => return Err(refused(LoreRefusal::PortNotNamed, url.as_str())),
     };
-    format!("{}:{port}", host.to_ascii_lowercase())
+    Ok(format!("{}:{port}", host.to_ascii_lowercase()))
 }
 
 fn is_this_computer(host: &str) -> bool {

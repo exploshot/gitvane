@@ -808,6 +808,8 @@ define_error_codes! {
     Error::Lore { refusal: LoreRefusal::LocalChangeInTheWay, .. } => "lore_local_change_in_the_way", Refused,
     Error::Lore { refusal: LoreRefusal::StagedInTheWay, .. } => "lore_staged_in_the_way", Refused,
     Error::Lore { refusal: LoreRefusal::FolderTaken, .. } => "lore_folder_taken", Refused,
+    Error::Lore { refusal: LoreRefusal::LinkedRepositoryArrives, .. } => "lore_linked_repository_arrives", Refused,
+    Error::Lore { refusal: LoreRefusal::PortNotNamed, .. } => "lore_port_not_named", Refused,
     Error::RepositoryForeignOwner { .. } => "repository_foreign_owner", Refused,
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,

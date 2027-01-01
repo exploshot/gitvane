@@ -15,6 +15,7 @@ pub struct Fixture {
 #[derive(Clone, Default)]
 pub struct Node {
     pub file: bool,
+    pub link: bool,
     pub child: u32,
     pub sibling: u32,
     pub name: [u32; 2],
@@ -112,7 +113,8 @@ impl Fixture {
         block[32..64].copy_from_slice(names);
         for (slot, node) in nodes.iter().enumerate() {
             let start = 128 + slot * 96;
-            block[start..start + 2].copy_from_slice(&u16::from(node.file).to_le_bytes());
+            let flags = u16::from(node.file) | (u16::from(node.link) << 1);
+            block[start..start + 2].copy_from_slice(&flags.to_le_bytes());
             block[start + 8..start + 12].copy_from_slice(&words(&[node.child]));
             block[start + 16..start + 20].copy_from_slice(&words(&[node.sibling]));
             block[start + 20..start + 28].copy_from_slice(&words(&node.name));

@@ -30,6 +30,8 @@ pub enum LoreRefusal {
     LocalChangeInTheWay,
     StagedInTheWay,
     FolderTaken,
+    LinkedRepositoryArrives,
+    PortNotNamed,
 }
 
 impl std::fmt::Display for LoreRefusal {
@@ -81,6 +83,8 @@ impl std::fmt::Display for LoreRefusal {
             Self::LocalChangeInTheWay => "the server changed a file that you changed here too, so nothing was pulled; commit or discard it first",
             Self::StagedInTheWay => "something is staged, so nothing was pulled; commit or unstage it first",
             Self::FolderTaken => "the folder for the clone already holds something",
+            Self::LinkedRepositoryArrives => "the server adds or changes a linked repository, and GitVane cannot check its files yet, so nothing was pulled",
+            Self::PortNotNamed => "this address leads to this computer but names no port, so add the port",
         })
     }
 }

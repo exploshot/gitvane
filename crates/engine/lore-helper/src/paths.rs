@@ -1,10 +1,11 @@
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fs::FileType;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
+use engine_lore::LoreLink;
 use engine_lore_wire::refused;
 use lore::interface::{LoreArray, LoreString};
 use lore_revision::repository::is_reserved_node_name;
@@ -66,6 +67,16 @@ pub fn require_no_git<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Result<(
     let is_git = |part: Component<'_>| is_git_directory_name(&part.as_os_str().to_string_lossy());
     match paths.into_iter().find(|path| path.components().any(is_git)) {
         Some(path) => Err(refused(LoreRefusal::PathRefused, path.display().to_string())),
+        None => Ok(()),
+    }
+}
+
+pub fn require_known_links(
+    before: &BTreeSet<LoreLink>,
+    arriving: &BTreeSet<LoreLink>,
+) -> Result<()> {
+    match arriving.difference(before).next() {
+        Some(link) => Err(refused(LoreRefusal::LinkedRepositoryArrives, link.path.as_str())),
         None => Ok(()),
     }
 }

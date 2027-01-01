@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::net::{TcpListener, UdpSocket};
 use std::os::unix::fs::symlink;
@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use engine_lore::{
-    LoreComparison, LoreFileAction, LoreStagedFile, changed_files, compare_staged, file_at,
-    file_changes, file_contents, history,
+    LoreComparison, LoreFileAction, LoreLink, LoreStagedFile, changed_files, compare_staged,
+    file_at, file_changes, file_contents, history,
 };
-use engine_lore_helper::{require_no_git, require_no_git_inside};
+use engine_lore_helper::{require_known_links, require_no_git, require_no_git_inside};
 use engine_lore_wire::{
     LoreAction, LoreCall, LoreHelper, LoreOutcome, LoreRequest, LoreServer, LoreToken,
     LoreWorkingTree, environment,
@@ -848,6 +848,34 @@ fn a_pull_that_brings_a_git_directory_is_refused() {
         }
     }
     plan("src/main.rs").unwrap();
+}
+
+#[test]
+fn a_pull_that_adds_or_changes_a_linked_repository_is_refused() {
+    let link = |path: &str| LoreLink {
+        path: path.to_owned(),
+        repository: [1; 16],
+        revision: [2; 32],
+        folder: 0,
+    };
+    let before = BTreeSet::from([link("one"), link("two")]);
+    require_known_links(&before, &before).unwrap();
+    require_known_links(&before, &BTreeSet::from([link("one")])).unwrap();
+    for changed in [
+        link("new"),
+        LoreLink { repository: [3; 16], ..link("two") },
+        LoreLink { revision: [3; 32], ..link("two") },
+        LoreLink { folder: 3, ..link("two") },
+    ] {
+        let path = changed.path.clone();
+        let arriving = BTreeSet::from([link("one"), link("two"), changed]);
+        match require_known_links(&before, &arriving) {
+            Err(Error::Lore { refusal: LoreRefusal::LinkedRepositoryArrives, detail }) => {
+                assert_eq!(detail, path);
+            }
+            other => panic!("expected a refusal of {path}, got {other:?}"),
+        }
+    }
 }
 
 #[test]

@@ -6,7 +6,7 @@ mod store;
 mod working;
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, LoreRefusal};
@@ -15,6 +15,7 @@ pub use crate::position::{LorePosition, LoreWork};
 use crate::read::{Budget, absent, too_large, unreadable};
 use crate::repository::Repository;
 pub use crate::repository::{configured_author, configured_server};
+pub use crate::revision::LoreLink;
 use crate::revision::{FileNode, Files, State, index};
 use crate::store::{Hash, Id};
 pub use crate::working::{LoreStagedFile, compare_staged};
@@ -319,6 +320,22 @@ pub fn file_at(
         .remove(path)
         .ok_or_else(|| unreadable(format!("the revision has no file '{path}'")))?;
     repository.store.content(&node.content, MAX_FILE_BYTES)
+}
+
+pub fn links(
+    root: &Path,
+    revision: Option<&str>,
+    checkpoint: Checkpoint<'_>,
+) -> Result<BTreeSet<LoreLink>, Error> {
+    let repository = Repository::open(root, checkpoint)?;
+    let revision = match revision {
+        Some(revision) => Some(revision_hash(revision)?),
+        None => repository.current()?,
+    };
+    match revision {
+        Some(revision) => State::load(&repository.store, &revision)?.links(&repository.store),
+        None => Ok(BTreeSet::new()),
+    }
 }
 
 fn revision_hash(revision: &str) -> Result<Hash, Error> {

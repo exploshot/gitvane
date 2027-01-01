@@ -159,6 +159,8 @@ fn an_address_names_one_host_and_nothing_else() {
         "lores://user:secret@lore.example.com/game",
         "lores://lore.example.com/game?token=1",
         "lores:///game",
+        "lores://localhost/game",
+        "lores://[::1]/game",
         "game",
     ];
     for text in refused {
@@ -168,6 +170,7 @@ fn an_address_names_one_host_and_nothing_else() {
         ("lore://127.0.0.1:9/game", "127.0.0.1:9"),
         ("lore://localhost/game", "localhost:41337"),
         ("lores://[::1]:5000/game", "[::1]:5000"),
+        ("lores://localhost:443/game", "localhost:443"),
     ] {
         assert_eq!(LoreAddress::parse(text).unwrap().host(), name);
     }

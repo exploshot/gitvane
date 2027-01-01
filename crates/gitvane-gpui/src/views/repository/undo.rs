@@ -63,7 +63,7 @@ impl RepositoryView {
     pub(super) fn undo_unavailable_reason(&self) -> Option<::texts::Text> {
         if !matches!(self.state, RepositoryState::Ready(_)) {
             Some(copy::UNDO_UNAVAILABLE)
-        } else if let Some(reason) = self.kind().refusal(WriteAction::Rebase) {
+        } else if let Some(reason) = self.kind().refusal(WriteAction::Undo) {
             Some(reason)
         } else if matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
         {

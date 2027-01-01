@@ -7,7 +7,7 @@ use jj_lib::object_id::ObjectId as _;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{
     AmendedAuthor, BranchCreateRequest, FetchRequest, PullPolicy, PullRequest, PullStatus,
-    PushRefspecRequest,
+    PushRefspecRequest, UndoKind, UndoRequest, UndoStep, UndoStepStatus,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -92,6 +92,13 @@ impl Exchanged {
             panic!("not amended");
         };
         Oid::from_str(&amended.commit_oid).unwrap()
+    }
+
+    async fn step(&self, status: UndoStepStatus) -> UndoStep {
+        let listing = self.opened.read(ReadOperation::ListUndoSteps {}).await.unwrap();
+        let entries = listing.into_list_undo_steps().unwrap().entries;
+        let found = entries.into_iter().filter(|step| step.status == status);
+        found.max_by_key(|step| step.created_at_ms).unwrap()
     }
 
     fn someone_pushes(&self, content: &str) -> Oid {
@@ -197,4 +204,32 @@ async fn a_pull_moves_an_untouched_folder_and_a_deleted_remote_branch_hides_no_c
     assert!(in_jujutsu(root).is_empty());
     assert!(exchanged.git.find_reference(TOPIC_REFERENCE).is_err());
     assert_eq!(exchanged.opened.resolve("@-").await.unwrap(), theirs.to_string());
+}
+
+#[tokio::test]
+async fn undo_takes_back_an_edited_commit_and_leaves_the_remote_commit_alone() {
+    let exchanged = Exchanged::new().await;
+    let first = exchanged.push().await.unwrap();
+    let again = exchanged.amend("Again").await;
+    let tracked = || exchanged.git.refname_to_id(TRACKED_TOPIC).unwrap();
+    let request = |step: &UndoStep| UndoRequest {
+        entry_id: Some(step.entry_id.clone()),
+        expected_entry_oid: Some(step.expected_entry_oid.clone()),
+        confirm_published: false,
+    };
+    for branch in [first, first] {
+        let step = exchanged.step(UndoStepStatus::Applied).await;
+        assert_eq!(step.kind, UndoKind::Operation);
+        let request = request(&step);
+        let undone = exchanged.opened.write(MutationOperation::Undo { request }).await.unwrap();
+        assert_eq!(undone.into_undo().unwrap().step, step);
+        assert_eq!((exchanged.topic(&exchanged.git), tracked()), (branch, first));
+    }
+    assert_ne!(exchanged.opened.resolve("@").await.unwrap(), first.to_string());
+    for branch in [first, again] {
+        let request = request(&exchanged.step(UndoStepStatus::Undone).await);
+        exchanged.opened.write(MutationOperation::Redo { request }).await.unwrap();
+        assert_eq!((exchanged.topic(&exchanged.git), tracked()), (branch, first));
+    }
+    assert_eq!(exchanged.opened.resolve("@").await.unwrap(), again.to_string());
 }

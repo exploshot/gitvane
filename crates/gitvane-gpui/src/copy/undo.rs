@@ -27,6 +27,8 @@ pub fn undo_kind(kind: UndoKind) -> &'static str {
         UndoKind::CherryPick => "Cherry-pick",
         UndoKind::Revert => "Revert",
         UndoKind::HistoryEdit => super::UNDO_KIND_HISTORY_EDIT.as_str(),
+        UndoKind::Operation => super::UNDO_KIND_OPERATION.as_str(),
+        UndoKind::SavedFolder => super::UNDO_KIND_SAVED_FOLDER.as_str(),
     }
 }
 

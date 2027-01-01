@@ -17,6 +17,7 @@ use shared_types::CommitIdentity;
 use crate::beside_git::unreadable_git;
 use crate::bookmarks::{JujutsuBookmarkChange, export_references, import_references};
 use crate::history::HEAD_REVISION;
+use crate::operations::{IMPORTED_REFERENCES, restore};
 use crate::read::{contained, refused, unreadable};
 use crate::references::REMOTE_BOOKMARKS;
 use crate::repository::{at_latest_operation, loaded};
@@ -36,6 +37,8 @@ pub enum JujutsuChange {
     New { revision: String },
     Edit { revision: String },
     Bookmark(JujutsuBookmarkChange),
+    Undo { seen: String },
+    Redo { seen: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,9 +154,13 @@ impl JujutsuRepository {
                 Some(revision) => self.resolve(revision).await?,
                 None => current.clone(),
             },
-            JujutsuChange::Describe { .. } | JujutsuChange::Commit { .. } => current.clone(),
+            JujutsuChange::Describe { .. }
+            | JujutsuChange::Commit { .. }
+            | JujutsuChange::Undo { .. }
+            | JujutsuChange::Redo { .. } => current.clone(),
         };
-        if !matches!(change, JujutsuChange::New { .. } | JujutsuChange::Bookmark(_)) {
+        let restores = matches!(change, JujutsuChange::Undo { .. } | JujutsuChange::Redo { .. });
+        if !restores && !matches!(change, JujutsuChange::New { .. } | JujutsuChange::Bookmark(_)) {
             self.require_unpublished(&target).await?;
         }
         if matches!(change, JujutsuChange::Edit { .. }) && target.id() == current.id() {
@@ -165,7 +172,9 @@ impl JujutsuRepository {
         let mut transaction = self.repo.start_transaction();
         transaction.set_workspace_name(&name);
         let applied = apply(transaction.repo_mut(), change, &name, &target, beside_git).await?;
-        if !transaction.repo().has_changes() {
+        if restores {
+            self.require_free_places(&current.tree(), &applied.commit.tree()).await?;
+        } else if !transaction.repo().has_changes() {
             return Ok(Written { commit: applied.commit, left_out, unexported: Vec::new() });
         }
         transaction.repo_mut().rebase_descendants().await.map_err(unreadable)?;
@@ -251,7 +260,7 @@ impl JujutsuRepository {
         import_references(transaction.repo_mut()).await?;
         if transaction.repo().has_changes() {
             transaction.repo_mut().rebase_descendants().await.map_err(unreadable)?;
-            self.repo = transaction.commit("import git refs").await.map_err(unreadable)?;
+            self.repo = transaction.commit(IMPORTED_REFERENCES).await.map_err(unreadable)?;
         }
         Ok(())
     }
@@ -360,6 +369,11 @@ async fn apply(
             commit: target.clone(),
             description: bookmark.apply(changed, target, beside_git).await?,
         },
+        JujutsuChange::Undo { seen } | JujutsuChange::Redo { seen } => {
+            let redo = matches!(change, JujutsuChange::Redo { .. });
+            let (commit, description) = restore(changed, name, seen, redo).await?;
+            Applied { commit, description }
+        }
     })
 }
 

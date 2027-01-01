@@ -4,14 +4,15 @@ use std::sync::OnceLock;
 use engine_git::GitEnvironmentPolicy;
 use engine_jujutsu::{
     Checkpoint, JujutsuBookmarkChange, JujutsuChange, JujutsuChangedFile, JujutsuComparison,
-    JujutsuRepository, MAX_FILE_BYTES,
+    JujutsuRepository, JujutsuStep, JujutsuSteps, MAX_FILE_BYTES,
 };
 use engine_shared::JUJUTSU_DIRECTORY;
-use shared_errors::{Error, JujutsuRefusal};
+use shared_errors::{Error, JujutsuRefusal, UndoRejection};
 use shared_types::{
     AmendedAuthor, BranchFastForwardOutcome, BranchRef, CheckoutOutcome, CommitIdentity,
     CommitMarks, CommitNode, CommitOutcome, CommitRequest, DiffFile, DiffFileStats, DiffTarget,
-    RepositoryStatus, SwitchChangesChoice, SwitchWithChangesOutcome,
+    RepositoryStatus, SwitchChangesChoice, SwitchWithChangesOutcome, UndoKind, UndoOutcome,
+    UndoRequest, UndoStep, UndoStepStatus, UndoStepsListing,
 };
 use store::jujutsu_index::JujutsuIndex;
 use texts::copy;
@@ -59,6 +60,8 @@ pub(crate) fn writes(operation: &MutationOperation) -> bool {
             | MutationOperation::RenameBranch { .. }
             | MutationOperation::FastForwardBranch { .. }
             | MutationOperation::SetBranchUpstream { .. }
+            | MutationOperation::Undo { .. }
+            | MutationOperation::Redo { .. }
     )
 }
 
@@ -77,9 +80,7 @@ pub(crate) fn write(
         Err(error) => return Err(error),
     }
     let root = admission.canonical();
-    if colocated(root)?.is_none() {
-        return Err(Error::JujutsuRepository);
-    }
+    let seen = colocated(root)?.ok_or(Error::JujutsuRepository)?;
     let change = change_of(operation.guarded()).ok_or(Error::JujutsuRepository)?;
     if let MutationOperation::SwitchWithChanges { request } = operation.guarded() {
         engine_git::require_expected_head(repository_str(admission)?, request)?;
@@ -90,20 +91,49 @@ pub(crate) fn write(
         }
         _ => None,
     };
+    let step = match operation.guarded() {
+        MutationOperation::Undo { request } => {
+            Some(chosen(&seen.undo_steps(checkpoint)?, root, request, false)?)
+        }
+        MutationOperation::Redo { request } => {
+            Some(chosen(&seen.undo_steps(checkpoint)?, root, request, true)?)
+        }
+        _ => None,
+    };
     let identity = match &change {
         JujutsuChange::Commit { author, .. } => Some(author.clone()),
         _ => engine_git::get_commit_identity(repository_str(admission)?, environment)?,
     };
     let changed =
         JujutsuRepository::open_to_write(root, identity.as_ref())?.change(&change, checkpoint)?;
-    let left_out = (!changed.left_out.is_empty())
-        .then(|| format!("{}\n", copy::jujutsu_left_out(changed.left_out.join(", "))));
+    let left_out =
+        (!changed.left_out.is_empty()).then(|| copy::jujutsu_left_out(changed.left_out.join(", ")));
     let unexported = (!changed.unexported.is_empty())
-        .then(|| format!("{}\n", copy::jujutsu_not_in_git(changed.unexported.join(", "))));
+        .then(|| copy::jujutsu_not_in_git(changed.unexported.join(", ")));
     if let Some(line) = &unexported {
-        tracing::warn!("{}", line.trim_end());
+        tracing::warn!("{line}");
     }
-    let warning = [left_out, unexported].into_iter().flatten().reduce(|all, line| all + &line);
+    let warnings = [left_out, unexported].into_iter().flatten().collect::<Vec<_>>();
+    if let Some(step) = step {
+        let redone = step.status == UndoStepStatus::Undone;
+        let outcome = UndoOutcome {
+            step,
+            opposite: UndoRequest {
+                entry_id: None,
+                expected_entry_oid: Some(changed.operation),
+                confirm_published: false,
+            },
+            warnings,
+            kept_stash: None,
+            discard_id: None,
+        };
+        return Ok(Some(if redone {
+            MutationResult::Redo(outcome)
+        } else {
+            MutationResult::Undo(outcome)
+        }));
+    }
+    let warning = (!warnings.is_empty()).then(|| format!("{}\n", warnings.join("\n")));
     let renamed = matches!(change, JujutsuChange::Describe { .. })
         .then(|| format!("{}\n", copy::JUJUTSU_DESCRIBES));
     let moved = changed.commit.clone();
@@ -191,8 +221,62 @@ fn change_of(operation: &MutationOperation) -> Option<JujutsuChange> {
                 remote: upstream.strip_suffix(&format!("/{name}"))?.to_owned(),
             })
         }
+        MutationOperation::Undo { request } => {
+            Some(JujutsuChange::Undo { seen: request.expected_entry_oid.clone()? })
+        }
+        MutationOperation::Redo { request } => {
+            Some(JujutsuChange::Redo { seen: request.expected_entry_oid.clone()? })
+        }
         _ => None,
     }
+}
+
+fn chosen(
+    steps: &JujutsuSteps,
+    root: &Path,
+    request: &UndoRequest,
+    redo: bool,
+) -> Result<UndoStep, Error> {
+    let rejected = |reason| Error::Undo { reason };
+    let (step, nothing) = if redo {
+        (steps.redo.as_ref(), UndoRejection::NothingToRedo)
+    } else {
+        (steps.undo.first(), UndoRejection::NothingToUndo)
+    };
+    let step = step.ok_or_else(|| rejected(nothing))?;
+    let other = request.entry_id.as_ref().is_some_and(|id| *id != step.operation);
+    if other || request.expected_entry_oid.as_ref() != Some(&steps.latest) {
+        return Err(rejected(UndoRejection::EntryChanged));
+    }
+    Ok(undo_step(steps, step, path_of(root)?, redo))
+}
+
+fn undo_step(steps: &JujutsuSteps, step: &JujutsuStep, path: &str, redo: bool) -> UndoStep {
+    UndoStep {
+        ref_effect: None,
+        moves_files: step.moves_files,
+        entry_id: step.operation.clone(),
+        expected_entry_oid: steps.latest.clone(),
+        kind: if step.saves_folder { UndoKind::SavedFolder } else { UndoKind::Operation },
+        label: if step.saves_folder { String::new() } else { step.label.clone() },
+        worktree_path: path.to_owned(),
+        created_at_ms: step.changed_at_ms,
+        changed_at_ms: step.changed_at_ms,
+        status: if redo { UndoStepStatus::Undone } else { UndoStepStatus::Applied },
+    }
+}
+
+fn listed(steps: &JujutsuSteps, path: &str) -> UndoStepsListing {
+    let mut entries: Vec<UndoStep> = Vec::new();
+    for step in &steps.undo {
+        let mut entry = undo_step(steps, step, path, false);
+        if let Some(newer) = entries.last() {
+            entry.created_at_ms = entry.created_at_ms.min(newer.created_at_ms - 1);
+        }
+        entries.push(entry);
+    }
+    entries.extend(steps.redo.iter().map(|step| undo_step(steps, step, path, true)));
+    UndoStepsListing { entries, unreadable_entries: Vec::new() }
 }
 
 fn bookmark(change: JujutsuBookmarkChange) -> Option<JujutsuChange> {
@@ -308,6 +392,7 @@ fn differs_from_git(operation: &ReadOperation) -> bool {
                 | ReadOperation::FirstWindowPreview { .. }
                 | ReadOperation::Branches {}
                 | ReadOperation::BranchRefs {}
+                | ReadOperation::ListUndoSteps {}
         )
 }
 
@@ -336,6 +421,10 @@ impl JujutsuReads<'_> {
             };
         }
         Ok(match operation {
+            ReadOperation::ListUndoSteps {} => {
+                let steps = self.repository.undo_steps(self.checkpoint)?;
+                Answer::Own(ReadResult::ListUndoSteps(listed(&steps, self.path)))
+            }
             ReadOperation::ResolveRevision { revision } => match self.commit_id(&revision)? {
                 Some(id) => Answer::Own(ReadResult::ResolveRevision(id)),
                 None => Answer::Git(ReadOperation::ResolveRevision { revision }),

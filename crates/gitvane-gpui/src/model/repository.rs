@@ -1415,10 +1415,16 @@ pub enum WriteAction {
     TeamDocument,
     Stack,
     Agent,
+    Undo,
 }
 
-const JUJUTSU_OPEN: &[WriteAction] =
-    &[WriteAction::Commit, WriteAction::Checkout, WriteAction::Branch, WriteAction::Pull];
+const JUJUTSU_OPEN: &[WriteAction] = &[
+    WriteAction::Commit,
+    WriteAction::Checkout,
+    WriteAction::Branch,
+    WriteAction::Pull,
+    WriteAction::Undo,
+];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryKind {

@@ -22,6 +22,8 @@ pub enum UndoKind {
     CherryPick,
     Revert,
     HistoryEdit,
+    Operation,
+    SavedFolder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -14,6 +14,7 @@ use shared_errors::{Error, JujutsuRefusal};
 
 use crate::JujutsuRepository;
 use crate::change::TRUNKS;
+use crate::operations::IMPORTED_REFERENCES;
 use crate::read::{contained, refused, unreadable};
 use crate::references::BOOKMARKS;
 
@@ -128,7 +129,7 @@ impl JujutsuRepository {
             changed.rebase_descendants().await.map_err(unreadable)?;
             export_references(changed)?;
             if transaction.repo().has_changes() {
-                self.repo = transaction.commit("import git refs").await.map_err(unreadable)?;
+                self.repo = transaction.commit(IMPORTED_REFERENCES).await.map_err(unreadable)?;
             }
             Ok(())
         })?;

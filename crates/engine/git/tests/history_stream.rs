@@ -263,7 +263,7 @@ fn the_preview_orders_a_stack_of_one_second_child_before_parent() {
     repo.set_head("refs/heads/top").unwrap();
 
     let (nodes, _) =
-        capture_first_window_preview(directory.path().to_str().unwrap(), None, &[]).unwrap();
+        capture_first_window_preview(directory.path().to_str().unwrap(), None).unwrap();
 
     let shown = nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
     let expected = stack.iter().rev().map(Oid::to_string).collect::<Vec<_>>();

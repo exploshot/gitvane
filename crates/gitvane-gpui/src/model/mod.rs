@@ -398,7 +398,7 @@ pub use dependency_insights::{
     DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
     DependencySelection, DependencySettled, DependencySort, DependencyStatus, DependencyStep,
     RiskGroup, SeverityBand, StatusNote, TokenReleaseLoad, ecosystem_tag, ecosystem_tone,
-    licence_reason, read_notices, severity_style,
+    failure_report, licence_reason, read_notices, severity_style, summary_rows,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES,
@@ -497,9 +497,9 @@ pub use history_reorder::{
 };
 pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
-    InsightsModel, InsightsPick, InsightsPreset, InsightsReady, PUNCH_HOURS, PunchCell, StatTile,
-    StatTone, day_label, epoch_day, group_thousands, grouping_label, grouping_slug, heat_level,
-    parse_day, period_through, weekday_row,
+    InsightsModel, InsightsPick, InsightsPreset, InsightsReady, PUNCH_HOURS, PeriodDependencies,
+    PunchCell, StatTile, StatTone, day_label, epoch_day, group_thousands, grouping_label,
+    grouping_slug, heat_level, parse_day, period_through, weekday_row,
 };
 pub use insights_axis::{Axis, AxisTick, SPARK_BUCKETS, axis_fraction, nice_axis, sparkline};
 pub use inspection::{

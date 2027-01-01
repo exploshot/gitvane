@@ -562,6 +562,26 @@ fn row_view(file: &DependencyFileSummary, summary: &DependencyDiffSummary) -> De
     DependencyRowView { path: file.path.clone(), status, summary: line }
 }
 
+pub fn summary_rows(summary: &DependencyDiffSummary) -> Vec<DependencyRowView> {
+    summary.files.iter().map(|file| row_view(file, summary)).collect()
+}
+
+pub fn failure_report(summary: &DependencyDiffSummary) -> Option<Vec<String>> {
+    let omitted: Vec<String> = summary
+        .notices
+        .iter()
+        .map(copy::dependency_notice_line)
+        .chain(summary.incomplete.map(|limit| limit_omission(limit).to_owned()))
+        .collect();
+    match failure_lines(&summary.insights) {
+        Some(mut lines) => {
+            lines.extend(omitted);
+            Some(lines)
+        }
+        None => (!omitted.is_empty()).then_some(omitted),
+    }
+}
+
 fn release_text(releases: &ReleaseAvailability) -> String {
     match releases.state {
         ReleaseState::Known => copy::dependency_release(
@@ -1047,29 +1067,13 @@ impl DependencyInsightsModel {
         if self.summary_failure_reported {
             return None;
         }
-        let omitted: Vec<String> = summary
-            .notices
-            .iter()
-            .map(copy::dependency_notice_line)
-            .chain(summary.incomplete.map(|limit| limit_omission(limit).to_owned()))
-            .collect();
-        let lines = match failure_lines(&summary.insights) {
-            Some(mut lines) => {
-                lines.extend(omitted);
-                lines
-            }
-            None if omitted.is_empty() => return None,
-            None => omitted,
-        };
+        let lines = failure_report(summary)?;
         self.summary_failure_reported = true;
         Some(lines)
     }
 
     pub fn changed_rows(&self) -> Vec<DependencyRowView> {
-        self.summary
-            .iter()
-            .flat_map(|summary| summary.files.iter().map(|file| row_view(file, summary)))
-            .collect()
+        self.summary.iter().flat_map(summary_rows).collect()
     }
 
     pub fn detail_view(&self, selected: &str) -> Option<DependencyDetailView> {

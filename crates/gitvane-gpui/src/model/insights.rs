@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -16,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::short_oid;
 use crate::model::times::fetched_label;
-use crate::model::{Axis, axis_fraction, nice_axis, sparkline};
+use crate::model::{Axis, DependencyRowView, axis_fraction, nice_axis, sparkline};
 use crate::theme;
 use workspace_runtime::repository_insights::{MAX_RANGE_DAYS, period_start};
 
@@ -131,6 +132,15 @@ struct Loaded {
     volume: Arc<[BarCell]>,
 }
 
+#[derive(Debug, Default)]
+pub enum PeriodDependencies {
+    #[default]
+    NotExamined,
+    Loading,
+    Failed,
+    Ready(Vec<DependencyRowView>),
+}
+
 #[derive(Debug)]
 pub struct InsightsModel {
     open: bool,
@@ -146,6 +156,8 @@ pub struct InsightsModel {
     generation: u64,
     reported_unavailable: Option<&'static str>,
     updated_millis: Option<i64>,
+    dependencies: PeriodDependencies,
+    dependency_days: Option<(i64, i64)>,
 }
 
 impl Default for InsightsModel {
@@ -164,6 +176,8 @@ impl Default for InsightsModel {
             generation: 0,
             reported_unavailable: None,
             updated_millis: None,
+            dependencies: PeriodDependencies::default(),
+            dependency_days: None,
         }
     }
 }
@@ -509,6 +523,35 @@ impl InsightsModel {
         self.generation += 1;
         self.pending = Some(self.window(today));
         self.generation
+    }
+
+    pub fn dependencies(&self) -> &PeriodDependencies {
+        &self.dependencies
+    }
+
+    pub fn begin_dependencies(&mut self, today: i64) -> RangeInclusive<i64> {
+        let days = self.bounds(today);
+        let kept = self.dependency_days == Some(days)
+            && matches!(self.dependencies, PeriodDependencies::Ready(_));
+        if !kept {
+            self.dependencies = PeriodDependencies::Loading;
+        }
+        self.dependency_days = Some(days);
+        let start = days.0.saturating_mul(DAY_SECONDS);
+        let end = days.1.saturating_add(1).saturating_mul(DAY_SECONDS) - 1;
+        start..=end
+    }
+
+    pub fn settle_dependencies(
+        &mut self,
+        generation: u64,
+        rows: Option<Vec<DependencyRowView>>,
+    ) -> bool {
+        if !self.is_current(generation) {
+            return false;
+        }
+        self.dependencies = rows.map_or(PeriodDependencies::Failed, PeriodDependencies::Ready);
+        true
     }
 
     pub fn apply(&mut self, generation: u64, activity: RepositoryActivity) -> bool {

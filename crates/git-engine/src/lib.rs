@@ -449,7 +449,8 @@ pub use repository::{
     confirm_pinned_directory_path, pinned_directory_path, repository_metadata_with_common_pin,
 };
 pub use repository_insights::{
-    COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, coupling_commits, coupling_head,
+    COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, PeriodBounds, coupling_commits,
+    coupling_head, period_bounds,
 };
 pub use repository_instance::repository_instance_id;
 pub use repository_paths::{RepositoryPathQuery, repository_path_of};

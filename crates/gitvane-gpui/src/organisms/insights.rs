@@ -19,7 +19,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CiCard, CiInsightsBody, DependencyRowView, GROUPINGS, InsightsAction, InsightsBody,
-    InsightsPreset, InsightsReady, PUNCH_HOURS, grouping_label, grouping_slug,
+    InsightsPreset, InsightsReady, PUNCH_HOURS, PeriodDependencies, grouping_label, grouping_slug,
 };
 use crate::molecules::{
     BarKind, InsightsHandler, PanelHeader, PanelState, bar_chart, centred_empty_state,
@@ -39,12 +39,10 @@ pub struct InsightsDashboard<'a> {
     pub paired: bool,
     pub updated: Option<String>,
     pub ci: Option<&'a CiInsightsBody>,
-    pub dependencies: &'a [DependencyRowView],
-    pub dependencies_loading: bool,
+    pub dependencies: &'a PeriodDependencies,
 }
 
 struct Frame<'a> {
-    dependencies_loading: bool,
     range: &'a str,
     stacked: bool,
     paired: bool,
@@ -321,28 +319,37 @@ fn largest_panel(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
     )
 }
 
-fn dependencies_panel(frame: &Frame, rows: &[DependencyRowView]) -> Div {
-    let extras = vec![meta_text(rows.len().to_string()).into_any_element()];
-    let state = if rows.is_empty() && frame.dependencies_loading {
-        PanelState::Loading
-    } else if rows.is_empty() {
-        PanelState::Empty(copy::INSIGHTS_DEPENDENCIES_EMPTY.into())
-    } else {
-        PanelState::Ready(
-            layout::column(layout::COMPACT)
-                .children(rows.iter().take(theme::INSIGHTS_DEPENDENCY_ROWS).map(dependency_row))
-                .children((rows.len() > theme::INSIGHTS_DEPENDENCY_ROWS).then(|| {
-                    meta_text(copy::insights_more_rows(
-                        rows.len() - theme::INSIGHTS_DEPENDENCY_ROWS,
-                    ))
-                }))
-                .into_any_element(),
-        )
+fn dependencies_panel(frame: &Frame, dependencies: &PeriodDependencies) -> Div {
+    let mut extras = Vec::new();
+    let state = match dependencies {
+        PeriodDependencies::NotExamined => {
+            PanelState::Empty(copy::INSIGHTS_DEPENDENCIES_NOT_EXAMINED.into())
+        }
+        PeriodDependencies::Loading => PanelState::Loading,
+        PeriodDependencies::Failed => PanelState::Empty(copy::INSIGHTS_DEPENDENCIES_FAILED.into()),
+        PeriodDependencies::Ready(rows) => {
+            extras.push(meta_text(rows.len().to_string()).into_any_element());
+            ready_dependencies(rows)
+        }
     };
     dashboard_panel(
         INSIGHTS_DEPENDENCIES_SELECTOR,
         header(frame, copy::INSIGHTS_DEPENDENCIES_SECTION, extras),
         state,
+    )
+}
+
+fn ready_dependencies(rows: &[DependencyRowView]) -> PanelState {
+    if rows.is_empty() {
+        return PanelState::Empty(copy::INSIGHTS_DEPENDENCIES_EMPTY.into());
+    }
+    PanelState::Ready(
+        layout::column(layout::COMPACT)
+            .children(rows.iter().take(theme::INSIGHTS_DEPENDENCY_ROWS).map(dependency_row))
+            .children((rows.len() > theme::INSIGHTS_DEPENDENCY_ROWS).then(|| {
+                meta_text(copy::insights_more_rows(rows.len() - theme::INSIGHTS_DEPENDENCY_ROWS))
+            }))
+            .into_any_element(),
     )
 }
 
@@ -378,7 +385,7 @@ fn grid_rows(
     ready: Option<&InsightsReady>,
     grouping: ActivityGrouping,
     ci: Option<&CiInsightsBody>,
-    dependencies: &[DependencyRowView],
+    dependencies: &PeriodDependencies,
 ) -> Vec<AnyElement> {
     let half = theme::INSIGHTS_SPAN_HALF;
     let row = |items| dashboard_row(frame.stacked, items).into_any_element();
@@ -433,9 +440,8 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
         updated,
         ci,
         dependencies,
-        dependencies_loading,
     } = props;
-    let frame = Frame { dependencies_loading, range: &range, stacked, paired, on_action };
+    let frame = Frame { range: &range, stacked, paired, on_action };
     let rows = match body {
         InsightsBody::Loading => grid_rows(&frame, None, grouping, ci, dependencies),
         InsightsBody::Unavailable => notice(

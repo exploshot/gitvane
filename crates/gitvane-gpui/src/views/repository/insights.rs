@@ -2,14 +2,16 @@ use crate::messages::push_note;
 use crate::views::bind;
 use std::time::SystemTime;
 
+use gitvane_core::dependency_local::DependencyDiffSummary;
+
 use gpui::{Context, Div, Window, px};
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
-use super::{DiffSlot, RepositoryView};
+use super::RepositoryView;
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
-use crate::model::{InsightsAction, RepositorySubview, epoch_day};
+use crate::model::{InsightsAction, RepositorySubview, epoch_day, failure_report, summary_rows};
 use crate::molecules::InsightsHandler;
 use crate::organisms::{InsightsDashboard, insights_panel};
 use crate::theme;
@@ -71,6 +73,44 @@ impl RepositoryView {
         self.spawn_loading(copy::JOB_LOADING_INSIGHTS, reading, cx, move |view, outcome, cx| {
             view.apply_insights(generation, outcome, cx)
         });
+        self.load_period_dependencies(generation, today, cx);
+    }
+
+    fn load_period_dependencies(&mut self, generation: u64, today: i64, cx: &mut Context<Self>) {
+        if self.kind().history_only() {
+            return;
+        }
+        let period = self.insights.begin_dependencies(today);
+        let reading = self.runtime.period_dependency_summary(self.path.clone(), period);
+        self.spawn_loading(
+            copy::JOB_LOADING_DEPENDENCIES,
+            reading,
+            cx,
+            move |view, outcome, cx| view.apply_period_dependencies(generation, outcome, cx),
+        );
+    }
+
+    fn apply_period_dependencies(
+        &mut self,
+        generation: u64,
+        outcome: Result<Option<DependencyDiffSummary>>,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(summary) => {
+                let rows = summary.iter().flat_map(summary_rows).collect();
+                if self.insights.settle_dependencies(generation, Some(rows)) {
+                    let reasons = summary.as_ref().and_then(failure_report);
+                    self.report_dependency_failure(reasons, cx);
+                }
+            }
+            Err(error) => {
+                if self.insights.settle_dependencies(generation, None) {
+                    self.report_operation_error(copy::DEPENDENCY_FAILED, &error, cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn apply_insights(
@@ -104,9 +144,6 @@ impl RepositoryView {
         let handler: InsightsHandler = bind(&cx.entity(), Self::insights_action);
         let fields = (self.search_field(INSIGHTS_FROM_ID), self.search_field(INSIGHTS_THROUGH_ID));
         let body = self.insights.body(epoch_day(SystemTime::now()));
-        let dependency_model = self.dependencies_in(DiffSlot::History);
-        let dependencies = dependency_model.changed_rows();
-        let dependencies_loading = dependency_model.is_loading();
         let width = window.viewport_size().width;
         let props = InsightsDashboard {
             preset: self.insights.preset(),
@@ -118,8 +155,7 @@ impl RepositoryView {
             range: self.insights.range_label(),
             updated: self.insights.updated_label(),
             ci: self.repository_pull_requests.ci().or(self.ci.branch_insights.as_ref()),
-            dependencies: &dependencies,
-            dependencies_loading,
+            dependencies: self.insights.dependencies(),
         };
         insights_panel(props, &handler)
     }

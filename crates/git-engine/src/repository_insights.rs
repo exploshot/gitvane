@@ -12,6 +12,7 @@ const WALK_OPERATION: &str = "coupling_walk";
 const COMMIT_OPERATION: &str = "coupling_commit";
 const TREE_OPERATION: &str = "coupling_tree";
 const DIFF_OPERATION: &str = "coupling_diff";
+const PERIOD_OPERATION: &str = "period_bounds";
 pub const COUPLING_WINDOW: usize = 500;
 pub const COUPLING_FILE_CAP: usize = 64;
 
@@ -19,6 +20,45 @@ pub struct CouplingWalk {
     pub head: String,
     pub incremental: bool,
     pub commits: Vec<CouplingCommit>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PeriodBounds {
+    pub head: String,
+    pub base: Option<String>,
+}
+
+pub fn period_bounds(
+    repo_path: &str,
+    from: i64,
+    through: i64,
+) -> Result<Option<PeriodBounds>, Error> {
+    let repo = open_repository(repo_path)?;
+    if repo.is_empty().map_err(|error| git_err(PERIOD_OPERATION, error))? {
+        return Ok(None);
+    }
+    let tip = repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .map_err(|error| git_err(PERIOD_OPERATION, error))?;
+    let mut next = Some(tip);
+    let mut head = None;
+    let mut base = None;
+    while let Some(commit) = next {
+        let time = commit.time().seconds();
+        if time < from {
+            base = Some(commit.id().to_string());
+            break;
+        }
+        if time <= through && head.is_none() {
+            head = Some(commit.id().to_string());
+        }
+        next = match commit.parent_count() {
+            0 => None,
+            _ => Some(commit.parent(0).map_err(|error| git_err(PERIOD_OPERATION, error))?),
+        };
+    }
+    Ok(head.map(|head| PeriodBounds { head, base }))
 }
 
 pub fn coupling_head(repo_path: &str) -> Result<Option<String>, Error> {

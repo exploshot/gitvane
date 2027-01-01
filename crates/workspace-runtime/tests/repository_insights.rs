@@ -179,3 +179,33 @@ fn remote_coupling_validates_raw_bounds_and_paths() {
         .count();
     assert!(rejected >= 4);
 }
+
+#[test]
+fn a_period_is_examined_from_the_newest_commit_before_it() {
+    let (directory, repo) = git_fixtures::repository();
+    let commits: Vec<_> = [100, 200, 300]
+        .into_iter()
+        .map(|seconds| {
+            std::fs::write(directory.path().join(SOURCE), seconds.to_string()).expect("file");
+            git_fixtures::stage(&repo, SOURCE);
+            let time = git2::Time::new(seconds, 0);
+            let signature =
+                git2::Signature::new("Fixture", "fixture@example.test", &time).expect("signature");
+            let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
+            let parents: Vec<_> = parent.iter().map(|parent| parent.id()).collect();
+            git_fixtures::commit_staged_to(&repo, Some("HEAD"), &parents, "fixture", &signature)
+                .to_string()
+        })
+        .collect();
+    assert_eq!(commits.len(), 3);
+    let path = directory.path().to_str().expect("path");
+    let bounds = |from, through| {
+        git_engine::period_bounds(path, from, through)
+            .expect("bounds")
+            .map(|found| (found.head, found.base))
+    };
+
+    assert_eq!(bounds(150, 400), Some((commits[2].clone(), Some(commits[0].clone()))));
+    assert_eq!(bounds(0, 250), Some((commits[1].clone(), None)));
+    assert_eq!(bounds(310, 400), None);
+}

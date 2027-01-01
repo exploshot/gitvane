@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use super::*;
 
 const DEPENDENCY_PROJECTION_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
@@ -21,6 +23,19 @@ impl RepositoryRuntime {
             };
             let before = diff_summary(&read, &path, &base, &paths, directory, &settings).await?;
             after.compare_with(before.insights)
+        })
+    }
+
+    pub fn period_dependency_summary(
+        &self,
+        path: PathBuf,
+        period: RangeInclusive<i64>,
+    ) -> RuntimeFuture<Option<DependencyDiffSummary>> {
+        let source = self.dependencies.clone();
+        self.on_session(move |session| async move {
+            let (source, settings) = summary_context(source).await?;
+            let read = |operation| session.load(path.clone(), operation);
+            period_summary(&read, &path, period, &source.directory, &settings).await
         })
     }
 

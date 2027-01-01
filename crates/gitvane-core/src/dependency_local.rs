@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -31,7 +32,7 @@ use shared_types::{
     DependencyInsightStatus, DependencyInventory, DependencyInventoryDiff,
     DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyNotice,
     DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
-    DependencyTreeView, DependencyUnavailable, DependencyUnsupportedReason, Ecosystem,
+    DependencyTreeView, DependencyUnavailable, DependencyUnsupportedReason, DiffTarget, Ecosystem,
     LicenseConcern, PackageLicenseConcern, PackageSource, ReleaseAvailability, ReleaseState,
     ResolutionState, ResolvedVersion, WorkingFileRead, WorkingFileUnavailable,
 };
@@ -95,6 +96,7 @@ const INVENTORY_OPERATION: &str = "dependency_inventory";
 pub const WORKING_BASE_REVISION: &str = "HEAD";
 const WORKING_OPERATION: &str = "dependency_working_tree";
 const LOCAL_OPERATION: &str = "dependency_local";
+const PERIOD_OPERATION: &str = "dependency_period";
 const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
 const MATCH_WORKER: &str = "dependency matching worker failed";
 const INVALID_VISIBLE_SELECTION: &str =
@@ -411,6 +413,47 @@ where
     };
     let read = SummaryRead { head, notices, incomplete, unavailable, offline, documents };
     summarize(paths, read).await
+}
+
+pub async fn period_summary<R, F>(
+    read: &R,
+    repository: &Path,
+    period: RangeInclusive<i64>,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<Option<DependencyDiffSummary>>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let root = repository
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: repository.to_path_buf() })?
+        .to_owned();
+    let (from, through) = period.into_inner();
+    let bounds =
+        run_blocking(PERIOD_OPERATION, move || git_engine::period_bounds(&root, from, through))
+            .await?;
+    let Some(git_engine::PeriodBounds { head, base }) = bounds else {
+        return Ok(None);
+    };
+    let new_sha = head.clone();
+    let target = match base {
+        Some(old_sha) => DiffTarget::TreeToTree { old_sha, new_sha },
+        None => DiffTarget::EmptyTreeToTree { new_sha },
+    };
+    let files =
+        read(ReadOperation::DiffFiles { target, tracked_only: false }).await?.into_diff_files()?;
+    let mut paths: Vec<String> = files
+        .into_iter()
+        .filter_map(|file| file.new_path.or(file.old_path))
+        .filter(|path| is_dependency_source(path))
+        .collect();
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    paths.sort_unstable();
+    diff_summary(read, repository, &head, &paths, directory, settings).await.map(Some)
 }
 
 pub async fn working_tree_summary(

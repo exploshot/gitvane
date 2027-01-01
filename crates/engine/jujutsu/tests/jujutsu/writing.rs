@@ -1,10 +1,8 @@
-mod fixture;
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::fixture::Fixture;
 use engine_jujutsu::{JujutsuChange, JujutsuChanged, JujutsuRepository};
-use fixture::Fixture;
 use jj_lib::commit::Commit;
 use jj_lib::object_id::ObjectId as _;
 use shared_errors::{Error, JujutsuRefusal};

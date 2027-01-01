@@ -8,7 +8,7 @@ from tools.ci.approved_commit import PAGE_SIZE, call
 
 RUN_SECONDS_LIMIT = 30 * 60
 ENGINE_WORKFLOWS = {f'.github/workflows/{name}' for name in ('verify.yml', 'desktop-bundles.yml', 'guest-image.yml')}
-ACTIVE_STATUSES = ('queued', 'in_progress', 'pending', 'requested')
+ACTIVE_STATUSES = ('queued', 'in_progress', 'pending', 'requested', 'waiting')
 
 
 def other_engine_runs(own_run):

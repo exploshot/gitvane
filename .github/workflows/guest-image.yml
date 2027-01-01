@@ -98,7 +98,7 @@ jobs:
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
           # exec: a cancelled step signals only this process, which then releases
           # the engine lease.
-          exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.arch }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain'
+          exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.arch }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_BUILD_ID="${{ github.run_id }}-${{ github.run_attempt }}" DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain'
 
       - name: Push guest image to tailnet registry
         id: registry
@@ -170,7 +170,7 @@ jobs:
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-sources.override.mk"' > "$RUNNER_TEMP/guest-sources.override.mk"
           # exec: a cancelled step signals only this process, which then releases
           # the engine lease.
-          exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-sources.override.mk" guest-image-sources DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain'
+          exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-sources.override.mk" guest-image-sources GUEST_IMAGE_BUILD_ID="${{ github.run_id }}-${{ github.run_attempt }}" DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain'
 
       - name: Keep them for the publish job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -257,6 +257,7 @@ jobs:
       - name: Publish and sign guest images
         env:
           GH_TOKEN: ${{ github.token }}
+          GUEST_RUN_STARTED: ${{ needs.start.outputs.started }}
         run: |
           set -euo pipefail
           python3 tools/ci/guest_image_media.py > "$RUNNER_TEMP/guest-image-media.sh"
@@ -318,6 +319,7 @@ jobs:
             sha256:*) ;;
             *) exit 1 ;;
           esac
+          python3 tools/ci/guest_run_limit.py check
           "$RUNNER_TEMP/oras" cp --from-oci-layout "$layout:$short_sha" "$repository"
           (
             cd dist/guest-sources
@@ -345,11 +347,8 @@ jobs:
           printf '%s\n' "$release_digest" > "$RUNNER_TEMP/guest-image-release-digest"
 
       - name: Commit signed guest image release
-        env:
-          GUEST_RUN_STARTED: ${{ needs.start.outputs.started }}
         run: |
           set -euo pipefail
-          python3 tools/ci/guest_run_limit.py check
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           repository="ghcr.io/$owner/$PUBLIC_PACKAGE"
           short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"

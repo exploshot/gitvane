@@ -36,6 +36,14 @@ class GuestRunLimitTest(unittest.TestCase):
             with self.subTest(workflow=workflow), self.assertRaisesRegex(ValueError, 'run/8'):
                 self.start([run(8, workflow)])
 
+    def test_asks_for_waiting_runs_too(self):
+        self.assertIn('waiting', guest_run_limit.ACTIVE_STATUSES)
+
+    def test_the_last_limit_check_comes_before_the_first_public_push(self):
+        publish = (ROOT / '.github/workflows/guest-image.yml').read_text().partition('name: Publish and sign guest images')[2]
+        self.assertEqual(publish.count('guest_run_limit.py check'), 1)
+        self.assertLess(publish.index('guest_run_limit.py check'), publish.index('oras" cp '))
+
     def test_every_workflow_that_leases_an_engine_is_watched(self):
         leasing = {f'.github/workflows/{path.name}' for path in (ROOT / '.github/workflows').glob('*.yml')
                    if 'dagger-lease' in path.read_text()}

@@ -179,8 +179,16 @@ class GuestImageValidationTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             validator.inspect_tree('codex', self.trees / 'absent', set())
 
-    def test_reads_every_pinned_program_digest(self):
-        self.assertEqual(len(validator.program_digests()), validator.PROGRAM_DIGEST_COUNT)
+    def test_takes_only_digests_of_programs_and_none_of_archives(self):
+        pins = validator.HOST_PROGRAM_PINS.read_text()
+        digests = validator.program_digests()
+        self.assertEqual(len(digests), validator.PROGRAM_DIGEST_COUNT)
+        claude = pins[pins.index('pub fn claude_code_pin'):]
+        self.assertEqual({value for value in digests if value in claude}, digests)
+
+    def test_rejects_a_large_program_in_a_compiler_wrapper(self):
+        content = '\x7fELF' + '0' * validator.UNLISTED_PROGRAM_BYTES_CEILING
+        self.assert_refuses('base', f'{STORE}-gcc-wrapper-1/bin/tool', content, 'bin/tool is a large')
 
     def test_every_file_the_recipe_copies_in_is_declared(self):
         recipe = (MODULE_PATH.parents[2] / 'nix' / 'agent-guest-image.nix').read_text()

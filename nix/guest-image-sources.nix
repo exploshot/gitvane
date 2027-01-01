@@ -29,7 +29,10 @@ let
     "gmp-${pkgs.gmp.version}" "bash-interactive-${pkgs.bash.version}"
     "xgcc-${pkgs.stdenv.cc.cc.version}" "xgcc-${pkgsUnstable.stdenv.cc.cc.version}"
   ] ++ map (part: "nix-${part}-${pkgs.nix.version}")
-    [ "cmd" "expr" "fetchers" "flake" "main" "nswrapper" "store" "util" ];
+    [ "cmd" "expr" "fetchers" "flake" "main" "nswrapper" "store" "util" ]
+  ++ map (part: "${part}-${rustChannel}")
+    [ "rust-minimal" "rust-std" "rustc" "cargo" "clippy-preview" "rustfmt-preview" ]
+  ++ lib.concatMap (set: [ set.stdenv.cc.name set.stdenv.cc.bintools.name ]) [ pkgs pkgsUnstable ];
   # reviewed: their sources hold no licence file
   reviewed = {
     sqlite = {
@@ -54,6 +57,9 @@ let
       note = "The notice heads the list file: https://publicsuffix.org/list/";
     };
   };
+  rustChannel = (lib.importTOML ../rust-toolchain.toml).toolchain.channel;
+  # the toolchain links its notices, the collector reads files only
+  rustDocs = pkgs.runCommand "rust-docs" { } "cp -rL ${rustToolchain}/share/doc $out";
   standardTexts = pkgs.spdx-license-list-data.text;
   stated = package:
     let entry = reviewed.${lib.getName package} or null;
@@ -135,15 +141,13 @@ pkgs.runCommand "gitvane-guest-sources" {
   mkdir sources licenses
   ${lib.concatMapStrings (collect true) copyleft}
   ${lib.concatMapStrings (collect false) permissive}
+  collect rust-${rustChannel} texts ${rustDocs}
+  collect nixpkgs texts ${pkgs.path}/COPYING
   if [ -s without-text ]; then
     echo "no licence text found for: $(sort -u without-text | tr '\n' ' ')" >&2
     exit 1
   fi
   ${crates}
-  mkdir -p "licenses/rust-${rustToolchain.version or "toolchain"}"
-  texts ${rustToolchain}/share/doc/. | while IFS= read -r -d "" text; do
-    cp --no-preserve=mode "$text" "licenses/rust-${rustToolchain.version or "toolchain"}/$(echo "''${text#*share/doc/./}" | tr / _)"
-  done
   mkdir sources/build-recipes
   pack -C ${pkgs.path} -cJf sources/build-recipes/nixpkgs.tar.xz .
   pack -C ${pkgsUnstable.path} -cJf sources/build-recipes/nixpkgs-unstable.tar.xz .

@@ -70,13 +70,14 @@ REFUSED_STORE_NAMES = re.compile(r'(claude-code|antigravity)(-|$)')
 PROGRAM_FILE_NAMES = {'claude', 'claude.exe', 'agy', 'antigravity'}
 LAUNCHER_BYTES_CEILING = 16 * 1024
 # no licence text is demanded for these entries, so no large program may hide
-UNLISTED_STORE_PREFIX = 'gitvane-'
+UNLISTED_STORE_PREFIXES = ('gitvane-', 'gcc-wrapper-', 'binutils-wrapper-')
 UNLISTED_PROGRAM_BYTES_CEILING = 4 * 1024 * 1024
 ELF_MAGIC = b'\x7fELF'
 CLOSURE_FREE_LAYER = 'claude-code'
 HOST_PROGRAM_PINS = REPOSITORY / 'crates/shared-types/src/host_program.rs'
-PROGRAM_DIGEST_PATTERN = re.compile(r'"([0-9a-f]{64}|[0-9a-f]{128})"')
-PROGRAM_DIGEST_COUNT = 4
+PROGRAM_PIN_PATTERN = re.compile(r'^pub fn \w+_pin\(.*?^}', re.MULTILINE | re.DOTALL)
+PROGRAM_DIGEST_PATTERN = re.compile(r'"([0-9a-f]{64})"')
+PROGRAM_DIGEST_COUNT = 2
 STORE_REGISTRATION = 'etc/gitvane/store-registration'
 DECLARED_COPIES = {
     BASE_IMAGE_NAME: {
@@ -131,7 +132,9 @@ def validate_image(path, expected_digest, expected_bytes):
 
 
 def program_digests():
-    digests = set(PROGRAM_DIGEST_PATTERN.findall(HOST_PROGRAM_PINS.read_text()))
+    # an archive pin names the download, which no file on a disk matches
+    digests = {value for pin in PROGRAM_PIN_PATTERN.findall(HOST_PROGRAM_PINS.read_text())
+               if 'archive_entry: None' in pin for value in PROGRAM_DIGEST_PATTERN.findall(pin)}
     if len(digests) != PROGRAM_DIGEST_COUNT:
         raise ValueError('host program pins could not be read')
     return digests
@@ -168,11 +171,7 @@ def stop_walk(error):
 
 
 def is_refused_program(path, refused):
-    for algorithm in ('sha256', 'sha512'):
-        with path.open('rb') as program:
-            if hashlib.file_digest(program, algorithm).hexdigest() in refused:
-                return True
-    return False
+    return digest(path) in refused
 
 
 def inspect_tree(image_name, root, refused):
@@ -211,7 +210,7 @@ def inspect_tree(image_name, root, refused):
             if {name, entry_name} & PROGRAM_FILE_NAMES and not is_launcher(path):
                 problems.append(f'{where} is a refused program by name')
             unlisted = entry_name is not None and (not VERSIONED.search(entry_name)
-                                                   or entry_name.startswith(UNLISTED_STORE_PREFIX))
+                                                   or entry_name.startswith(UNLISTED_STORE_PREFIXES))
             if unlisted and is_large_program(path):
                 problems.append(f'{where} is a large program in a store entry without a licence check')
             if is_refused_program(path, refused):

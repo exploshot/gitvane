@@ -348,6 +348,7 @@ test-ci-tools:
 	$(DAGGER_RUN) ci-tool-tests --source=.
 
 GUEST_IMAGE_ARCH ?=
+GUEST_IMAGE_BUILD_ID ?=
 ifeq ($(origin GUEST_IMAGE_DEV_REGISTRY),undefined)
 GUEST_IMAGE_DEV_REGISTRY := $(shell $(GATE_PRECOMMAND) python3 tools/ci/read_guest_registry.py .env.guest-registry)
 endif
@@ -356,14 +357,14 @@ export GUEST_IMAGE_DEV_REGISTRY
 guest-image:
 	@set -eu; \
 	$(GATE_PRECOMMAND) mkdir -p dist/guest-images; \
-	$(DAGGER_RUN) guest-image --source=. --arch="$(GUEST_IMAGE_ARCH)" export --path="dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)"; \
+	$(DAGGER_RUN) guest-image --source=. --arch="$(GUEST_IMAGE_ARCH)" --build-id="$(GUEST_IMAGE_BUILD_ID)" export --path="dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)"; \
 	$(GATE_PRECOMMAND) python3 nix/verify-guest-kernel.py "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/kernel" "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/kernel.config" "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/kernel.required.config" "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/manifest.json"
 
 .PHONY: guest-image-sources
 guest-image-sources:
 	@set -eu; \
 	$(GATE_PRECOMMAND) mkdir -p dist/guest-sources; \
-	$(DAGGER_RUN) guest-image-sources --source=. export --path=dist/guest-sources
+	$(DAGGER_RUN) guest-image-sources --source=. --build-id="$(GUEST_IMAGE_BUILD_ID)" export --path=dist/guest-sources
 
 GUEST_IMAGE_PINS_FILE ?=
 export GUEST_IMAGE_PINS_FILE

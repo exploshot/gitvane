@@ -491,13 +491,13 @@ export class Ci {
   }
 
   @func()
-  async guestImage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = ''): Promise<Directory> {
-    return guestImage(source, arch)
+  async guestImage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = '', buildId: string = ''): Promise<Directory> {
+    return guestImage(source, arch, buildId)
   }
 
   @func()
-  guestImageSources(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Directory {
-    return guestImageSources(source)
+  guestImageSources(@argument({ ignore: SOURCE_IGNORE }) source: Directory, buildId: string = ''): Directory {
+    return guestImageSources(source, buildId)
   }
 
   @func()

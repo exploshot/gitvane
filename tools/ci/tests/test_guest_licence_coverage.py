@@ -13,6 +13,11 @@ class GuestLicenceCoverageTest(unittest.TestCase):
     def test_names_a_component_without_a_text(self):
         self.assertEqual(uncovered({'bash-5.3', 'zlib-1.3'}, ['bash-5.3', 'musl-1.2']), ['zlib-1.3'])
 
+    def test_demands_a_text_for_toolchain_and_wrapper_names(self):
+        names = {'cargo-x-1.0', 'rustc-9.0', 'gcc-wrapper-9.0', 'gitvane-egress-1'}
+        self.assertEqual(uncovered(names, ['cargo-1.98.0', 'rustc-1.98.0', 'musl-1.2']),
+                         ['cargo-x-1.0', 'gcc-wrapper-9.0', 'rustc-9.0'])
+
     def test_demands_the_text_of_the_statically_linked_musl(self):
         self.assertEqual(uncovered({'bash-5.3'}, ['bash-5.3']), ['musl'])
 

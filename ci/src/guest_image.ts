@@ -15,27 +15,29 @@ const EXPECTED_BASE_PACKAGES = 13
 const EXPECTED_LAYERS = 5
 const SOURCES_PLATFORM = 'linux/amd64' as Platform
 
-function nixContainer(source: Directory, platform: Platform) {
+// a build id of its own keeps a run from being served another run's layers
+function nixContainer(source: Directory, platform: Platform, buildId: string) {
   return dag.container({ platform })
     .from(NIX_IMAGE)
     .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: GUEST_SOURCE }))
     .withWorkdir('/src')
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
+    .withEnvVariable('GUEST_IMAGE_BUILD_ID', buildId)
 }
 
-export function guestImageSources(source: Directory): Directory {
-  return nixContainer(source, SOURCES_PLATFORM)
+export function guestImageSources(source: Directory, buildId: string): Directory {
+  return nixContainer(source, SOURCES_PLATFORM, buildId)
     .withExec(['sh', '-ec', `sources=$(nix build -L --no-link --print-out-paths .#packages.x86_64-linux.guest-image-sources)
       mkdir /guest-sources
       cp "$sources"/* /guest-sources/`])
     .directory('/guest-sources')
 }
 
-export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
+export async function guestImage(source: Directory, requestedArch: string, buildId: string): Promise<Directory> {
   const enginePlatform = await dag.defaultPlatform()
   const arch = selectNativeGuestArchitecture(requestedArch, enginePlatform)
   const imagePackage = NATIVE_GUEST_IMAGE_PACKAGE
-  return nixContainer(source, GUEST_ARCHITECTURES[arch] as Platform)
+  return nixContainer(source, GUEST_ARCHITECTURES[arch] as Platform, buildId)
     .withExec(['sh', '-ec', `image=$(nix build -L --no-link --print-out-paths .#packages.${arch}.${imagePackage})
       python=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
       nix eval --raw .#packages.${arch}.guest-image-sources.index > /tmp/guest-components

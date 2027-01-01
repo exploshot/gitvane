@@ -396,16 +396,7 @@ impl DaemonReadBinding {
         if grants.contains_key(&id) {
             return Err(refusal(RANDOM_FAILED));
         }
-        let grant = Arc::new(Grant {
-            admission: admitted.admission,
-            repository_path,
-            active: AtomicBool::new(true),
-            operations: AtomicUsize::new(0),
-            operations_drained: Notify::new(),
-            revoked: Cancellation::default(),
-            withdrawn: Cancellation::default(),
-            label,
-        });
+        let grant = Grant::shared(admitted.admission, repository_path, label);
         grants.insert(id.clone(), Arc::clone(&grant));
         if let Err(error) = self.start_watch(session_id, &session, &id, &grant) {
             grants.remove(&id);
@@ -520,16 +511,7 @@ impl DaemonReadBinding {
                 .to_str()
                 .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
                 .to_owned();
-            let grant = Arc::new(Grant {
-                admission,
-                repository_path,
-                active: AtomicBool::new(true),
-                operations: AtomicUsize::new(0),
-                operations_drained: Notify::new(),
-                revoked: Cancellation::default(),
-                withdrawn: Cancellation::default(),
-                label: None,
-            });
+            let grant = Grant::shared(admission, repository_path, None);
             let guest = self.check_guest(&grant)?;
             let (runner, _) = self.flow_runner(grant, guest)?;
             Ok(runner)

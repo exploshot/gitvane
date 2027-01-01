@@ -398,6 +398,23 @@ impl FlowNodeRunner for DaemonFlowRunner {
 }
 
 impl Grant {
+    fn shared(
+        admission: Arc<RepositoryAdmission>,
+        repository_path: String,
+        label: Option<ProtocolText>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            admission,
+            repository_path,
+            active: AtomicBool::new(true),
+            operations: AtomicUsize::new(0),
+            operations_drained: Notify::new(),
+            revoked: Cancellation::default(),
+            withdrawn: Cancellation::default(),
+            label,
+        })
+    }
+
     async fn drain(&self) {
         loop {
             let notified = self.operations_drained.notified();

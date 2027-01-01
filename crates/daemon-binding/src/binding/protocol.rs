@@ -24,20 +24,15 @@ impl ReadHandler for DaemonReadBinding {
             if grants
                 .insert(
                     id,
-                    Arc::new(Grant {
-                        admission: Arc::clone(&admission),
-                        repository_path: admission
+                    Grant::shared(
+                        Arc::clone(&admission),
+                        admission
                             .local()
                             .to_str()
                             .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
                             .to_owned(),
-                        active: AtomicBool::new(true),
-                        operations: AtomicUsize::new(0),
-                        operations_drained: Notify::new(),
-                        revoked: Cancellation::default(),
-                        withdrawn: Cancellation::default(),
-                        label: Some(label),
-                    }),
+                        Some(label),
+                    ),
                 )
                 .is_some()
             {

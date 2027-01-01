@@ -4,8 +4,8 @@ const GIB = 1024 ** 3
 // Measured maximum RSS of one rustc is 2.15 GiB, so a job is budgeted at 2 GiB.
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES = GIB
-// A 10.7 GiB lease built gitvane-gpui with 2 jobs and was killed with 3
-const HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES = 4 * GIB
+// A 10.7 GiB lease was killed building gitvane-gpui with 2 threads
+const HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES = 5 * GIB
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const MIN_CARGO_JOBS_PER_LANE = 3

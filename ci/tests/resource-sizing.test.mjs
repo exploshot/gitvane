@@ -245,8 +245,8 @@ test('every rustc job is budgeted at 2 GiB so a measured 2.15 GiB peak does not 
   }
 })
 
-test('the heavy crates get as many release threads as 4 GiB each fit', () => {
+test('the heavy crates get as many release threads as 5 GiB each fit', () => {
   const engine = (gib) => ({ cpu_count: 12, memory_bytes: 64 * 1024 ** 3, lease_slots: 1, lease_memory_bytes: gib * 1024 ** 3 })
-  assert.deepEqual([10.671875, 12.5, 26, 4].map(gib => sizeHeavyRustcThreads(engine(gib))), [2, 2, 6, 1])
+  assert.deepEqual([10.671875, 12.5, 26, 4].map(gib => sizeHeavyRustcThreads(engine(gib))), [1, 2, 5, 1])
   assert.equal(sizeHeavyRustcThreads(engine(26), 2), 2)
 })

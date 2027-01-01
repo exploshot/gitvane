@@ -77,7 +77,7 @@ impl SessionGateway for RefusingGateway {
     }
 }
 
-pub(super) fn with_guest_runner(fixture: &Fixture) -> RunServices {
+fn with_guest_runner(fixture: &Fixture) -> RunServices {
     let runner = guest_runner(
         fixture,
         [0; 32],

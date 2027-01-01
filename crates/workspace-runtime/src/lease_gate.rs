@@ -69,14 +69,7 @@ impl LeaseMutationAdmission {
         task: &str,
         worktree_path: &Path,
     ) -> Result<RepositoryLocalLeasePermit, Error> {
-        self.scope.validate_repository_admission(&admission)?;
-        let backend = RepositoryLocalLeaseBackend::for_run_worktree(
-            Arc::clone(&self.scope),
-            Arc::clone(&admission),
-            worktree_path,
-        )?;
-        let request = repository_lease_request_at(&admission, owner, task, worktree_path)?;
-        backend.try_acquire(request).map_err(lease_error(&admission))
+        self.acquire_run_lease_over(admission, owner, task, worktree_path, &mut None)
     }
 
     pub fn acquire_run_lease_over(

@@ -1,4 +1,6 @@
-use super::flow_local_tasks::{apply_transition, seed_queued_run, seed_queued_run_with_input};
+use super::flow_local_tasks::{
+    admit_cleanup_execution, apply_transition, seed_queued_run, seed_queued_run_with_input,
+};
 use super::run_guards::{guest_runner, hold_run_lease_as, stored};
 use super::*;
 use agents::microvm::backend::{
@@ -26,6 +28,7 @@ use shared_types::account_registry::{
 };
 use shared_types::agent_runtime::{RunAttempt, RunFailure, RunState};
 use shared_types::agent_tooling::ModelField;
+use shared_types::flow::FlowNodeRunRole;
 use shared_types::microvm::{GuestExit, SessionDescription, TeardownReport};
 use std::any::Any;
 use std::sync::Mutex;
@@ -34,6 +37,7 @@ use std::time::Duration;
 use store::account_disk::{AccountDisk, FIRST_SIGN_IN};
 use store::{AccountRegistryMutation, MicroVmRecord};
 use workspace_runtime::agent_run_accounts::model_family;
+use workspace_runtime::repository_lease_admin::inspect_live_run_repository_lease;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 
 pub(super) const PINNED_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
@@ -590,6 +594,65 @@ async fn a_run_left_queued_by_a_closed_app_starts_when_the_next_app_lists_it() {
     })
     .await
     .expect("the queued run is dispatched");
+}
+
+#[tokio::test]
+async fn an_abandoned_run_of_a_flow_ends_and_never_starts() {
+    let (fixture, services, host) = guest_fixture().await;
+    let path = fixture.path.to_str().expect("path UTF-8");
+    let input = Some(pinned_request(&fixture).input);
+    let queued =
+        seed_queued_run_with_input(&fixture, path, RunKind::LocalTask, "flow task", input).await;
+    let run_id = queued.run.run_id;
+    let flow = admit_cleanup_execution(
+        &fixture,
+        path,
+        "abandoned-flow",
+        "plan",
+        run_id,
+        FlowNodeRunRole::Planner,
+        None,
+    )
+    .await;
+    let _resumed = fixture
+        .store
+        .try_lock_flow_execution_driver(&flow.id)
+        .expect("driver lock")
+        .expect("a resumed flow");
+    hold_as_waiting(&fixture, run_id).release().expect("closed first app");
+
+    services.with_owned_command_runs().overview(None).await.expect("listed runs");
+
+    ends_as_left_behind(&fixture, run_id).await;
+    assert!(host.0.lock().expect("host calls").is_empty());
+}
+
+#[tokio::test]
+async fn a_run_waiting_for_a_sign_in_keeps_its_queued_claim_after_a_pass() {
+    let (fixture, services, _host) = guest_fixture().await;
+    let services = services.with_owned_command_runs();
+    services.has_running_work(true).await.expect("no further queue passes");
+    let path = fixture.path.to_str().expect("path UTF-8");
+    let busy = seed_queued_run(&fixture, path, RunKind::LocalTask, "busy task").await;
+    let pool =
+        AccountPool::load_existing(Arc::clone(&fixture.store), Arc::new(SystemAccountPoolClock))
+            .expect("account pool")
+            .expect("configured pool");
+    let family = model_family(AccountToolKind::ClaudeCode).to_owned();
+    let package = PoolPackage::new(busy.run.run_id, family, Some(account_id(PINNED_ACCOUNT)), true)
+        .expect("package");
+    assert!(matches!(pool.acquire(&package), Ok(PoolAdmission::Leased(_))));
+    let request = pinned_request(&fixture);
+    let run_id = request.run_id;
+
+    let run = services.submit_announced(request, |_| {}).await.expect("waiting run");
+
+    assert_eq!(run.state, RunState::Queued);
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+    let claim = inspect_live_run_repository_lease(Arc::clone(&fixture.scope), admission, run_id)
+        .expect("run folder")
+        .expect("held claim");
+    assert_eq!(claim.owner, format!("agent-queued-{run_id}"));
 }
 
 fn hold_as_waiting(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLeasePermit {

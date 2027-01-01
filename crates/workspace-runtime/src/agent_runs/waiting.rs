@@ -41,39 +41,33 @@ impl RunServices {
         if !seen && !abandoned {
             return Ok(false);
         }
-        match self.acquire_run_folder(record, &queued_owner(run_id)) {
-            Ok(mut permit) => {
-                permit.release_checkout_coordination().map_err(|_| persistence())?;
-                self.keep_waiting(run_id, Arc::new(permit))?;
-                self.mark_own_run(run_id)?;
-            }
+        let mut permit = match self.acquire_run_folder(record, &queued_owner(run_id)) {
+            Ok(permit) => permit,
             Err(error) => {
                 tracing::debug!(%error, "a waiting agent run could not be claimed");
                 return Ok(!abandoned && !self.waiting_elsewhere(record)?);
             }
+        };
+        permit.release_checkout_coordination().map_err(|_| persistence())?;
+        if abandoned && self.ends_when_abandoned(record).await? {
+            let failed = RunTransition::Failed(RunFailure::AppClosed);
+            let ended = self.terminal_transition(record, failed).await?;
+            drop(permit);
+            self.retain_active_worktree(ended).await?;
+            return Ok(false);
         }
-        if !abandoned {
-            return Ok(true);
-        }
+        self.keep_waiting(run_id, Arc::new(permit))?;
+        self.mark_own_run(run_id)?;
+        Ok(true)
+    }
+
+    async fn ends_when_abandoned(&self, record: &AgentRunRecord) -> Result<bool> {
         let antigravity = model_family(AccountToolKind::Antigravity);
         let never_alone = self.account_package(record).is_ok_and(|package| {
             package.is_some_and(|package| package.model_family == antigravity)
         });
-        if !never_alone && !self.flow_gave_up(run_id).await? {
-            return Ok(true);
-        }
-        let failed = RunTransition::Failed(RunFailure::AppClosed);
-        let ended = self.terminal_transition(record, failed).await?;
-        self.take_waiting(run_id)?;
-        self.retain_active_worktree(ended).await?;
-        Ok(false)
-    }
-
-    async fn flow_gave_up(&self, run_id: AgentRunId) -> Result<bool> {
-        let Some(flow) = self.store.get_flow_execution_for_run(run_id.to_hex()).await? else {
-            return Ok(false);
-        };
-        Ok(self.store.try_lock_flow_execution_driver(&flow.id)?.is_some())
+        let run_id = record.run.run_id.to_hex();
+        Ok(never_alone || self.store.get_flow_execution_for_run(run_id).await?.is_some())
     }
 
     pub(super) async fn hold_waiting(&self, run_id: AgentRunId) -> Result<()> {

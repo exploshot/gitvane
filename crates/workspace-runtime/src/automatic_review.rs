@@ -137,8 +137,6 @@ impl ReviewRuns for RunServices {
 
     fn output(&self, run_id: AgentRunId) -> RunFuture<'_, Option<String>> {
         Box::pin(async move {
-            let record = self.review_store().get_agent_run(run_id).await?;
-            self.take_over_waiting(&record)?;
             let (mut worked, mut waited) = (Duration::ZERO, Duration::ZERO);
             while worked < RUN_WAIT {
                 let state = self.get(run_id).await?.state;
@@ -148,6 +146,7 @@ impl ReviewRuns for RunServices {
                 if !matches!(state, RunState::Queued | RunState::WaitingForAccount) {
                     worked += QUEUED_POLL;
                 } else if waited < WAIT_LIMIT {
+                    self.take_over_waiting(&self.review_store().get_agent_run(run_id).await?)?;
                     waited += QUEUED_POLL;
                 } else {
                     return Err(rejected(AutomaticReviewRejection::WaitedTooLong));

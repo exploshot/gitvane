@@ -615,6 +615,9 @@ impl RunServices {
                 Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions)).await;
             let mut held_too_long = false;
             let in_flight_here = self.live.lock().await.contains_key(&run_id);
+            if !in_flight_here && let Err(error) = self.hold_waiting(run_id).await {
+                tracing::warn!(%error, "a waiting agent run lost its claim");
+            }
             match &dispatched {
                 Err(Error::StoreHeldByOtherVersion { holders }) => {
                     held_too_long = self.dispatch_backoff.lock().await.record_held(

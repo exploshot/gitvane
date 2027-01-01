@@ -58,7 +58,7 @@ impl RunServices {
             let listed: HashSet<AgentRunId> = runs.iter().map(|run| run.run_id).collect();
             runs.extend(own.into_iter().filter(|run| !listed.contains(&run.run_id)));
         }
-        self.take_over_left_behind().await?;
+        self.take_over_left_behind().await;
         for run in &mut runs {
             if !control::has_owner(run.state) {
                 continue;
@@ -95,22 +95,29 @@ impl RunServices {
         Ok(AgentRunOverview { home: home.map(|(id, _)| id), repositories, runs })
     }
 
-    async fn take_over_left_behind(&self) -> Result<()> {
+    pub async fn take_over_left_behind(&self) {
         let mut cursor = None;
         loop {
-            let page =
-                self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
-            for record in page.rows {
-                if !is_waiting(record.run.state) || is_automatic_review(&record.task_ref)? {
-                    continue;
+            let listed =
+                self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await;
+            let page = match listed {
+                Ok(page) => page,
+                Err(error) => {
+                    tracing::warn!(%error, "the waiting agent runs could not be listed");
+                    return;
                 }
-                if let Err(error) = self.take_over_waiting(&record) {
+            };
+            for record in page.rows {
+                let taken = is_automatic_review(&record.task_ref).and_then(|review| {
+                    if review { Ok(()) } else { self.take_over_waiting(&record) }
+                });
+                if let Err(error) = taken {
                     tracing::warn!(%error, "a waiting agent run could not be taken over");
                 }
             }
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
-                None => return Ok(()),
+                None => return,
             }
         }
     }

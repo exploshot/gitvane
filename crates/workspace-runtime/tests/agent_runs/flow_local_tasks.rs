@@ -319,7 +319,7 @@ pub(super) async fn seed_worktree(
     ActiveWorktreeRun { record: active, checkout }
 }
 
-async fn admit_cleanup_execution(
+pub(super) async fn admit_cleanup_execution(
     fixture: &Fixture,
     repository_path: &str,
     flow_id: &str,

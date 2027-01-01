@@ -1551,6 +1551,14 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn take_over_left_behind_runs(&self) -> RuntimeFuture<()> {
+        let (cell, session) = (Arc::clone(&self.run_services), Arc::clone(&self.session));
+        run_on(&self.handle, async move {
+            resolve_run_services(&cell, &session)?.take_over_left_behind().await;
+            Ok(())
+        })
+    }
+
     pub fn indexes_code(&self, path: &Path) -> bool {
         !is_remote_path(path) && self.session.read_services().code_index.is_some()
     }

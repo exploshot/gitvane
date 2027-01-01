@@ -6,6 +6,7 @@ jobs-idle = Keine Hintergrundaufgaben.
 jobs-done-mark = Aufgaben erledigt
 jobs-recent = Zuletzt
 run-host-failed = GitVane kann Anfragen von „gv“ nicht beantworten
+left-runs-not-checked = GitVane konnte wartende Läufe eines früheren Starts nicht prüfen
 job-quit-drain = GitVane wird geschlossen
 job-compacting-cache = Cache wird komprimiert
 cache-compaction-failed = Der Cache konnte nicht komprimiert werden

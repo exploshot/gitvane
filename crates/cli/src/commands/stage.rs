@@ -158,10 +158,14 @@ async fn stage_pathspecs(
     Ok(touched)
 }
 
-fn pathspec_arguments(paths: &[String], target: &Target) -> Result<Vec<String>, Failure> {
+pub(crate) fn pathspec_arguments(
+    paths: &[String],
+    target: &Target,
+) -> Result<Vec<String>, Failure> {
     paths
         .iter()
         .map(|path| {
+            git_engine::refuse_unsupported_magic(path)?;
             let (magic, body) = git_engine::split_pathspec_magic(path);
             let Some(rooted) = git_engine::rooted_pathspec_magic(magic) else {
                 return Ok(path.clone());

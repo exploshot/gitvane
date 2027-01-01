@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use git2::{AttrCheckFlags, AttrValue, ObjectType, Oid, Pathspec, PathspecFlags, Repository, Tree};
+use git2::{AttrCheckFlags, AttrValue, ObjectType, Oid, Repository, Tree};
 use regex::bytes::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -10,6 +10,7 @@ use crate::file_inspection::{
 };
 use crate::object_inspection::kind_name;
 use crate::path_identity;
+use crate::pathspecs::PathspecSet;
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_diff_path;
 use crate::working_file::{
@@ -205,16 +206,13 @@ pub fn scan_tree(
     visit: &mut dyn FnMut(&str, &[u8]) -> bool,
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    let spec = Pathspec::new(pathspecs).map_err(|error| git_err(OPERATION, error))?;
+    let spec = PathspecSet::parse(pathspecs)?;
     let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
     let root = if revision.is_some() { None } else { Some(working_root(&repo)?) };
     let mut position = 0;
     for file in tracked_files(&repo, revision)? {
         checkpoint()?;
-        let matched = spec.matches_path(
-            Path::new(&*String::from_utf8_lossy(&file.path)),
-            PathspecFlags::USE_CASE,
-        );
+        let matched = spec.selects(&repo, &file.path)?;
         if !matched || !BLOB_MODES.contains(&file.mode) {
             continue;
         }

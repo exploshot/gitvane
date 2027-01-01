@@ -1,13 +1,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use git2::{
-    BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Pathspec, PathspecFlags,
-    Repository, Sort, Tree,
-};
+use git2::{BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Repository, Sort, Tree};
 use shared_errors::Error;
 use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
 
+use crate::pathspecs::PathspecSet;
 use crate::repository::{git_err, open_repository};
 use crate::revision::revparse_peeled;
 use crate::validation::validated_diff_path;
@@ -222,13 +220,12 @@ pub fn list_files(
     pathspecs: &[String],
 ) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let pathspec = Pathspec::new(pathspecs).map_err(|error| git_err(OPERATION, error))?;
+    let pathspec = PathspecSet::parse(pathspecs)?;
     let mut selected = BTreeSet::new();
-    for file in tracked_files(&repo, revision)?.iter().filter(|file| {
-        pathspec
-            .matches_path(Path::new(&*String::from_utf8_lossy(&file.path)), PathspecFlags::USE_CASE)
-    }) {
-        selected.insert(crate::path_identity::encode(&file.path));
+    for file in tracked_files(&repo, revision)? {
+        if pathspec.selects(&repo, &file.path)? {
+            selected.insert(crate::path_identity::encode(&file.path));
+        }
     }
     Ok(selected.into_iter().collect())
 }

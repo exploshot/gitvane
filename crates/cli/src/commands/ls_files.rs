@@ -1,3 +1,4 @@
+use crate::commands::stage::pathspec_arguments;
 use crate::quote::{display_names, push_path};
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
@@ -10,7 +11,7 @@ use workspace_runtime::reads::ReadOperation;
 const COMMAND: &str = "ls-files";
 const NUL: char = '\0';
 const NEWLINE: char = '\n';
-const PATHSPEC_MAGIC: char = ':';
+const EXCLUDE_MAGIC_WORD: &str = "exclude";
 const LS_FILES_NUL_HELP: &str = "Separate paths with NUL instead of newline";
 const LS_FILES_PATHSPEC_HELP: &str = "Only list paths equal to or under these paths";
 const LS_FILES_REV_HELP: &str = "List the tree of this revision instead of the index";
@@ -61,15 +62,10 @@ pub async fn run(target: &Target, args: LsFilesArgs) -> Result<Output, Failure> 
 }
 
 fn from_current_directory(target: &Target, pathspecs: Vec<String>) -> Result<Vec<String>, Failure> {
-    let resolved = pathspecs
-        .into_iter()
-        .map(|pathspec| {
-            if pathspec.starts_with(PATHSPEC_MAGIC) {
-                Ok(pathspec)
-            } else {
-                target.path_argument(&pathspec)
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if resolved.iter().any(String::is_empty) { Ok(Vec::new()) } else { Ok(resolved) }
+    let mut resolved = pathspec_arguments(&pathspecs, target)?;
+    if resolved.iter().any(String::is_empty) {
+        resolved
+            .retain(|spec| git_engine::split_pathspec_magic(spec).0.contains(EXCLUDE_MAGIC_WORD));
+    }
+    Ok(resolved)
 }

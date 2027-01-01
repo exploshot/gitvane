@@ -111,7 +111,7 @@ mod commit_writer;
 mod operation_state;
 mod path_identity;
 mod pathspecs;
-pub use pathspecs::rooted_pathspec_magic;
+pub use pathspecs::{refuse_unsupported_magic, rooted_pathspec_magic};
 mod partial_history;
 mod pre_push_hook;
 mod preview_configuration_export;

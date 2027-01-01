@@ -172,6 +172,25 @@ fn ls_files_reads_pathspecs_from_the_current_directory() {
 }
 
 #[test]
+fn ls_files_matches_pathspec_magic_or_refuses_it() {
+    let fixture = common::repository();
+    common::commit_path(&fixture.repo, common::NESTED, "inner\n", "nested");
+
+    for (directory, pathspec) in [("", ":(icase)DIR/INNER.TXT"), ("dir", ":(icase)INNER.TXT")] {
+        let output = gv_in(&fixture.path.join(directory), ["ls-files", "--", pathspec]);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("{}\n", common::NESTED),
+            "{pathspec}"
+        );
+    }
+    for pathspec in [":(unknown)dir", ":(icase", ":@dir"] {
+        let output = gv_in(&fixture.path, ["ls-files", "--", pathspec]);
+        assert!(!output.status.success(), "{pathspec}");
+    }
+}
+
+#[test]
 fn settings_unset_restores_the_default() {
     let data = tempfile::tempdir().unwrap();
     let key = "app.automaticFetch.prune";

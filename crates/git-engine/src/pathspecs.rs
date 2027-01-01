@@ -23,6 +23,47 @@ const ATTRIBUTE_WORD: &str = "attr:";
 const IDENTITY_WITH_MAGIC: &str = "an identity-encoded path cannot carry pathspec magic";
 const LITERAL_GLOB: &str = "'literal' and 'glob' cannot be combined";
 const SEPARATOR: u8 = b'/';
+const LONG_MAGIC_PREFIX: &str = ":(";
+const SHORT_MAGIC_END: char = ':';
+const RESERVED_SHORT_MAGIC: &str = "\"#%&',-;<=>@_`~";
+const UNSUPPORTED_MAGIC: &str = "unsupported pathspec magic";
+
+pub fn refuse_unsupported_magic(raw: &str) -> Result<(), Error> {
+    let (magic, body) = split_pathspec_magic(raw);
+    let unclosed = magic.is_empty() && raw.starts_with(LONG_MAGIC_PREFIX);
+    let short = !magic.is_empty()
+        && !magic.starts_with(LONG_MAGIC_PREFIX)
+        && !(magic.len() > 1 && magic.ends_with(SHORT_MAGIC_END));
+    let reserved = short && body.starts_with(|first| RESERVED_SHORT_MAGIC.contains(first));
+    if unclosed || reserved {
+        return Err(Error::Git {
+            operation: OPERATION,
+            detail: format!("{raw}: {UNSUPPORTED_MAGIC}"),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) struct PathspecSet(Vec<Pathspec>);
+
+impl PathspecSet {
+    pub(crate) fn parse(pathspecs: &[String]) -> Result<Self, Error> {
+        pathspecs.iter().map(|raw| Pathspec::parse(raw)).collect::<Result<Vec<_>, _>>().map(Self)
+    }
+
+    pub(crate) fn selects(&self, repo: &Repository, path: &[u8]) -> Result<bool, Error> {
+        let mut included = self.0.iter().all(Pathspec::is_exclusion);
+        for spec in &self.0 {
+            if spec.matches(repo, path)? {
+                if spec.is_exclusion() {
+                    return Ok(false);
+                }
+                included = true;
+            }
+        }
+        Ok(included)
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Pathspec {
@@ -87,6 +128,7 @@ impl Pathspec {
     }
 
     pub(crate) fn parse(raw: &str) -> Result<Self, Error> {
+        refuse_unsupported_magic(raw)?;
         let validated = validated_pathspec(raw)?;
         let (magic, body) = split_pathspec_magic(raw);
         let text = validated[magic.len()..].to_vec();

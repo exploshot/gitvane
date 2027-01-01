@@ -1,5 +1,7 @@
 use crate::common;
+use crate::common::commit_index;
 use test_support::commit_child_tree;
+use test_support::stage;
 
 use common::{assert_failure, assert_success, json_in, json_ok};
 use gitvane_cli::reply::{EXIT_CONFLICT, EXIT_CREDENTIAL, EXIT_REFUSED};
@@ -777,16 +779,8 @@ fn push_with_matching_expected_oid_replaces_diverged_remote_branch() {
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     let advanced = commit_in_bare(&bare, &branch, fixture.head);
     std::fs::write(fixture.path.join("local.txt"), "local\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new("local.txt")).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = crate::common::signature();
-    let local = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "local", &tree, &[&parent])
-        .unwrap();
+    stage(&fixture.repo, "local.txt");
+    let local = commit_index(&fixture.repo, "local");
     assert_ne!(local, advanced);
 
     let refspec = format!("{}:{branch}", local);

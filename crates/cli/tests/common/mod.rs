@@ -133,9 +133,9 @@ pub fn commit_file(fixture: &Fixture, relative: &str, content: impl AsRef<[u8]>)
     commit_path(&fixture.repo, relative, content, "add file");
 }
 
-pub fn commit_index(fixture: &Fixture, message: &str) -> git2::Oid {
-    let parents = [fixture.head];
-    test_support::commit_staged_to(&fixture.repo, Some("HEAD"), &parents, message, &signature())
+pub fn commit_index(repo: &git2::Repository, message: &str) -> git2::Oid {
+    let parents = [repo.head().unwrap().target().unwrap()];
+    test_support::commit_staged_to(repo, Some("HEAD"), &parents, message, &signature())
 }
 
 pub fn commit_on(

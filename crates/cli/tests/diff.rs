@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::stage;
 
 use common::{TRACKED, assert_failure, assert_success, commit_index, gv_in, json_in, json_ok};
 use std::path::Path;
@@ -163,10 +164,8 @@ fn path_with_two_dots_is_not_misclassified_as_a_revision_range() {
     let fixture = common::repository();
     let path = "name..text.txt";
     std::fs::write(fixture.path.join(path), "tracked\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    commit_index(&fixture, "second");
+    stage(&fixture.repo, path);
+    commit_index(&fixture.repo, "second");
     std::fs::write(fixture.path.join(path), "changed\n").unwrap();
     let reply = json_ok(&fixture.path, ["diff", path], "diff", "diffFile");
     assert_eq!(reply["result"]["data"]["newPath"], path);
@@ -177,10 +176,8 @@ fn revision_and_existing_path_ambiguity_requires_separator() {
     let fixture = common::repository();
     let path = "HEAD..HEAD";
     std::fs::write(fixture.path.join(path), "path\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    commit_index(&fixture, "second");
+    stage(&fixture.repo, path);
+    commit_index(&fixture.repo, "second");
     std::fs::write(fixture.path.join(path), "changed\n").unwrap();
     let ambiguous = json_in(&fixture.path, ["diff", path]);
     assert_eq!(ambiguous.0, 2);
@@ -203,7 +200,7 @@ fn every_argument_after_separator_is_a_path() {
         index.add_path(Path::new(path)).unwrap();
     }
     index.write().unwrap();
-    commit_index(&fixture, "add revision paths");
+    commit_index(&fixture.repo, "add revision paths");
     for path in paths {
         std::fs::write(fixture.path.join(path), "after\n").unwrap();
     }
@@ -228,7 +225,7 @@ fn range_path_validation_uses_both_trees_after_deletion() {
     let mut index = fixture.repo.index().unwrap();
     index.remove_path(Path::new(TRACKED)).unwrap();
     index.write().unwrap();
-    commit_index(&fixture, "remove tracked path");
+    commit_index(&fixture.repo, "remove tracked path");
     let range = format!("{old}..HEAD");
 
     for arguments in [
@@ -248,9 +245,7 @@ fn single_path_diff_resolves_from_the_invocation_directory() {
     let nested = fixture.path.join("docs");
     std::fs::create_dir_all(&nested).unwrap();
     std::fs::write(nested.join("nested.txt"), "nested\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new("docs/nested.txt")).unwrap();
-    index.write().unwrap();
+    stage(&fixture.repo, "docs/nested.txt");
     std::fs::write(nested.join("nested.txt"), "changed\n").unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .current_dir(&nested)

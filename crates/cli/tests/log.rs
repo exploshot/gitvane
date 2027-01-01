@@ -1,4 +1,5 @@
 use crate::common;
+use crate::common::commit_index;
 use crate::common::commit_path as append_commit;
 
 use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json_in, json_ok};
@@ -224,12 +225,7 @@ fn git_log_s_one_and_g_one_match_gv_edited_rename_path_filters() {
     index.remove_path(Path::new(TRACKED)).unwrap();
     index.add_path(Path::new(RENAMED_TRACKED)).unwrap();
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.find_commit(baseline).unwrap();
-    let changed = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent])
-        .unwrap();
+    let changed = commit_index(&fixture.repo, "change");
 
     for (flag, git_flag) in [("-S", "-Sone"), ("-G", "-Gone")] {
         for (filter, expected) in [

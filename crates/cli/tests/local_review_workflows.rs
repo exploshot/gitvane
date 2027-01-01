@@ -1,4 +1,6 @@
 use crate::common;
+use crate::common::commit_index;
+use test_support::stage;
 
 use common::{assert_success, gv_in_isolated as gv_in, json_in_isolated as json_in, repository};
 use serde_json::Value;
@@ -108,13 +110,8 @@ fn local_review_missing_and_duplicate_are_reported() {
 fn local_review_text_escapes_stored_terminal_controls() {
     let fixture = repository();
     std::fs::write(fixture.path.join(common::TRACKED), "two\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(common::TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = crate::common::signature();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent]).unwrap();
+    stage(&fixture.repo, common::TRACKED);
+    commit_index(&fixture.repo, "change");
     let title = "Review \u{202e}hidden\u{2069}";
     let escaped_title = "Review \\u{202e}hidden\\u{2069}";
     let created = gv_in(

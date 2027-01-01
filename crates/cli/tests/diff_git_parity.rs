@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::stage;
 
 use common::{TRACKED, assert_success, commit_index, gv_in, json_in, json_ok};
 use std::path::Path;
@@ -27,7 +28,7 @@ fn patch_with_multiple_paths_matches_stock_git() {
         index.add_path(Path::new(path)).unwrap();
     }
     index.write().unwrap();
-    commit_index(&fixture, "base");
+    commit_index(&fixture.repo, "base");
     for path in [FIRST, SECOND, OTHER] {
         std::fs::write(fixture.path.join(path), "after\n").unwrap();
     }
@@ -83,7 +84,7 @@ fn directory_patch_includes_all_descendants_and_excludes_siblings() {
         index.add_path(Path::new(path)).unwrap();
     }
     index.write().unwrap();
-    commit_index(&fixture, "base");
+    commit_index(&fixture.repo, "base");
     for path in [FIRST, SECOND, SIBLING] {
         std::fs::write(fixture.path.join(path), "changed\n").unwrap();
     }
@@ -143,12 +144,7 @@ fn directory_patch_keeps_a_rename_across_its_boundary() {
     index.remove_path(Path::new(SOURCE)).unwrap();
     index.add_path(Path::new(DESTINATION)).unwrap();
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.find_commit(old).unwrap();
-    let new = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "destination", &tree, &[&parent])
-        .unwrap();
+    let new = commit_index(&fixture.repo, "destination");
     let range = format!("{old}..{new}");
 
     for directory in ["nested/", "moved/"] {
@@ -181,10 +177,8 @@ fn trailing_slash_excludes_a_deleted_file_replaced_by_an_untracked_directory() {
 
     let fixture = common::repository();
     std::fs::write(fixture.path.join(COLLISION), "tracked file\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(COLLISION)).unwrap();
-    index.write().unwrap();
-    commit_index(&fixture, "collision");
+    stage(&fixture.repo, COLLISION);
+    commit_index(&fixture.repo, "collision");
     std::fs::remove_file(fixture.path.join(COLLISION)).unwrap();
     std::fs::create_dir(fixture.path.join(COLLISION)).unwrap();
     std::fs::write(fixture.path.join(CHILD), "untracked\n").unwrap();
@@ -209,16 +203,8 @@ fn trailing_slash_excludes_a_deleted_file_replaced_by_an_untracked_directory() {
 fn positional_hunk_range_matches_two_revisions_and_explicit_range() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let new = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "changed", &tree, &[&parent])
-        .unwrap();
+    stage(&fixture.repo, TRACKED);
+    let new = commit_index(&fixture.repo, "changed");
     let old = fixture.head.to_string();
     let new = new.to_string();
     let range = format!("{old}..{new}");
@@ -257,12 +243,7 @@ fn range_rename_matches_git_status_and_keeps_only_the_edit() {
     index.remove_path(Path::new(TRACKED)).unwrap();
     index.add_path(Path::new(RENAMED)).unwrap();
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.find_commit(old).unwrap();
-    let new = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "rename edit", &tree, &[&parent])
-        .unwrap();
+    let new = commit_index(&fixture.repo, "rename edit");
     let range = format!("{old}..{new}");
 
     let stock = stock_diff(&fixture.path, &["--name-status", &range]);
@@ -387,13 +368,7 @@ fn working_tree_cached_and_range_diff_modes_match_stock_git() {
     let mut index = fixture.repo.index().unwrap();
     index.add_path(Path::new(OTHER)).unwrap();
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let first = fixture.repo.find_commit(fixture.head).unwrap();
-    let second = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&first])
-        .unwrap();
+    let second = commit_index(&fixture.repo, "second");
     std::fs::write(fixture.path.join(TRACKED), "working\n").unwrap();
     std::fs::write(fixture.path.join(OTHER), "staged\n").unwrap();
     index.add_path(Path::new(OTHER)).unwrap();
@@ -426,9 +401,7 @@ fn binary_stat_reports_old_and_new_bytes_like_stock_git() {
     std::fs::write(fixture.path.join(TRACKED), BINARY_BODY).unwrap();
     for selector in [None, Some("--cached")] {
         if selector.is_some() {
-            let mut index = fixture.repo.index().unwrap();
-            index.add_path(Path::new(TRACKED)).unwrap();
-            index.write().unwrap();
+            stage(&fixture.repo, TRACKED);
         }
         let args: Vec<_> = selector.into_iter().chain(std::iter::once("--stat")).collect();
         let stock = stock_diff(&fixture.path, &args);

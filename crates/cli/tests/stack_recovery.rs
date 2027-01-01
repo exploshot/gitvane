@@ -1,11 +1,12 @@
 use super::common;
 use super::common::json_data as invoke;
 use super::common::{assert_failure, assert_success};
+use crate::common::commit_index;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use shared_types::NewDroppedEntityChange;
-use std::path::Path;
 use test_support::commit_child_tree;
+use test_support::stage;
 
 const STACK_ID: &str = "recovery-stack";
 const FEATURE_BRANCH: &str = "feature";
@@ -274,17 +275,8 @@ fn operation_recovery_and_backup_restore_use_the_same_journal() {
     let data = fixture.data_dir.path();
     let repo = &fixture.repository.path;
     std::fs::write(repo.join(common::TRACKED), "advanced\n").unwrap();
-    let mut index = fixture.repository.repo.index().unwrap();
-    index.add_path(Path::new(common::TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repository.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let parent = fixture.repository.repo.find_commit(fixture.repository.head).unwrap();
-    fixture
-        .repository
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "advance trunk", &tree, &[&parent])
-        .unwrap();
+    stage(&fixture.repository.repo, common::TRACKED);
+    commit_index(&fixture.repository.repo, "advance trunk");
     let (exit, restack) = invoke(data, repo, &["stack", "restack", STACK_ID]);
     assert_eq!(exit, 0, "{restack}");
     let operation_id = restack["result"]["data"]["id"].as_str().unwrap();

@@ -2,6 +2,7 @@ use crate::common;
 use crate::common::configure_noninteractive as configure_identity;
 use crate::rebase::on_disk_conflicts;
 use common::{commit_path, json_ok};
+use test_support::stage;
 
 use common::{TRACKED, gv_in, json_in, repository};
 use std::fs;
@@ -152,9 +153,7 @@ fn revert_no_commit_preserves_preexisting_staged_changes_like_git() {
         configure_identity(&candidate.repo);
         commit_second(candidate);
         fs::write(candidate.path.join(OTHER_FILE), OTHER_CONTENT).unwrap();
-        let mut index = candidate.repo.index().unwrap();
-        index.add_path(Path::new(OTHER_FILE)).unwrap();
-        index.write().unwrap();
+        stage(&candidate.repo, OTHER_FILE);
     }
     let gv_head = gv.repo.head().unwrap().target().unwrap();
     let stock_output = test_support::git_command(&stock.path)

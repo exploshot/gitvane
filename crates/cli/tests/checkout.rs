@@ -1,6 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use test_support::stage;
 
 use crate::common;
 
@@ -137,9 +138,7 @@ fn checkout_commit_refuses_staged_tracked_changes() {
     create_topic_branch(&fixture);
     checkout_topic(&fixture);
     std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(std::path::Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
+    stage(&fixture.repo, TRACKED);
 
     assert_dirty_checkout_commit_refused(&fixture);
 }

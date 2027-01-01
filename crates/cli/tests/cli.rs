@@ -1,4 +1,6 @@
+use crate::common::commit_index;
 use crate::record_seed::SeedStore;
+use test_support::stage;
 
 use crate::common;
 
@@ -189,16 +191,8 @@ fn owners_json_reports_uncovered_hotspot_files_without_people() {
         "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\n",
     )
     .expect("hotspot file changed");
-    let mut index = fixture.repo.index().expect("repository index");
-    index.add_path(Path::new(common::TRACKED)).expect("hotspot staged");
-    index.write().expect("index written");
-    let tree = fixture.repo.find_tree(index.write_tree().expect("tree written")).expect("tree");
-    let parent = fixture.repo.find_commit(fixture.head).expect("parent");
-    let signature = crate::common::signature();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "hotspot", &tree, &[&parent])
-        .expect("hotspot committed");
+    stage(&fixture.repo, common::TRACKED);
+    commit_index(&fixture.repo, "hotspot");
     let (exit, reply) = common::json_in(&fixture.path, ["insights", "owners", "--since", "0"]);
     assert_eq!(exit, 0);
     assert_eq!(reply["result"]["state"], "available");

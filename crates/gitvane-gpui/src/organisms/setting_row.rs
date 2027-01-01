@@ -13,20 +13,20 @@ use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, SliderRange, TooltipExt, action_click, color_swatch,
-    icon_button, muted_text, press, press_if, pressable, slider_state, stepper, sync_slider,
-    tab_pill, text_action, text_input, toggle, value_slider,
+    icon_button, info_hint, muted_text, press, press_if, pressable, slider_state, stepper,
+    sync_slider, tab_pill, text_action, text_input, toggle, value_slider,
 };
 use crate::copy;
 use crate::element_ids::{
     SETTING_CONTROL_ENABLE, SETTING_CONTROL_OVERRIDE, SETTING_CONTROL_RULE_ADD,
-    SETTING_CONTROL_SLIDER, SETTING_CONTROL_TEXT, setting_control_id, setting_reset_id,
-    setting_row_selector, signing_effective_row_id,
+    SETTING_CONTROL_SLIDER, SETTING_CONTROL_TEXT, info_hint_id, setting_control_id,
+    setting_reset_id, setting_row_selector, signing_effective_row_id,
 };
 use crate::model::{cli_gate, setting_enabled};
 use crate::molecules::{
     DropdownAlign, RowHeading, SelectState, SettingRowMeta, ShortcutHandler, SyntaxEditorHandlers,
-    SyntaxEditorState, derivation_editor, described_group, ecosystem_editor, muted_row,
-    select_control, setting_row_frame, settings_group, settings_row_frame, shortcut_editor,
+    SyntaxEditorState, derivation_editor, described_group, ecosystem_editor, explained_group,
+    muted_row, select_control, setting_row_frame, settings_row_frame, shortcut_editor,
     syntax_colors_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
@@ -377,13 +377,10 @@ fn control(
         SettingDisplay::UnsetText => {
             editable_field(key, "", editing, true, handlers).child(muted_text(copy::VALUE_UNSET))
         }
-        SettingDisplay::Bindings(_) => {
-            shortcut_editor(state.shortcuts, state.recording, &handlers.shortcut)
-        }
         SettingDisplay::SyntaxColors(colors) => {
             syntax_colors_editor(key, colors, state.syntax, &handlers.syntax, &handlers.edit)
         }
-        SettingDisplay::Ecosystems(enabled) => ecosystem_editor(key, enabled, &handlers.edit),
+        SettingDisplay::Bindings(_) | SettingDisplay::Ecosystems(_) => div(),
         SettingDisplay::Derivations(rules) => derivation_editor(
             key,
             rules,
@@ -405,20 +402,23 @@ fn origin_tag(row: &SettingRow, scope: SettingScope) -> Option<::texts::Text> {
 fn is_wide(display: &SettingDisplay) -> bool {
     !matches!(
         display,
-        SettingDisplay::Toggle(_)
-            | SettingDisplay::UnsetToggle
-            | SettingDisplay::Choice { .. }
-            | SettingDisplay::Ecosystems(_)
+        SettingDisplay::Toggle(_) | SettingDisplay::UnsetToggle | SettingDisplay::Choice { .. }
     )
 }
 
-pub fn setting_row(
+pub struct SettingBlock {
+    about: Option<AnyElement>,
+    action: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+}
+
+pub fn setting_block(
     row: &SettingRow,
     scope: SettingScope,
     state: SettingRowState,
     handlers: &SettingRowHandlers,
     host: SettingRowHost,
-) -> Div {
+) -> SettingBlock {
     let key = row.descriptor.id.key();
     let id = row.descriptor.id;
     let text = copy::setting_copy(id);
@@ -432,24 +432,43 @@ pub fn setting_row(
         )
         .into_any_element()
     });
-    setting_row_frame(
-        setting_row_selector(key),
-        SettingRowMeta {
-            label: text.label.into(),
-            about: copy::setting_about(id),
-            tag: origin_tag(row, scope).map(Into::into),
-            modified: row.modified,
-            stacked: is_wide(&row.display),
-        },
-        control(Some(id), key, &row.display, state, handlers, host).into_any_element(),
-        reset,
-    )
+    let (rows, action) = match &row.display {
+        SettingDisplay::Ecosystems(enabled) => {
+            (ecosystem_editor(key, enabled, &handlers.edit), reset)
+        }
+        SettingDisplay::Bindings(_) => {
+            let (rows, reset_all) =
+                shortcut_editor(state.shortcuts, state.recording, &handlers.shortcut);
+            (rows, Some(reset_all))
+        }
+        _ => {
+            let frame = setting_row_frame(
+                setting_row_selector(key),
+                SettingRowMeta {
+                    label: text.label.into(),
+                    about: copy::setting_about(id),
+                    tag: origin_tag(row, scope).map(Into::into),
+                    modified: row.modified,
+                    stacked: is_wide(&row.display),
+                },
+                control(Some(id), key, &row.display, state, handlers, host).into_any_element(),
+                reset,
+            );
+            return SettingBlock {
+                about: None,
+                action: None,
+                rows: vec![frame.into_any_element()],
+            };
+        }
+    };
+    let about = info_hint(info_hint_id(key), text.label, copy::setting_about(id));
+    SettingBlock { about: Some(about.into_any_element()), action, rows }
 }
 
 pub fn setting_sections(
     rows: &[&SettingRow],
     searching: bool,
-    mut render: impl FnMut(&SettingRow) -> AnyElement,
+    mut render: impl FnMut(&SettingRow) -> SettingBlock,
 ) -> Vec<AnyElement> {
     let caption = |row: &SettingRow| {
         let descriptor = row.descriptor;
@@ -470,12 +489,13 @@ pub fn setting_sections(
     captions
         .into_iter()
         .map(|title| {
-            settings_group(
-                title.clone(),
-                None,
-                rows.iter().filter(|row| caption(row) == title).map(|row| render(row)),
-            )
-            .into_any_element()
+            let mut section = SettingBlock { about: None, action: None, rows: Vec::new() };
+            for block in rows.iter().filter(|row| caption(row) == title).map(|row| render(row)) {
+                section.about = section.about.or(block.about);
+                section.action = section.action.or(block.action);
+                section.rows.extend(block.rows);
+            }
+            explained_group(title, section.about, section.action, section.rows).into_any_element()
         })
         .collect()
 }

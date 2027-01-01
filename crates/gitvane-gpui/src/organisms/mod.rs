@@ -334,7 +334,7 @@ pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};
 pub use secret_save_dialog::secret_save_dialog;
 pub use setting_row::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
-    TypedEditHandler, setting_row, setting_sections, signing_effective_group, signing_row,
+    TypedEditHandler, setting_block, setting_sections, signing_effective_group, signing_row,
 };
 pub use settings_shell::{SettingsPageHeader, settings_page, settings_shell};
 pub use settings_tree::{

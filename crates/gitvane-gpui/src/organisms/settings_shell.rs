@@ -93,11 +93,9 @@ pub fn settings_shell(
         .p_3()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(
-            layout::inline(layout::LOOSE)
-                .child(close)
-                .child(v_flex().child(heading(title)).children(subtitle.map(muted_text))),
-        )
+        .child(layout::inline(layout::LOOSE).child(close).child(
+            layout::inline(layout::NORMAL).child(heading(title)).children(subtitle.map(muted_text)),
+        ))
         .child(layout::inline(layout::NORMAL).children(controls.into_iter().flatten()));
     v_flex()
         .size_full()

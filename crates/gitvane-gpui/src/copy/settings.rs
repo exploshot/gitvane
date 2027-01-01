@@ -78,7 +78,7 @@ pub fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::AfterReviewSubmit => setting(super::SETTINGS_AFTER_SUBMITTING_A_REVIEW, "Review", super::SETTINGS_CLOSE_NEXT_PULL_REQUEST_SUBMIT_KEEP),
         SettingId::ReviewOrder => setting(super::SETTINGS_REVIEW_ORDER, super::SETTINGS_ORDERING, ""),
         SettingId::DependencyNetworkMode => setting(super::SETTINGS_ADVISORY_LOOKUPS, super::SETTINGS_SCANNING, ""),
-        SettingId::EnabledEcosystems => setting(super::SETTINGS_ECOSYSTEMS, super::SETTINGS_SCANNING, ""),
+        SettingId::EnabledEcosystems => setting(super::SETTINGS_ECOSYSTEMS, super::SETTINGS_ECOSYSTEMS, ""),
         SettingId::SyncCadenceHours => setting(super::SETTINGS_SYNC_CADENCE, super::SETTINGS_ADVISORY_DATA, ""),
         SettingId::CorpusBudgetBytes => setting(super::SETTINGS_CORPUS_BUDGET, super::SETTINGS_ADVISORY_DATA, ""),
         SettingId::DefaultIntegration => setting(super::SETTINGS_DEFAULT_INTEGRATION, super::SETTINGS_BRANCH_INTEGRATION, ""),

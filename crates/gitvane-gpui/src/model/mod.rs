@@ -777,8 +777,8 @@ pub use source_dialog::{
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use spaces::{
-    SpaceAction, SpaceDialog, SpaceOverview, SpaceRow, SpaceSecret, SpaceState, SpaceStep,
-    SpacesModel,
+    LinkBlock, SpaceAction, SpaceDialog, SpaceOverview, SpaceRow, SpaceSecret, SpaceState,
+    SpaceStep, SpacesModel,
 };
 pub use split_changes::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitPlans, SplitRow};
 pub use stack::{

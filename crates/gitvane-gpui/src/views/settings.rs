@@ -70,7 +70,7 @@ use crate::molecules::{
 };
 use crate::organisms::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
-    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, confirmation_card, setting_row,
+    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, confirmation_card, setting_block,
     setting_sections, settings_page, settings_shell, settings_tree, signing_effective_group,
     signing_row, skeleton_rows,
 };
@@ -2080,14 +2080,13 @@ impl SettingsView {
                 let searching = !page.hits.is_empty();
                 let shown = if searching { &page.hits } else { &page.rows };
                 let sections = setting_sections(shown, searching, |row| {
-                    setting_row(
+                    setting_block(
                         row,
                         scope,
                         state(row.descriptor.id.key()),
                         &handlers,
                         SettingRowHost { window: &mut *window, cx: &mut *cx },
                     )
-                    .into_any_element()
                 });
                 let openpgp = self.model.signing.iter().any(|row| {
                     matches!(

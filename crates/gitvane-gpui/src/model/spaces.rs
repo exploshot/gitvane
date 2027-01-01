@@ -164,6 +164,14 @@ impl SpaceDialog {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkBlock {
+    NoRepository,
+    NoSpace,
+    Reading,
+    Linked,
+}
+
 #[derive(Default)]
 pub struct SpacesModel {
     pub overview: Option<SpaceOverview>,
@@ -187,11 +195,15 @@ impl SpacesModel {
         self.spaces().iter().map(|space| space.space).collect()
     }
 
-    pub fn link_offer(&self) -> Option<SpaceStep> {
-        let path = self.open.as_ref()?;
+    pub fn link_offer(&self) -> Result<SpaceStep, LinkBlock> {
+        let path = self.open.as_ref().ok_or(LinkBlock::NoRepository)?;
         let spaces = self.space_ids();
-        let linked = matches!(self.links.get(path)?, RepositoryLink::Linked { .. });
-        (!linked && !spaces.is_empty()).then(|| SpaceStep::link(path, spaces))
+        match self.links.get(path) {
+            None => Err(LinkBlock::Reading),
+            Some(RepositoryLink::Linked { .. }) => Err(LinkBlock::Linked),
+            Some(_) if spaces.is_empty() => Err(LinkBlock::NoSpace),
+            Some(_) => Ok(SpaceStep::link(path, spaces)),
+        }
     }
 
     pub fn device_name(&self, device: DeviceId) -> String {

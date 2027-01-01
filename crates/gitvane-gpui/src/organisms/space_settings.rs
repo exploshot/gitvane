@@ -8,15 +8,17 @@ use team_docs::DeviceId;
 use workspace_runtime::space_admin::Removal;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, info_hint, mono_text, muted_text, press,
-    press_if, text_action, toggle,
+    ActionHandler, BadgeTone, TooltipExt, action_click, badge, info_hint, mono_text, muted_text,
+    press, press_if, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::info_hint_id;
 use crate::element_ids::space_control_id;
 use crate::element_ids::{CODE_SHARING_ROW_ID, CODE_SHARING_SWITCH_ID};
 use crate::messages::escape_control;
-use crate::model::{ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel};
+use crate::model::{
+    LinkBlock, ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel,
+};
 use crate::molecules::{
     RowHeading, described_group, explained_group, muted_row, settings_group, settings_groups,
     settings_row_frame,
@@ -309,9 +311,18 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
 
 pub fn space_link_offer(model: &SpacesModel, on_action: &Handler) -> AnyElement {
     let label = copy::SPACE_LINK_OPEN;
-    let press =
-        model.link_offer().and_then(|step| press(action_click(on_action, SpaceAction::Open(step))));
-    text_action(space_control_id(&label, &label), label, press).into_any_element()
+    let id = space_control_id(&label, &label);
+    let reason = match model.link_offer() {
+        Ok(step) => {
+            let press = press(action_click(on_action, SpaceAction::Open(step)));
+            return text_action(id, label, press).into_any_element();
+        }
+        Err(LinkBlock::NoRepository) => copy::SETTINGS_NO_REPOSITORY,
+        Err(LinkBlock::NoSpace) => copy::SPACE_NONE,
+        Err(LinkBlock::Reading) => copy::JOB_SPACE_LINK_LOADING,
+        Err(LinkBlock::Linked) => copy::SPACE_LINK_LINKED,
+    };
+    text_action(id, label, None).hint(reason.as_str()).into_any_element()
 }
 
 pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) -> Option<Div> {

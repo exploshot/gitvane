@@ -2,7 +2,7 @@ use crate::{click_support, support};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     KEY_ESCAPE, SETTING_CONTROL_TEXT, choice_id, select_trigger_selector, setting_control_id,
-    setting_row_selector,
+    setting_entry_row_id, setting_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
@@ -13,7 +13,7 @@ use gpui::prelude::*;
 use gpui::{TestAppContext, VisualTestContext};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
-use shared_types::{AppSettings, RepositorySettings};
+use shared_types::{AppSettings, DEPENDENCY_ECOSYSTEMS, RepositorySettings};
 use std::rc::Rc;
 use workspace_runtime::settings_document::{
     Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingsDocument, SettingsWrite,
@@ -251,6 +251,24 @@ fn automatic_fetch_scope_is_a_dropdown_that_keeps_the_interval_in_place(cx: &mut
             Some(SettingDisplay::Choice { current: SettingChoice::FifteenMinutes, .. })
         ));
     });
+}
+
+#[gpui::test]
+fn each_ecosystem_is_an_ordinary_settings_row(cx: &mut TestAppContext) {
+    let (view, _, _directory, window_cx) = attached_settings(cx);
+    view.update(window_cx, |view, cx| {
+        view.open_at(SettingsDestination::Category(SettingCategory::Dependencies), cx)
+    });
+    support::redraw(window_cx);
+    let network = setting_row_selector(SettingId::DependencyNetworkMode.key());
+    let network = support::bounds(window_cx, network).expect("advisory lookup row");
+    assert!(!DEPENDENCY_ECOSYSTEMS.is_empty());
+    for ecosystem in DEPENDENCY_ECOSYSTEMS {
+        let selector = setting_entry_row_id(ecosystem.name()).to_string();
+        let row = support::bounds(window_cx, selector).expect("ecosystem row");
+        assert_eq!((row.left(), row.right()), (network.left(), network.right()));
+        assert_eq!(row.size.height, network.size.height);
+    }
 }
 
 fn attached_settings(

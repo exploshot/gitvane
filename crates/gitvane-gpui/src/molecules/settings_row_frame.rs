@@ -4,8 +4,8 @@ use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, Keystroke, ScrollHandle, SharedString, Window, div, px,
-    rems, rgb,
+    AnyElement, App, Div, ElementId, Keystroke, ScrollHandle, SharedString, Window, div, px, rems,
+    rgb,
 };
 
 use super::explained_title::{explained_heading, noted_title};
@@ -58,6 +58,8 @@ pub fn settings_row_frame(
     };
     let title = noted_title(name, &selector, heading.label, heading.about, heading.note)
         .children(heading.badges);
+    let details: Vec<AnyElement> = details.into_iter().collect();
+    let detailed = !details.is_empty();
     let column = v_flex().flex_1().gap_1().min_w_0().child(title).children(details);
     let text = layout::inline(layout::LOOSE).min_w_0().children(heading.leading).child(column);
     h_flex()
@@ -71,7 +73,7 @@ pub fn settings_row_frame(
         .child(
             v_flex()
                 .flex_grow(theme::SETTINGS_ROW_DETAIL_GROW)
-                .flex_basis(px(theme::SETTINGS_ROW_DETAIL_BASIS_PX))
+                .when(detailed, |column| column.flex_basis(px(theme::SETTINGS_ROW_DETAIL_BASIS_PX)))
                 .min_w_0()
                 .child(text),
         )
@@ -110,6 +112,7 @@ pub fn setting_row_frame(
     let tag = meta.tag.map(|tag| badge(tag, BadgeTone::Neutral).into_any_element());
     let heading =
         RowHeading { badges: tag.into_iter().collect(), ..RowHeading::new(meta.label, meta.about) };
+    let control = div().when(meta.stacked, |wide| wide.flex_1().min_w_0()).child(control);
     let column = layout::inline(layout::NORMAL).child(control).children(reset);
     let mut details: Vec<AnyElement> = Vec::new();
     let mut controls = Vec::new();
@@ -118,9 +121,12 @@ pub fn setting_row_frame(
     } else {
         controls.push(column.flex_shrink_0().into_any_element());
     }
-    let bar: Hsla =
-        if meta.modified { rgb(theme::palette().accent).into() } else { gpui::transparent_black() };
-    settings_row_frame(selector, heading, details, controls).border_l_2().border_color(bar).pl_3()
+    settings_row_frame(selector, heading, details, controls).when(meta.modified, |row| {
+        row.ml(px(-theme::SPACE_8_PX))
+            .pl(px(theme::SPACE_6_PX))
+            .border_l_2()
+            .border_color(rgb(theme::palette().accent))
+    })
 }
 
 pub fn label_actions_row(

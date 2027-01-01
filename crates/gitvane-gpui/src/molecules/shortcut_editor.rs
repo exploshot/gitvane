@@ -1,4 +1,3 @@
-use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div};
 
@@ -87,18 +86,19 @@ pub fn shortcut_editor(
     registry: &ShortcutRegistry,
     recording: Option<&str>,
     handler: &ShortcutHandler,
-) -> Div {
+) -> (Vec<AnyElement>, AnyElement) {
     let any_changed = registry.entries().iter().any(|entry| entry.changed);
-    layout::column(layout::NORMAL)
-        .children(
-            registry
-                .entries()
-                .iter()
-                .map(|entry| shortcut_row(entry, recording, registry.platform(), handler)),
-        )
-        .child(text_action(
-            setting_control_id(SHORTCUT_RESET_ALL_SCOPE, SETTING_CONTROL_SHORTCUT_RESET_ALL),
-            copy::SETTINGS_SHORTCUT_RESET_ALL,
-            action_press_if(any_changed, handler, ShortcutCommand::ResetAll),
-        ))
+    let rows = registry
+        .entries()
+        .iter()
+        .map(|entry| {
+            shortcut_row(entry, recording, registry.platform(), handler).into_any_element()
+        })
+        .collect();
+    let reset_all = text_action(
+        setting_control_id(SHORTCUT_RESET_ALL_SCOPE, SETTING_CONTROL_SHORTCUT_RESET_ALL),
+        copy::SETTINGS_SHORTCUT_RESET_ALL,
+        action_press_if(any_changed, handler, ShortcutCommand::ResetAll),
+    );
+    (rows, reset_all.into_any_element())
 }

@@ -1,5 +1,5 @@
 settings-title = Einstellungen
-settings-search-placeholder = Einstellungen durchsuchen
+settings-search-placeholder = Suchen
 settings-scope-global = Anwendung
 settings-scope-repository = Repository
 settings-open-as-file = Als Datei öffnen

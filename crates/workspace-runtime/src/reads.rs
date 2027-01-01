@@ -841,7 +841,7 @@ impl ReadOperation {
             | Self::BranchIntegrationSessions { .. }
             | Self::BranchIntegrationMovedCommits { .. }
             | Self::BranchIntegrationConflicts { .. } => GitOperationKind::Read,
-            Self::Worktrees { .. } => GitOperationKind::Read,
+            Self::Worktrees { .. } => GitOperationKind::BackgroundRead,
             Self::WorktreeState { .. } => GitOperationKind::Read,
             Self::WorktreeStates { .. } => GitOperationKind::BackgroundRead,
             Self::PreviewBisect { .. } => GitOperationKind::Read,
@@ -875,7 +875,7 @@ impl ReadOperation {
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
             Self::BranchRefs { .. } => GitOperationKind::Read,
-            Self::IssuePrefixSources { .. } => GitOperationKind::Read,
+            Self::IssuePrefixSources { .. } => GitOperationKind::BackgroundRead,
             Self::BranchRemoteContainment { .. } => GitOperationKind::HeavyRead,
             Self::BranchesContaining { .. } => GitOperationKind::HeavyRead,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,

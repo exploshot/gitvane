@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::task::Poll;
 use std::time::Duration;
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler, JobLane, SchedulerLimits};
+use workspace_runtime::jobs::{
+    GitOperationKind, GitScheduler, JobLane, REPOSITORY_READ_CAPACITY, SchedulerLimits,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -317,4 +319,43 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
         .into_change_token()
         .unwrap();
     assert_eq!(token.len(), CHANGE_TOKEN_HEX_LEN);
+}
+
+#[tokio::test]
+async fn long_listings_take_none_of_the_general_read_slots_of_a_repository() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let mut held = Vec::new();
+    for _ in 0..REPOSITORY_READ_CAPACITY {
+        held.push(hold_started(&scheduler, GitOperationKind::Read, path.to_str()).await);
+    }
+    assert!(!held.is_empty());
+
+    for operation in [ReadOperation::Worktrees {}, ReadOperation::IssuePrefixSources {}] {
+        tokio::time::timeout(
+            DEADLINE,
+            execute_read(
+                Arc::clone(&scope),
+                &scheduler,
+                ReadServices::default(),
+                path.clone(),
+                operation,
+                None,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            ),
+        )
+        .await
+        .expect("listing runs while every general read slot is held")
+        .unwrap();
+    }
+
+    for (handle, release) in held {
+        release.send(()).unwrap();
+        handle.await.unwrap().unwrap();
+    }
 }

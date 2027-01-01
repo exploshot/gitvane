@@ -5,6 +5,9 @@ use std::path::Path;
 
 const ABBREV_LEN: usize = 8;
 const HUNK_DIGEST_HEX_LEN: usize = 16;
+const LARGE_FILES: usize = 8;
+const LARGE_LINES: usize = 10_000;
+const LARGE_LINE_LEN: usize = 80;
 
 fn stage_tracked(repo: &git2::Repository) {
     test_support::stage(repo, TRACKED);
@@ -67,6 +70,30 @@ fn commit_diff_compares_the_working_tree_against_the_given_commit() {
     let files = reply["result"]["data"].as_array().unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0]["newPath"], TRACKED);
+}
+
+#[test]
+fn commit_diff_beyond_one_reply_reads_committed_files_from_the_trees() {
+    let fixture = common::repository();
+    let names: Vec<String> = (0..LARGE_FILES).map(|index| format!("large-{index}.txt")).collect();
+    let content = |fill: &str| format!("{}\n", fill.repeat(LARGE_LINE_LEN)).repeat(LARGE_LINES);
+    for name in &names {
+        common::commit_file(&fixture, name, content("a"));
+    }
+    let base = fixture.repo.head().unwrap().target().unwrap().to_string();
+    for name in &names {
+        common::commit_file(&fixture, name, content("b"));
+    }
+    std::fs::write(fixture.path.join(&names[0]), content("c")).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--commit", &base]);
+    assert_eq!(exit, 0);
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), names.len());
+    for file in files {
+        let expected = if file["newPath"] == *names[0] { "treeToWorkdir" } else { "treeToTree" };
+        assert_eq!(file["context"]["target"]["kind"], expected, "{}", file["newPath"]);
+    }
 }
 
 #[test]

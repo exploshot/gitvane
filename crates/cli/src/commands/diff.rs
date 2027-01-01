@@ -17,6 +17,7 @@ const REVISION_PAIR_LEN: usize = 2;
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
 const HUNKS_OPERATION: &str = "diffHunks";
+const HEAD_REVISION: &str = "HEAD";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
     "--include-untracked requires --name-only, --name-status or --stat";
@@ -459,10 +460,18 @@ async fn listed_files_for_paths(
     paths: Vec<String>,
     listed: &HashSet<String>,
 ) -> Result<Vec<DiffFile>, Failure> {
+    let committed = match &diff_target {
+        DiffTarget::TreeToWorkdir { sha } => CommittedChanges::read(target, sha).await?,
+        _ => None,
+    };
     let mut files = Vec::new();
     let mut seen = HashSet::new();
     for path in paths {
-        for file in selected_files(target, diff_target.clone(), &path, Some(listed)).await? {
+        let source = committed
+            .as_ref()
+            .and_then(|committed| committed.holding(&path))
+            .unwrap_or(&diff_target);
+        for file in selected_files(target, source.clone(), &path, Some(listed)).await? {
             if seen.insert((file.old_path.clone(), file.new_path.clone())) {
                 files.push(file);
             }
@@ -475,6 +484,52 @@ async fn listed_files_for_paths(
             .cmp(&right.new_path.as_deref().or(right.old_path.as_deref()))
     });
     Ok(files)
+}
+
+struct CommittedChanges {
+    target: DiffTarget,
+    files: Vec<DiffFileSummary>,
+    uncommitted: Vec<(String, Option<String>)>,
+}
+
+impl CommittedChanges {
+    async fn read(target: &Target, sha: &str) -> Result<Option<Self>, Failure> {
+        let Some(head) = classify_revision(target, HEAD_REVISION).await? else {
+            return Ok(None);
+        };
+        let committed = DiffTarget::TreeToTree { old_sha: sha.to_owned(), new_sha: head };
+        let listed = target
+            .read(ReadOperation::DiffFiles { target: committed.clone(), tracked_only: true })
+            .await?;
+        expect_read!(listed, DiffFiles(files), COMMAND);
+        let status = target.read(ReadOperation::Status {}).await?;
+        expect_read!(status, Status(status), COMMAND);
+        let uncommitted = status
+            .entries
+            .into_iter()
+            .filter(|entry| {
+                !matches!(entry.worktree_status, shared_types::WorkingTreeStatus::Ignored)
+            })
+            .map(|entry| (entry.path, entry.orig_path))
+            .collect();
+        Ok(Some(Self { target: committed, files, uncommitted }))
+    }
+
+    fn holding(&self, path: &str) -> Option<&DiffTarget> {
+        let mut changed =
+            self.files.iter().filter(|file| path_entry_matches(file, path)).peekable();
+        changed.peek()?;
+        let edited = |candidate: &str| {
+            self.uncommitted.iter().any(|(current, original)| {
+                diff_path_matches(original.as_deref(), Some(current), candidate)
+            })
+        };
+        let touched = edited(path)
+            || changed.any(|file| {
+                [&file.old_path, &file.new_path].into_iter().flatten().any(|side| edited(side))
+            });
+        (!touched).then_some(&self.target)
+    }
 }
 
 async fn selected_files(

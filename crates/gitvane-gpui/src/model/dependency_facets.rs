@@ -125,9 +125,9 @@ pub const DELTA_FACET_GROUPS: &[FacetGroup] = &[
     FacetGroup::Change,
     FacetGroup::Status,
     FacetGroup::Update,
+    FacetGroup::Relation,
     FacetGroup::Ecosystem,
     FacetGroup::Manifest,
-    FacetGroup::Relation,
 ];
 
 pub const FACET_GROUPS: &[FacetGroup] = DELTA_FACET_GROUPS.split_at(1).1;
@@ -298,13 +298,10 @@ impl FacetValue {
     }
 }
 
-pub const CHIP_FACETS: [(FacetValue, ::texts::Text); 6] = [
+pub const CHIP_FACETS: [(FacetValue, ::texts::Text); 3] = [
     (FacetValue::Status(StatusFacet::Vulnerable), copy::DEPENDENCY_FILTER_VULNERABLE),
-    (FacetValue::Status(StatusFacet::Outdated), copy::DEPENDENCY_FILTER_OUTDATED),
-    (FacetValue::Status(StatusFacet::Cooling), copy::DEPENDENCY_STATUS_COOLING),
-    (FacetValue::Status(StatusFacet::Deferred), copy::DEPENDENCY_STATUS_DEFERRED),
-    (FacetValue::Relation(RelationFacet::Direct), copy::DEPENDENCY_CHIP_DIRECT_ONLY),
-    (FacetValue::Update(UpdateKind::Major), copy::DEPENDENCY_CHIP_MAJOR_ONLY),
+    (FacetValue::Status(StatusFacet::Outdated), copy::DEPENDENCY_GROUP_UPDATE),
+    (FacetValue::Status(StatusFacet::Unassessed), copy::DEPENDENCY_FACET_UNASSESSED),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

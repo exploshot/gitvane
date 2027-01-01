@@ -47,6 +47,9 @@ pub fn dependency_chips(
         .children(CHIP_FACETS.into_iter().filter_map(|(value, label)| {
             let row =
                 view.facets.iter().flat_map(|group| &group.rows).find(|row| row.value == value)?;
+            if row.count == Some(0) && !row.selected {
+                return None;
+            }
             Some(dependency_facet_chip(row, label, on_action))
         }))
         .children(view.summary.as_ref().map(summary_row))

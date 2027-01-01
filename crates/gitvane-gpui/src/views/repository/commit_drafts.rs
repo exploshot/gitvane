@@ -89,7 +89,7 @@ impl RepositoryView {
             return self.settle_sent_message(message);
         }
         self.drafts.borrow_mut().note_committed(path, message, None);
-        let writing = self.runtime.save_commit_draft(path.to_path_buf(), None);
+        let writing = self.runtime.forget_committed_draft(path.to_path_buf());
         self.spawn_restore(writing, cx, |view, outcome, cx| {
             if let Err(error) = outcome {
                 push_failure(&view.messages, copy::COMMIT_DRAFT_FAILED, &error, cx);

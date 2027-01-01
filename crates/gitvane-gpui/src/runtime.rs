@@ -2598,7 +2598,7 @@ impl RepositoryRuntime {
             let (store, worktree) = (session.store(), path.to_str().map(str::to_owned));
             if let Some(worktree) = worktree {
                 let cleared = run_blocking(PANE_LAYOUT_OPERATION, move || {
-                    store::put_commit_draft(&store, &worktree, None)
+                    store::forget_committed_draft(&store, &worktree)
                 });
                 if let Err(error) = cleared.await {
                     tracing::warn!(%error, "the committed message is still stored");

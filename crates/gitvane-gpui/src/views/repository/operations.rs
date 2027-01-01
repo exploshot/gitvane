@@ -895,7 +895,7 @@ impl RepositoryView {
             let Some(view) = this.upgrade() else {
                 if let Some(message) = &merged {
                     drafts.borrow_mut().note_committed(&retry_path, message, sent);
-                    if let Err(error) = runtime.save_commit_draft(retry_path, None).await {
+                    if let Err(error) = runtime.forget_committed_draft(retry_path).await {
                         push_failure(&messages, copy::COMMIT_DRAFT_FAILED, &error, cx);
                     }
                 }

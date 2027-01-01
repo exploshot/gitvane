@@ -49,6 +49,11 @@ pub fn commit_draft_fits(draft: &CommitDraft) -> bool {
     validate(draft).is_ok()
 }
 
+pub fn forget_committed_draft(store: &SqlStore, worktree_path: &str) -> Result<()> {
+    let [commit_key, _] = keys(worktree_path);
+    store.durable().delete_if_present(&COMMIT_DRAFTS, &commit_key).map(drop)
+}
+
 pub fn put_commit_draft(
     store: &SqlStore,
     worktree_path: &str,

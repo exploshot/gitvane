@@ -43,6 +43,16 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn forget_committed_draft(&self, path: PathBuf) -> RuntimeFuture<()> {
+        self.on_session(move |session| async move {
+            let (store, worktree) = (session.store(), path_text(&path)?.to_owned());
+            run_blocking(PANE_LAYOUT_OPERATION, move || {
+                store::forget_committed_draft(&store, &worktree)
+            })
+            .await
+        })
+    }
+
     pub fn save_commit_draft_now(
         &self,
         path: &Path,

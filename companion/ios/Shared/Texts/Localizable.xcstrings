@@ -2663,7 +2663,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Antwort ging verloren, deshalb ist nicht sicher, ob das angekommen ist. Prüfe den aktuellen Stand, bevor du erneut entscheidest."
+            "value" : "Die Antwort ging verloren. Vielleicht kam das nicht an. Prüfe den aktuellen Stand, bevor du neu entscheidest."
           }
         },
         "en" : {
@@ -3078,7 +3078,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Computer hat private Daten entfernt oder einen langen Text gekürzt. Wenn du unsicher bist, sieh dir den Aufruf dort an."
+            "value" : "Der Computer hat private Daten entfernt oder langen Text gekürzt. Im Zweifel sieh dir den Aufruf dort an."
           }
         },
         "en" : {
@@ -3248,7 +3248,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die hier genannten Commits verschwinden vom Remote-Branch. Nichts wird gepusht, wenn sich das Remote inzwischen bewegt hat."
+            "value" : "Diese Commits verschwinden vom Remote-Branch. Hat sich das Remote inzwischen bewegt, wird nichts gepusht."
           }
         },
         "en" : {
@@ -3432,7 +3432,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Computer hat die Verbindung nach einem internen Fehler beendet. Er bleibt gekoppelt. GitVane versucht es später erneut."
+            "value" : "Der Computer hat nach einem internen Fehler getrennt. Er bleibt gekoppelt. GitVane versucht es später neu."
           }
         },
         "en" : {
@@ -3568,7 +3568,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vielleicht ist er ausgeschaltet, in einem anderen Netzwerk, oder GitVane ist dort geschlossen. GitVane versucht es weiter."
+            "value" : "Vielleicht ist er aus, in einem anderen Netzwerk, oder GitVane ist dort zu. GitVane versucht es weiter."
           }
         },
         "en" : {
@@ -4112,7 +4112,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Änderungen von %2$@ bis Commit %1$@ gehen als ein neuer Commit in %3$@ ein. Dieses Telefon kann das nicht rückgängig machen."
+            "value" : "Die Änderungen von %2$@ bis Commit %1$@ werden ein neuer Commit in %3$@. Am Telefon nicht umkehrbar."
           }
         },
         "en" : {
@@ -5846,13 +5846,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieses Telefon darf Checks, Reviewer, Labels und Draft-Status nicht ändern. Erlaube es in GitVane am Computer: Einstellungen > Companion."
+            "value" : "Dieses Telefon darf Checks, Reviewer, Labels und Draft nicht ändern. Erlaube das am Computer: Einstellungen > Companion."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This phone may not change checks, reviewers, labels or draft state. Allow it in GitVane on the computer: Settings, Phone companion."
+            "value" : "This phone may not change checks, reviewers, labels or draft. Allow it on the computer: Settings, Phone companion."
           }
         }
       }
@@ -5982,7 +5982,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Speichern ist nicht durchgegangen. Lade neu, um den neuesten Stand des Pull Requests zu holen. Dein Text bleibt erhalten."
+            "value" : "Das Speichern ging nicht durch. Lade neu, um den neuesten Pull Request zu holen. Dein Text bleibt erhalten."
           }
         },
         "en" : {
@@ -6067,7 +6067,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Es ist nicht bekannt, ob deine Änderung gespeichert wurde. Lade neu, um den Stand des Pull Requests zu sehen. Dein Text bleibt erhalten."
+            "value" : "Unklar, ob deine Änderung gespeichert ist. Lade neu und prüfe den Pull Request. Dein Text bleibt erhalten."
           }
         },
         "en" : {
@@ -6220,13 +6220,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Computer hat diese Anfrage schon erhalten, das Ergebnis ist hier nicht bekannt. Prüfe es am Computer, bevor du sie erneut sendest."
+            "value" : "Der Computer hat die Anfrage schon. Das Ergebnis ist hier unbekannt. Prüfe es dort, bevor du neu sendest."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The computer already received this request, so its outcome is not known here. Check on the computer before you send it again."
+            "value" : "The computer already has this request. Its outcome is unknown here. Check there before you send it again."
           }
         }
       }
@@ -6526,7 +6526,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ältere Commits sind nicht am Computer, deshalb lässt sich der Verlust nicht zählen. Hole dort den ganzen Verlauf per Fetch."
+            "value" : "Am Computer fehlen ältere Commits, der Verlust ist nicht zählbar. Hole dort den ganzen Verlauf per Fetch."
           }
         },
         "en" : {
@@ -7240,7 +7240,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Stash wurde gespeichert. Einige Dateien haben sich inzwischen geändert und bleiben, wie sie sind. Sieh am Computer nach."
+            "value" : "Der Stash ist gespeichert. Einige Dateien haben sich inzwischen geändert und bleiben so. Sieh am Computer nach."
           }
         },
         "en" : {
@@ -7393,7 +7393,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leer lassen, um das Relay des Computers zu nutzen. Nur https-Adressen. Der Computer muss mit demselben Relay verbunden sein."
+            "value" : "Lass es leer für das Relay des Computers. Nur https-Adressen. Der Computer muss dasselbe Relay nutzen."
           }
         },
         "en" : {
@@ -8189,7 +8189,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Berechtigungen ändert man nur in GitVane am Computer. Das Telefon erfährt davon, wenn es sich verbindet oder die Berechtigung nutzt."
+            "value" : "Rechte änderst du nur in GitVane am Computer. Das Telefon erfährt das beim Verbinden oder beim Nutzen des Rechts."
           }
         },
         "en" : {
@@ -8614,13 +8614,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "In GitVane am Computer: Einstellungen > Companion, „Kopplungscode anzeigen“. Der Code funktioniert einmal und läuft nach zwei Minuten ab."
+            "value" : "Am Computer: Einstellungen > Companion, „Kopplungscode anzeigen“. Der Code gilt einmal und nur zwei Minuten."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "In GitVane on the computer: Settings, Phone companion, Show pairing code. The code works once and expires after two minutes."
+            "value" : "On the computer: Settings, Phone companion, Show pairing code. The code works once and expires in two minutes."
           }
         }
       }
@@ -9141,7 +9141,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Beim Mitnehmen bleiben deine Änderungen in den Dateien auf dem anderen Branch. Beim Stashen kommen sie samt neuen Dateien in einen Stash."
+            "value" : "Mitnehmen: Deine Änderungen bleiben in den Dateien auf dem anderen Branch. Stashen: samt neuen Dateien in den Stash."
           }
         },
         "en" : {
@@ -9566,13 +9566,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verfolge deine Repositories und Agents und entscheide, was auf dich wartet. Die Verbindung zu deinem Computer ist Ende-zu-Ende verschlüsselt."
+            "value" : "Verfolge Repositories und Agents und entscheide, was wartet. Die Verbindung zum Computer ist Ende-zu-Ende verschlüsselt."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Follow your repositories and agents, and decide what waits for you. The connection to your computer is end-to-end encrypted."
+            "value" : "Follow repositories and agents, and decide what waits for you. The link to your computer is end-to-end encrypted."
           }
         }
       }

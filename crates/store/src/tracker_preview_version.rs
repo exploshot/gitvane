@@ -44,15 +44,25 @@ impl TrackerPreviewVersion {
     }
 }
 
+#[cfg(unix)]
+struct VersionLock(File);
+
+#[cfg(unix)]
+impl Drop for VersionLock {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
 #[must_use]
 pub struct TrackerCredentialUpdate {
     #[cfg(unix)]
-    _file: File,
+    _lock: VersionLock,
 }
 
 pub(crate) struct TrackerDataUpdate {
     #[cfg(unix)]
-    _file: File,
+    _lock: VersionLock,
 }
 
 #[cfg(unix)]
@@ -103,7 +113,7 @@ pub fn begin_tracker_removal_update(
     crate::issue_tracker::validate_id(connection_id)?;
     crate::jira_triage::refuse_pending_queue(&store.durable().snapshot()?, connection_id)?;
     begin_update(store, connection_id, CREDENTIAL_NAMESPACE)
-        .map(|file| TrackerCredentialUpdate { _file: file })
+        .map(|lock| TrackerCredentialUpdate { _lock: lock })
 }
 
 #[cfg(not(unix))]
@@ -133,7 +143,7 @@ fn credential_update(
     connection_id: &str,
     renew: bool,
 ) -> Result<TrackerCredentialUpdate> {
-    let file = begin_update(store, connection_id, CREDENTIAL_NAMESPACE)?;
+    let lock = begin_update(store, connection_id, CREDENTIAL_NAMESPACE)?;
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = crate::engine::WriteSet::new();
         if renew {
@@ -144,7 +154,7 @@ fn credential_update(
         Ok((writes, ()))
     })?;
     store.purge_issue_cache(connection_id)?;
-    Ok(TrackerCredentialUpdate { _file: file })
+    Ok(TrackerCredentialUpdate { _lock: lock })
 }
 
 #[cfg(not(unix))]
@@ -158,7 +168,7 @@ pub(crate) fn begin_data_update(
     connection_id: &str,
 ) -> Result<TrackerDataUpdate> {
     crate::issue_tracker::validate_id(connection_id)?;
-    begin_update(store, DATA_OWNER, DATA_NAMESPACE).map(|file| TrackerDataUpdate { _file: file })
+    begin_update(store, DATA_OWNER, DATA_NAMESPACE).map(|lock| TrackerDataUpdate { _lock: lock })
 }
 
 #[cfg(not(unix))]
@@ -189,24 +199,24 @@ fn try_shared(
 }
 
 #[cfg(unix)]
-fn begin_update(store: &SqlStore, connection_id: &str, namespace: &str) -> Result<File> {
+fn begin_update(store: &SqlStore, connection_id: &str, namespace: &str) -> Result<VersionLock> {
     crate::issue_tracker::validate_id(connection_id)?;
-    let mut file = File::from(crate::sidecar_lock::acquire(
+    let mut lock = VersionLock(File::from(crate::sidecar_lock::acquire(
         store.database_path(),
         namespace,
         connection_id,
         VERSION_OPERATION,
         VERSION_TABLE,
-    )?);
-    let version = read_version(&mut file)?
+    )?));
+    let version = read_version(&mut lock.0)?
         .checked_add(1)
         .ok_or_else(|| store_failure(VERSION_OPERATION, VERSION_TABLE, VERSION_EXHAUSTED))?;
     let mut record = [ENCODING_VERSION; VERSION_RECORD_BYTES];
     record[1..].copy_from_slice(&version.to_le_bytes());
-    file.seek(SeekFrom::Start(0)).map_err(store_err(VERSION_OPERATION, VERSION_TABLE))?;
-    file.write_all(&record).map_err(store_err(VERSION_OPERATION, VERSION_TABLE))?;
-    file.sync_data().map_err(store_err(VERSION_OPERATION, VERSION_TABLE))?;
-    Ok(file)
+    lock.0.seek(SeekFrom::Start(0)).map_err(store_err(VERSION_OPERATION, VERSION_TABLE))?;
+    lock.0.write_all(&record).map_err(store_err(VERSION_OPERATION, VERSION_TABLE))?;
+    lock.0.sync_data().map_err(store_err(VERSION_OPERATION, VERSION_TABLE))?;
+    Ok(lock)
 }
 
 #[cfg(unix)]

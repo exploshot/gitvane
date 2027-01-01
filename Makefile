@@ -667,7 +667,7 @@ gpui-bundle:
 	linux-cli) \
 		$(DAGGER_RUN) gpui-linux-cli --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
 	macos-app) \
-		$(GPUI_MACOS_PREPARE) $(DAGGER_RUN) gpui-macos-app --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) $(CARGO_JOBS_ARG) export --path="$$temporary/bundle";; \
+		$(GPUI_MACOS_PREPARE) $(DAGGER_RUN) gpui-macos-app --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
 	macos-daemons) \
 		$(DAGGER_RUN) gpui-macos-daemons --source=. --source-revision="$$revision" export --path="$$temporary/bundle";; \
 	macos) \

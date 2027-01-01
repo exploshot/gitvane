@@ -307,6 +307,15 @@ class LeaseSizingTests(unittest.TestCase):
                 self.assertIn(f'{name}: () => this.{name}Body(source, runId, sizing.cargoJobs, rustcTokens)', body)
                 self.assertIn('rustcTokens, MUSL_SHARD_RUSTC_TOKENS_VOLUME)', method_body(source, f'{name}Body'))
 
+    def test_release_parts_size_their_jobs_from_the_lease_not_the_verify_override(self):
+        makefile = (ROOT / 'Makefile').read_text()
+        recipe = makefile[makefile.index('\ngpui-bundle:'):]
+        recipe = recipe[:recipe.index('\n\n')]
+        self.assertGreaterEqual(recipe.count('$(DAGGER_RUN) gpui-'), 6)
+        for override in ('CARGO_JOBS_ARG', 'GATE_CARGO_JOBS', 'GATE_SIZING_ARGS'):
+            with self.subTest(override=override):
+                self.assertNotIn(override, recipe)
+
     def test_leased_engine_requires_memory_before_any_engine_call(self):
         gate = load('lease_required_gate', 'tools/ci/gate.py')
         command = ['dagger', 'call', '--progress', 'plain', '-m', 'ci', '--cache-slot=0', 'verify', '--source=.']

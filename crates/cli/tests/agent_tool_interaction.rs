@@ -22,7 +22,6 @@ const AUDIT_FENCE: u64 = 1;
 const AUDIT_ELAPSED_MS: u64 = 3;
 const AUDIT_SERVER: &str = "gitvane-mcp-server";
 const AUDIT_TOOL: &str = "commit_diff";
-const INITIAL_ATTEMPT: u64 = 0;
 const INITIAL_REVISION: u64 = 0;
 
 #[tokio::test]

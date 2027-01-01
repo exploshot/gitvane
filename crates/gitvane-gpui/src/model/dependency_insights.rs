@@ -2191,7 +2191,7 @@ fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) ->
                 .data()
                 .and_then(|data| data.unchecked_reason(state))
                 .filter(|_| facts.status == NOT_CHECKED_STATUS);
-            reason.or(Some(facts.status.text)).map(ToString::to_string)
+            reason.or(Some(facts.status.text)).map(|text| text.to_string())
         }
     }
 }

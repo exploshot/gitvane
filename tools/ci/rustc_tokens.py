@@ -10,8 +10,9 @@ COUNT_VARIABLE = 'NGG_RUSTC_TOKENS'
 PACKAGE_VARIABLE = 'CARGO_PKG_NAME'
 CRATE_NAME_ARGUMENT = '--crate-name'
 CARGO_PROBE_CRATE = '___'
-# A gpui rustc peaks at 3.9 GiB, two jobs of the 2 GiB rule
-HEAVY_PACKAGE_TOKENS = {'gitvane-gpui': 2}
+# Peaks above the 2 GiB of one job: gpui 3.9 GiB, shared-types 2.5 GiB
+HEAVY_PACKAGE_TOKENS = {'gitvane-gpui': 2, 'shared-types': 2}
+LONE_PACKAGE = 'gitvane-gpui'
 HEAVY_LOCK = 'heavy'
 TURNSTILE_LOCK = 'turnstile'
 TOKEN_FILE = 'token-{index}'
@@ -32,7 +33,7 @@ def acquire(directory, count, package):
     needed = HEAVY_PACKAGE_TOKENS.get(package, 1)
     if not 0 < needed <= count:
         raise ValueError(f'{package} needs {needed} rustc tokens of {count}')
-    held = [lock(directory / HEAVY_LOCK)] if package in HEAVY_PACKAGE_TOKENS else []
+    held = [lock(directory / HEAVY_LOCK)] if package == LONE_PACKAGE else []
     wanted = needed + len(held)
     turnstile = lock(directory / TURNSTILE_LOCK)
     free = set(range(count))

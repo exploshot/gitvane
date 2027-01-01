@@ -16,7 +16,8 @@ import rustc_tokens
 WRAPPER = ROOT / 'tools/ci/rustc_tokens.py'
 RECORDER = ('import json,os,sys,time; start=time.monotonic(); time.sleep(0.2); '
             'print(json.dumps([os.environ["CARGO_PKG_NAME"], start, time.monotonic()]))')
-HEAVY, = rustc_tokens.HEAVY_PACKAGE_TOKENS
+HEAVY = rustc_tokens.LONE_PACKAGE
+WIDE, = set(rustc_tokens.HEAVY_PACKAGE_TOKENS) - {HEAVY}
 
 
 class RustcTokenTests(unittest.TestCase):
@@ -46,8 +47,8 @@ class RustcTokenTests(unittest.TestCase):
                    for _, moment, _ in spans)
 
     def test_all_compilers_together_stay_inside_the_tokens(self):
-        spans = self.spans(['store'] * 6 + [HEAVY] * 2, 3)
-        self.assertEqual(len(spans), 8)
+        spans = self.spans(['store'] * 6 + [WIDE] * 3 + [HEAVY] * 2, 3)
+        self.assertEqual(len(spans), 11)
         tokens = self.peak(spans, lambda name: rustc_tokens.HEAVY_PACKAGE_TOKENS.get(name, 1))
         self.assertGreater(tokens, 1)
         self.assertLessEqual(tokens, 3)

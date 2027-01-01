@@ -270,7 +270,7 @@ dependency-problems-inside = { $count ->
     [one] { $count } Problem darin
    *[other] { $count } Probleme darin
 }
-dependency-shown-above = steht schon weiter oben
+dependency-shown-above = steht an anderer Stelle im Baum
 dependency-tree-more = { $count } weitere
 dependency-tree-fewer = Weniger
 dependency-family-windows = { $count ->

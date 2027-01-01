@@ -418,7 +418,7 @@ fn readable_consent_row(
     consent_row(
         &record.id,
         record.repository_directory.clone(),
-        [consent_service(record), record.scope.to_string()]
+        [consent_service(record), texts::ai_help::consent_scope(record.scope).to_owned()]
             .into_iter()
             .chain(unused.map(str::to_owned)),
         unused.is_none().then_some(answer.as_str()),

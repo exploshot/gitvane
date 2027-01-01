@@ -1,4 +1,5 @@
 use crate::common::{TRACKED, assert_success, json_in, repository};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -7,6 +8,7 @@ const BEYOND_ONE_REPLY_BYTES: usize = git_engine::MAX_ARCHIVE_BYTES + 1;
 const SLOW_TO_COMPRESS_BYTES: usize = 128 * 1024 * 1024;
 const PARTIAL_WAIT: Duration = Duration::from_secs(60);
 const PARTIAL_POLL: Duration = Duration::from_millis(2);
+const EXIT_HUNG_UP: i32 = 129;
 const EXIT_INTERRUPTED: i32 = 130;
 
 #[test]
@@ -91,13 +93,29 @@ fn gv_archive_leaves_out_what_the_tree_marks_export_ignore() {
 
 #[test]
 fn an_interrupted_gv_archive_leaves_no_partial_file() {
+    stopped_archive_leaves_nothing(libc::SIGINT, EXIT_INTERRUPTED);
+}
+
+#[test]
+fn a_hung_up_gv_archive_leaves_no_partial_file() {
+    stopped_archive_leaves_nothing(libc::SIGHUP, EXIT_HUNG_UP);
+}
+
+fn stopped_archive_leaves_nothing(signal: libc::c_int, expected_exit: i32) {
     let fixture = repository();
     let content = vec![b'a'; SLOW_TO_COMPRESS_BYTES];
     crate::common::commit_file(&fixture, "large.bin", &content);
     let folder = fixture.temp.path().join("archives");
     std::fs::create_dir(&folder).unwrap();
     let files = || std::fs::read_dir(&folder).unwrap().count();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    unsafe {
+        command.pre_exec(move || {
+            libc::signal(signal, libc::SIG_DFL);
+            Ok(())
+        })
+    };
+    let mut child = command
         .arg("--repo")
         .arg(&fixture.path)
         .args(["archive", "HEAD", "--format", "tar.gz", "-o"])
@@ -113,8 +131,8 @@ fn an_interrupted_gv_archive_leaves_no_partial_file() {
         std::thread::sleep(PARTIAL_POLL);
     }
     assert_eq!(files(), 1);
-    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
-    assert_eq!(child.wait().unwrap().code(), Some(EXIT_INTERRUPTED));
+    assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
+    assert_eq!(child.wait().unwrap().code(), Some(expected_exit));
     assert_eq!(files(), 0);
 }
 

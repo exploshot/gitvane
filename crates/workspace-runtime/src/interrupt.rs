@@ -1,12 +1,14 @@
 use shared_errors::{Error, Result};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
+const EXIT_HUNG_UP: i32 = 129;
 const EXIT_INTERRUPTED: i32 = 130;
 const EXIT_TERMINATED: i32 = 143;
 
 pub struct Signals {
     interrupt: Signal,
     terminate: Signal,
+    hangup: Option<Signal>,
 }
 
 impl Signals {
@@ -15,6 +17,7 @@ impl Signals {
         Ok(Self {
             interrupt: on(SignalKind::interrupt())?,
             terminate: on(SignalKind::terminate())?,
+            hangup: (!is_ignored(libc::SIGHUP)?).then(|| on(SignalKind::hangup())).transpose()?,
         })
     }
 
@@ -22,6 +25,7 @@ impl Signals {
         tokio::select! {
             _ = self.interrupt.recv() => EXIT_INTERRUPTED,
             _ = self.terminate.recv() => EXIT_TERMINATED,
+            _ = hung_up(&mut self.hangup) => EXIT_HUNG_UP,
         }
     }
 
@@ -45,6 +49,23 @@ impl Signals {
             status = self.received().await;
         }
         std::process::exit(status)
+    }
+}
+
+fn is_ignored(number: libc::c_int) -> Result<bool> {
+    let mut action = unsafe { std::mem::zeroed::<libc::sigaction>() };
+    if unsafe { libc::sigaction(number, std::ptr::null(), &raw mut action) } != 0 {
+        return Err(Error::Ipc { detail: std::io::Error::last_os_error().to_string() });
+    }
+    Ok(action.sa_sigaction == libc::SIG_IGN)
+}
+
+async fn hung_up(signal: &mut Option<Signal>) {
+    match signal {
+        Some(signal) => {
+            signal.recv().await;
+        }
+        None => std::future::pending().await,
     }
 }
 

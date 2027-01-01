@@ -76,6 +76,17 @@ class RustcTokenTests(unittest.TestCase):
         yielded = json.loads(yielding.communicate(timeout=60)[0])
         self.assertLess(first_class[1], yielded[1])
 
+    def test_a_wait_for_tokens_is_printed_and_a_free_token_is_not(self):
+        holding = 'import time; print("on", flush=True); time.sleep(60)'
+        first = self.start('store', 1, holding)
+        self.assertEqual(first.stdout.readline(), 'on\n')
+        waiting = self.start('store', 1)
+        time.sleep(rustc_tokens.REPORTED_WAIT_SECONDS + 0.5)
+        first.kill()
+        self.assertRegex(waiting.communicate(timeout=60)[1], r'rustc tokens: store sample waited [0-9.]+ s, first class')
+        free = self.start('store', 1)
+        self.assertEqual(free.communicate(timeout=60)[1], '')
+
     def test_yielding_compilers_run_when_nobody_else_waits(self):
         yields = {rustc_tokens.YIELD_VARIABLE: '1'}
         started = [self.start(package, 3, extra=yields) for package in [WIDE, HEAVY, 'store']]

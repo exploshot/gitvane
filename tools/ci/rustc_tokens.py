@@ -19,6 +19,7 @@ TURNSTILE_LOCK = 'turnstile'
 WANTED_LOCK = 'wanted'
 TOKEN_FILE = 'token-{index}'
 POLL_SECONDS = 0.05
+REPORTED_WAIT_SECONDS = 1.0
 
 
 def lock(path, flags=fcntl.LOCK_EX):
@@ -105,6 +106,14 @@ def acquire_yielding(directory, count, package):
         time.sleep(POLL_SECONDS)
 
 
+def report_wait(command, package, seconds, yields):
+    if seconds < REPORTED_WAIT_SECONDS:
+        return
+    crate = command[command.index(CRATE_NAME_ARGUMENT) + 1]
+    turn = 'yielding' if yields else 'first class'
+    print(f'rustc tokens: {package} {crate} waited {seconds:.1f} s, {turn}', file=sys.stderr, flush=True)
+
+
 def compiles(arguments):
     if CRATE_NAME_ARGUMENT not in arguments:
         return False
@@ -113,10 +122,14 @@ def compiles(arguments):
 
 def main(command):
     if compiles(command):
-        take = acquire_yielding if os.environ.get(YIELD_VARIABLE) else acquire
+        yields = bool(os.environ.get(YIELD_VARIABLE))
+        take = acquire_yielding if yields else acquire
+        package = os.environ.get(PACKAGE_VARIABLE)
+        started = time.monotonic()
+        descriptors = take(Path(os.environ[DIRECTORY_VARIABLE]), int(os.environ[COUNT_VARIABLE]), package)
+        report_wait(command, package, time.monotonic() - started, yields)
         # The locks stay with the file descriptors that rustc and its linker inherit.
-        for descriptor in take(Path(os.environ[DIRECTORY_VARIABLE]), int(os.environ[COUNT_VARIABLE]),
-                               os.environ.get(PACKAGE_VARIABLE)):
+        for descriptor in descriptors:
             os.set_inheritable(descriptor, True)
     os.execvp(command[0], command)
 

@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div};
+use gpui::{AnyElement, Div, SharedString, div};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, TooltipExt, action_click, action_press_if, badge, button, info_hint,
@@ -13,11 +13,16 @@ use crate::element_ids::{
 };
 use crate::model::{
     ManagementConfirmation, OpenFolder, RepositoryAccessBody, RepositoryGrantRow,
-    RepositorySettingsAction, RepositorySettingsTab, RevokeRefusal,
+    RepositorySettingsAction, RepositorySettingsTab, RevokeRefusal, middle_ellipsis,
 };
 use crate::molecules::{RowHeading, empty_state, explained_group, settings_row_frame};
 use crate::organisms::{RepositorySettingsHandler, discard_confirmation};
 use crate::theme;
+
+pub(super) fn hinted_name(id: SharedString, shown: String, full: String) -> AnyElement {
+    let title = section_title(shown).truncate();
+    div().id(id).min_w_0().child(title).hint(full).into_any_element()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessListing {
@@ -32,19 +37,21 @@ fn grant_row(index: usize, grant: &RepositoryGrantRow, revoke: Option<AnyElement
         (copy::REPO_SETTINGS_GRANT_NEEDS_AUTHORIZATION, BadgeTone::Warning)
     };
     let folder = copy::home_relative(&grant.path);
-    let name = section_title(folder.clone()).font_family(theme::MONO_FONT_FAMILY);
+    let shown = middle_ellipsis(&folder, theme::WORKTREES_PATH_MAX_CHARS);
+    let name = hinted_name(repo_settings_row_id(index).into(), shown, folder.clone());
     let heading = RowHeading {
-        name: Some(name.into_any_element()),
+        name: Some(name),
         ..RowHeading::new(folder, &copy::ABOUT_REPOSITORY_ACCESS_FOLDER)
     };
+    let state = layout::inline(layout::NORMAL)
+        .child(badge(status, tone))
+        .child(muted_text(grant.granted.clone()))
+        .into_any_element();
     settings_row_frame(
         repo_settings_row_id(index),
         heading,
-        [layout::inline(layout::NORMAL)
-            .child(badge(status, tone))
-            .child(muted_text(grant.granted.clone()))
-            .into_any_element()],
-        revoke,
+        None,
+        std::iter::once(state).chain(revoke),
     )
 }
 

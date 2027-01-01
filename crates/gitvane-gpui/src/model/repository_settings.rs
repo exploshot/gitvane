@@ -285,6 +285,7 @@ pub struct RepositorySettingsModel {
     agent_choice_remote: bool,
     agent_choice_loaded: bool,
     active_agent_runs: usize,
+    working_agent_runs: usize,
     pub reviews: ReviewSettingsForm,
     pub rules: RepositoryRulesModel,
     pub kept: Option<(i64, Vec<KeptRow>)>,
@@ -394,6 +395,10 @@ impl RepositorySettingsModel {
             )],
             toggled: None,
         })
+    }
+
+    pub fn accounts(&self) -> Option<&[ProviderAccount]> {
+        self.accounts.as_deref()
     }
 
     pub fn set_accounts(&mut self, accounts: Vec<ProviderAccount>) {
@@ -548,6 +553,12 @@ impl RepositorySettingsModel {
 
     pub fn set_active_agent_runs(&mut self, count: usize) {
         self.active_agent_runs = count;
+        self.working_agent_runs = count;
+    }
+
+    pub fn set_agent_run_counts(&mut self, stoppable: usize, working: usize) {
+        self.active_agent_runs = stoppable;
+        self.working_agent_runs = working;
     }
 
     pub fn set_agent_choice(&mut self, choice: RepositoryAgentChoice) {
@@ -762,7 +773,7 @@ impl RepositorySettingsModel {
         RepositorySettingsBody::AgentAccess(AgentAccessSettingsBody {
             current: self.agent_choice,
             loaded: self.agent_choice_loaded,
-            active_runs: self.active_agent_runs,
+            active_runs: self.working_agent_runs,
             tools: self.tool_permissions.clone(),
             tools_saving: self.tool_permissions_saving,
         })

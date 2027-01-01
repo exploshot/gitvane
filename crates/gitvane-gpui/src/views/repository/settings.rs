@@ -303,7 +303,7 @@ impl RepositoryView {
         let active = self.runtime.repository_active_agent_runs(path);
         self.spawn_tracked(copy::JOB_LOADING_SETTINGS.as_str(), active, cx, |view, outcome, cx| {
             match outcome {
-                Ok(count) => view.settings.set_active_agent_runs(count),
+                Ok((stoppable, working)) => view.settings.set_agent_run_counts(stoppable, working),
                 Err(error) if is_endpoint_unsupported(&error) => {}
                 Err(error) => {
                     view.report_operation_error(copy::AGENT_ACCESS_LOAD_FAILED, &error, cx)
@@ -545,7 +545,8 @@ impl RepositoryView {
             let on_review: ActionHandler<ReviewSettingsAction> =
                 Rc::new(move |action, cx| handler(RepositorySettingsAction::Reviews(action), cx));
             let reviews = automatic_review_settings_group(&self.settings.reviews, &on_review);
-            let kept = agent_kept_group(&self.settings, &bind(&cx.entity(), Self::settings_action));
+            let on_kept = bind(&cx.entity(), Self::settings_action);
+            let kept = agent_kept_group(&self.settings, &self.run_titles, &on_kept);
             let groups = reviews.into_iter().chain(kept).map(IntoElement::into_any_element);
             Some(settings_groups(groups))
         } else if tab == RepositorySettingsTab::Rules {

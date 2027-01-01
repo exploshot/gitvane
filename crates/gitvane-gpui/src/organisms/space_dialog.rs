@@ -2,7 +2,6 @@ use crate::molecules::content_layout as layout;
 use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, px};
-use gpui_base::v_flex;
 use team_docs::{DeviceId, Zeroizing};
 use texts::Caption;
 
@@ -107,7 +106,7 @@ pub fn space_dialog(
             )
             .child(layout::flexible().child(meta_text(line)))
     });
-    let body = v_flex()
+    let body = layout::column(layout::NORMAL)
         .child(muted_text(lines.text))
         .children(code)
         .children(details(dialog, lines.shown, own))

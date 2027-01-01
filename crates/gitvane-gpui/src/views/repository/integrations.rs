@@ -10,12 +10,14 @@ use texts::Caption;
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
+use crate::element_ids::{ACCOUNT_CONNECTED_EMPTY_SELECTOR, setting_entry_row_id};
 use crate::managed::{ManagedBackend, SetupFollowUps};
+use crate::messages::escape_control;
 use crate::model::{
     AccountAction, AccountForm, IntegrationKind, ProjectPicker, ProjectPickerAction,
     RepositorySettingsModel, RepositorySettingsTab,
 };
-use crate::molecules::DialogFocus;
+use crate::molecules::{DialogFocus, empty_state, label_actions_row, settings_groups};
 use crate::organisms::{
     account_connect, account_dialog, project_picker, tracker_connect, tracker_group,
 };
@@ -23,7 +25,6 @@ use crate::runtime::RuntimeFuture;
 use crate::views::agents::AgentsView;
 use crate::views::bind;
 use crate::views::{PullRequestPanel, SpacesView};
-use gpui_base::v_flex;
 
 trait FollowUps {
     fn follow_ups(self) -> SetupFollowUps;
@@ -378,11 +379,37 @@ impl RepositoryView {
             );
             let remaining = self.leftover_credentials_pending();
             let openers = &self.integrations.focus.openers;
-            v_flex()
-                .child(tracker_connect(trackers, remaining, (openers, cx), &on_action))
-                .child(account_connect([], (openers, cx), &on_action))
-                .children(space_link)
+            let trackers = tracker_connect(trackers, remaining, (openers, cx), &on_action);
+            let accounts = account_connect(self.account_rows(), (openers, cx), &on_action);
+            settings_groups(
+                [trackers, accounts]
+                    .into_iter()
+                    .chain(space_link)
+                    .map(IntoElement::into_any_element),
+            )
         })
+    }
+
+    fn account_rows(&self) -> Vec<AnyElement> {
+        match self.settings.accounts() {
+            None => Vec::new(),
+            Some([]) => vec![
+                empty_state(copy::ACCOUNTS_EMPTY, None, ACCOUNT_CONNECTED_EMPTY_SELECTOR)
+                    .into_any_element(),
+            ],
+            Some(accounts) => accounts
+                .iter()
+                .map(|account| {
+                    label_actions_row(
+                        setting_entry_row_id(&account.connection_id),
+                        escape_control(&account.login),
+                        &copy::ABOUT_GROUP_ACCOUNTS,
+                        None,
+                    )
+                    .into_any_element()
+                })
+                .collect(),
+        }
     }
 
     fn integration_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {

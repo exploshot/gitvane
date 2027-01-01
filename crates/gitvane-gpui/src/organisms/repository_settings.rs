@@ -24,7 +24,7 @@ use crate::element_ids::{
 use crate::model::{
     AgentAccessSettingsBody, ManagementConfirmation, RepositorySettingsAction,
     RepositorySettingsBody, RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab,
-    run_started_label,
+    middle_ellipsis, run_started_label,
 };
 use crate::molecules::{
     RowHeading, Segment, SettingRowMeta, action_cells, described_group, empty_state,
@@ -37,6 +37,9 @@ use crate::organisms::{
     tracker_empty_line,
 };
 use crate::theme;
+use std::collections::HashMap;
+
+use super::repository_access::hinted_name;
 
 pub type RepositorySettingsHandler = ActionHandler<RepositorySettingsAction>;
 
@@ -147,10 +150,12 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
         (true, Some(_)) => None,
     };
     let help = pending.map(|line| div().py_3().child(muted_text(line)).into_any_element());
-    let active_runs = div()
-        .py_3()
-        .child(muted_text(copy::agent_access_active_run_count(body.active_runs)))
-        .into_any_element();
+    let active_runs = (body.active_runs > 0).then(|| {
+        div()
+            .py_3()
+            .child(muted_text(copy::agent_access_active_run_count(body.active_runs)))
+            .into_any_element()
+    });
     let options = AGENT_ACCESS_OPTIONS.iter().map(|option| {
         let active = body.current == Some(option.choice);
         let warning = option.warning.filter(|_| active).map(|line| {
@@ -177,7 +182,7 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
     settings_group(
         RepositorySettingsTab::Agents.group_title(),
         Some(docs.into_any_element()),
-        help.into_iter().chain([active_runs]).chain(options),
+        help.into_iter().chain(active_runs).chain(options),
     )
 }
 
@@ -324,7 +329,12 @@ fn section(
     }
 }
 
-fn kept_row(loaded_at: i64, row: &KeptRow, on_action: &RepositorySettingsHandler) -> AnyElement {
+fn kept_row(
+    loaded_at: i64,
+    row: &KeptRow,
+    title: Option<&String>,
+    on_action: &RepositorySettingsHandler,
+) -> AnyElement {
     let (state, found) = match &row.holds {
         Ok(holds) if holds.is_empty() => (copy::KEPT_NOTHING, None),
         Ok(holds) => (copy::KEPT_HAS_WORK, Some(copy::kept_holds(*holds))),
@@ -332,7 +342,6 @@ fn kept_row(loaded_at: i64, row: &KeptRow, on_action: &RepositorySettingsHandler
     };
     let state = if row.in_use { copy::KEPT_IN_USE } else { state };
     let age = run_started_label(row.updated_at_ms, loaded_at);
-    let note: Vec<String> = [Some(age), found].into_iter().flatten().collect();
     let open = RepositorySettingsAction::OpenKept(row.path.clone());
     let mut actions = vec![(open, copy::KEPT_OPEN)];
     if !row.in_use && row.holds.as_ref().is_ok_and(AgentWorktreeHoldings::is_empty) {
@@ -341,18 +350,22 @@ fn kept_row(loaded_at: i64, row: &KeptRow, on_action: &RepositorySettingsHandler
     let id = kept_worktree_row_id(&row.run_id.to_string());
     let key = id.clone();
     let path = row.path.display().to_string();
-    let name = div().min_w_0().truncate().child(path.clone()).into_any_element();
+    let (label, shown) = match title {
+        Some(title) => (title.clone(), title.clone()),
+        None => (path.clone(), middle_ellipsis(&path, theme::WORKTREES_PATH_MAX_CHARS)),
+    };
+    let note: Vec<String> = [title.map(|_| path.clone()), found].into_iter().flatten().collect();
     let heading = RowHeading {
-        name: Some(name),
-        note: Some(note.join(symbols::DOT_SEPARATOR).into()),
-        ..RowHeading::new(path, &copy::ABOUT_ROW_KEPT_RUN)
+        name: Some(hinted_name(id.clone(), shown, path)),
+        note: (!note.is_empty()).then(|| note.join(symbols::DOT_SEPARATOR).into()),
+        ..RowHeading::new(label, &copy::ABOUT_ROW_KEPT_RUN)
     };
     let action_id = move |label| SharedString::from(format!("{key}-{label}"));
     let controls = action_cells(&actions, action_id, on_action);
     settings_row_frame(
         id.to_string(),
         heading,
-        [muted_text(state).into_any_element()],
+        [muted_text([state.as_str(), &age].join(symbols::DOT_SEPARATOR)).into_any_element()],
         controls.into_iter().map(IntoElement::into_any_element),
     )
     .into_any_element()
@@ -360,11 +373,14 @@ fn kept_row(loaded_at: i64, row: &KeptRow, on_action: &RepositorySettingsHandler
 
 pub fn agent_kept_group(
     model: &RepositorySettingsModel,
+    titles: &HashMap<String, String>,
     on_action: &RepositorySettingsHandler,
 ) -> Option<Div> {
     let (loaded_at, rows) = model.kept.as_ref()?;
     let empty = rows.is_empty().then(|| muted_text(copy::KEPT_EMPTY).into_any_element());
-    let listed = rows.iter().map(|row| kept_row(*loaded_at, row, on_action));
+    let listed = rows
+        .iter()
+        .map(|row| kept_row(*loaded_at, row, titles.get(&row.run_id.to_hex()), on_action));
     Some(described_group(copy::KEPT_GROUP, &copy::ABOUT_GROUP_KEPT, None, listed.chain(empty)))
 }
 

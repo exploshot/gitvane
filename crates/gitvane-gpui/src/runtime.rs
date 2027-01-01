@@ -141,6 +141,7 @@ use shared_types::CommitNode;
 use shared_types::DependencyInsightSettings;
 use shared_types::PushRefspecRequest;
 use shared_types::RepositoryAgentChoice;
+use shared_types::RunState;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
 use shared_types::automatic_fetch::AutomaticFetchChoice;
@@ -271,10 +272,10 @@ use crate::model::{
     ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LoadedSound, LoadedUasset,
     LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources, PcmSound, PictureId,
     PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
-    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SoundPreview, SoundSamples,
-    SourceOrigin, SourceRequest, SourceSyntax, StackOutcome, StackPlan, SubmodulePage,
-    TableRequest, TableSheet, UassetPreview, commit_range, conversation_comments, image_preview,
-    sound_preview, sound_samples, stoppable, uasset_preview,
+    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, RunGroup, SoundPreview,
+    SoundSamples, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome, StackPlan,
+    SubmodulePage, TableRequest, TableSheet, UassetPreview, commit_range, conversation_comments,
+    image_preview, sound_preview, sound_samples, stoppable, uasset_preview,
 };
 use crate::preview_host::{self, PreviewHost, PreviewImagesFetched};
 use crate::pull_requests::{
@@ -1270,7 +1271,7 @@ async fn active_agent_runs(
     slot: &RunServicesSlot,
     session: &DashboardSession,
     path: PathBuf,
-) -> Result<Vec<(AgentRunId, u64)>> {
+) -> Result<Vec<(AgentRunId, u64, RunState)>> {
     local_path(&path)?;
     let repository = repository_path_str(&path)?;
     let services = resolve_run_services(slot, session)?;
@@ -1279,7 +1280,7 @@ async fn active_agent_runs(
         .rows()
         .iter()
         .filter(|run| stoppable(run.state))
-        .map(|run| (run.run_id, run.revision))
+        .map(|run| (run.run_id, run.revision, run.state))
         .collect())
 }
 
@@ -1763,10 +1764,13 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn repository_active_agent_runs(&self, path: PathBuf) -> RuntimeFuture<usize> {
+    pub fn repository_active_agent_runs(&self, path: PathBuf) -> RuntimeFuture<(usize, usize)> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
-            Ok(active_agent_runs(&cell, &session, path).await?.len())
+            let runs = active_agent_runs(&cell, &session, path).await?;
+            let working =
+                runs.iter().filter(|(.., state)| RunGroup::of(*state) != RunGroup::Finished);
+            Ok((runs.len(), working.count()))
         })
     }
 
@@ -1795,7 +1799,7 @@ impl RepositoryRuntime {
             let services = resolve_run_services(&cell, &session)?;
             let active = active_agent_runs(&cell, &session, path).await?;
             let mut outcome = StopActiveRunsOutcome::default();
-            for (run_id, revision) in active {
+            for (run_id, revision, _) in active {
                 match run_host::cancel(&services, run_id, revision, |_| Ok(())).await {
                     Ok(_) => outcome.stopped += 1,
                     Err(_) => outcome.failed += 1,

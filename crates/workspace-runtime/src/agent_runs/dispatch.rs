@@ -22,6 +22,7 @@ impl RunServices {
         let backend = self.select_backend(run.required_isolation)?;
         let run_id = run.run_id;
 
+        self.preparing.lock().map_err(|_| persistence())?.insert(run_id, grant.cancel.clone());
         let result = Box::pin(self.dispatch_with_permit(
             run,
             launch,
@@ -31,6 +32,12 @@ impl RunServices {
             lane_launch,
         ))
         .await;
+        self.preparing.lock().map_err(|_| persistence())?.remove(&run_id);
+        let result = if grant.cancel.is_cancelled() {
+            self.end_cancelled_preparation(run_id, result).await
+        } else {
+            result
+        };
         if let Err(error) = &result {
             self.settle_dispatch_error(run_id, error).await?;
         }
@@ -1340,6 +1347,7 @@ impl RunServices {
             }
             None => None,
         };
+        continue_preparing(&grant.cancel)?;
         let needs_position = prepared.run.worktree_id.is_none();
         let prepared = if prepared.run.worktree_id.is_some() {
             prepared
@@ -1358,6 +1366,7 @@ impl RunServices {
             .release_checkout_coordination()
             .map_err(|error| map_lease_error(&admission, error))?;
         let identity = recorded_worktree_identity(&prepared)?;
+        continue_preparing(&grant.cancel)?;
         if needs_position && prepared.run.kind == RunKind::Author {
             prepare_author_worktree(&repository_path, &identity, &prepared.task_ref)?;
         }
@@ -1537,6 +1546,7 @@ impl RunServices {
                 micro_vm_refusal: None,
             }));
         }
+        continue_preparing(&grant.cancel)?;
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
@@ -1548,6 +1558,7 @@ impl RunServices {
             launch_fence: Arc::new(LocalRunStartFence {
                 permit: Arc::clone(&grant.permit),
                 admission: Arc::clone(&admission),
+                cancel: grant.cancel.clone(),
             }),
             repository_path,
             worktree_handle,
@@ -1572,6 +1583,45 @@ impl RunServices {
         ))
         .await?;
         Ok((record, handle, host_mcp, Arc::clone(&grant.permit)))
+    }
+}
+
+impl RunServices {
+    async fn end_cancelled_preparation(
+        &self,
+        run_id: AgentRunId,
+        result: Result<AgentRun>,
+    ) -> Result<AgentRun> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.state != RunState::Cancelling {
+            return result;
+        }
+        let settled = if matches!(
+            result,
+            Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } })
+        ) {
+            RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
+        } else {
+            RunTransition::confirmed_cancellation(&current.run)
+        };
+        let ended = transition_record_async(self.store.as_ref(), &current, settled).await?;
+        if ended.state == RunState::RecoveryBlocked {
+            return Ok(ended);
+        }
+        self.store.release_agent_run_pending_output(run_id).await?;
+        self.queue_notify.notify_one();
+        let retained = self.retain_active_worktree(ended).await?;
+        if retained.disposition != WorktreeDisposition::RetainedUnknown {
+            return Ok(retained);
+        }
+        let record = self.store.get_agent_run(run_id).await?;
+        match self.remove_run_worktree(&record, git_engine::remove_clean_agent_worktree).await {
+            Ok(removed) => Ok(removed),
+            Err(error) => {
+                tracing::warn!(%error, "the worktree of a cancelled preparation stays");
+                Ok(retained)
+            }
+        }
     }
 }
 

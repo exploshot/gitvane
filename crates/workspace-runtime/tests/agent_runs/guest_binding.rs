@@ -22,6 +22,7 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::{RunAttempt, RunFailure, RunState};
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::{GuestExit, SessionDescription, TeardownReport};
+use std::any::Any;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -278,16 +279,18 @@ pub(super) fn seed_accounts(fixture: &Fixture, tool: AccountToolKind, accounts: 
 
 async fn guest_fixture() -> (Fixture, RunServices, Arc<RecordingHost>) {
     let swapped = [(PINNED_ACCOUNT, OTHER_ACCOUNT), (OTHER_ACCOUNT, PINNED_ACCOUNT)];
-    guest_fixture_with(reconciled_guest().await, AccountToolKind::ClaudeCode, &swapped, None)
+    guest_fixture_with(reconciled_guest().await, AccountToolKind::ClaudeCode, &swapped, None, None)
 }
 
 pub(super) async fn startable_guest() -> (Fixture, RunServices) {
     let accounts = [(PINNED_ACCOUNT, PINNED_ACCOUNT)];
     let fixture = reconciled_guest().await;
     let (fixture, services, _) =
-        guest_fixture_with(fixture, AccountToolKind::ClaudeCode, &accounts, None);
+        guest_fixture_with(fixture, AccountToolKind::ClaudeCode, &accounts, None, None);
     (fixture, services)
 }
+
+type BaseViewHold = dyn Fn() -> Result<Arc<dyn Any + Send + Sync>> + Send + Sync;
 
 fn guest_launch() -> RunLaunchConfig {
     RunLaunchConfig::default().with_installed_guest_image()
@@ -302,6 +305,7 @@ fn guest_fixture_with(
     tool: AccountToolKind,
     accounts: &[(&str, &str)],
     stalled_loads: Option<Arc<AtomicUsize>>,
+    base_view: Option<Arc<BaseViewHold>>,
 ) -> (Fixture, RunServices, Arc<RecordingHost>) {
     seed_accounts(&fixture, tool, accounts);
     let base = fixture._scratch.path().canonicalize().expect("scratch root").join("base");
@@ -341,6 +345,10 @@ fn guest_fixture_with(
             Ok(layer)
         }) as Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>>
     }));
+    let runner = match base_view {
+        Some(hold) => runner.with_base_view_lease_loader(hold),
+        None => runner,
+    };
     let services = fixture.services.clone().with_micro_vm_runner(Arc::new(runner));
     (fixture, services, host)
 }
@@ -368,7 +376,8 @@ impl SignInFixture {
         stalled_loads: Option<Arc<AtomicUsize>>,
     ) -> Self {
         let accounts = [(PINNED_ACCOUNT, PINNED_ACCOUNT)];
-        let (fixture, services, host) = guest_fixture_with(fixture, tool, &accounts, stalled_loads);
+        let (fixture, services, host) =
+            guest_fixture_with(fixture, tool, &accounts, stalled_loads, None);
         let root =
             fixture._scratch.path().canonicalize().expect("scratch root").join("model-profiles");
         let registry = fixture.store.load_configured_account_registry().expect("accounts");
@@ -557,4 +566,44 @@ async fn local_task_with_an_active_server_is_denied_before_a_guest_starts() {
     );
     assert!(host.0.lock().expect("host calls").is_empty());
     assert_eq!(stored(&fixture, run_id).await.run.state, RunState::Failed);
+}
+
+#[tokio::test]
+async fn a_cancel_during_preparation_ends_the_run_without_starting_a_machine() {
+    let (entered, preparing) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let hold: Arc<BaseViewHold> = Arc::new(move || {
+        drop(entered.send(()));
+        drop(released.lock().expect("release gate").recv());
+        Ok(Arc::new(()) as Arc<dyn Any + Send + Sync>)
+    });
+    let accounts = [(PINNED_ACCOUNT, PINNED_ACCOUNT)];
+    let (fixture, services, host) = guest_fixture_with(
+        reconciled_guest().await,
+        AccountToolKind::ClaudeCode,
+        &accounts,
+        None,
+        Some(hold),
+    );
+    let request = pinned_request(&fixture);
+    let run_id = request.run_id;
+    let submitter = services.clone();
+    let submission = tokio::spawn(async move { submitter.submit(request).await });
+    tokio::task::spawn_blocking(move || preparing.recv_timeout(Duration::from_secs(30)))
+        .await
+        .expect("preparation watcher")
+        .expect("preparation reached");
+    let current = stored(&fixture, run_id).await.run;
+    let cancelled =
+        tokio::time::timeout(Duration::from_secs(10), services.cancel(run_id, current.revision))
+            .await;
+    drop(release);
+    let submitted = submission.await.expect("submission");
+    let cancelled = cancelled.expect("the cancel does not wait for the preparation");
+    assert_eq!(cancelled.expect("cancel").state, RunState::Cancelling);
+    assert_eq!(submitted.expect("submitted run").state, RunState::Cancelled);
+    assert_eq!(stored(&fixture, run_id).await.run.state, RunState::Cancelled);
+    assert!(host.0.lock().expect("host calls").is_empty());
+    assert!(!agent_root(&fixture.path).join(run_id.to_hex()).join("checkout").exists());
 }

@@ -156,6 +156,7 @@ impl RunServices {
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             abandoned_authors: Arc::new(AsyncMutex::new(HashSet::new())),
+            preparing: Arc::new(Mutex::new(HashMap::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashMap::new())),
             terminal_recovery_errors: Arc::new(AsyncMutex::new(HashSet::new())),
             microvm_recovery_errors: Arc::new(AsyncMutex::new(HashMap::new())),

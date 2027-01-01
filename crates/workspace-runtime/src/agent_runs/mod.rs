@@ -38,9 +38,9 @@ use agents::{
     RunnerStopReport, RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
-    AgentWorktreeIdentity, WorktreeBranch, agent_worktree_path, current_worktree_branch,
-    current_worktree_path, inspect_agent_worktree, inspect_agent_worktree_pinned, list_worktrees,
-    validate_agent_worktree_directory,
+    AgentWorktreeIdentity, CloneCancelHandle, WorktreeBranch, agent_worktree_path,
+    current_worktree_branch, current_worktree_path, inspect_agent_worktree,
+    inspect_agent_worktree_pinned, list_worktrees, validate_agent_worktree_directory,
 };
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
@@ -257,10 +257,12 @@ pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 struct LocalRunStartFence {
     permit: Arc<RepositoryLocalLeasePermit>,
     admission: Arc<RepositoryAdmission>,
+    cancel: CloneCancelHandle,
 }
 
 impl RunStartFence for LocalRunStartFence {
     fn publish(&self, operation: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        continue_preparing(&self.cancel)?;
         let map = |error| map_lease_conflict(map_lease_error(&self.admission, error));
         let publication = self.permit.enter_publication().map_err(map)?;
         publication.checkpoint().map_err(map)?;
@@ -271,6 +273,13 @@ impl RunStartFence for LocalRunStartFence {
         checked.map_err(map)?;
         released.map_err(map)
     }
+}
+
+fn continue_preparing(cancel: &CloneCancelHandle) -> Result<()> {
+    if cancel.is_cancelled() {
+        return Err(Error::AgentTooling { reason: AgentToolingRejection::Cancelled });
+    }
+    Ok(())
 }
 
 pub trait RunMcpHost: Send + Sync {
@@ -361,6 +370,7 @@ struct RunGrant {
     admission: Arc<RepositoryAdmission>,
     repository_path: String,
     owner: String,
+    cancel: CloneCancelHandle,
 }
 
 enum RunClaim {
@@ -511,6 +521,7 @@ pub struct RunServices {
     program_fetching: Arc<AtomicBool>,
     program_waiters: Arc<Mutex<HashSet<AgentRunId>>>,
     taken_over: Arc<Mutex<HashMap<AgentRunId, RepositoryLocalLeasePermit>>>,
+    preparing: Arc<Mutex<HashMap<AgentRunId, CloneCancelHandle>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

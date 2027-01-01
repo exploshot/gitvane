@@ -1,5 +1,7 @@
 use super::*;
 
+const PREPARATION_CANCEL_ATTEMPTS: usize = 8;
+
 impl RunServices {
     pub(crate) fn admit_path(&self, path: &str) -> Result<String> {
         validate_agent_run_repository_path(path)?;
@@ -250,6 +252,11 @@ impl RunServices {
         revision: u64,
         action: Control,
     ) -> Result<AgentRun> {
+        if matches!(action, Control::Cancel)
+            && let Some(run) = self.cancel_preparation(run_id).await?
+        {
+            return Ok(run);
+        }
         let _dispatch = self.dispatch_lock.lock().await;
         let record = self.store.get_agent_run(run_id).await?;
         self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;
@@ -522,6 +529,33 @@ impl RunServices {
             self.queue_notify.notify_one();
         }
         Ok(controlled)
+    }
+
+    async fn cancel_preparation(&self, run_id: AgentRunId) -> Result<Option<AgentRun>> {
+        let cancel = self.preparing.lock().map_err(|_| persistence())?.get(&run_id).cloned();
+        let Some(cancel) = cancel else { return Ok(None) };
+        for _ in 0..PREPARATION_CANCEL_ATTEMPTS {
+            let record = self.store.get_agent_run(run_id).await?;
+            if !matches!(record.run.state, RunState::Queued | RunState::Preparing) {
+                return Ok((record.run.state == RunState::Cancelling).then_some(record.run));
+            }
+            let repository = Path::new(&record.run.repository_id);
+            self.scope.require_granted_common_directory(repository)?;
+            let source = record.source_worktree_path.as_deref().ok_or_else(persistence)?;
+            self.scope.validate_stored_repository_grant(Path::new(source), repository)?;
+            cancel.cancel();
+            match transition_record_async(
+                self.store.as_ref(),
+                &record,
+                RunTransition::CancelRequested,
+            )
+            .await
+            {
+                Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {}
+                requested => return requested.map(Some),
+            }
+        }
+        Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }))
     }
 
     pub(super) async fn cleanup_paused_cancel(&self, paused: &AgentRunRecord) -> Result<AgentRun> {

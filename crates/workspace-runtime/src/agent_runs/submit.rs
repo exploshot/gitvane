@@ -626,6 +626,7 @@ impl RunServices {
             )
             .map_err(map_lease_conflict)?,
         );
-        Ok(RunClaim::Granted(RunGrant { permit, admission, repository_path, owner }))
+        let cancel = CloneCancelHandle::new();
+        Ok(RunClaim::Granted(RunGrant { permit, admission, repository_path, owner, cancel }))
     }
 }

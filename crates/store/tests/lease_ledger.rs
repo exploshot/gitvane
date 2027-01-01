@@ -5,14 +5,15 @@ use std::{
     sync::{Arc, Barrier},
     thread,
 };
-use store::engine::{ENGINE_FORMAT, stored_engine_format};
+use store::engine::stored_engine_format;
 use store::lease_ledger::{
-    LEASE_LEDGER_FILE_NAME, LeaseLedger, LeaseLedgerStore, LedgerLease, LedgerLeaseState,
-    LedgerProcess,
+    LEASE_LEDGER_FILE_NAME, LEASE_LEDGER_FORMAT, LeaseLedger, LeaseLedgerStore, LedgerLease,
+    LedgerLeaseState, LedgerProcess,
 };
 
 const HANDLES: usize = 6;
-const NEXT_FORMAT: u32 = ENGINE_FORMAT + 1;
+const NEXT_FORMAT: u32 = LEASE_LEDGER_FORMAT.same_layout_through + 1;
+const OWN_FORMAT: u32 = LEASE_LEDGER_FORMAT.number;
 
 #[test]
 fn newer_ledger_format_requires_updating_gitvane_without_changing_the_file() {
@@ -23,7 +24,7 @@ fn newer_ledger_format_requires_updating_gitvane_without_changing_the_file() {
     let error = LeaseLedgerStore::open(directory.path()).err().expect("newer ledger refused");
     assert!(matches!(
         error,
-        Error::Migration { version_found: NEXT_FORMAT, version_expected: ENGINE_FORMAT }
+        Error::Migration { version_found: NEXT_FORMAT, version_expected: OWN_FORMAT }
     ));
     let message = error.to_string();
     assert!(message.contains("a newer GitVane or gv wrote this data, update this one"));
@@ -86,4 +87,22 @@ fn writers_on_one_ledger_file_contend_and_exactly_one_wins() {
     drop(stores);
     let reopened = LeaseLedgerStore::open(directory.path()).expect("reopen ledger");
     assert_eq!(reopened.read().expect("read reopened").value, ledger(winners[0]));
+}
+
+#[test]
+fn ledger_written_by_a_build_with_the_same_record_layout_keeps_its_leases() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join(LEASE_LEDGER_FILE_NAME);
+    let formats = OWN_FORMAT..=LEASE_LEDGER_FORMAT.same_layout_through;
+    assert!(formats.clone().count() >= 2);
+    let mut stored = LeaseLedger::GENESIS;
+    for (fence, format) in (1..).zip(formats) {
+        engine_format::set_format(&path, format);
+        let store = LeaseLedgerStore::open(directory.path()).expect("open ledger");
+        let current = store.read().expect("read ledger");
+        assert_eq!(current.value, stored);
+        assert_eq!(stored_engine_format(&path).expect("stored format"), Some(OWN_FORMAT));
+        stored = ledger(fence);
+        store.write(current.version, &stored).expect("take lease");
+    }
 }

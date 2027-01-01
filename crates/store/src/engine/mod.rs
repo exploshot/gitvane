@@ -59,8 +59,8 @@ pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
     compaction::{EngineCompaction, compact_exclusive},
     format::{
-        ENGINE_FORMAT, MigrationBackup, MigrationStep, backup_path, backup_staging_path,
-        stored_engine_format,
+        ENGINE_FORMAT, FileFormat, MigrationBackup, MigrationStep, backup_path,
+        backup_staging_path, stored_engine_format,
     },
     inspect::{EngineInspection, KeyspaceReport, RecordSample, VerifyFinding},
     keyspace::{
@@ -146,7 +146,7 @@ use self::{
     foreign_commits::ForeignCommitWatch,
     format::{
         MIGRATION_STEPS, migrate, open_database, record_format_marker, refuse_network_filesystem,
-        refuse_newer_format, stored_format,
+        refuse_newer_format, relabel, stored_format,
     },
     metrics::EngineMetrics,
     published::PublishedCounter,
@@ -171,11 +171,20 @@ pub struct Engine {
 
 impl Engine {
     pub fn open(path: &Path, limits: CommitLimits) -> Result<Self, Error> {
-        Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS, MigrationBackup::Retain)
+        Self::open_in_format(path, limits, FileFormat::exact(ENGINE_FORMAT))
+    }
+
+    pub(crate) fn open_in_format(
+        path: &Path,
+        limits: CommitLimits,
+        format: FileFormat,
+    ) -> Result<Self, Error> {
+        Self::open_with(path, limits, format, MIGRATION_STEPS, MigrationBackup::Retain)
     }
 
     pub fn open_rebuildable(path: &Path, limits: CommitLimits) -> Result<Self, Error> {
-        Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS, MigrationBackup::Skip)
+        let format = FileFormat::exact(ENGINE_FORMAT);
+        Self::open_with(path, limits, format, MIGRATION_STEPS, MigrationBackup::Skip)
     }
 
     pub fn open_on_backend(
@@ -199,20 +208,26 @@ impl Engine {
     fn open_with(
         path: &Path,
         limits: CommitLimits,
-        target_format: u32,
+        format: FileFormat,
         steps: &[MigrationStep],
         backup: MigrationBackup,
     ) -> Result<Self, Error> {
         validate(limits)?;
         refuse_network_filesystem(path)?;
-        refuse_newer_format(path, target_format)?;
+        refuse_newer_format(path, format)?;
         let mut database = open_database(path, ConcurrencyMode::MultiWriter)?;
         transfer::sweep_staging(&backup_staging_path(path))?;
-        if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
-            database = migrate(path, database, target_format, steps, backup)?;
+        match stored_format(&database)? {
+            Some(stored) if stored < format.number => {
+                database = migrate(path, database, format.number, steps, backup)?;
+            }
+            Some(stored) if stored > format.number && stored <= format.same_layout_through => {
+                relabel(&database, format)?;
+            }
+            Some(_) | None => {}
         }
-        let engine = Self::start(database, limits, target_format, Some(path))?;
-        record_format_marker(path, target_format)?;
+        let engine = Self::start(database, limits, format.number, Some(path))?;
+        record_format_marker(path, format.number)?;
         Ok(engine)
     }
 

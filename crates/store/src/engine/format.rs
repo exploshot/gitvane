@@ -46,6 +46,18 @@ use crate::{
 pub const ENGINE_FORMAT: u32 = 32;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileFormat {
+    pub number: u32,
+    pub same_layout_through: u32,
+}
+
+impl FileFormat {
+    pub const fn exact(number: u32) -> Self {
+        Self { number, same_layout_through: number }
+    }
+}
+
 const BACKUP_SUFFIX: &str = ".bak";
 const BACKUP_STAGING_SUFFIX: &str = ".backup.partial";
 const FORMAT_MARKER_SUFFIX: &str = ".format";
@@ -155,10 +167,10 @@ pub(super) fn containing_directory(path: &Path) -> io::Result<PathBuf> {
         .ok_or_else(|| io::ErrorKind::InvalidInput.into())
 }
 
-pub(super) fn refuse_newer_format(path: &Path, target: u32) -> Result<(), Error> {
+pub(super) fn refuse_newer_format(path: &Path, format: FileFormat) -> Result<(), Error> {
     match probe_engine_format(path)? {
-        Some(found) if found > target => {
-            Err(Error::Migration { version_found: found, version_expected: target })
+        Some(found) if found > format.same_layout_through => {
+            Err(Error::Migration { version_found: found, version_expected: format.number })
         }
         Some(_) | None => Ok(()),
     }
@@ -220,6 +232,17 @@ pub(super) fn guard_format(database: &Database, target: u32) -> Result<(), Error
         }
         Some(_) | None => Ok(()),
     }
+}
+
+pub(super) fn relabel(database: &Database, format: FileFormat) -> Result<(), Error> {
+    let transaction = begin_immediate(database)?;
+    {
+        let mut table = transaction
+            .open_table(ENGINE_RECORDS)
+            .map_err(store_err("open_table", ENGINE_SUBJECT))?;
+        write_format_version(&mut table, format.number)?;
+    }
+    transaction.commit().map_err(store_err("commit", ENGINE_SUBJECT))
 }
 
 pub(super) fn migrate(

@@ -9,12 +9,13 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Result;
 
 use crate::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, LEASE_LEDGER, Record, RecordKey, RecordVersion, ResilientEngine,
-    WriteSet,
+    DEFAULT_COMMIT_LIMITS, Engine, FileFormat, LEASE_LEDGER, Record, RecordKey, RecordVersion,
+    ResilientEngine, WriteSet,
 };
 use crate::error::store_failure;
 
 pub const LEASE_LEDGER_FILE_NAME: &str = "gitvane-lease-ledger.redb";
+pub const LEASE_LEDGER_FORMAT: FileFormat = FileFormat { number: 31, same_layout_through: 32 };
 pub const LEDGER_ID_BYTES: usize = 16;
 const LEDGER_SUBJECT: &str = "lease_ledger";
 const LEDGER_COMMIT_WAIT: Duration = Duration::from_secs(30);
@@ -102,19 +103,19 @@ impl LeaseLedgerStore {
         if let Some(ledger) = open.get(&path).and_then(Weak::upgrade) {
             return Ok(ledger);
         }
-        let engine = Arc::new(Engine::open(&path, DEFAULT_COMMIT_LIMITS)?);
+        let engine = Self::engine_at(&path)?;
         let ledger = Arc::new(Self { path: path.clone(), engine: ResilientEngine::new(engine) });
         open.insert(path, Arc::downgrade(&ledger));
         Ok(ledger)
     }
 
-    fn open_engine(&self) -> Result<Arc<Engine>> {
-        Ok(Arc::new(Engine::open(&self.path, DEFAULT_COMMIT_LIMITS)?))
+    fn engine_at(path: &Path) -> Result<Arc<Engine>> {
+        Ok(Arc::new(Engine::open_in_format(path, DEFAULT_COMMIT_LIMITS, LEASE_LEDGER_FORMAT)?))
     }
 
     pub fn read(&self) -> Result<Record<LeaseLedger>> {
         self.engine.run(
-            || self.open_engine(),
+            || Self::engine_at(&self.path),
             |engine| match engine.snapshot()?.get(&LEASE_LEDGER, &RecordKey::new())? {
                 Some(record) => Ok(record),
                 None => Ok(Record { version: RecordVersion::ABSENT, value: LeaseLedger::GENESIS }),
@@ -126,7 +127,7 @@ impl LeaseLedgerStore {
         let mut set = WriteSet::new();
         set.put_if(&LEASE_LEDGER, &RecordKey::new(), expected, ledger)?;
         self.engine.run(
-            || self.open_engine(),
+            || Self::engine_at(&self.path),
             |engine| engine.submit(set)?.wait_within(LEDGER_COMMIT_WAIT),
         )
     }

@@ -56,6 +56,13 @@ def patch_declaration():
 
 
 class VendorPinTests(unittest.TestCase):
+    def test_patched_files_match_their_declared_hashes(self):
+        declared = {f"{crate['name']}/{path}": value for crate in pins.load_pins(pins.PINS_PATH)
+                    for path, value in crate.get('patched_files', {}).items()}
+        self.assertGreater(len(declared), 0)
+        actual = {path: pins.sha256((pins.VENDOR_ROOT / path).read_bytes()) for path in declared}
+        self.assertEqual({}, {path: value for path, value in actual.items() if value != declared[path]})
+
     def test_empty_pin_set_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'PINS.toml'

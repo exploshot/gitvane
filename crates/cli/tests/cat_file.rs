@@ -36,6 +36,24 @@ fn cat_file_reports_unknown_object_and_requires_one_mode() {
 }
 
 #[test]
+fn cat_file_batch_reads_a_path_with_a_control_character() {
+    let fixture = common::repository();
+    common::commit_file(&fixture, "tab\tname", "body");
+    let blob = fixture.repo.blob(b"body").unwrap();
+    let mut child = common::gv_command(&fixture.path, ["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child.stdin.take().unwrap().write_all(b"HEAD:tab\tname\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, format!("{blob} blob 4\nbody\n").into_bytes());
+}
+
+#[test]
 fn cat_file_batch_answers_every_name_from_standard_input() {
     let fixture = common::repository();
     let bytes = [0_u8, 159, b'\n', 7];

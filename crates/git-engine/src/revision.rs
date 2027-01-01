@@ -17,10 +17,17 @@ pub(crate) fn revparse_checked<'repo>(
     repo: &'repo git2::Repository,
     revision: &str,
 ) -> Result<git2::Object<'repo>, Error> {
-    if revision.is_empty()
-        || revision.len() > MAX_REVISION_BYTES
-        || revision.chars().any(char::is_control)
-    {
+    if revision.chars().any(char::is_control) {
+        return Err(Error::RevisionInvalid { revision: revision.to_owned() });
+    }
+    revparse_named(repo, revision)
+}
+
+pub(crate) fn revparse_named<'repo>(
+    repo: &'repo git2::Repository,
+    revision: &str,
+) -> Result<git2::Object<'repo>, Error> {
+    if revision.is_empty() || revision.len() > MAX_REVISION_BYTES || revision.contains('\0') {
         return Err(Error::RevisionInvalid { revision: revision.to_owned() });
     }
     repo.revparse_single(revision).map_err(|error| match error.code() {

@@ -6,7 +6,7 @@ use shared_errors::Error;
 
 use crate::file_inspection::{LARGE_FILE, MAX_FILE_BYTES, refused};
 use crate::repository::{git_err, open_repository};
-use crate::revision::revparse_checked;
+use crate::revision::{revparse_checked, revparse_named};
 use crate::tree_search::collect_entries;
 
 const OPERATION: &str = "object_inspection";
@@ -36,7 +36,7 @@ fn batch_failure(error: io::Error) -> Error {
 
 fn write_record(repo: &Repository, name: &[u8], sink: &mut impl Write) -> Result<(), Error> {
     let found = match std::str::from_utf8(name) {
-        Ok(name) => revparse_checked(repo, name),
+        Ok(name) => revparse_named(repo, name),
         Err(_) => {
             Err(Error::RevisionInvalid { revision: String::from_utf8_lossy(name).into_owned() })
         }

@@ -10,6 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Command;
@@ -52,6 +53,7 @@ const FIRST_OUTPUT_DEADLINE: Duration = GUEST_TASK_DEADLINE
     .saturating_add(FIRST_OUTPUT_HOST_GRACE);
 const GUEST_IO_BYTES: usize = 1024 * 1024;
 const GUEST_IO_MODE: u32 = 0o644;
+const PERMISSION_BITS: u32 = 0o777;
 const GUEST_IO_CONTENT_BYTE: u8 = b'Z';
 const GUEST_TRUE_PROGRAM: &str = "/bin/true";
 const GUEST_PYTHON_PROGRAM: &str = "/bin/python3";
@@ -1394,14 +1396,17 @@ impl SessionCycle for MicroVmCycle {
                     let times: GuestIoTimes = serde_json::from_slice(&io_result.stdout)
                         .map_err(|_| MeasurementError::Invalid(GUEST_IO_INVALID))?;
                     let sample = guest_io_sample(times)?;
-                    let root =
-                        worktree.to_str().ok_or(MeasurementError::Invalid(HOST_IO_INVALID))?;
-                    let inspection = git_engine::inspect_working_file(root, &relative_io_path)?;
-                    if inspection.bytes.len() != GUEST_IO_BYTES
-                        || inspection.bytes.iter().any(|byte| *byte != GUEST_IO_CONTENT_BYTE)
-                        || inspection.mode != GUEST_IO_MODE
-                        || inspection.modified < host_start
-                        || inspection.modified > host_end
+                    let written = worktree.join(&relative_io_path);
+                    let invalid = |_| MeasurementError::Invalid(HOST_IO_INVALID);
+                    let metadata = std::fs::symlink_metadata(&written).map_err(invalid)?;
+                    let modified = metadata.modified().map_err(invalid)?;
+                    let bytes = std::fs::read(&written).map_err(invalid)?;
+                    if !metadata.is_file()
+                        || bytes.len() != GUEST_IO_BYTES
+                        || bytes.iter().any(|byte| *byte != GUEST_IO_CONTENT_BYTE)
+                        || metadata.permissions().mode() & PERMISSION_BITS != GUEST_IO_MODE
+                        || modified < host_start
+                        || modified > host_end
                     {
                         return Err(MeasurementError::Invalid(HOST_IO_INVALID));
                     }

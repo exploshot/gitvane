@@ -74,7 +74,7 @@ pub struct StagedPaths {
     pub added: Vec<String>,
 }
 
-pub fn staged_paths(folder: &str, keeps_conflicts: bool) -> Result<StagedPaths, Error> {
+pub fn staged_worktree_paths(folder: &str, keeps_conflicts: bool) -> Result<StagedPaths, Error> {
     let repo = open_repository(folder)?;
     let index = repo.index().map_err(|error| git_err(REMOVE_OPERATION, error))?;
     let mut options = StatusOptions::new();

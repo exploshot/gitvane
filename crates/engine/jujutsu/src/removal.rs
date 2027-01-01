@@ -243,7 +243,8 @@ impl JujutsuRepository {
         let (now, seen) = self.snapshot_by(locked, rules).await?;
         let changed = JujutsuComparison::without_renames(recorded, now).changed(checkpoint).await?;
         let mut names = unseen(seen);
-        names.extend(changed.into_iter().map(|file| file.summary.path));
+        let paths = changed.into_iter().map(|file| file.summary);
+        names.extend(paths.filter_map(|path| path.new_path.or(path.old_path)));
         Ok(names)
     }
 }

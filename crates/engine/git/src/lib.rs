@@ -567,7 +567,7 @@ pub use worktrees::{
     preview_worktree_removal_with_branch, prune_worktrees, prune_worktrees_keeping,
     remove_worktree_registration, remove_worktree_with_branch, require_removable_registration,
     set_worktree_lock, settle_staged_worktree_removal, stage_worktree_removal,
-    stage_worktree_removal_with_branch, staged_paths, validate_worktree_state_paths,
+    stage_worktree_removal_with_branch, staged_worktree_paths, validate_worktree_state_paths,
 };
 
 mod history_stream;

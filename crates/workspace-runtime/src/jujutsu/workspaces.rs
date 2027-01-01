@@ -248,7 +248,7 @@ impl Target<'_> {
 }
 
 fn require_nothing_staged(folder: &str, conflicted: bool) -> Result<Vec<String>, Error> {
-    let staged = engine_git::staged_paths(folder, conflicted)?;
+    let staged = engine_git::staged_worktree_paths(folder, conflicted)?;
     if staged.only_staged.is_empty() {
         return Ok(staged.added);
     }

@@ -9,7 +9,6 @@ use jj_lib::ref_name::WorkspaceNameBuf;
 use jj_lib::repo::Repo as _;
 use jj_lib::working_copy::{LockedWorkingCopy, SnapshotStats, WorkingCopy as _};
 use jj_lib::workspace::{WorkingCopyFreshness, Workspace};
-use jj_lib::workspace_store::WorkspaceStore as _;
 use shared_errors::{Error, JujutsuRefusal, WorktreeAddRefusal};
 
 use crate::bookmarks::{JujutsuBookmarkChange, export_references};

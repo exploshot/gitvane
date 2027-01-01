@@ -42,7 +42,7 @@ class WorkflowRunnerTests(unittest.TestCase):
                               [(['main'], None), (None, ['v*'])], path.name)
             self.assertNotIn('secrets.', str(workflow.get('env')), path.name)
             jobs += [(path.name, name, job) for name, job in workflow['jobs'].items()]
-        self.assertEqual(len(jobs), 11)
+        self.assertEqual(len(jobs), 13)
         self.assertEqual([name for _, name, job in jobs if job['runs-on'] != ['arc-gitvane']], [])
         self.assertEqual([name for _, name, job in jobs if 'secrets.' in str(job) and 'environment' not in job], [])
 
@@ -107,17 +107,24 @@ class WorkflowRunnerTests(unittest.TestCase):
                    for name in entry.get('packages', '').split()]
         self.assertEqual(sorted(checked), sorted(packages))
 
-    def test_release_parts_start_together_on_the_engine_that_builds_them(self):
-        job = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())['jobs']['bundle']
-        self.assertNotIn('max-parallel', job['strategy'])
-        self.assertEqual(job['env']['DAGGER_PLATFORM'], '${{ matrix.platform }}')
-        entries = job['strategy']['matrix']['include']
-        self.assertEqual(len(entries), 3)
-        placed = {part: entry['platform'] for entry in entries for part in entry['parts'].split()}
-        self.assertEqual(sum(len(entry['parts'].split()) for entry in entries), len(placed))
-        self.assertEqual(set(placed), set(job['outputs']))
+    def test_release_parts_are_placed_on_the_engine_that_builds_them_natively(self):
+        jobs = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())['jobs']
+        parts = {name: jobs[name] for name in ('bundle', 'linux-app', 'daemons-x86')}
+        placed = {}
+        for name, job in parts.items():
+            self.assertNotIn('max-parallel', job['strategy'])
+            self.assertEqual(job['env']['DAGGER_PLATFORM'], '${{ matrix.platform }}')
+            entries = job['strategy']['matrix']['include']
+            built = {part: entry['platform'] for entry in entries for part in entry['parts'].split()}
+            self.assertEqual(set(built), set(job['outputs']), name)
+            self.assertFalse(set(built) & set(placed), name)
+            placed.update(built)
         self.assertEqual(placed, {'macos-app': 'linux/amd64', 'linux-app': 'linux/amd64',
-                                  'macos-daemons': 'linux/arm64', 'linux-cli': 'linux/arm64'})
+                                  'macos-daemons-x86_64': 'linux/amd64',
+                                  'macos-daemons-aarch64': 'linux/arm64', 'linux-cli': 'linux/arm64'})
+        self.assertEqual([parts[name].get('needs') for name in parts], [None, None, ['linux-app']])
+        for joined in ('macos', 'linux'):
+            self.assertEqual(jobs[joined]['needs'], list(parts))
 
     def test_only_the_outside_checks_ask_for_the_longer_time(self):
         callers = [ROOT / 'Makefile', ROOT / 'tools/ci/gate.py', *sorted(WORKFLOWS.glob('*.yml'))]

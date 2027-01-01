@@ -34,7 +34,7 @@ class LinuxPackageTests(unittest.TestCase):
 
     def test_the_release_joins_the_daemon_it_already_built(self):
         workflow = (ROOT / '.github/workflows/desktop-bundles.yml').read_text()
-        self.assertIn('DAEMONS_DIGEST: ${{ needs.bundle.outputs.macos-daemons }}', workflow)
+        self.assertIn('DAEMONS_DIGEST: ${{ needs.daemons-x86.outputs.macos-daemons-x86_64 }}', workflow)
         self.assertIn('GPUI_BUNDLE_CLI=dist/gpui-bundle-linux-cli '
                       'GPUI_BUNDLE_DAEMONS=dist/gpui-bundle-macos-daemons', workflow)
         self.assertIn('daemon = daemons.directory(MUSL_TARGET_X86_64)', self.deb)

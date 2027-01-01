@@ -5,13 +5,14 @@
 `dist/gpui-bundle-<target>`; `.github/workflows/desktop-bundles.yml` runs both
 on the configured self-hosted runner and can draft a release (tag ref, `publish` input).
 
-The workflow builds the four parts in three jobs that start together:
-`macos-app` (app, `gv`, macOS daemon) and `linux-app` (app, `cloud-hypervisor`,
-`virtiofsd`) each on a `linux/amd64` lease, and `macos-daemons` (Linux daemon
-bundles) then `linux-cli` (static `gv` and `gitvane-structural-helper`) one
-after the other on the `linux/arm64` engine, each with its own lease. The two
-arm64 parts share a job so that neither holds a runner while it waits for that
-engine.
+The workflow builds five parts. Three jobs start together: `macos-app` (app,
+`gv`, macOS daemon) and `linux-app` (app, `cloud-hypervisor`, `virtiofsd`) each
+on a `linux/amd64` lease, and `macos-daemons-aarch64` then `linux-cli` (static
+`gv` and `gitvane-structural-helper`) one after the other on the `linux/arm64`
+engine, each with its own lease. `macos-daemons-x86_64` follows `linux-app` and
+takes its `linux/amd64` slot. Each daemon part builds its target natively;
+`make gpui-bundle GPUI_BUNDLE_TARGET=macos-daemons` still builds both in one
+call. The `macos` job copies the aarch64 bundle into the x86_64 part.
 
 The `macos` and `linux` jobs run on `linux/amd64`, fetch their parts by
 manifest digest and check their source revision. `macos` assembles and signs,

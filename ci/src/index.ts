@@ -2036,12 +2036,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async gpuiMacosDaemons(@argument({ ignore: SOURCE_IGNORE }) source: Directory, sourceRevision: string): Promise<Directory> {
+  async gpuiMacosDaemons(@argument({ ignore: SOURCE_IGNORE }) source: Directory, sourceRevision: string, target: string = ''): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.gpuiMacosDaemonsBody(source, sourceRevision)
+    return this.gpuiMacosDaemonsBody(source, sourceRevision, target)
   }
 
-  private async gpuiMacosDaemonsBody(source: Directory, sourceRevision: string): Promise<Directory> {
+  private async gpuiMacosDaemonsBody(source: Directory, sourceRevision: string, target: string = ''): Promise<Directory> {
     this.requireSourceRevision(sourceRevision)
     const artifacts = await this.nativeDaemonProbeArtifacts(source, await this.nativeMuslTarget(), sourceRevision)
     let daemons = dag.directory()
@@ -2050,8 +2050,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withNewFile(MACOS_DAEMON_PROBE_PLATFORM, `${await dag.defaultPlatform()}\n`)
       .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
     await timedStep(DAEMON_PROBE_STEP, () => daemons.sync())
-    for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
-      if (daemonTarget === DAEMON_MACOS_TARGET) continue
+    const targets = target === '' ? MACOS_PACKAGE_DAEMON_TARGETS.filter((known) => known !== DAEMON_MACOS_TARGET) : [target]
+    for (const daemonTarget of targets) {
       daemons = daemons.withDirectory(daemonTarget, await this.daemonBuildBody(source, daemonTarget, undefined, sourceRevision))
     }
     return daemons

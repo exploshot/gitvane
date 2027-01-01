@@ -32,27 +32,24 @@ jobs:
     name: GPUI ${{ matrix.parts }}
     runs-on: [arc-gitvane]
     outputs:
-      linux-app: ${{ steps.store.outputs.linux-app }}
       linux-cli: ${{ steps.store.outputs.linux-cli }}
       macos-app: ${{ steps.store.outputs.macos-app }}
-      macos-daemons: ${{ steps.store.outputs.macos-daemons }}
+      macos-daemons-aarch64: ${{ steps.store.outputs.macos-daemons-aarch64 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - parts: macos-app
             platform: linux/amd64
-          - parts: linux-app
-            platform: linux/amd64
-          - parts: macos-daemons linux-cli
+          - parts: macos-daemons-aarch64 linux-cli
             platform: linux/arm64
     timeout-minutes: 30
     environment: ci
-    env:
+    env: &part-env
       DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
       DAGGER_PLATFORM: ${{ matrix.platform }}
       GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
-    steps:
+    steps: &part-steps
       - &checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -61,7 +58,7 @@ jobs:
       - name: Join tailnet
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}"
 
       - &install-dagger
         name: Install Dagger
@@ -131,9 +128,41 @@ jobs:
         if: always()
         run: python3 tools/ci/tailnet_ci.py stop
 
+  linux-app:
+    name: GPUI ${{ matrix.parts }}
+    runs-on: [arc-gitvane]
+    outputs:
+      linux-app: ${{ steps.store.outputs.linux-app }}
+    strategy:
+      matrix:
+        include:
+          - parts: linux-app
+            platform: linux/amd64
+    timeout-minutes: 30
+    environment: ci
+    env: *part-env
+    steps: *part-steps
+
+  daemons-x86:
+    name: GPUI ${{ matrix.parts }}
+    needs: [linux-app]
+    if: ${{ !cancelled() }}
+    runs-on: [arc-gitvane]
+    outputs:
+      macos-daemons-x86_64: ${{ steps.store.outputs.macos-daemons-x86_64 }}
+    strategy:
+      matrix:
+        include:
+          - parts: macos-daemons-x86_64
+            platform: linux/amd64
+    timeout-minutes: 30
+    environment: ci
+    env: *part-env
+    steps: *part-steps
+
   macos:
     name: GPUI macos
-    needs: [bundle]
+    needs: [bundle, linux-app, daemons-x86]
     if: ${{ !cancelled() }}
     runs-on: [arc-gitvane]
     outputs:
@@ -158,12 +187,16 @@ jobs:
           https_proxy: http://127.0.0.1:1055
           no_proxy: ''
           APP_DIGEST: ${{ needs.bundle.outputs.macos-app }}
-          DAEMONS_DIGEST: ${{ needs.bundle.outputs.macos-daemons }}
+          DAEMONS_DIGEST: ${{ needs.daemons-x86.outputs.macos-daemons-x86_64 }}
+          AARCH64_DIGEST: ${{ needs.bundle.outputs.macos-daemons-aarch64 }}
         run: |
           set -euo pipefail
-          test -n "$APP_DIGEST" && test -n "$DAEMONS_DIGEST" || { echo '::error::a macOS part was not built' >&2; exit 1; }
+          test -n "$APP_DIGEST" && test -n "$DAEMONS_DIGEST" && test -n "$AARCH64_DIGEST" || { echo '::error::a macOS part was not built' >&2; exit 1; }
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$APP_DIGEST" --directory dist/gpui-bundle-macos-app
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$DAEMONS_DIGEST" --directory dist/gpui-bundle-macos-daemons
+          python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$AARCH64_DIGEST" --directory dist/gpui-bundle-macos-daemons-aarch64
+          test "$(cat dist/gpui-bundle-macos-daemons-aarch64/source-revision.txt)" = "$GITHUB_SHA"
+          cp -Rp dist/gpui-bundle-macos-daemons-aarch64/aarch64-unknown-linux-musl dist/gpui-bundle-macos-daemons/
 
       - *prepare-lease
 
@@ -194,7 +227,7 @@ jobs:
 
   linux:
     name: GPUI linux
-    needs: [bundle]
+    needs: [bundle, linux-app, daemons-x86]
     if: ${{ !cancelled() }}
     runs-on: [arc-gitvane]
     outputs:
@@ -218,9 +251,9 @@ jobs:
         env:
           https_proxy: http://127.0.0.1:1055
           no_proxy: ''
-          APP_DIGEST: ${{ needs.bundle.outputs.linux-app }}
+          APP_DIGEST: ${{ needs.linux-app.outputs.linux-app }}
           CLI_DIGEST: ${{ needs.bundle.outputs.linux-cli }}
-          DAEMONS_DIGEST: ${{ needs.bundle.outputs.macos-daemons }}
+          DAEMONS_DIGEST: ${{ needs.daemons-x86.outputs.macos-daemons-x86_64 }}
         run: |
           set -euo pipefail
           test -n "$APP_DIGEST" && test -n "$CLI_DIGEST" && test -n "$DAEMONS_DIGEST" || { echo '::error::a Linux part was not built' >&2; exit 1; }

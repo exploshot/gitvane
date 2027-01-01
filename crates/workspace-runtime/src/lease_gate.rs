@@ -294,7 +294,7 @@ impl MutationAdmission for LeaseMutationAdmission {
         operation: &MutationOperation,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         if !operation.keeps_jujutsu_state() {
-            engine_git::require_without_jujutsu(admission.canonical(), admission.common())?;
+            admission.require_without_jujutsu()?;
         }
         let Some(branch_name) = operation.cleanup_branch_name() else {
             let target = reservation_target(&admission, operation)?;

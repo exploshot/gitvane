@@ -501,7 +501,7 @@ impl GraphPageSession {
             checkpoint()?;
             ordered
         };
-        let mut layout = crate::layout_commits(&nodes, pinned_sha);
+        let mut layout = engine_shared::layout_commits(&nodes, pinned_sha);
         let mut layout_bytes = layout.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
         if log_graph {
             resident_bytes += nodes.len() * std::mem::size_of::<bool>();
@@ -522,7 +522,7 @@ impl GraphPageSession {
                 }
             }
             truncation = Some(GraphTruncation::ResponseSizeBudgetExhausted);
-            layout = crate::layout_commits(&nodes, pinned_sha);
+            layout = engine_shared::layout_commits(&nodes, pinned_sha);
             layout_bytes = layout.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
         }
         resident_bytes += layout_bytes.iter().sum::<usize>();

@@ -667,7 +667,7 @@ fn pin_membership(
 fn reindex_pin(job: &PinLayoutJob, admission: &HistoryAdmission) -> Result<()> {
     let members = pin_membership(job, admission)?;
     let resumed = store::get_pinned_layout_coverage(&job.db, &job.key, &job.token, &job.pin)?;
-    let mut layout = engine_git::IncrementalGraphLayout::with_pin(
+    let mut layout = engine_shared::IncrementalGraphLayout::with_pin(
         members.contains(&job.pin).then_some(job.pin.as_str()),
     );
     let mut start = 0;
@@ -931,7 +931,7 @@ fn index_snapshot(
         let mut nodes = Vec::new();
         let mut rows = Vec::new();
         let mut resolved_edges = Vec::new();
-        let mut graph = engine_git::IncrementalGraphLayout::default();
+        let mut graph = engine_shared::IncrementalGraphLayout::default();
         let mut membership = None;
         let population = engine_git::stream_commit_history_from_cache(
             &snapshot,
@@ -1106,9 +1106,10 @@ fn index_snapshot(
     let resumed = initialized.indexed_count;
     let cached_nodes = store::get_repository_indexed_commit_nodes(&db, &worker_key)?;
     let initial_activity_coverage = activity_coverage;
-    let mut layout = engine_git::IncrementalGraphLayout::default();
-    let mut pinned_layout =
-        preferred_pin.as_deref().map(|pin| engine_git::IncrementalGraphLayout::with_pin(Some(pin)));
+    let mut layout = engine_shared::IncrementalGraphLayout::default();
+    let mut pinned_layout = preferred_pin
+        .as_deref()
+        .map(|pin| engine_shared::IncrementalGraphLayout::with_pin(Some(pin)));
     let streamed_count = engine_git::stream_commit_history_from_cache(
         &snapshot,
         &cached_nodes,

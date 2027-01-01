@@ -351,7 +351,9 @@ fn repository_status_in(
     let entries = status_entries(repo, &untracked_mode, true, checkpoint)?;
     walk_record::remember(repo, outside, &entries)?;
     let jujutsu = match repo.workdir() {
-        Some(workdir) => crate::jujutsu_manages(workdir, repo.commondir())?,
+        Some(workdir) => {
+            engine_shared::jujutsu_manages(workdir, repo.commondir(), crate::tracked_jujutsu_paths)?
+        }
         None => false,
     };
     Ok(RepositoryStatus { head, head_sha, detached, merge_state, jujutsu, lore: false, entries })

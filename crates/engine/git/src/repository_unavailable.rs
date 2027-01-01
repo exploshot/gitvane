@@ -1,39 +1,12 @@
 use std::path::Path;
 
-use shared_errors::{Error, ForeignRepositoryKind};
 use shared_types::RepositoryUnavailableReason;
 
-use crate::jujutsu::JUJUTSU_DIRECTORY;
-
-const FOREIGN_CONTROL_DIRECTORIES: [(&str, ForeignRepositoryKind); 3] = [
-    (".lore", ForeignRepositoryKind::Lore),
-    (".urc", ForeignRepositoryKind::Lore),
-    (JUJUTSU_DIRECTORY, ForeignRepositoryKind::Jujutsu),
-];
 const GIT_DIRECTORY: &str = ".git";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir:";
 const HEAD_FILE: &str = "HEAD";
 const COMMON_DIRECTORY_FILE: &str = "commondir";
 const MAX_COMMON_DIRECTORY_BYTES: u64 = 4_096;
-
-pub fn explain_missing_repository(error: Error) -> Error {
-    let Error::RepositoryNotFound { path } = error else {
-        return error;
-    };
-    let Ok(resolved) = path.canonicalize() else {
-        return Error::RepositoryNotFound { path };
-    };
-    let foreign = resolved.ancestors().find_map(|folder| {
-        FOREIGN_CONTROL_DIRECTORIES
-            .iter()
-            .find(|(directory, _)| folder.join(directory).is_dir())
-            .map(|(_, kind)| (folder.to_path_buf(), *kind))
-    });
-    match foreign {
-        Some((path, kind)) => Error::UnsupportedRepository { path, kind },
-        None => Error::RepositoryNotFound { path },
-    }
-}
 
 pub fn git_directory_unavailable_reason(path: &Path) -> Option<RepositoryUnavailableReason> {
     match std::fs::metadata(path) {

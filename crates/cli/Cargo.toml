@@ -24,6 +24,7 @@ dependency-insights = { workspace = true }
 unicode-width = { workspace = true }
 getrandom = { workspace = true }
 engine-git = { workspace = true }
+engine-shared = { workspace = true }
 git2 = { workspace = true, optional = true, features = ["vendored-openssl"] }
 openssl = { workspace = true, optional = true, features = ["vendored"] }
 gitvane-core = { workspace = true }

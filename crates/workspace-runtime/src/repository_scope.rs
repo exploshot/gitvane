@@ -561,7 +561,7 @@ impl RepositoryScope {
         })?;
         let endpoint = parse_repository_endpoint(text)?;
         let granted_common = match engine_git::repository_identity(text)
-            .map_err(engine_git::explain_missing_repository)
+            .map_err(engine_shared::explain_missing_repository)
         {
             Ok(common) => Some(common),
             Err(shared_errors::Error::UnsupportedRepository {
@@ -1246,6 +1246,13 @@ impl RepositoryAdmission {
     pub fn common(&self) -> &Path {
         self.metadata.common()
     }
+    pub(crate) fn require_without_jujutsu(&self) -> shared_errors::Result<()> {
+        engine_shared::require_without_jujutsu(
+            self.canonical(),
+            self.common(),
+            engine_git::tracked_jujutsu_paths,
+        )
+    }
     pub fn gitdir(&self) -> &Path {
         self.metadata.gitdir()
     }
@@ -1323,7 +1330,7 @@ impl RepositoryScope {
                 pinned.clone()
             }
             _ => engine_git::repository_metadata(text)
-                .map_err(engine_git::explain_missing_repository)
+                .map_err(engine_shared::explain_missing_repository)
                 .map_err(|error| unavailable_at(error, path))?,
         };
         #[cfg(unix)]

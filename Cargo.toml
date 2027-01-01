@@ -5,6 +5,7 @@ members = [
     "crates/shared-errors",
     "crates/shared-types",
     "crates/webview-wire",
+    "crates/engine/shared",
     "crates/engine/git",
     "crates/gitvane-core",
     "crates/review-analysis",
@@ -66,6 +67,7 @@ shared-errors = { path = "crates/shared-errors" }
 shared-types = { path = "crates/shared-types" }
 webview-wire = { path = "crates/webview-wire" }
 engine-git = { path = "crates/engine/git" }
+engine-shared = { path = "crates/engine/shared" }
 engine-lore = { path = "crates/engine/lore" }
 gitvane-cli = { path = "crates/cli" }
 gitvane-core = { path = "crates/gitvane-core" }

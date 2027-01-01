@@ -16,7 +16,7 @@ const LOCALE_ROOTS: [&str; 3] = ["locales", "../cli/locales", "../gitvane-gpui/l
 const NOTES_FILE: &str = "locales/errors/de.ftl";
 const WORD_FILES: [&str; 2] = ["locales/words/de.ftl", "locales/words/en.ftl"];
 const FEWEST_NOTES: usize = 800;
-const SENTENCE_SOURCES: [&str; 16] = [
+const SENTENCE_SOURCES: [&str; 17] = [
     "agent-mcp",
     "agents",
     "cli",
@@ -25,6 +25,7 @@ const SENTENCE_SOURCES: [&str; 16] = [
     "daemon-binding",
     "dependency-insights",
     "engine/git",
+    "engine/shared",
     "gitvane-core",
     "gitvane-gpui",
     "providers",

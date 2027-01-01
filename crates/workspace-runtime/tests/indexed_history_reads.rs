@@ -330,7 +330,7 @@ async fn pin_change_relayouts_before_serving_any_chunk() {
         .into_commit_range()
         .expect("range");
     assert_eq!(first.layout.len() + second.layout.len(), COMMITS);
-    let expected = engine_git::layout_commits(&initial.nodes, Some(&pin));
+    let expected = engine_shared::layout_commits(&initial.nodes, Some(&pin));
     assert_eq!(expected.len(), COMMITS);
     assert_eq!(first.layout.into_iter().chain(second.layout).collect::<Vec<_>>(), expected);
 }

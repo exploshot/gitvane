@@ -60,7 +60,6 @@ mod external_filter;
 mod file_inspection;
 mod git_directory_case;
 mod git_environment;
-mod graph_layout;
 mod graph_pages;
 pub mod history_blob_headers;
 mod history_edit;
@@ -69,11 +68,10 @@ mod history_reorder;
 mod history_search;
 mod http_settings;
 mod image_blob;
-mod incremental_graph_layout;
 mod init;
 mod jujutsu;
 mod name_rev;
-pub use jujutsu::{jujutsu_manages, require_without_jujutsu};
+pub use jujutsu::tracked_jujutsu_paths;
 mod lfs_endpoint;
 mod lfs_fetch;
 mod lfs_fill;
@@ -300,7 +298,6 @@ pub use file_inspection::{
 pub use git_environment::{
     GitEnvironmentPolicy, remove_repository_location, with_process_limit, with_process_stop,
 };
-pub use graph_layout::{layout_commits, layout_streamed};
 pub use graph_pages::{
     GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,
     LogFilter, LogPageSelection, MAX_STREAMED_LOG_CURSOR_BYTES, StockLogOptions,
@@ -317,7 +314,6 @@ pub use http_settings::{ClientCertificate, ConnectionSettings, HttpSettings};
 pub use image_blob::{
     EXCALIDRAW_MIME, MAX_IMAGE_BLOB_BYTES, is_drawing_path, is_image_path, read_image_blob,
 };
-pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use lfs_endpoint::{LfsEndpointSource, lfs_endpoint_source, remote_workspace_lfs_endpoint};
 pub use lfs_fetch::{
     FailedObjects, LeftPointer, LfsFile, LfsLock, LfsObjectSource, configure_lfs_objects,
@@ -458,9 +454,7 @@ pub use repository_insights::{
 };
 pub use repository_instance::repository_instance_id;
 pub use repository_paths::{RepositoryPathQuery, repository_path_of};
-pub use repository_unavailable::{
-    explain_missing_repository, git_directory_unavailable_reason, repository_unavailable_reason,
-};
+pub use repository_unavailable::{git_directory_unavailable_reason, repository_unavailable_reason};
 pub use reset::{reset_branch, reset_hard_consequence, reset_holder};
 pub use revert::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,

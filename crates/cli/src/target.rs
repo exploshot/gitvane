@@ -1264,12 +1264,12 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
         Some(path) => {
             let selected = canonicalized_repository_path(path, path.canonicalize())?;
             let root = engine_git::discover_repository_root(&selected, false)
-                .map_err(engine_git::explain_missing_repository)?;
+                .map_err(engine_shared::explain_missing_repository)?;
             Ok((root, selected, current))
         }
         None => {
             let root = engine_git::discover_repository_root(&current, true)
-                .map_err(engine_git::explain_missing_repository)?;
+                .map_err(engine_shared::explain_missing_repository)?;
             let invocation =
                 if current.starts_with(&root) { current.clone() } else { root.clone() };
             Ok((root, invocation, current))

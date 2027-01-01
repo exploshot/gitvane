@@ -20,6 +20,7 @@ path = "tests/fixtures/e2e_fixtures.rs"
 test = false
 
 [dependencies]
+engine-shared = { workspace = true }
 base64 = { workspace = true }
 getrandom = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }

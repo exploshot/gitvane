@@ -1,4 +1,4 @@
-use engine_git::layout_commits;
+use engine_shared::layout_commits;
 use shared_types::{CommitNode, GraphLayoutEdge, Signature};
 
 const TS_CASES: [&str; 5] = ["empty", "linear", "fork_merge", "missing_parent", "truncated_tips"];

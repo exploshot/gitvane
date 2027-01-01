@@ -18,6 +18,6 @@ pub fn validate_pinned_sha(pinned_sha: Option<&str>) -> Result<(), Error> {
 }
 
 pub fn commit_graph(nodes: Arc<Vec<CommitNode>>, pinned_sha: Option<&str>) -> CommitGraph {
-    let layout = engine_git::layout_commits(&nodes, pinned_sha);
+    let layout = engine_shared::layout_commits(&nodes, pinned_sha);
     CommitGraph { nodes, layout }
 }

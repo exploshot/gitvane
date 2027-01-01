@@ -1,4 +1,4 @@
-use engine_git::{IncrementalGraphLayout, layout_commits};
+use engine_shared::{IncrementalGraphLayout, layout_commits};
 use shared_types::{CommitNode, Signature};
 use std::collections::HashSet;
 

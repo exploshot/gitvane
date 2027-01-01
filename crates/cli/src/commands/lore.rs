@@ -8,9 +8,10 @@ use crate::views;
 use shared_errors::Error;
 use shared_types::{DiffFile, GraphPageRequest, RepositoryStatus};
 use std::collections::HashMap;
-use workspace_runtime::lore::LoreRepository;
+use workspace_runtime::lore::{LoreRepository, MAX_PAGE_REVISIONS};
 use workspace_runtime::reads::ReadOperation;
 
+const GIT_DIR_ENV: &str = "GIT_DIR";
 const LOG_COMMAND: &str = "log";
 const SHOW_COMMAND: &str = "show";
 const STATUS_COMMAND: &str = "status";
@@ -22,14 +23,12 @@ pub fn repository(global: &GlobalArgs) -> Option<LoreRepository> {
     if global.remote.is_some() {
         return None;
     }
-    let (start, honor_environment) = match &global.repo {
-        Some(path) => (path.clone(), false),
-        None => (std::env::current_dir().ok()?, true),
+    let start = match &global.repo {
+        Some(path) => path.clone(),
+        None if std::env::var_os(GIT_DIR_ENV).is_some() => return None,
+        None => std::env::current_dir().ok()?,
     };
-    let error = engine_git::discover_repository_root(&start, honor_environment)
-        .map_err(engine_git::explain_missing_repository)
-        .err()?;
-    LoreRepository::named_by(&error)
+    LoreRepository::containing(&start.canonicalize().ok()?)
 }
 
 pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Failure> {
@@ -61,7 +60,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
         } if refs.is_empty() && paths.is_empty() => {
             let limit = match limit {
                 Some(limit) => *limit,
-                None => engine_git::GraphPageLimits::default().max_page_nodes,
+                None => MAX_PAGE_REVISIONS,
             };
             let request = GraphPageRequest {
                 seed_filter: None,

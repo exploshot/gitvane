@@ -337,7 +337,7 @@ impl GraphPageStore {
                 .and_then(|row| row.checked_add(1))
                 .ok_or_else(|| invalid("log cursor overflow"))?;
             let next_sha = oids.get(end).map(Oid::to_string);
-            let (candidate, next_lanes) = crate::graph_layout::layout_streamed(
+            let (candidate, next_lanes) = engine_shared::layout_streamed(
                 &nodes[..end],
                 next_sha.as_deref(),
                 position.index,

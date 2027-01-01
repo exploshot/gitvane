@@ -293,7 +293,7 @@ where
             let fetch_publication = std::cell::RefCell::new(None);
             external_checkpoint(engine_git::TransportCheckpointPhase::BeforeDispatch)?;
             if !operation.keeps_jujutsu_state()? {
-                engine_git::require_without_jujutsu(admission.canonical(), admission.common())?;
+                admission.require_without_jujutsu()?;
             }
             let path = admission
                 .canonical()

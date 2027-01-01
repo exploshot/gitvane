@@ -12,6 +12,7 @@ use shared_types::{
 
 use crate::reads::{ReadOperation, ReadResult};
 
+pub const MAX_PAGE_REVISIONS: u32 = engine_lore::MAX_HISTORY_REVISIONS as u32;
 const GIT_DIRECTORY: &str = ".git";
 const HEAD_REVISION: &str = "HEAD";
 const UNKNOWN_AUTHOR: &str = "Unknown author";
@@ -41,7 +42,7 @@ impl LoreRepository {
 
     pub fn containing(path: &Path) -> Option<Self> {
         let missing = Error::RepositoryNotFound { path: path.to_path_buf() };
-        let found = Self::named_by(&engine_git::explain_missing_repository(missing))?;
+        let found = Self::named_by(&engine_shared::explain_missing_repository(missing))?;
         let inside_git = path.ancestors().any(|folder| folder.join(GIT_DIRECTORY).exists());
         (!inside_git).then_some(found)
     }
@@ -166,7 +167,7 @@ impl LoreRepository {
         }
         let has_more = !history.awaited.is_empty();
         let nodes: Vec<_> = history.revisions.into_iter().map(commit_node).collect();
-        let (layout, mut lanes) = engine_git::layout_streamed(&nodes, None, row, lanes);
+        let (layout, mut lanes) = engine_shared::layout_streamed(&nodes, None, row, lanes);
         while lanes.last().is_some_and(Option::is_none) {
             lanes.pop();
         }

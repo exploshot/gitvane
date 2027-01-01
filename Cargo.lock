@@ -2595,6 +2595,7 @@ dependencies = [
  "base64 0.22.1",
  "diesel",
  "encoding_rs",
+ "engine-shared",
  "flate2",
  "getrandom 0.3.4",
  "git2",
@@ -2642,6 +2643,15 @@ dependencies = [
  "shared-errors",
  "tempfile",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "engine-shared"
+version = "0.1.0"
+dependencies = [
+ "shared-errors",
+ "shared-types",
+ "tempfile",
 ]
 
 [[package]]
@@ -3390,6 +3400,7 @@ dependencies = [
  "daemon-binding",
  "dependency-insights",
  "engine-git",
+ "engine-shared",
  "getrandom 0.3.4",
  "git2",
  "gitvane-core",
@@ -12989,6 +13000,7 @@ dependencies = [
  "dependency-insights",
  "engine-git",
  "engine-lore",
+ "engine-shared",
  "futures-util",
  "getrandom 0.3.4",
  "git2",

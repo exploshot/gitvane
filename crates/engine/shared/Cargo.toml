@@ -1,0 +1,17 @@
+[package]
+name = "engine-shared"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "engine_shared"
+path = "src/lib.rs"
+test = false
+
+[dependencies]
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

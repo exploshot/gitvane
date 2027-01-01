@@ -1077,7 +1077,7 @@ pub fn branch_color_index(name: &str, default_branch: Option<&str>) -> usize {
 pub const GRAPH_COLUMN_COUNT: usize = 6;
 pub const GRAPH_MESSAGE_DEFAULT_PX: f32 = 360.0;
 pub const GRAPH_COLUMN_DEFAULT_PX: [f32; GRAPH_COLUMN_COUNT] =
-    [180.0, GRAPH_RAIL_WIDTH_PX, GRAPH_MESSAGE_DEFAULT_PX, 112.0, 64.0, 74.0];
+    [180.0, GRAPH_RAIL_WIDTH_PX, GRAPH_MESSAGE_DEFAULT_PX, 112.0, 72.0, 74.0];
 pub const GRAPH_COLUMN_MIN_PX: [f32; GRAPH_COLUMN_COUNT] =
     [140.0, GRAPH_RAIL_MIN_PX, 180.0, 80.0, 48.0, 56.0];
 pub const GRAPH_COLUMN_MAX_PX: [f32; GRAPH_COLUMN_COUNT] =

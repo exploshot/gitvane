@@ -44,13 +44,22 @@ pub fn panel_title(title: impl Into<SharedString>, extras: Vec<AnyElement>) -> A
         .w_full()
         .child(
             div()
-                .min_w_0()
+                .flex_none()
+                .max_w_full()
                 .truncate()
                 .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.into()),
         )
-        .child(layout::inline(layout::NORMAL).ml_auto().flex_none().children(extras))
+        .child(
+            layout::inline(layout::NORMAL)
+                .ml_auto()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .justify_end()
+                .children(extras),
+        )
         .into_any_element()
 }
 

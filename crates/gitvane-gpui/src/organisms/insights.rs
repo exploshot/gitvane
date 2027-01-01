@@ -5,13 +5,13 @@ use shared_types::repository_insights::ActivityGrouping;
 use texts::Caption;
 
 use crate::atoms::{
-    IconName, ScrollRegion, action_click, action_press, compact_tab, meta_text, pressable,
-    refresh_button, text_action,
+    IconName, ScrollRegion, action_click, action_press, compact_tab, info_hint, meta_text,
+    pressable, refresh_button, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR, INSIGHTS_CHURN_SELECTOR,
-    INSIGHTS_CI_SELECTOR, INSIGHTS_CI_SLOW_SELECTOR, INSIGHTS_CLEAR_ID,
+    INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_ABOUT_ID, INSIGHTS_CHURN_BARS_SELECTOR,
+    INSIGHTS_CHURN_SELECTOR, INSIGHTS_CI_SELECTOR, INSIGHTS_CI_SLOW_SELECTOR, INSIGHTS_CLEAR_ID,
     INSIGHTS_DEPENDENCIES_SELECTOR, INSIGHTS_LARGEST_SELECTOR, INSIGHTS_LOAD_MORE_ID,
     INSIGHTS_MATCHES_SELECTOR, INSIGHTS_PUNCH_SELECTOR, INSIGHTS_REFRESH_ID, INSIGHTS_SCROLL_ID,
     INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATE_SELECTOR, INSIGHTS_STATS_SELECTOR,
@@ -214,7 +214,8 @@ fn churn_panel(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
         vec![
             meta_text(ready.churn_summary.clone()).into_any_element(),
             churn_legend().into_any_element(),
-            meta_text(copy::INSIGHTS_MERGE_NOTE).into_any_element(),
+            info_hint(INSIGHTS_CHURN_ABOUT_ID, copy::INSIGHTS_CHURN, &[copy::INSIGHTS_MERGE_NOTE])
+                .into_any_element(),
         ]
     });
     dashboard_panel(

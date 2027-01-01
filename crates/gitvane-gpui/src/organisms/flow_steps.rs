@@ -127,10 +127,12 @@ fn versions(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
         let number = version.number;
         let key = number.to_string();
         layout::inline(layout::NORMAL)
+            .flex_wrap()
             .justify_between()
             .child(muted_text(copy::flow_version_summary(number, version.definition.nodes.len())))
             .child(
                 layout::inline(layout::NORMAL)
+                    .flex_wrap()
                     .child(link(
                         &key,
                         copy::FLOW_VERSION_VIEW.as_str(),

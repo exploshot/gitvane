@@ -11,21 +11,26 @@ use lore::repository::LoreVfsType;
 use lore_base::runtime::LORE_CONTEXT;
 use lore_revision::event::LoreErrorDetail;
 use lore_revision::interface::ExecutionContext;
+use lore_revision::lore::RepositoryId;
+use lore_revision::protocol::connect;
 use lore_revision::relay::EventDispatcher;
 use lore_revision::repository::status::LoreRepositoryStatusRevisionEventData;
-use lore_transport::{EnvironmentConfig, ProtocolError};
+use lore_transport::auth::oidc::discovery::discover;
+use lore_transport::{Connection, EnvironmentConfig, ProtocolError};
 use shared_errors::{Error, LoreRefusal, Result};
 
 use crate::calls::{OFF, ON, Seen, Session, failed, only_looking};
 use crate::format::require_known;
-use crate::paths::{require_free, require_no_link};
+use crate::paths::{require_free, require_no_git, require_no_git_inside, require_no_link};
 use crate::scan::{located, scanned};
 
-const CLONE_FOLDER_PREFIX: &str = ".gitvane-lore-";
 const CLONE_FOLDER: &str = "clone";
 const PATH_SEPARATOR: char = '/';
+const OTHER_BRANCH: &str = "the revision of the server belongs to another branch";
+const NO_WAITING_FOLDER: &str = "the folder for the unfinished clone does not lie beside the clone";
 
 pub(crate) struct Position {
+    id: String,
     branch: String,
     latest: String,
     number: u64,
@@ -47,6 +52,7 @@ impl Position {
             None
         };
         Self {
+            id: at.branch.to_string(),
             branch: at.branch_name.to_string(),
             latest: at.revision_local.to_string(),
             number: at.revision_local_number,
@@ -90,30 +96,41 @@ impl Position {
 }
 
 impl Session {
-    pub(crate) fn require_server(&self, root: &Path, server: &LoreServer) -> Result<()> {
-        let Some(named) = engine_lore::configured_server(root)? else {
+    pub(crate) fn require_server(
+        &self,
+        root: &Path,
+        server: &LoreServer,
+    ) -> Result<Arc<Connection>> {
+        let Some(url) = engine_lore::configured_server(root)? else {
             return Err(refused(LoreRefusal::NoServer, root.display().to_string()));
         };
-        let (named, asked) = (LoreAddress::parse(&named)?, server.checked()?);
+        let (named, asked) = (LoreAddress::parse(&url)?, server.checked()?);
         if named.url() != asked.url() {
             return Err(refused(LoreRefusal::HostNotConfirmed, named.host()));
         }
-        self.require_hosts(root, server)
+        let author = engine_lore::configured_author(root)?.filter(|_| server.token.is_none());
+        self.reach(root, &url, author.into_iter().collect(), server)
     }
 
-    fn require_hosts(&self, root: &Path, server: &LoreServer) -> Result<()> {
-        let address = server.checked()?;
-        let execution =
-            ExecutionContext::new_client(self.globals(root, String::new()), silent_dispatcher());
-        let asking = LORE_CONTEXT.scope(Arc::new(execution), environment(address.url()));
-        let environment = lore::runtime().block_on(asking).map_err(|error| {
-            let detail = LoreErrorDetail::from_error(&error);
-            failed(detail.error_code, &detail.message.to_string())
-        })?;
-        named_by(&environment)
-            .into_iter()
-            .filter(|(url, _)| !url.is_empty())
-            .try_for_each(|(url, signs_in)| server.require_named(url, signs_in))
+    fn reach(
+        &self,
+        root: &Path,
+        url: &str,
+        identity: String,
+        server: &LoreServer,
+    ) -> Result<Arc<Connection>> {
+        let mut globals = connected(self.globals(root, identity), server);
+        globals.validate().map_err(|error| refused(LoreRefusal::NotSignedIn, error.to_string()))?;
+        let identity = globals.identity.to_string();
+        let execution = ExecutionContext::new_client(globals, silent_dispatcher());
+        let reaching = LORE_CONTEXT.scope(Arc::new(execution), async {
+            require_hosts(&environment(url).await.map_err(unreached)?, server).await?;
+            let connection =
+                connect(url, &identity, RepositoryId::default()).await.map_err(unreached)?;
+            require_hosts(&connection.environment, server).await?;
+            Ok::<_, Error>(connection)
+        });
+        lore::runtime().block_on(reaching)
     }
 
     pub(crate) fn fetch(&self, root: &Path, server: &LoreServer) -> Result<LoreOutcome> {
@@ -144,6 +161,8 @@ impl Session {
             let (revision, _) = &arriving;
             self.prefetch(root, server, revision).await?;
             let planned = self.sync(root, server, revision, ON).await?;
+            require_branch(&planned, &at.id)?;
+            require_no_git(written(&planned).map(|(path, _)| path))?;
             require_out_of_the_way(&changed, &planned)?;
             require_no_link(root, written(&planned).map(|(path, _)| path))?;
             let added = written(&planned).filter(|(_, is_new)| *is_new).map(|(path, _)| path);
@@ -189,42 +208,49 @@ impl Session {
         &self,
         root: &Path,
         repository: &str,
+        waiting: &Path,
         server: &LoreServer,
     ) -> Result<LoreOutcome> {
         let taken = || refused(LoreRefusal::FolderTaken, root.display().to_string());
         let parent = root.parent().ok_or_else(taken)?;
         require_empty(root)?;
-        self.require_hosts(parent, server)?;
+        let folder = waiting.join(CLONE_FOLDER);
+        if waiting.parent() != Some(parent) || folder.exists() {
+            return Err(refused(LoreRefusal::Failed, NO_WAITING_FOLDER));
+        }
         let address = server.checked()?;
+        let connection = self.reach(parent, address.url(), String::new(), server)?;
         let args = lore::repository::LoreRepositoryCloneArgs {
             repository_url: format!("{}{PATH_SEPARATOR}{repository}", address.url()).into(),
             vfs: LoreVfsType::None,
             use_shared_store: LoreSharedStoreMode::Disabled,
             ..Default::default()
         };
-        let waiting = tempfile::Builder::new()
-            .prefix(CLONE_FOLDER_PREFIX)
-            .tempdir_in(parent)
-            .map_err(unwritten)?;
-        let folder = waiting.path().join(CLONE_FOLDER);
         self.run(&folder, String::new(), |globals, callback| {
             lore::repository::clone(connected(globals, server), args, callback)
         })?;
+        drop(connection);
         lore::runtime().block_on(self.settled(&folder))?;
         require_known(&folder)?;
         let cloned = self.run(&folder, String::new(), |globals, callback| {
             located(only_looking(globals), callback)
         })?;
         let at = found(cloned)?;
+        require_no_git_inside(&folder)?;
         std::fs::rename(&folder, root).map_err(|error| match error.kind() {
-            ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists => taken(),
+            ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists | ErrorKind::NotADirectory => {
+                taken()
+            }
             _ => unwritten(error),
         })?;
-        self.run(root, String::new(), |globals, callback| {
-            let args = lore::repository::LoreRepositoryUpdatePathArgs {};
-            lore::repository::repository_update_path(globals, args, callback)
-        })?;
-        lore::runtime().block_on(self.settled(root))?;
+        let lasting = Self::without_cancel();
+        lasting
+            .run(root, String::new(), |globals, callback| {
+                let args = lore::repository::LoreRepositoryUpdatePathArgs {};
+                lore::repository::repository_update_path(globals, args, callback)
+            })
+            .and_then(|_| lore::runtime().block_on(lasting.settled(root)))
+            .map_err(|error| refused(LoreRefusal::OutcomeUnknown, error.to_string()))?;
         Ok(LoreOutcome::Exchanged(at.exchanged(None)))
     }
 
@@ -280,6 +306,27 @@ async fn environment(url: &str) -> std::result::Result<EnvironmentConfig, Protoc
     protocol.environment(Weak::new(), address.as_str()).await?.get().await
 }
 
+fn unreached(error: ProtocolError) -> Error {
+    let detail = LoreErrorDetail::from_error(&error);
+    failed(detail.error_code, &detail.message.to_string())
+}
+
+async fn require_hosts(environment: &EnvironmentConfig, server: &LoreServer) -> Result<()> {
+    named_by(environment)
+        .into_iter()
+        .filter(|(url, _)| !url.is_empty())
+        .try_for_each(|(url, signs_in)| server.require_named(url, signs_in))?;
+    let Some(oidc) = environment.oidc.as_ref().filter(|_| server.token.is_some()) else {
+        return Ok(());
+    };
+    let issuer = match &oidc.token_exchange_issuer {
+        Some(issuer) => issuer,
+        None => &oidc.issuer,
+    };
+    let document = discover(issuer).await.map_err(|error| unreached(error.into()))?;
+    server.require_named(&document.token_endpoint, true)
+}
+
 fn named_by(environment: &EnvironmentConfig) -> Vec<(&str, bool)> {
     let mut named = Vec::new();
     if let Some(endpoint) = &environment.endpoint {
@@ -332,6 +379,14 @@ fn require_nothing_staged(changed: &[Seen]) -> Result<()> {
         Some(path) => Err(refused(LoreRefusal::StagedInTheWay, path)),
         None => Ok(()),
     }
+}
+
+fn require_branch(planned: &[Seen], branch: &str) -> Result<()> {
+    let is_other = |seen: &Seen| matches!(seen, Seen::Synced { branch: other } if other != branch);
+    if planned.iter().any(is_other) {
+        return Err(refused(LoreRefusal::Failed, OTHER_BRANCH));
+    }
+    Ok(())
 }
 
 fn written(planned: &[Seen]) -> impl Iterator<Item = (&Path, bool)> {

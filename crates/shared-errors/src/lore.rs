@@ -72,7 +72,7 @@ impl std::fmt::Display for LoreRefusal {
                 "the work was cut short and it is not known what it changed, so look at the repository"
             }
             Self::NoServer => "this Lore repository names no server",
-            Self::HostNotConfirmed => "GitVane has not talked to this server before, so confirm it first",
+            Self::HostNotConfirmed => "GitVane has not talked to this server before, so confirm it first; your sign-in may be sent to it",
             Self::NotSignedIn => "this Lore server wants a valid sign-in",
             Self::NotAllowed => "this Lore server does not allow that with your sign-in",
             Self::ServerUnreachable => "the Lore server could not be reached",

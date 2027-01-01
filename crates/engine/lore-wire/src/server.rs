@@ -1,14 +1,17 @@
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
-use shared_errors::{LoreRefusal, Result};
+use shared_errors::{Error, LoreRefusal, Result};
 use url::Url;
 
 use crate::refused;
 
 const PROTECTED_SCHEME: &str = "lores";
 const SCHEMES: [&str; 2] = [PROTECTED_SCHEME, "lore"];
-const PROTECTED_SIGN_IN_SCHEMES: [&str; 2] = ["https", "ucs-auth"];
+const PROTECTED_SIGN_IN_SCHEME: &str = "ucs-auth";
+const PROTECTED_SCHEME_END: char = 's';
+const DEFAULT_PORT: u16 = 41337;
+const NAMED_BY: &str = " \u{2192} ";
 const LOCAL_HOST: &str = "localhost";
 const IPV6_BRACKETS: [char; 2] = ['[', ']'];
 const TOKEN_PARTS: usize = 3;
@@ -54,7 +57,27 @@ pub struct LoreAddress {
     url: String,
     host: String,
     repository: String,
-    is_protected: bool,
+    takes_a_token: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoreHostQuestion {
+    pub host: String,
+    pub named_by: Option<String>,
+}
+
+impl LoreHostQuestion {
+    pub fn asked_by(error: &Error) -> Option<Self> {
+        let Error::Lore { refusal: LoreRefusal::HostNotConfirmed, detail } = error else {
+            return None;
+        };
+        Some(match detail.split_once(NAMED_BY) {
+            Some((server, host)) => {
+                Self { host: host.to_owned(), named_by: Some(server.to_owned()) }
+            }
+            None => Self { host: detail.clone(), named_by: None },
+        })
+    }
 }
 
 impl LoreAddress {
@@ -67,7 +90,7 @@ impl LoreAddress {
         let invalid = || refused(LoreRefusal::NoServer, NOT_AN_ADDRESS);
         let url = Url::parse(text.trim()).map_err(|_| invalid())?;
         let host = url.host_str().filter(|host| !host.is_empty()).ok_or_else(invalid)?;
-        let host = host.to_ascii_lowercase();
+        let (host, name) = (host.to_ascii_lowercase(), name_of(host, &url));
         let is_plain = url.username().is_empty()
             && url.password().is_none()
             && url.query().is_none()
@@ -78,9 +101,9 @@ impl LoreAddress {
         let port = url.port().map(|port| format!(":{port}")).into_iter().collect::<String>();
         Ok(Self {
             url: format!("{}://{host}{port}", url.scheme()),
-            host: plain(&host),
+            takes_a_token: url.scheme() == PROTECTED_SCHEME || is_this_computer(&host),
+            host: name,
             repository: url.path().trim_matches('/').to_owned(),
-            is_protected: url.scheme() == PROTECTED_SCHEME,
         })
     }
 
@@ -97,7 +120,7 @@ impl LoreAddress {
     }
 
     pub fn takes_a_token(&self) -> bool {
-        self.is_protected || is_this_computer(&self.host)
+        self.takes_a_token
     }
 }
 
@@ -111,7 +134,7 @@ pub struct LoreServer {
 impl LoreServer {
     pub fn checked(&self) -> Result<LoreAddress> {
         let address = LoreAddress::parse(&self.url)?;
-        self.require_confirmed(address.host())?;
+        self.require_confirmed(address.host(), || address.host().to_owned())?;
         if self.token.is_some() && !address.takes_a_token() {
             return Err(refused(LoreRefusal::UnprotectedAddress, address.url()));
         }
@@ -121,23 +144,25 @@ impl LoreServer {
     pub fn require_named(&self, url: &str, signs_in: bool) -> Result<()> {
         let parsed = Url::parse(url)
             .map_err(|error| refused(LoreRefusal::Failed, format!("{url}: {error}")))?;
-        let Some(host) = parsed.host_str().map(plain) else {
+        let Some(host) = parsed.host_str().filter(|host| !host.is_empty()) else {
             return Err(refused(LoreRefusal::Failed, url));
         };
-        self.require_confirmed(&host)?;
-        let is_protected =
-            PROTECTED_SIGN_IN_SCHEMES.contains(&parsed.scheme()) || is_this_computer(&host);
-        if signs_in && self.token.is_some() && !is_protected {
+        let (name, server) = (name_of(host, &parsed), LoreAddress::parse(&self.url)?);
+        self.require_confirmed(&name, || format!("{}{NAMED_BY}{name}", server.host()))?;
+        let is_protected = parsed.scheme().ends_with(PROTECTED_SCHEME_END)
+            || (signs_in && parsed.scheme() == PROTECTED_SIGN_IN_SCHEME)
+            || is_this_computer(host);
+        if self.token.is_some() && !is_protected {
             return Err(refused(LoreRefusal::UnprotectedAddress, url));
         }
         Ok(())
     }
 
-    fn require_confirmed(&self, host: &str) -> Result<()> {
+    fn require_confirmed(&self, host: &str, asked: impl FnOnce() -> String) -> Result<()> {
         if self.confirmed.iter().any(|known| known == host) {
             return Ok(());
         }
-        Err(refused(LoreRefusal::HostNotConfirmed, host))
+        Err(refused(LoreRefusal::HostNotConfirmed, asked()))
     }
 }
 
@@ -145,6 +170,18 @@ fn plain(host: &str) -> String {
     host.trim_matches(IPV6_BRACKETS).to_ascii_lowercase()
 }
 
+fn name_of(host: &str, url: &Url) -> String {
+    if !is_this_computer(host) {
+        return plain(host);
+    }
+    let port = match url.port_or_known_default() {
+        Some(port) => port,
+        None => DEFAULT_PORT,
+    };
+    format!("{}:{port}", host.to_ascii_lowercase())
+}
+
 fn is_this_computer(host: &str) -> bool {
+    let host = plain(host);
     host == LOCAL_HOST || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
 }

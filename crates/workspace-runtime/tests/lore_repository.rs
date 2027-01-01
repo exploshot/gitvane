@@ -1,5 +1,5 @@
 #[path = "../../engine/lore/tests/fixture/mod.rs"]
-mod fixture;
+pub mod fixture;
 
 use std::sync::Arc;
 

@@ -120,5 +120,6 @@ jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioni
 jujutsu-unrecorded = Jujutsu kann nicht alles in diesem Ordner festhalten, deshalb bleibt er: { $files }
 jujutsu-forgotten = Der Arbeitsbereich steht nicht mehr in der Liste, sein Ordner wurde aber nicht gelöscht: { $folder }
 jujutsu-git-paused = Git steckt hier mitten in einer Aktion ({ $action }). Schließe sie zuerst mit Git ab oder brich sie ab.
+lore-host-not-confirmed = Bestätige zuerst diesen Server: { $host }. GitVane hatte mit ihm noch keinen Kontakt. Auch deine Anmeldung kann an ihn gehen.
 lore-link-in-path = { $path } führt über einen Link. GitVane hat dort nichts geändert. Entferne zuerst den Link. Beim Stagen kannst du auch alle Änderungen auf einmal stagen.
 lore-path-refused = Lore nimmt den Pfad { $path } wegen seines Namens nicht an.

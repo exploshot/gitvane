@@ -1,11 +1,12 @@
 use std::cell::{Cell, RefCell};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use engine_lore_wire::{
     LoreAddress, LoreCall, LoreExchange, LoreOutcome, LoreProgress, LoreRequest, LoreServer,
     refused,
 };
-use shared_errors::{Error, LoreRefusal, RemoteCloneRefusal};
+use shared_errors::{Error, ForeignRepositoryKind, LoreRefusal, RemoteCloneRefusal};
 use shared_types::remote_clone::{
     CloneCompletion, CloneProgressUpdate, CloneStage, RemoteCloneRequest,
 };
@@ -17,9 +18,11 @@ use shared_types::{
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_request};
 use crate::lore::LoreRepository;
 use crate::lore_write::{LoreWorkplace, UNEXPECTED_ANSWER, ask};
+use crate::repository_scope::RepositoryScope;
 use crate::transport::{TransportOperation, TransportResult};
 
 const PROGRESS_UNIT_BYTES: u64 = 1024;
+const WAITING_FOLDER_PREFIX: &str = ".gitvane-lore-";
 const ONE_BRANCH: &str = "a Lore repository exchanges only its current branch, as it is";
 
 impl LoreRepository {
@@ -191,6 +194,7 @@ pub(crate) async fn exchange(
 pub(crate) fn clone(
     request: &RemoteCloneRequest,
     server: LoreServer,
+    scope: &RepositoryScope,
     data_dir: &Path,
     stop: &dyn Fn() -> bool,
     told: &mut dyn FnMut(CloneProgressUpdate),
@@ -200,6 +204,10 @@ pub(crate) fn clone(
         return Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidUrl });
     }
     let root = crate::local_clone::canonicalize_clone_destination(request.destination())?;
+    if holds_lore(&root) {
+        return Err(refused(LoreRefusal::FolderTaken, root.display().to_string()));
+    }
+    let waiting = waiting_folder(&root, scope)?;
     let (counted, told) = (Told::from_start(), RefCell::new(told));
     let tell = |progress| {
         if let Some((completed_units, total_units)) = counted.next(progress) {
@@ -207,16 +215,44 @@ pub(crate) fn clone(
             (told.borrow_mut())(CloneProgressUpdate { stage, completed_units, total_units });
         }
     };
-    let request_line = LoreRequest::reaching(root, LoreCall::Clone { repository }, server);
+    let call = LoreCall::Clone { repository, waiting: waiting.path().to_path_buf() };
+    let asked = LoreRequest::reaching(root.clone(), call, server);
     let workplace = LoreWorkplace { data_dir, stop, told: &tell };
-    match exchanged(ask(&request_line, &workplace), LoreRefusal::NothingChanged) {
-        Err(Error::Lore { refusal: LoreRefusal::NothingChanged, .. }) if stop() => {
-            Ok(CloneCompletion::Cancelled)
-        }
-        outcome => Ok(CloneCompletion::Succeeded {
-            head_oid: Some(outcome?.revision),
-            destination: request.destination().clone(),
-            checkout_failure: None,
-        }),
+    let outcome = exchanged(ask(&asked, &workplace), LoreRefusal::NothingChanged);
+    let left = waiting.path().to_path_buf();
+    if let Err(error) = waiting.close() {
+        eprintln!("the unfinished clone {} stays: {error}", left.display());
     }
+    let head_oid = match outcome {
+        Err(Error::Lore { refusal: LoreRefusal::NothingChanged, .. }) if holds_lore(&root) => {
+            engine_lore::history(&root, None, 1, &|| Ok(()))?.head
+        }
+        Err(Error::Lore { refusal: LoreRefusal::NothingChanged, .. }) if stop() => {
+            return Ok(CloneCompletion::Cancelled);
+        }
+        outcome => Some(outcome?.revision),
+    };
+    let destination = request.destination().clone();
+    Ok(CloneCompletion::Succeeded { head_oid, destination, checkout_failure: None })
+}
+
+fn waiting_folder(root: &Path, scope: &RepositoryScope) -> Result<tempfile::TempDir, Error> {
+    let invalid = || Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination };
+    let parent = root.parent().ok_or_else(invalid)?;
+    let opened = OwnedFd::from(std::fs::File::open(parent).map_err(|_| invalid())?);
+    let guard = scope.guard_clone_destination(root, &opened)?;
+    let waiting = tempfile::Builder::new()
+        .prefix(WAITING_FOLDER_PREFIX)
+        .tempdir_in(parent)
+        .map_err(|_| invalid())?;
+    drop(guard);
+    Ok(waiting)
+}
+
+fn holds_lore(root: &Path) -> bool {
+    let missing = Error::RepositoryNotFound { path: root.to_path_buf() };
+    matches!(
+        engine_shared::explain_missing_repository(missing),
+        Error::UnsupportedRepository { path, kind: ForeignRepositoryKind::Lore } if path == root
+    )
 }

@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use engine_git::LfsPermission;
 use gitvane_core::lfs_checkout::LfsQuestion;
+use gitvane_core::lore_server::LoreHostQuestion;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, FocusHandle, SharedString, Window, div};
 use shared_errors::Error;
@@ -190,14 +191,18 @@ impl<Answer: Clone + 'static> LfsConsent<Answer> {
     }
 
     pub fn for_lore_server(
-        host: &str,
+        asked: &LoreHostQuestion,
         answer: Answer,
         on_decide: ActionHandler<Option<Answer>>,
         cx: &mut App,
     ) -> Self {
+        let host = sanitize(&asked.host);
         let text = ConsentText {
             title: copy::LORE_SERVER_TITLE,
-            body: copy::lore_server_body(sanitize(host)),
+            body: match &asked.named_by {
+                Some(server) => copy::lore_server_named_body(sanitize(server), host),
+                None => copy::lore_server_body(host),
+            },
             once: copy::LORE_SERVER_ONCE,
             cancel: copy::LORE_SERVER_CANCEL,
             accept: copy::LORE_SERVER_ACCEPT,

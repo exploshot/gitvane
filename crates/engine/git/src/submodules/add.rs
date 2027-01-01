@@ -6,7 +6,7 @@ use git2::{
     Config, ConfigLevel, ErrorCode, FetchOptions, Index, IndexEntry, IndexTime, Oid, Remote,
     RemoteRedirect, Repository, Status,
 };
-use shared_errors::Error;
+use shared_errors::{Error, is_git_name};
 use shared_types::remote_clone::CloneUrl;
 use shared_types::{SubmoduleAddRequest, is_relative_address};
 
@@ -56,14 +56,6 @@ const CONFIG_SECTION: &str = "submodule.";
 const CONFIG_URL_SUFFIX: &str = ".url";
 const IGNORE_CASE_KEY: &str = "core.ignorecase";
 const ACTIVE: &str = "true";
-const NTFS_TRAILING: [char; 2] = [' ', '.'];
-const GIT_NAMES: [&str; 4] = [".git", "git~1", ".gitmodules", "gitmod~1"];
-const HFS_IGNORED: [std::ops::RangeInclusive<char>; 4] = [
-    '\u{200c}'..='\u{200f}',
-    '\u{202a}'..='\u{202e}',
-    '\u{206a}'..='\u{206f}',
-    '\u{feff}'..='\u{feff}',
-];
 
 type Checkpoint<'a> = dyn Fn(TransportCheckpointPhase) -> Result<(), Error> + 'a;
 type Progress<'a> = dyn Fn(u32, Option<u32>) -> Result<(), Error> + 'a;
@@ -113,21 +105,12 @@ fn refused(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
-fn looks_like_git_name(component: &str) -> bool {
-    let visible: String = component
-        .chars()
-        .filter(|character| !HFS_IGNORED.iter().any(|ignored| ignored.contains(character)))
-        .collect();
-    let name = visible.trim_end_matches(NTFS_TRAILING);
-    GIT_NAMES.iter().any(|taken| name.eq_ignore_ascii_case(taken))
-}
-
 fn folder_name(raw: &str) -> Result<String, Error> {
     let path = normalized_path(raw).ok_or_else(|| refused(FOLDER_REFUSED))?;
     let hostile = path.contains(BACKSLASH)
-        || path.split('/').any(|component| {
-            component.starts_with(OPTION_PREFIX) || looks_like_git_name(component)
-        });
+        || path
+            .split('/')
+            .any(|component| component.starts_with(OPTION_PREFIX) || is_git_name(component));
     if hostile {
         return Err(refused(FOLDER_REFUSED));
     }

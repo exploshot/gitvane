@@ -18,6 +18,7 @@ pub struct LoreHelper<'a> {
     pub program: &'a Path,
     pub private: &'a Path,
     pub deadline: Duration,
+    pub limit: Duration,
     pub grace: Duration,
 }
 
@@ -73,13 +74,17 @@ impl LoreHelper<'_> {
             let outcome = send(&mut input, &line);
             drop(sent.send(outcome.map(|()| input)));
         });
-        let mut heard = Instant::now();
+        let started = Instant::now();
+        let (mut heard, mut done) = (started, 0);
         let mut asked_to_stop: Option<Instant> = None;
         let mut input = None;
         loop {
             match replies.recv_timeout(POLL_INTERVAL) {
                 Ok(Ok(LoreReply::Working(progress))) => {
-                    heard = Instant::now();
+                    if progress.done > done {
+                        heard = Instant::now();
+                    }
+                    done = progress.done;
                     told(progress);
                 }
                 Ok(reply) => return reply,
@@ -91,8 +96,9 @@ impl LoreHelper<'_> {
             if let Some(written) = sending.try_iter().next() {
                 input = Some(written?);
             }
+            let is_late = heard.elapsed() >= self.deadline || started.elapsed() >= self.limit;
             match asked_to_stop {
-                None if stop() || heard.elapsed() >= self.deadline => {
+                None if stop() || is_late => {
                     asked_to_stop = Some(Instant::now());
                 }
                 Some(asked) if asked.elapsed() >= self.grace => {

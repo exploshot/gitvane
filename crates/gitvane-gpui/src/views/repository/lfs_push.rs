@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use engine_git::LfsPermission;
-use gitvane_core::lore_server::host_to_confirm;
+use gitvane_core::lore_server::LoreHostQuestion;
 use gitvane_core::stack_submission::ConfirmedSubmission;
 use gpui::{App, Context};
 use shared_errors::Error;
@@ -81,13 +81,14 @@ impl RepositoryView {
         plan: &CommandPlan,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(host) = host_to_confirm(error).filter(|_| self.lfs_push_consent.is_none()) else {
+        let asked = LoreHostQuestion::asked_by(error);
+        let Some(asked) = asked.filter(|_| self.lfs_push_consent.is_none()) else {
             return false;
         };
-        let resend = LfsResend::LoreServer(host.to_owned(), Box::new(plan.clone()));
+        let resend = LfsResend::LoreServer(asked.host.clone(), Box::new(plan.clone()));
         let on_decide = Self::resend_handler(cx);
         let answer = (path.to_path_buf(), resend);
-        self.lfs_push_consent = Some(LfsConsent::for_lore_server(host, answer, on_decide, cx));
+        self.lfs_push_consent = Some(LfsConsent::for_lore_server(&asked, answer, on_decide, cx));
         cx.notify();
         true
     }

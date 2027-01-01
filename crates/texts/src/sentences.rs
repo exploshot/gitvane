@@ -146,6 +146,9 @@ pub fn of(error: &Error) -> Option<String> {
         Error::Jujutsu { refusal: JujutsuRefusal::GitPaused, detail } => {
             german::jujutsu_git_paused(detail)
         }
+        Error::Lore { refusal: LoreRefusal::HostNotConfirmed, detail } => {
+            german::lore_host_not_confirmed(detail)
+        }
         Error::Lore { refusal: LoreRefusal::LinkInPath, detail } => {
             german::lore_link_in_path(detail)
         }

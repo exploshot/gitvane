@@ -5,8 +5,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use engine_lore_wire::{
-    LoreAction, LoreAddress, LoreCall, LoreEntry, LoreHelper, LoreOutcome, LoreProgress, LoreReply,
-    LoreRequest, LoreServer, LoreToken, LoreWorkingTree, MAX_REPLY_BYTES, MAX_REQUEST_BYTES,
+    LoreAction, LoreAddress, LoreCall, LoreEntry, LoreHelper, LoreHostQuestion, LoreOutcome,
+    LoreProgress, LoreReply, LoreRequest, LoreServer, LoreToken, LoreWorkingTree, MAX_REPLY_BYTES,
+    MAX_REQUEST_BYTES,
 };
 use shared_errors::{Error, LoreRefusal, Result};
 use tempfile::TempDir;
@@ -24,7 +25,8 @@ fn program(folder: &TempDir, script: &str) -> PathBuf {
 
 fn run(program: &Path, private: &Path, deadline: Duration, grace: Duration) -> Result<LoreOutcome> {
     let request = LoreRequest::new(private.to_owned(), LoreCall::Create { name: "one".into() });
-    LoreHelper { program, private, deadline, grace }.run(&request, &|| false)
+    let limit = MANY_SECONDS;
+    LoreHelper { program, private, deadline, limit, grace }.run(&request, &|| false)
 }
 
 fn refusal(outcome: Result<LoreOutcome>) -> (LoreRefusal, String) {
@@ -113,29 +115,37 @@ const TOKEN: &str = "aGVhZA.cGxhbnRlZC1zZWNyZXQ.c2lnbg";
 fn server(url: &str, token: Option<&str>) -> LoreServer {
     LoreServer {
         url: url.to_owned(),
-        confirmed: vec!["lore.example.com".to_owned(), "127.0.0.1".to_owned()],
+        confirmed: vec!["lore.example.com".to_owned(), "127.0.0.1:9".to_owned()],
         token: token.map(|token| LoreToken::parse(token).unwrap()),
     }
 }
 
-#[test]
-fn progress_arrives_before_the_answer_and_keeps_a_long_call_alive() {
+fn follow(counts: &str, deadline: Duration, limit: Duration) -> (Result<LoreOutcome>, Vec<u64>) {
     let _turn = ONE_PROGRAM_AT_A_TIME.lock().unwrap();
     let folder = TempDir::new().unwrap();
-    let script = "read request\nfor done in 1 2 3; do sleep 0.3\n\
-                  echo \"{\\\"Working\\\":{\\\"done\\\":$done,\\\"total\\\":3}}\"\ndone\n\
-                  echo '{\"Done\":\"Created\"}'";
-    let helper = program(&folder, script);
+    let working = r#"printf '{"Working":{"done":%s,"total":3}}\n' $done"#;
+    let done = r#"echo '{"Done":"Created"}'"#;
+    let script =
+        format!("read request\nfor done in {counts}; do sleep 0.3; {working}; done\n{done}");
+    let program = &program(&folder, &script);
     let request = LoreRequest::new(folder.path().to_owned(), LoreCall::Fetch);
     let told = RefCell::new(Vec::new());
+    let tell = |progress: LoreProgress| told.borrow_mut().push(progress.done);
+    let helper = LoreHelper { program, private: folder.path(), deadline, limit, grace: SHORT };
+    let outcome = helper.follow(&request, &|| false, &tell);
+    (outcome, told.into_inner())
+}
+
+#[test]
+fn only_progress_that_grows_keeps_a_call_alive_and_never_past_its_limit() {
     let deadline = Duration::from_millis(800);
-    let outcome =
-        LoreHelper { program: &helper, private: folder.path(), deadline, grace: MANY_SECONDS }
-            .follow(&request, &|| false, &|progress: LoreProgress| {
-                told.borrow_mut().push(progress.done);
-            });
+    let (outcome, told) = follow("1 2 3", deadline, MANY_SECONDS);
     assert_eq!(outcome.unwrap(), LoreOutcome::Created);
-    assert_eq!(told.into_inner(), [1, 2, 3]);
+    assert_eq!(told, [1, 2, 3]);
+    let (outcome, _) = follow("1 1 1 1 1 1 1 1 1 1", deadline, MANY_SECONDS);
+    assert_eq!(refusal(outcome).0, LoreRefusal::Stopped);
+    let (outcome, _) = follow("1 2 3 4 5 6 7 8 9 10", deadline, deadline);
+    assert_eq!(refusal(outcome).0, LoreRefusal::Stopped);
 }
 
 #[test]
@@ -153,6 +163,13 @@ fn an_address_names_one_host_and_nothing_else() {
     ];
     for text in refused {
         assert!(LoreAddress::parse(text).is_err(), "{text}");
+    }
+    for (text, name) in [
+        ("lore://127.0.0.1:9/game", "127.0.0.1:9"),
+        ("lore://localhost/game", "localhost:41337"),
+        ("lores://[::1]:5000/game", "[::1]:5000"),
+    ] {
+        assert_eq!(LoreAddress::parse(text).unwrap().host(), name);
     }
     assert!(LoreAddress::is_named_by("LORE://host/game"));
     assert!(!LoreAddress::is_named_by("https://host/game"));
@@ -175,8 +192,20 @@ fn only_a_confirmed_host_is_asked_and_a_token_never_leaves_unprotected() {
 
     let server = server("lores://lore.example.com", Some(TOKEN));
     assert!(server.require_named("https://lore.example.com/sign-in", true).is_ok());
-    let elsewhere = server.require_named("https://collect.example.net", true);
-    assert_eq!(refusal_of(elsewhere), LoreRefusal::HostNotConfirmed);
+    assert!(server.require_named("ucs-auth://lore.example.com", true).is_ok());
+    assert!(server.require_named("lores://lore.example.com", false).is_ok());
+    let elsewhere = server.require_named("https://collect.example.net", true).unwrap_err();
+    let question = LoreHostQuestion::asked_by(&elsewhere).unwrap();
+    assert_eq!(question.host, "collect.example.net");
+    assert_eq!(question.named_by.as_deref(), Some("lore.example.com"));
+    for url in ["http://lore.example.com", "lore://lore.example.com", "ucs-auth://lore.example.com"]
+    {
+        let content = server.require_named(url, false);
+        assert_eq!(refusal_of(content), LoreRefusal::UnprotectedAddress, "{url}");
+    }
+    assert!(server.require_named("http://127.0.0.1:9/store", false).is_ok());
+    let other_port = server.require_named("http://127.0.0.1:10/store", false);
+    assert_eq!(refusal_of(other_port), LoreRefusal::HostNotConfirmed);
     let open = server.require_named("http://lore.example.com", true);
     assert_eq!(refusal_of(open), LoreRefusal::UnprotectedAddress);
 }

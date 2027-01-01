@@ -480,8 +480,8 @@ impl AppShell {
                     this.return_to_clone_dialog(endpoint, cx);
                 }
             }
-            DashboardEvent::NewLoreServer { host, request } => {
-                this.ask_about_lore_server(host.clone(), (**request).clone(), cx)
+            DashboardEvent::NewLoreServer { server, request } => {
+                this.ask_about_lore_server(server, (**request).clone(), cx)
             }
             DashboardEvent::OpenClone => this.open_source_dialog(SourceKind::Clone, cx),
             DashboardEvent::ConnectAccount => {

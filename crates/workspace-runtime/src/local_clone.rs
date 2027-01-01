@@ -213,7 +213,7 @@ impl LocalCloneRegistry {
         }
         let job_id = next_local_clone_job_id()?;
         if request.url().transport() == CloneTransport::Lore {
-            return self.start_lore(job_id, request, publisher, created);
+            return self.start_lore(job_id, request, publisher, persisted_grant, created);
         }
         let scope = Arc::clone(&self.scope);
         let credentials = Arc::clone(&self.credentials);
@@ -247,19 +247,24 @@ impl LocalCloneRegistry {
         job_id: RemoteCloneJobId,
         request: RemoteCloneRequest,
         publisher: Arc<dyn CloneProgressPublisher>,
+        persisted_grant: Option<(Arc<store::SqlStore>, store::DurableGrantee)>,
         mut created: CreatedFolders,
     ) -> Result<CloneStartOutcome> {
         let server = self.lore_server.clone().ok_or_else(|| {
             engine_lore_wire::refused(LoreRefusal::NoServer, request.url().as_str())
         })?;
         let data_dir = crate::app_data::app_data_dir()?;
-        let asked = request.clone();
+        let (asked, scope) = (request.clone(), Arc::clone(&self.scope));
         self.jobs.start_with_run(job_id, request, publisher, move |process, progress| {
             let handle = process.cancel_handle();
             let is_stopped = || handle.is_cancelled();
-            let cloned = lore_sync::clone(&asked, server, &data_dir, &is_stopped, progress)?;
-            if matches!(cloned, CloneCompletion::Succeeded { .. }) {
+            let cloned =
+                lore_sync::clone(&asked, server, &scope, &data_dir, &is_stopped, progress)?;
+            if let CloneCompletion::Succeeded { destination, .. } = &cloned {
                 created.keep();
+                if let Some((sql_store, grantee)) = &persisted_grant {
+                    grant_cloned_repository(&scope, sql_store, destination, *grantee)?;
+                }
             }
             Ok(cloned)
         })

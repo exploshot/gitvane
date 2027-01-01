@@ -1,9 +1,10 @@
 use std::net::Ipv6Addr;
 
+pub use engine_lore_wire::LoreHostQuestion;
 use engine_lore_wire::{LoreAddress, LoreServer, LoreToken, refused};
 use providers::contract::auth::ApiToken;
 use providers::lore_tokens::{delete_lore_token, given_lore_token, lore_token, store_lore_token};
-use shared_errors::{Error, LoreRefusal, Result};
+use shared_errors::{LoreRefusal, Result};
 use store::SqlStore;
 use workspace_runtime::lore::LoreRepository;
 
@@ -21,13 +22,6 @@ pub fn server_at(store: &SqlStore, address: &str) -> Result<LoreServer> {
     server.checked()?;
     let token = if address.takes_a_token() { lore_token(address.host())? } else { None };
     Ok(LoreServer { token, ..server })
-}
-
-pub fn host_to_confirm(error: &Error) -> Option<&str> {
-    match error {
-        Error::Lore { refusal: LoreRefusal::HostNotConfirmed, detail } => Some(detail),
-        _ => None,
-    }
 }
 
 pub fn confirm_host(store: &SqlStore, named: &str) -> Result<String> {

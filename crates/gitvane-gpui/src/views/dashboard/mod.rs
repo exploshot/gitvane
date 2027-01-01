@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use chrono::Local;
-use gitvane_core::lore_server::host_to_confirm;
+use gitvane_core::lore_server::LoreHostQuestion;
 use gitvane_core::remote_reopen::SessionClone;
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::prelude::*;
@@ -507,10 +507,10 @@ impl DashboardView {
                 let accounts = Some(accounts_action(this));
                 deliver_unsuccessful_clone(&messages, completion, accounts, transport, cx);
             }
-            Err(error) => match host_to_confirm(&error) {
-                Some(host) => {
-                    let (host, request) = (host.to_owned(), Box::new(asked));
-                    ask_to_trust(&this, DashboardEvent::NewLoreServer { host, request }, cx)
+            Err(error) => match LoreHostQuestion::asked_by(&error) {
+                Some(server) => {
+                    let request = Box::new(asked);
+                    ask_to_trust(&this, DashboardEvent::NewLoreServer { server, request }, cx)
                 }
                 None => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
             },
@@ -1297,7 +1297,7 @@ pub enum DashboardEvent {
     Opened(PathBuf),
     ForeignOwner { requested: PathBuf, refused: PathBuf, owner: String, trust: Option<PathBuf> },
     OpenedRemote { endpoint: PathBuf, reconnect: String },
-    NewLoreServer { host: String, request: Box<RemoteCloneRequest> },
+    NewLoreServer { server: LoreHostQuestion, request: Box<RemoteCloneRequest> },
     OpenClone,
     ConnectAccount,
     ShowPullRequests,

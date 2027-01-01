@@ -34,6 +34,7 @@ pub(crate) enum Seen {
     LeftOut(String),
     Reset { path: String, moved_from: Option<String> },
     Written { path: String, is_new: bool },
+    Synced { branch: String },
 }
 
 pub struct Session {
@@ -46,6 +47,10 @@ impl Session {
             NO_TOKEN => Err(refused(LoreRefusal::Failed, "the Lore library gives no cancel token")),
             token => Ok(Self { token }),
         }
+    }
+
+    pub(crate) fn without_cancel() -> Self {
+        Self { token: NO_TOKEN }
     }
 
     pub fn token(&self) -> u32 {
@@ -80,7 +85,8 @@ impl Session {
                 | Seen::Complained(_)
                 | Seen::LeftOut(_)
                 | Seen::Reset { .. }
-                | Seen::Written { .. } => {}
+                | Seen::Written { .. }
+                | Seen::Synced { .. } => {}
             }
         }
         Ok(LoreOutcome::Status(tree))
@@ -348,6 +354,7 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
                 LoreFileAction::Add | LoreFileAction::Copy | LoreFileAction::Move
             ),
         }),
+        LoreEvent::RevisionSyncRevision(at) => Some(Seen::Synced { branch: at.branch.to_string() }),
         LoreEvent::PathIgnore(ignored) => Some(Seen::LeftOut(ignored.path.to_string())),
         LoreEvent::Complete(complete) if complete.status != SUCCESS => {
             Some(Seen::Complained(complete.error.message.to_string()))

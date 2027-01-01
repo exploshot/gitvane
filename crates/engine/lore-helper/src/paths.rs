@@ -9,7 +9,7 @@ use engine_lore_wire::refused;
 use lore::interface::{LoreArray, LoreString};
 use lore_revision::repository::is_reserved_node_name;
 use lore_revision::util::path::resolves_elsewhere;
-use shared_errors::{Error, LoreRefusal, Result};
+use shared_errors::{Error, LoreRefusal, Result, is_git_directory_name};
 
 pub(crate) fn named(root: &Path, paths: &[PathBuf]) -> Result<LoreArray<LoreString>> {
     let paths = paths.iter().map(|path| inside(root, path)).collect::<Result<Vec<_>>>()?;
@@ -60,6 +60,30 @@ pub(crate) fn require_free<'a>(
         }
         Ok(())
     })
+}
+
+pub fn require_no_git<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    let is_git = |part: Component<'_>| is_git_directory_name(&part.as_os_str().to_string_lossy());
+    match paths.into_iter().find(|path| path.components().any(is_git)) {
+        Some(path) => Err(refused(LoreRefusal::PathRefused, path.display().to_string())),
+        None => Ok(()),
+    }
+}
+
+pub fn require_no_git_inside(root: &Path) -> Result<()> {
+    let mut folders = vec![PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        let place = root.join(&folder);
+        for entry in std::fs::read_dir(&place).map_err(|error| unread(&place, &error))? {
+            let entry = entry.map_err(|error| unread(&place, &error))?;
+            let path = folder.join(entry.file_name());
+            require_no_git([path.as_path()])?;
+            if entry.file_type().map_err(|error| unread(&entry.path(), &error))?.is_dir() {
+                folders.push(path);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn require_files(root: &Path, paths: &[PathBuf]) -> Result<()> {

@@ -23,6 +23,7 @@ use crate::mutations::{MutationOperation, MutationResult};
 const PRIVATE_DIRECTORY: &str = "lore-helper";
 const CHANGE_DEADLINE: Duration = Duration::from_secs(30 * 60);
 const STATUS_DEADLINE: Duration = Duration::from_secs(60);
+const CALL_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const WHOLE_TREE: &str = ".";
 const LITERAL_PATH: &str = ":(literal)";
@@ -195,7 +196,13 @@ pub(crate) fn ask(
         LoreCall::Status => STATUS_DEADLINE,
         _ => CHANGE_DEADLINE,
     };
-    let helper = LoreHelper { program: &program, private: &private, deadline, grace: STOP_GRACE };
+    let helper = LoreHelper {
+        program: &program,
+        private: &private,
+        deadline,
+        limit: CALL_LIMIT,
+        grace: STOP_GRACE,
+    };
     helper.follow(request, workplace.stop, workplace.told)
 }
 

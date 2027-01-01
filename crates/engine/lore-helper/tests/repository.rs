@@ -9,6 +9,7 @@ use engine_lore::{
     LoreComparison, LoreFileAction, LoreStagedFile, changed_files, compare_staged, file_at,
     file_changes, file_contents, history,
 };
+use engine_lore_helper::{require_no_git, require_no_git_inside};
 use engine_lore_wire::{
     LoreAction, LoreCall, LoreHelper, LoreOutcome, LoreRequest, LoreServer, LoreToken,
     LoreWorkingTree, environment,
@@ -19,6 +20,7 @@ use tempfile::TempDir;
 
 const HELPER: &str = env!("CARGO_BIN_EXE_gitvane-lore");
 const DEADLINE: Duration = Duration::from_secs(60);
+const SCHEME: &str = "lore://";
 const GRACE: Duration = Duration::from_secs(15);
 const AUTHOR: &str = "Ada <ada@example.com>";
 const LARGE_BYTES: usize = 700_000;
@@ -61,6 +63,7 @@ impl Workspace {
             program: Path::new(HELPER),
             private: self.private.path(),
             deadline: DEADLINE,
+            limit: DEADLINE,
             grace: GRACE,
         };
         let root = self.root().canonicalize().unwrap();
@@ -709,7 +712,11 @@ impl Listener {
     }
 
     fn url(&self) -> String {
-        format!("lore://{}", self.stream.local_addr().unwrap())
+        format!("{SCHEME}{}", self.host())
+    }
+
+    fn host(&self) -> String {
+        self.stream.local_addr().unwrap().to_string()
     }
 
     fn assert_untouched(&self, case: &str) {
@@ -748,7 +755,7 @@ fn name_server(workspace: &Workspace, url: &str) {
 fn no_server_is_asked_before_it_is_confirmed_and_named_by_the_repository() {
     let workspace = Workspace::create();
     let listener = Listener::start();
-    let reach = |call| refusal(workspace.reach(call, known(&listener.url(), "127.0.0.1")));
+    let reach = |call| refusal(workspace.reach(call, known(&listener.url(), &listener.host())));
     assert_eq!(reach(LoreCall::Fetch), LoreRefusal::NoServer);
     name_server(&workspace, "lore://lore.example.invalid");
     assert_eq!(reach(LoreCall::Push), LoreRefusal::HostNotConfirmed);
@@ -773,7 +780,7 @@ fn an_unreachable_server_changes_nothing_and_no_answer_holds_the_token() {
     let gone = Listener::start().url();
     name_server(&workspace, &gone);
     for call in [LoreCall::Fetch, LoreCall::Pull, LoreCall::Push] {
-        match workspace.reach(call, known(&gone, "127.0.0.1")) {
+        match workspace.reach(call, known(&gone, gone.trim_start_matches(SCHEME))) {
             Err(Error::Lore { refusal: LoreRefusal::ServerUnreachable, detail }) => {
                 assert!(!detail.contains(PLANTED), "{detail}");
             }
@@ -794,19 +801,66 @@ fn a_clone_takes_no_full_folder_and_leaves_nothing_behind() {
         program: Path::new(HELPER),
         private: private.path(),
         deadline: DEADLINE,
+        limit: DEADLINE,
         grace: GRACE,
     };
     let clone = |name: &str| {
-        let root = parent.path().canonicalize().unwrap().join(name);
-        let call = LoreCall::Clone { repository: "sample".to_owned() };
-        let server = known(&gone, "127.0.0.1").unwrap();
+        let parent = parent.path().canonicalize().unwrap();
+        let (root, waiting) = (parent.join(name), parent.join("waiting"));
+        let call = LoreCall::Clone { repository: "sample".to_owned(), waiting };
+        let server = known(&gone, gone.trim_start_matches(SCHEME)).unwrap();
         refusal(helper.run(&LoreRequest::reaching(root, call, server), &|| false))
     };
+    std::fs::create_dir(parent.path().join("waiting")).unwrap();
     std::fs::create_dir(parent.path().join("full")).unwrap();
     std::fs::write(parent.path().join("full/mine.txt"), b"mine").unwrap();
     assert_eq!(clone("full"), LoreRefusal::FolderTaken);
     assert_eq!(clone("new"), LoreRefusal::ServerUnreachable);
-    let left: Vec<_> =
-        std::fs::read_dir(parent.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert_eq!(left, ["full"]);
+    let names = |folder: &Path| -> Vec<_> {
+        std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name()).collect()
+    };
+    let mut left = names(parent.path());
+    left.sort();
+    assert_eq!(left, ["full", "waiting"]);
+    assert!(names(&parent.path().join("waiting")).is_empty());
+}
+
+const GIT_PATHS: [&str; 7] = [
+    ".git/hooks/x",
+    "sub/.GIT/config",
+    "sub/.git",
+    "git~1/config",
+    ".git. /config",
+    ".g\u{200c}it/config",
+    ".git::$INDEX_ALLOCATION/config",
+];
+const OTHER_PATHS: [&str; 3] = [".gitignore", "git/hooks/x", "sub/my.git/config"];
+
+#[test]
+fn a_pull_that_brings_a_git_directory_is_refused() {
+    let plan = |path| require_no_git(OTHER_PATHS.into_iter().chain([path]).map(Path::new));
+    for path in GIT_PATHS {
+        match plan(path) {
+            Err(Error::Lore { refusal: LoreRefusal::PathRefused, detail }) => {
+                assert_eq!(detail, path);
+            }
+            other => panic!("expected a refusal of {path}, got {other:?}"),
+        }
+    }
+    plan("src/main.rs").unwrap();
+}
+
+#[test]
+fn a_clone_that_holds_a_git_directory_is_refused() {
+    for path in [".git/hooks/x", "sub/.GIT/config"] {
+        let workspace = Workspace::create();
+        OTHER_PATHS.into_iter().for_each(|other| workspace.write(other, b"fine"));
+        require_no_git_inside(workspace.root()).unwrap();
+        workspace.write(path, b"planted");
+        let refused = require_no_git_inside(workspace.root()).unwrap_err();
+        assert!(
+            matches!(&refused, Error::Lore { refusal: LoreRefusal::PathRefused, .. }),
+            "{refused:?}"
+        );
+    }
 }

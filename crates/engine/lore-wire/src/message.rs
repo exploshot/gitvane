@@ -35,7 +35,7 @@ pub enum LoreCall {
     Fetch,
     Pull,
     Push,
-    Clone { repository: String },
+    Clone { repository: String, waiting: PathBuf },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

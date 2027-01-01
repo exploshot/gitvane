@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use engine_git::{LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::lfs_checkout::{left_pointer_lines, split_questions};
+use gitvane_core::lore_server::LoreHostQuestion;
 use gitvane_core::remote_lfs::{NamedFiles, named_files};
 use gpui::{App, Context};
 use shared_errors::{Error, LfsDownloadRefusal, Result};
@@ -80,7 +81,7 @@ impl AppShell {
 
     pub(super) fn ask_about_lore_server(
         &mut self,
-        host: String,
+        server: &LoreHostQuestion,
         request: RemoteCloneRequest,
         cx: &mut Context<Self>,
     ) {
@@ -98,8 +99,8 @@ impl AppShell {
                     dashboard.update(cx, |view, cx| view.clone_from_new_server(host, request, cx));
                 }
             });
-        let answer = (host.clone(), request);
-        self.lore_consent = Some(LfsConsent::for_lore_server(&host, answer, on_decide, cx));
+        let answer = (server.host.clone(), request);
+        self.lore_consent = Some(LfsConsent::for_lore_server(server, answer, on_decide, cx));
         cx.notify();
     }
 

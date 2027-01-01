@@ -4,7 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path};
 
 use flate2::{Compression, write::GzEncoder};
-use git2::ObjectType;
+use git2::{AttrCheckFlags, AttrValue, Index, ObjectType, Repository, Tree};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
@@ -15,6 +15,7 @@ use crate::repository::{git_err, open_repository};
 use crate::tree_search::{MAX_TREE_ENTRIES, TREE_TOO_LARGE};
 
 const OPERATION: &str = "archive";
+const EXPORT_IGNORE_ATTRIBUTE: &str = "export-ignore";
 const SYMLINK_MODE: u32 = 0o120000;
 const PERMISSION_MASK: u32 = 0o777;
 const JSON_BYTE_EXPANSION: usize = 4;
@@ -46,6 +47,28 @@ fn io_failure(revision: &str) -> impl Fn(io::Error) -> Error + '_ {
         io::ErrorKind::QuotaExceeded => refused(revision, ARCHIVE_INPUT_TOO_LARGE),
         _ => Error::Repo { operation: OPERATION, path: None, detail: error.to_string() },
     }
+}
+
+fn read_attributes_from(repo: &Repository, tree: &Tree<'_>) -> Result<(), Error> {
+    let failed = |error| git_err(OPERATION, error);
+    let mut index = Index::new().map_err(failed)?;
+    index.read_tree(tree).map_err(failed)?;
+    repo.set_index(&mut index).map_err(failed)
+}
+
+fn export_ignored(repo: &Repository, path: &[u8]) -> Result<bool, Error> {
+    let folders =
+        path.iter().enumerate().filter(|(_, byte)| **byte == b'/').map(|(end, _)| end + 1);
+    for end in folders.chain([path.len()]) {
+        let candidate = Path::new(OsStr::from_bytes(&path[..end]));
+        let value = repo
+            .get_attr_bytes(candidate, EXPORT_IGNORE_ATTRIBUTE, AttrCheckFlags::INDEX_ONLY)
+            .map_err(|error| git_err(OPERATION, error))?;
+        if matches!(AttrValue::from_bytes(value), AttrValue::True) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 struct CappedWriter<W>(W, usize, usize, io::ErrorKind);
@@ -93,12 +116,16 @@ fn write_archive<W: Write>(
                 .then(|| (path.to_vec(), item.filemode().cast_unsigned(), item.id()))
         },
     )?;
+    read_attributes_from(&repo, &tree)?;
     let mut builder = Builder::new(sink);
     for (raw, mode, oid) in entries.into_iter().flatten() {
         let path = Path::new(OsStr::from_bytes(&raw));
         let display = String::from_utf8_lossy(&raw);
         if !path.components().all(|part| matches!(part, Component::Normal(_))) {
             return Err(refused(&display, UNSAFE_ENTRY_PATH));
+        }
+        if export_ignored(&repo, &raw)? {
+            continue;
         }
         let blob = repo.find_blob(oid).map_err(|error| git_err(OPERATION, error))?;
         let content = blob.content();

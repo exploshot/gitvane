@@ -57,3 +57,28 @@ fn gv_archive_writes_a_file_larger_than_one_reply() {
     assert!(written > BEYOND_ONE_REPLY_BYTES as u64);
     assert_eq!(reply["result"]["data"]["bytes"], written);
 }
+
+#[test]
+fn gv_archive_leaves_out_what_the_tree_marks_export_ignore() {
+    let fixture = repository();
+    crate::common::commit_file(
+        &fixture,
+        ".gitattributes",
+        "*.secret export-ignore\ndocs/ export-ignore\n",
+    );
+    for name in ["a.secret", "docs/page.txt", "kept.txt"] {
+        crate::common::commit_file(&fixture, name, "body\n");
+    }
+    let output = fixture.temp.path().join("out.tar");
+
+    let (code, reply) = json_in(
+        &fixture.path,
+        ["archive", "HEAD", "--format", "tar", "-o", output.to_str().unwrap()],
+    );
+
+    assert_eq!(code, 0, "{reply}");
+    let written = String::from_utf8_lossy(&std::fs::read(&output).unwrap()).into_owned();
+    assert!(written.contains("kept.txt"));
+    assert!(!written.contains("a.secret"));
+    assert!(!written.contains("docs/page.txt"));
+}

@@ -78,7 +78,7 @@ class GuestImageValidationTests(unittest.TestCase):
                          'rootfsUncompressedBytes': len(BASE_IMAGE),
                          'rootfsShippedBytes': len(BASE_IMAGE), 'layers': self.layers,
                          'userLayerDevice': validator.USER_LAYER_DEVICE,
-                         'previewServices': validator.PREVIEW_SERVICES_CONTRACT,
+                         'previewServices': validator.preview_services_contract(),
                          'layerDevices': [{'name': name, 'device': device,
                                            'mountPoint': f'/run/gitvane/layers/{name}'}
                                           for name, device in validator.LAYER_DEVICES.items()]}

@@ -381,8 +381,15 @@ let
     step() { stage="$1"; printf 'gitvane-runtime: %s\n' "$stage"; }
     bind_store_path() {
       target=/nix/store/''${1##*/}
-      [ ! -e "$target" ] || return 0
-      if [ -d "$1" ]; then ${busybox}/bin/mkdir -p "$target"; else ${busybox}/bin/touch "$target"; fi
+      [ ! -L "$target" ] || return 0
+      # a used scratch disk keeps the empty mount points of its earlier boot
+      if [ -d "$1" ]; then
+        [ ! -e "$target" ] || { [ -d "$target" ] && [ -z "$(${busybox}/bin/ls -A "$target")" ]; } || return 0
+        ${busybox}/bin/mkdir -p "$target"
+      else
+        [ ! -e "$target" ] || { [ -f "$target" ] && [ ! -s "$target" ]; } || return 0
+        ${busybox}/bin/touch "$target"
+      fi
       ${busybox}/bin/mount --bind "$1" "$target"
       ${busybox}/bin/mount -o "remount,bind,$2" "$target"
     }

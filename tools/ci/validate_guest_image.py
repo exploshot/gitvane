@@ -61,7 +61,8 @@ LAYER_DEVICES = {'codex': '/dev/vdc', 'claude-code': '/dev/vdd', 'rust-toolchain
                  'nix-builder': '/dev/vdf', 'antigravity': '/dev/vdh'}
 USER_LAYER_DEVICE = {'name': 'user', 'device': '/dev/vdg',
                      'mountPoint': '/run/gitvane/layers/user'}
-PREVIEW_SERVICES_CONTRACT = 1
+GUEST_RECIPE = REPOSITORY / 'nix/agent-guest-image.nix'
+PREVIEW_SERVICES_PATTERN = re.compile(r'^ *previewServicesContract = (\d+);$', re.MULTILINE)
 BASE_IMAGE_NAME = 'base'
 STORE_PARTS = ('nix', 'store')
 STORE_ENTRY_PATTERN = re.compile(r'[0-9a-z]{32}-(.+)')
@@ -79,7 +80,7 @@ PROGRAM_DIGEST_COUNT = 4
 STORE_REGISTRATION = 'etc/gitvane/store-registration'
 DECLARED_COPIES = {
     BASE_IMAGE_NAME: {
-        'init', 'etc/inittab', 'etc/hosts', 'etc/passwd', 'etc/group', STORE_REGISTRATION,
+        'init', 'bin/docker', 'etc/inittab', 'etc/hosts', 'etc/passwd', 'etc/group', STORE_REGISTRATION,
         *(f'etc/gitvane/{name}' for name in (
             'egress.py', 'services.py', 'account-launch.py', 'conflict-bundle-reader.py',
             'egress-timeouts.json', 'egress-openssl.cnf', 'runtime-mount', 'workspace-mount',
@@ -134,6 +135,13 @@ def program_digests():
     if len(digests) != PROGRAM_DIGEST_COUNT:
         raise ValueError('host program pins could not be read')
     return digests
+
+
+def preview_services_contract():
+    versions = PREVIEW_SERVICES_PATTERN.findall(GUEST_RECIPE.read_text())
+    if len(versions) != 1:
+        raise ValueError('guest preview services contract could not be read')
+    return int(versions[0])
 
 
 def extract(image, destination):
@@ -282,7 +290,7 @@ def validate(image, architecture, components):
         raise ValueError('guest layer device contract mismatch')
     if manifest.get('userLayerDevice') != USER_LAYER_DEVICE:
         raise ValueError('guest user layer device contract mismatch')
-    if manifest.get('previewServices') != PREVIEW_SERVICES_CONTRACT:
+    if manifest.get('previewServices') != preview_services_contract():
         raise ValueError('guest preview services contract mismatch')
     if set(LAYER_CEILINGS) | UNBOUNDED_LAYERS != expected:
         raise ValueError('guest layer size policy mismatch')

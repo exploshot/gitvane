@@ -40,6 +40,26 @@ class RuntimeMountTests(unittest.TestCase):
             self.assertTrue((store / 'package').is_dir())
             self.assertTrue((store / 'settings.json').is_file())
 
+    def test_a_used_scratch_disk_gets_its_empty_mount_points_bound_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            store = root / 'store'
+            layer = root / 'layer'
+            store.mkdir()
+            names = ['package', 'settings.json', 'kept', 'kept.json']
+            for name in names[::2]:
+                (layer / 'nix/store' / name).mkdir(parents=True)
+                (store / name).mkdir()
+            for name in names[1::2]:
+                (layer / 'nix/store' / name).write_text('{}')
+                (store / name).write_text('')
+            (store / 'kept/own').write_text('own')
+            (store / 'kept.json').write_text('own')
+            stub = 'mount() { case "$1" in --bind) echo "${3##*/}";; esac; }\n'
+            bound = subprocess.run(['/bin/sh', '-c', stub + mount_script(store, layer)],
+                                   check=True, capture_output=True, text=True).stdout.split()
+            self.assertEqual(sorted(bound), ['package', 'settings.json'])
+
 
 if __name__ == '__main__':
     unittest.main()

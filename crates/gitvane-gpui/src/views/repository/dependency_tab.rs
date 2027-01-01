@@ -108,8 +108,9 @@ impl RepositoryView {
     ) {
         let latest = self.history_deps_mut().inventory_latest();
         let source = ReleaseSource::Cache;
+        let judged = self.history_deps_mut().inventory_revision();
         let reading =
-            self.runtime.dependency_releases(&self.path, rows, latest, generation, source);
+            self.runtime.dependency_releases(&self.path, rows, latest, generation, source, judged);
         self.spawn_tracked(None, reading, cx, move |view, outcome, cx| match outcome {
             Ok(fetch) => {
                 let reasons = view.history_deps_mut().apply_stored_releases(generation, fetch);
@@ -273,12 +274,14 @@ impl RepositoryView {
             return;
         }
         let latest = self.history_deps_mut().inventory_latest();
+        let judged = self.history_deps_mut().inventory_revision();
         let reading = self.runtime.dependency_releases(
             &self.path,
             rows,
             latest,
             generation,
             ReleaseSource::Cache,
+            judged,
         );
         self.spawn_tracked_if(
             copy::JOB_LOADING_CACHED_DEPENDENCY_RELEASES.as_str(),
@@ -326,12 +329,14 @@ impl RepositoryView {
         }
         let position = scan.position();
         let latest = self.history_deps_mut().inventory_latest();
+        let judged = self.history_deps_mut().inventory_revision();
         let fetching = self.runtime.dependency_releases(
             &self.path,
             batch,
             latest,
             generation,
             ReleaseSource::Registry,
+            judged,
         );
         self.spawn_tracked_if(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES.as_str(),

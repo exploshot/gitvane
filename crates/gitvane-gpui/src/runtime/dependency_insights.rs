@@ -144,9 +144,12 @@ impl RepositoryRuntime {
         latest: Arc<AtomicU64>,
         generation: u64,
         source_of_releases: ReleaseSource,
+        judged: Option<String>,
     ) -> RuntimeFuture<ReleaseFetch> {
         let source = self.dependency_source();
         let common = self.common_directory(path);
+        let session = Arc::clone(&self.session);
+        let path = path.to_path_buf();
         self.on_providers(move |providers| async move {
             let source = source?;
             let common = common?;
@@ -167,7 +170,7 @@ impl RepositoryRuntime {
                 run_blocking(DEPENDENCY_RELEASE_OPERATION, move || read_policies(&store, &common))
                     .await?
             };
-            fetch_release_rows(
+            let mut fetch = fetch_release_rows(
                 &direct,
                 &policies,
                 &cache,
@@ -194,7 +197,12 @@ impl RepositoryRuntime {
                     }
                 },
             )
-            .await
+            .await?;
+            if let Some(revision) = judged {
+                let read = |operation| session.load(path.clone(), operation);
+                judge_release_licenses(&read, &revision, &mut fetch).await?;
+            }
+            Ok(fetch)
         })
     }
 
@@ -205,10 +213,12 @@ impl RepositoryRuntime {
         head: String,
     ) -> RuntimeFuture<DependencyCompareOutcome> {
         let source = self.dependency_source();
-        self.on_session(move |session| async move {
+        let session = Arc::clone(&self.session);
+        self.on_providers(move |providers| async move {
             let source = source?;
+            let cache = providers?.cache;
             let read = |operation| session.load(path.clone(), operation);
-            compare_inventories(&read, &source.store, &source.directory, base, head).await
+            compare_inventories(&read, &source.store, &source.directory, &cache, base, head).await
         })
     }
 

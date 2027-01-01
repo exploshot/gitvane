@@ -133,6 +133,7 @@ fn a_hover_card_dates_the_version_once_releases_are_fetched() {
             status: ReleaseStatus::PolicyEvaluationFailed,
             latest_release_day: None,
             release_days: [("1.0.1".to_owned(), 0)].into(),
+            license: None,
         }],
         failed: Default::default(),
         first_failure: None,
@@ -140,6 +141,7 @@ fn a_hover_card_dates_the_version_once_releases_are_fetched() {
         unchecked: 0,
         uncached: Vec::new(),
         policy_failure: None,
+        license_concerns: Vec::new(),
         today: 0,
         fetched_at_millis: 0,
     }));
@@ -307,6 +309,7 @@ fn fetched(rows: Vec<DependencyReleaseRow>) -> ReleaseFetch {
         unchecked: 0,
         uncached: Vec::new(),
         policy_failure: None,
+        license_concerns: Vec::new(),
         today: 0,
         fetched_at_millis: 0,
     }))
@@ -322,7 +325,35 @@ fn evaluated(status: UpdateStatus, risk: RiskGroup) -> ReleaseFetch {
         status: ReleaseStatus::Evaluated { status, risk },
         latest_release_day: None,
         release_days: Default::default(),
+        license: None,
     }])
+}
+
+#[test]
+fn a_licence_that_came_with_the_releases_reaches_the_package_and_is_judged() {
+    let mut model = scoped();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, clear_inventory());
+    let mut fetch = evaluated(UpdateStatus::Available, RiskGroup::Current);
+    let ReleaseFetch::Fetched(fetched) = &mut fetch else {
+        panic!("releases were fetched");
+    };
+    fetched.rows[0].license = Some("Proprietary".to_owned());
+    fetched.license_concerns = vec![PackageLicenseConcern {
+        identity: root_identity(),
+        version: "2.0.0".to_owned(),
+        concern: LicenseConcern::NotOpenSource,
+    }];
+    let _ = model.apply_releases(load.generation, fetch);
+    let view = model.inventory_view(|total| 0..total);
+    let DependencyInventoryBody::Rows { lines, .. } = view.body else {
+        panic!("expected a populated inventory");
+    };
+    let why = lines.iter().find_map(|line| match line {
+        DependencyLineView::Row(row) => row.why.as_ref(),
+        _ => None,
+    });
+    assert!(why.is_some_and(|why| why.contains("Proprietary")), "{lines:?}");
 }
 
 fn check_single(model: &DependencyInsightsModel, risk: RiskGroup, facet: StatusFacet, label: &str) {
@@ -655,12 +686,14 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
                 },
                 latest_release_day: None,
                 release_days: Default::default(),
+                license: None,
             }],
             failed: Default::default(),
             first_failure: None,
             no_stable_release: 0,
             uncached: Vec::new(),
             policy_failure: None,
+            license_concerns: Vec::new(),
             unchecked: 0,
             fetched_at_millis: 0,
             today: 0,
@@ -885,6 +918,7 @@ fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
             advisories,
             troubled: advisories > 0,
             licence_gap: None,
+            license: None,
         })
         .collect();
     assert!(

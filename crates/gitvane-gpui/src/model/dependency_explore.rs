@@ -56,12 +56,13 @@ pub struct TreeRowView {
     pub expanded: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct NodeState {
     pub status: DependencyStatus,
     pub advisories: u32,
     pub troubled: bool,
     pub licence_gap: Option<&'static LicenseConcern>,
+    pub license: Option<String>,
 }
 
 #[derive(Debug)]
@@ -503,7 +504,7 @@ pub(super) fn tree_rows(
         }
         let &index = path.last().ok_or(TreeInvalid)?;
         let node = tree.nodes.get(index).ok_or(TreeInvalid)?;
-        let &state = resolved.get(index).ok_or(TreeInvalid)?;
+        let state = resolved.get(index).ok_or(TreeInvalid)?;
         let reference = !seen.insert(index);
         let expandable = !node.children.is_empty() && !reference;
         let open = expandable && open;
@@ -649,7 +650,7 @@ impl TreeRowView {
             ),
             status: state.status,
             advisories: state.advisories,
-            license: node.license.as_deref().and_then(|license| {
+            license: node.license.as_deref().or(state.license.as_deref()).and_then(|license| {
                 licence_label(Some(license), state.licence_gap).or_else(|| {
                     Some(shared_types::text_safety::bounded_line(
                         license,

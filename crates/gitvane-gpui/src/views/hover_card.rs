@@ -161,6 +161,7 @@ pub(crate) fn spawn_token_releases<V: 'static>(
             true => ReleaseSource::Cache,
             false => ReleaseSource::Registry,
         },
+        None,
     );
     let reporter = messages.clone();
     spawn_tracked_with(

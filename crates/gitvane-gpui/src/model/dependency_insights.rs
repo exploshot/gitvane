@@ -1336,7 +1336,11 @@ impl NodeFacts {
         self.state().1
     }
 
-    fn node_state(&self) -> std::result::Result<NodeState, std::num::TryFromIntError> {
+    fn node_state(
+        &self,
+        node: &DependencyNode,
+        version: &str,
+    ) -> std::result::Result<NodeState, std::num::TryFromIntError> {
         let (need, status) = self.state();
         let advisories = u32::try_from(self.findings.len())?;
         let licence_gap = match self.licence {
@@ -1344,7 +1348,9 @@ impl NodeFacts {
             Some(LicenseConcern::RulesUnread) => Some(&LicenseConcern::RulesUnread),
             _ => None,
         };
-        Ok(NodeState { status, advisories, troubled: need.is_problem(), licence_gap })
+        let troubled = need.is_problem();
+        let license = node.license.clone().filter(|_| node.resolved_version == version);
+        Ok(NodeState { status, advisories, troubled, licence_gap, license })
     }
 
     fn fixed_from(&self) -> Option<&String> {
@@ -1591,7 +1597,9 @@ impl InventoryData {
             };
             key = self.nodes.iter().position(same).ok_or_else(missing)?;
         }
-        self.facts.get(key).ok_or_else(invalid)?.node_state().map_err(|_| invalid())
+        let node = self.nodes.get(key).ok_or_else(invalid)?;
+        let facts = self.facts.get(key).ok_or_else(invalid)?;
+        facts.node_state(node, version).map_err(|_| invalid())
     }
 
     fn refresh_risk(&mut self) {
@@ -1717,7 +1725,13 @@ impl InventoryData {
                     .iter()
                     .map(|row| ((&row.identity, row.resolved_version.as_str()), row))
                     .collect();
-                for (node, facts) in self.nodes.iter().zip(Arc::make_mut(&mut self.facts)) {
+                let concerns: HashMap<_, _> = fetched
+                    .license_concerns
+                    .iter()
+                    .map(|known| ((&known.identity, known.version.as_str()), &known.concern))
+                    .collect();
+                let nodes = Arc::make_mut(&mut self.nodes);
+                for (node, facts) in nodes.iter_mut().zip(Arc::make_mut(&mut self.facts)) {
                     let Some(row) = by_node.get(&(&node.identity, node.resolved_version.as_str()))
                     else {
                         continue;
@@ -1740,6 +1754,11 @@ impl InventoryData {
                         },
                     });
                     facts.apply_status(&row.status, fetched.today);
+                    if node.license.is_none() && row.license.is_some() {
+                        node.license.clone_from(&row.license);
+                        let key = (&node.identity, node.resolved_version.as_str());
+                        facts.licence = concerns.get(&key).map(|concern| (*concern).clone());
+                    }
                 }
             }
         }
@@ -3060,6 +3079,10 @@ impl DependencyInsightsModel {
             state.drop_selection();
         }
         direct
+    }
+
+    pub fn inventory_revision(&self) -> Option<String> {
+        self.inventory.data().map(|data| data.loaded.revision.clone())
     }
 
     pub fn inventory_admits(&self, generation: u64) -> bool {

@@ -52,7 +52,8 @@ use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
     LoadedRows, MatchedInventory, ReleaseFetch, ReleaseLookup, WORKING_BASE_REVISION,
     compare_inventories, configured_settings, diff_summary, fetch_release_rows, inventory_detail,
-    listed_inventory, matched_inventory, stored_inventory, working_tree_summary,
+    judge_release_licenses, listed_inventory, matched_inventory, stored_inventory,
+    working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, PolicyChange, PolicyOutcome, read as read_policies};
 use gitvane_core::deployed_preview::deployed_preview;

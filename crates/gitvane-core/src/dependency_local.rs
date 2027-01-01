@@ -812,6 +812,53 @@ async fn judge_licenses<R, F>(
     annotate_licenses(diff, base, head, documents);
 }
 
+pub async fn judge_release_licenses<R, F>(
+    read: &R,
+    revision: &str,
+    fetch: &mut ReleaseFetch,
+) -> Result<()>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let ReleaseFetch::Fetched(fetched) = fetch else { return Ok(()) };
+    if fetched.rows.iter().all(|row| row.license.is_none()) {
+        return Ok(());
+    }
+    let documents = license_documents(read, revision, is_license_source).await?;
+    let packages = fetched.rows.iter().filter_map(|row| {
+        Some((&row.identity, row.resolved_version.as_str(), Some(row.license.as_deref()?)))
+    });
+    fetched.license_concerns = package_concerns(packages, &documents).0;
+    Ok(())
+}
+
+fn fill_cached_licenses(
+    cache: &store::StoreHandle,
+    inventory: &mut DependencyInventory,
+    direct: &[DependencyInsight],
+) -> Result<()> {
+    let now = u64::try_from(now_millis()? / 1000).map_err(|error| invalid(&error.to_string()))?;
+    let unlicensed = inventory
+        .nodes
+        .iter_mut()
+        .filter(|node| node.license.is_none() && node.identity.source == PackageSource::Registry);
+    for node in unlicensed {
+        let row = direct.iter().find(|row| row.identity == node.identity);
+        let constraint = row.map_or(&node.resolved_version, |row| &row.declared.raw);
+        let ecosystem = node.identity.ecosystem;
+        let timed = (ecosystem == Ecosystem::Npm)
+            .then_some(shared_types::dependency_insights::NPM_RELEASE_TIMES_CACHE_KEY);
+        for kind in [Some(ecosystem.name()), timed].into_iter().flatten() {
+            let key = [kind, &node.identity.name, constraint, &node.resolved_version];
+            let cached =
+                store::get_registry_release_cache(cache, &key, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
+            node.license = node.license.take().or(cached.and_then(|releases| releases.license));
+        }
+    }
+    Ok(())
+}
+
 async fn license_documents<R, F>(
     read: &R,
     revision: &str,
@@ -1010,6 +1057,7 @@ pub async fn compare_inventories<R, F>(
     read: &R,
     state: &Arc<store::SqlStore>,
     directory: &Path,
+    cache: &store::StoreHandle,
     base: String,
     head: String,
 ) -> Result<DependencyCompareOutcome>
@@ -1024,12 +1072,19 @@ where
     )
     .await;
     match (base?, head?) {
-        (DependencyInventoryOutcome::Ready(mut base), DependencyInventoryOutcome::Ready(head)) => {
+        (
+            DependencyInventoryOutcome::Ready(mut base),
+            DependencyInventoryOutcome::Ready(mut head),
+        ) => {
             require_readable(&base.notices)?;
             require_readable(&head.notices)?;
             withhold_unread(&mut base.direct, |row| &row.identity, &head.direct, &head.notices);
             let nodes = &mut base.inventory.nodes;
             withhold_unread(nodes, |node| &node.identity, &head.direct, &head.notices);
+            if online_scan_available(&settings) {
+                fill_cached_licenses(cache, &mut base.inventory, &base.direct)?;
+                fill_cached_licenses(cache, &mut head.inventory, &head.direct)?;
+            }
             let incomplete = base.incomplete.or(head.incomplete);
             let mut diff = diff_inventories(
                 (&base.inventory, &base.direct),
@@ -1377,6 +1432,7 @@ pub struct DependencyReleaseRow {
     pub status: ReleaseStatus,
     pub latest_release_day: Option<i64>,
     pub release_days: BTreeMap<String, i64>,
+    pub license: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1394,6 +1450,7 @@ pub struct FetchedReleases {
     pub unchecked: usize,
     pub uncached: Vec<DependencyInsight>,
     pub policy_failure: Option<Error>,
+    pub license_concerns: Vec<PackageLicenseConcern>,
     pub today: i64,
     pub fetched_at_millis: i64,
 }
@@ -1436,6 +1493,7 @@ impl ReleaseScan {
             *aggregate.failed.entry(ecosystem).or_default() += count;
         }
         aggregate.rows.extend(batch.rows);
+        aggregate.license_concerns.extend(batch.license_concerns);
         first_policy_failure
     }
 
@@ -1585,6 +1643,7 @@ where
         unchecked,
         uncached: Vec::new(),
         policy_failure: None,
+        license_concerns: Vec::new(),
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,
     };
@@ -1698,6 +1757,7 @@ where
             status,
             latest_release_day: availability.latest_release_day,
             release_days: availability.release_days,
+            license: availability.license.filter(|_| online_scan_available(&initial)),
         });
     }
     Ok(ReleaseFetch::Fetched(Box::new(fetch)))

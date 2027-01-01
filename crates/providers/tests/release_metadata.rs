@@ -684,11 +684,28 @@ async fn pypi_takes_the_licence_field_when_there_is_no_expression() {
         (None, Some("UNKNOWN"), None),
         (None, None, None),
     ];
+    let mit = "License :: OSI Approved :: MIT License";
+    let gpl = "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)";
+    let bsd = "License :: OSI Approved :: BSD License";
+    let parent = "License :: OSI Approved";
+    let classified: [(Option<&str>, &[&str], Option<&str>); 6] = [
+        (None, &["Programming Language :: Python", parent, mit], Some("MIT")),
+        (Some(long.as_str()), &[gpl], Some("GPL-3.0-or-later")),
+        (Some("Apache 2.0"), &[mit], Some("Apache 2.0")),
+        (None, &[bsd], None),
+        (None, &[mit, gpl], None),
+        (None, &[mit, bsd], None),
+    ];
+    let cases = cases
+        .map(|(expression, free, expected)| (expression, free, Vec::new(), expected))
+        .into_iter()
+        .chain(classified.map(|(free, list, expected)| (None, free, list.to_vec(), expected)));
     let mut observed = 0;
-    for (expression, free, expected) in cases {
+    for (expression, free, classifiers, expected) in cases {
         let payload = serde_json::to_vec(&serde_json::json!({
             "info": {"name": "requests", "version": "1.0.0",
-                     "license_expression": expression, "license": free},
+                     "license_expression": expression, "license": free,
+                     "classifiers": classifiers},
             "releases": {"1.0.0": [{"yanked": false}]}
         }))
         .expect("payload");
@@ -706,5 +723,5 @@ async fn pypi_takes_the_licence_field_when_there_is_no_expression() {
         assert_eq!(value.license.as_deref(), expected, "{free:?}");
         observed += 1;
     }
-    assert_eq!(observed, 7);
+    assert_eq!(observed, 13);
 }

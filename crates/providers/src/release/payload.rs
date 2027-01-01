@@ -19,6 +19,38 @@ const MAX_RELEASE_RECORDS: usize = 20_000;
 const INVALID_NUGET_METADATA: &str = "invalid NuGet metadata";
 const INVALID_PYPI_METADATA: &str = "invalid PyPI metadata";
 const PYPI_NO_LICENSE: &str = "UNKNOWN";
+const PYPI_LICENSE_CLASSIFIER: &str = "License :: ";
+const PYPI_OSI_PARENT_CLASSIFIER: &str = "License :: OSI Approved";
+const PYPI_CLASSIFIER_LICENSES: [(&str, &str); 22] = [
+    ("OSI Approved :: MIT License", "MIT"),
+    ("OSI Approved :: MIT No Attribution License (MIT-0)", "MIT-0"),
+    ("OSI Approved :: ISC License (ISCL)", "ISC"),
+    ("OSI Approved :: Boost Software License 1.0 (BSL-1.0)", "BSL-1.0"),
+    ("OSI Approved :: Python Software Foundation License", "PSF-2.0"),
+    ("OSI Approved :: zlib/libpng License", "Zlib"),
+    ("OSI Approved :: The Unlicense (Unlicense)", "Unlicense"),
+    ("OSI Approved :: Universal Permissive License (UPL)", "UPL-1.0"),
+    ("OSI Approved :: PostgreSQL License", "PostgreSQL"),
+    ("OSI Approved :: Historical Permission Notice and Disclaimer (HPND)", "HPND"),
+    ("CC0 1.0 Universal (CC0 1.0) Public Domain Dedication", "CC0-1.0"),
+    ("OSI Approved :: Mozilla Public License 1.0 (MPL)", "MPL-1.0"),
+    ("OSI Approved :: Mozilla Public License 1.1 (MPL 1.1)", "MPL-1.1"),
+    ("OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)", "MPL-2.0"),
+    ("OSI Approved :: Eclipse Public License 1.0 (EPL-1.0)", "EPL-1.0"),
+    ("OSI Approved :: Eclipse Public License 2.0 (EPL-2.0)", "EPL-2.0"),
+    ("OSI Approved :: European Union Public Licence 1.1 (EUPL 1.1)", "EUPL-1.1"),
+    ("OSI Approved :: European Union Public Licence 1.2 (EUPL 1.2)", "EUPL-1.2"),
+    ("OSI Approved :: GNU General Public License v2 or later (GPLv2+)", "GPL-2.0-or-later"),
+    ("OSI Approved :: GNU General Public License v3 or later (GPLv3+)", "GPL-3.0-or-later"),
+    (
+        "OSI Approved :: GNU Lesser General Public License v3 or later (LGPLv3+)",
+        "LGPL-3.0-or-later",
+    ),
+    (
+        "OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+        "AGPL-3.0-or-later",
+    ),
+];
 const INVALID_MAVEN_METADATA: &str = "invalid Maven metadata";
 const DATE_VERSION_FLOOR: u64 = 19_000_000;
 const INVALID_GO_METADATA: &str = "invalid Go proxy metadata";
@@ -100,6 +132,8 @@ struct PythonInfo {
     license_expression: Option<String>,
     #[serde(default)]
     license: Option<serde_json::Value>,
+    #[serde(default)]
+    classifiers: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -352,7 +386,8 @@ pub(super) fn parse(
             let written = written
                 .filter(|text| *text != PYPI_NO_LICENSE && license_within_cap(text))
                 .map(str::to_owned);
-            if let Some(license) = project.info.license_expression.or(written)
+            let classified = || classified_license(project.info.classifiers.as_deref()?);
+            if let Some(license) = project.info.license_expression.or(written).or_else(classified)
                 && let Some(version) = ecosystem.version(&project.info.version)
             {
                 licenses.insert(version, license);
@@ -429,6 +464,18 @@ pub(super) fn parse(
         }
         None => Ok(ReleaseAvailability { state: ReleaseState::Known, ..Default::default() }),
     }
+}
+
+fn classified_license(classifiers: &[String]) -> Option<String> {
+    let mut named = classifiers.iter().filter(|classifier| {
+        classifier.starts_with(PYPI_LICENSE_CLASSIFIER) && *classifier != PYPI_OSI_PARENT_CLASSIFIER
+    });
+    let (only, None) = (named.next()?, named.next()) else { return None };
+    let only = only.strip_prefix(PYPI_LICENSE_CLASSIFIER)?;
+    PYPI_CLASSIFIER_LICENSES
+        .iter()
+        .find(|(classifier, _)| *classifier == only)
+        .map(|(_, license)| (*license).to_owned())
 }
 
 fn release_day(ecosystem: Ecosystem, timestamp: &str) -> Result<i64> {

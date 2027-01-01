@@ -630,9 +630,11 @@ impl PreparedTree {
             .collect::<Result<Vec<_>>>()?;
         let resolved = keys
             .iter()
-            .map(|&key| {
+            .zip(&tree.nodes)
+            .map(|(&key, shown)| {
+                let node = nodes.get(key).ok_or_else(invalid)?;
                 let facts = facts.get(key).ok_or_else(invalid)?;
-                facts.node_state().map_err(|_| invalid())
+                facts.node_state(node, &shown.version).map_err(|_| invalid())
             })
             .collect::<Result<Vec<_>>>()?;
         let mut uses = vec![0; tree.nodes.len()];
@@ -668,7 +670,11 @@ impl PreparedTree {
                 }
             }
             members.insert(index, &tree, &resolved).map_err(|TreeInvalid| invalid())?;
-            rows.push(TreeRowView::new(&tree.nodes[index], resolved[index], members.totals()));
+            rows.push(TreeRowView::new(
+                &tree.nodes[index],
+                resolved[index].clone(),
+                members.totals(),
+            ));
             descendants[index] = members;
         }
         drop(descendants);

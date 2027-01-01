@@ -439,6 +439,7 @@ impl AgentRunWatch {
                 None => !baseline,
             };
             let kind = match known.state {
+                RunState::Idle => Some(NotificationKind::AgentFinished),
                 RunState::Completed => {
                     (!finished_by_hand).then_some(NotificationKind::AgentFinished)
                 }
@@ -447,7 +448,6 @@ impl AgentRunWatch {
                 | RunState::WaitingForAccount
                 | RunState::Preparing
                 | RunState::Running
-                | RunState::Idle
                 | RunState::Pausing
                 | RunState::Paused
                 | RunState::Cancelling

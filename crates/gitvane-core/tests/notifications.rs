@@ -483,3 +483,15 @@ fn a_waiting_run_finished_by_hand_gives_no_finished_event() {
 
     assert!(watch.observe_runs(watched(RunState::Completed), 2).is_empty());
 }
+
+#[test]
+fn a_run_that_ends_waiting_is_reported_once() {
+    let mut watch = AgentRunWatch::default();
+    assert!(watch.observe_runs(watched(RunState::Running), 1).is_empty());
+
+    let ended = watch.observe_runs(watched(RunState::Idle), 2);
+
+    assert_eq!(kinds(&ended), vec![NotificationKind::AgentFinished]);
+    assert!(watch.observe_runs(watched(RunState::Idle), 3).is_empty());
+    assert!(watch.observe_runs(watched(RunState::Completed), 4).is_empty());
+}

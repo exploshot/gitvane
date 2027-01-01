@@ -88,6 +88,8 @@ fn a_later_turn_does_not_replace_the_first_result() {
     model.apply_output_text(run_id(), "The inbox is empty.");
 
     assert_eq!(model.request_first_result(), Some((run_id(), "first".to_owned())));
+    model.release_first_result(run_id());
+    assert_eq!(model.request_first_result(), Some((run_id(), "first".to_owned())));
     model.apply_first_result(run_id(), "Committed five files.");
 
     assert_eq!(model.answer(), Some(&RunAnswer::Text("Committed five files.".to_owned())));

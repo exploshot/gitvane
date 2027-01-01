@@ -906,14 +906,16 @@ impl AgentsView {
             return;
         };
         let work = self.runs_backend.artifact_text(run_id, artifact_id);
-        self.runs_job(
+        self.runs_job_settling(
             RunsJob::new(
                 Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT.as_str()),
                 copy::AGENT_OUTPUT_LOAD_FAILED.as_str(),
                 element_ids::AGENT_OUTPUT_LOAD_GROUP,
             )
             .of_listed_run(),
+            JobTracking::finished(),
             work,
+            move |view| view.runs.release_first_result(run_id),
             move |view, text, _| view.runs.apply_first_result(run_id, &text),
             cx,
         );

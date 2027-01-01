@@ -1933,6 +1933,10 @@ impl AgentRunsModel {
         Some(request)
     }
 
+    pub fn release_first_result(&mut self, run_id: AgentRunId) {
+        self.first_result.take_if(|held| held.0 == run_id && held.1.is_none());
+    }
+
     pub fn apply_first_result(&mut self, run_id: AgentRunId, text: &str) {
         let reviewer = self.run(run_id).is_some_and(|run| run.kind == RunKind::Reviewer);
         self.first_result = Some((run_id, run_answer(reviewer, text)));

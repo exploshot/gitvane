@@ -18,9 +18,29 @@ pub struct UndoModel {
     pub busy: bool,
     pub loading: bool,
     pub outdated: bool,
+    pub queued: bool,
 }
 
 impl UndoModel {
+    pub fn request_read(&mut self) -> bool {
+        if self.loading {
+            self.outdated |= !self.queued;
+            return false;
+        }
+        self.loading = true;
+        self.queued = true;
+        true
+    }
+
+    pub fn start_read(&mut self) {
+        self.queued = false;
+    }
+
+    pub fn finish_read(&mut self) -> bool {
+        self.loading = false;
+        std::mem::take(&mut self.outdated)
+    }
+
     pub fn step(&self, redo: bool) -> Result<&UndoStep, UndoRejection> {
         let listing = match &self.listing {
             Some(Ok(listing)) if !self.busy => listing,

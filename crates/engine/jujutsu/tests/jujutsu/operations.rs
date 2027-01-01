@@ -69,7 +69,7 @@ fn undo_gives_back_each_state_and_redo_the_later_one() {
         let changes = [
             JujutsuChange::Describe { message: message.clone() },
             JujutsuChange::Commit { message, author: identity() },
-            JujutsuChange::New { revision: first },
+            JujutsuChange::New { revision: first, bookmark: None },
             JujutsuChange::Bookmark(bookmark),
             JujutsuChange::Edit { revision: second },
         ];

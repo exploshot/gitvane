@@ -171,7 +171,7 @@ fn a_split_keeps_the_change_in_the_first_part_and_the_rest_in_the_folder() {
         fixture.write("c", "content\n");
         let full = fixture.commit("Full");
         let root = fixture.root();
-        let new = JujutsuChange::New { revision: base.id().hex() };
+        let new = JujutsuChange::New { revision: base.id().hex(), bookmark: None };
         JujutsuRepository::open_to_write(root, None).unwrap().change(&new, &|| Ok(())).unwrap();
         fixture.write("b", "content\n");
         fixture.write("c", "content\n");

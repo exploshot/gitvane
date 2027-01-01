@@ -247,7 +247,7 @@ async fn listed_blocks_become_commits_and_the_rest_stays_in_the_folder() {
     assert_eq!(paths, [NOTE]);
 }
 
-fn load(root: &Path) -> (Workspace, Arc<ReadonlyRepo>) {
+pub(crate) fn load(root: &Path) -> (Workspace, Arc<ReadonlyRepo>) {
     let config = StackedConfig::with_defaults();
     let settings = UserSettings::from_config_and_home_dir(config, None).unwrap();
     let loader = DefaultWorkspaceLoaderFactory.create(root).unwrap();

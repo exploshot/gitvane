@@ -261,7 +261,8 @@ pub(crate) fn execution(
 }
 
 fn change_of(operation: &MutationOperation) -> Option<JujutsuChange> {
-    let new = |revision: &String| Some(JujutsuChange::New { revision: revision.clone() });
+    let new =
+        |revision: &String| Some(JujutsuChange::New { revision: revision.clone(), bookmark: None });
     match operation {
         MutationOperation::CreateCommit { request } => {
             own_dates(request).then(|| JujutsuChange::Commit {

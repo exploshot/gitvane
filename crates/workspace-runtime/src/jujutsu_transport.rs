@@ -1,3 +1,4 @@
+use std::iter;
 use std::path::Path;
 
 use engine_git::{CredentialSource, GitEnvironmentPolicy, TransportCheckpointPhase};
@@ -29,6 +30,11 @@ pub(crate) enum Exchange {
     Pushed { remote: String, name: String },
     Deleted { remote: String, name: String },
     Pulled(Pull),
+}
+
+struct Diverged {
+    own: Option<String>,
+    moved_from: Option<String>,
 }
 
 pub(crate) struct Pull {
@@ -183,16 +189,13 @@ impl Pull {
             references.iter().map(|found| &found.branch).find(|branch| branch.full_name == name)
         };
         let own = format!("{LOCAL_BRANCHES}{}", self.name);
-        let moved_from = references
-            .iter()
-            .find(|found| found.branch.full_name == own)
-            .and_then(|found| found.moved_from.clone());
+        let held = references.iter().find(|found| found.branch.full_name == own);
         let own = named(&own);
         let upstream = format!("{REMOTE_BRANCHES}{}/{}", self.remote, self.name);
         let theirs = named(&upstream);
         let mut outcome = PullOutcome {
             remote_name: Some(self.remote.clone()),
-            upstream_ref: Some(upstream),
+            upstream_ref: Some(upstream.clone()),
             previous_oid: self.before.clone(),
             target_oid: theirs.map(|branch| branch.target_sha.clone()),
             head_oid: self.before.clone(),
@@ -205,20 +208,40 @@ impl Pull {
         if self.expected.as_ref().is_some_and(|expected| *expected != theirs.target_sha) {
             return Ok(refused(outcome, PullRefusalReason::RemoteChanged));
         }
-        if own.conflicted || !repository.is_ancestor(&theirs.target_sha, &own.target_sha)? {
-            return self.rebased(outcome, root, repository, moved_from, checkpoint);
+        let line = held.filter(|held| held.branch.conflicted).and_then(|held| {
+            let mut targets = iter::once(&held.branch.target_sha).chain(&held.other_targets);
+            targets.find(|target| **target != theirs.target_sha).cloned()
+        });
+        let diverged = Diverged {
+            own: line.or_else(|| self.before.clone()),
+            moved_from: held.and_then(|held| held.moved_from.clone()),
+        };
+        let followed = own.upstream.as_deref().is_some_and(|followed| {
+            upstream.strip_prefix(REMOTE_BRANCHES).is_some_and(|upstream| upstream == followed)
+        });
+        let contained =
+            !own.conflicted && repository.is_ancestor(&theirs.target_sha, &own.target_sha)?;
+        if followed
+            && !own.conflicted
+            && !contained
+            && self.published.as_ref() == Some(&theirs.target_sha)
+        {
+            return Ok(outcome);
+        }
+        if !contained {
+            return self.rebased(outcome, root, repository, diverged, checkpoint);
         }
         outcome.head_oid = Some(own.target_sha.clone());
         if repository.is_ancestor(&own.target_sha, PARENT)? {
             return Ok(outcome);
         }
         if !repository.is_ancestor(PARENT, &own.target_sha)? {
-            return self.rebased(outcome, root, repository, moved_from, checkpoint);
+            return self.rebased(outcome, root, repository, diverged, checkpoint);
         }
         if !repository.status(checkpoint)?.status.entries.is_empty() {
             return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
         }
-        let new = JujutsuChange::New { revision: own.target_sha.clone() };
+        let new = JujutsuChange::New { revision: own.target_sha.clone(), bookmark: None };
         JujutsuRepository::open_to_write(root, self.identity.as_ref())?.change(&new, checkpoint)?;
         outcome.status = PullStatus::FastForwarded;
         Ok(outcome)
@@ -229,26 +252,25 @@ impl Pull {
         outcome: PullOutcome,
         root: &Path,
         repository: &JujutsuRepository,
-        moved_from: Option<String>,
+        diverged: Diverged,
         checkpoint: Checkpoint<'_>,
     ) -> Result<PullOutcome, Error> {
         let (PullPolicy::Rebase, Some(before), Some(theirs)) =
-            (self.policy, &outcome.previous_oid, &outcome.target_oid)
+            (self.policy, &diverged.own, &outcome.target_oid)
         else {
             return Ok(refused(outcome, PullRefusalReason::Diverged));
         };
         let above = repository.is_ancestor(before, PARENT)?;
         let head = if above { repository.revision(PARENT)?.commit.sha } else { before.clone() };
-        let base = match moved_from.as_ref().or(self.published.as_ref()) {
+        let base = match diverged.moved_from.as_ref().or(self.published.as_ref()) {
             Some(base) => base,
             None => theirs,
         };
-        let change = if repository.is_ancestor(&head, base)? {
-            if !repository.status(checkpoint)?.status.entries.is_empty() {
-                return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+        let mut own = None;
+        if !repository.is_ancestor(&head, base)? {
+            if base != theirs && !repository.is_ancestor(base, &head)? {
+                return Ok(refused(outcome, PullRefusalReason::Diverged));
             }
-            JujutsuChange::New { revision: theirs.clone() }
-        } else {
             let mut plan = engine_git::build_rebase_plan(path_of(root)?, base, &head)?;
             let mut shared = 0;
             for (index, step) in plan.steps.iter().enumerate() {
@@ -259,13 +281,25 @@ impl Pull {
             if let Some(last) = plan.steps.drain(..shared).next_back() {
                 plan.upstream_oid = last.commit_oid;
             }
-            let (onto, bookmark) = (Some(theirs.clone()), Some(self.name.clone()));
+            own = (!plan.steps.is_empty()).then_some(plan);
+        }
+        let bookmark = Some(self.name.clone());
+        let change = if let Some(plan) = own {
+            let onto = Some(theirs.clone());
             JujutsuChange::Rewrite(JujutsuRewrite::Rebase { plan, onto, bookmark })
+        } else {
+            if !repository.is_ancestor(PARENT, base)? && !repository.is_ancestor(PARENT, theirs)? {
+                return Ok(refused(outcome, PullRefusalReason::Diverged));
+            }
+            if !repository.status(checkpoint)?.status.entries.is_empty() {
+                return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+            }
+            JujutsuChange::New { revision: theirs.clone(), bookmark }
         };
         let changed = JujutsuRepository::open_to_write(root, self.identity.as_ref())?
             .change(&change, checkpoint)?;
         let (head, rebase) = match &change {
-            JujutsuChange::New { revision } => (revision.clone(), None),
+            JujutsuChange::New { revision, .. } => (revision.clone(), None),
             change => (changed.commit.clone(), Some(execution(change, &changed)?)),
         };
         Ok(PullOutcome {

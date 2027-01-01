@@ -7,8 +7,9 @@ use jj_lib::git::{self, GitRefKind};
 use jj_lib::git_backend::GitBackend;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
+use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::{
-    REMOTE_NAME_FOR_LOCAL_GIT_REPO, RemoteName, RemoteRefSymbol, WorkspaceNameBuf,
+    REMOTE_NAME_FOR_LOCAL_GIT_REPO, RefName, RemoteName, RemoteRefSymbol, WorkspaceNameBuf,
 };
 use jj_lib::repo::{MutableRepo, Repo as _};
 use jj_lib::working_copy::{LockedWorkingCopy, SnapshotStats, UntrackedReason};
@@ -37,7 +38,7 @@ pub(crate) const TRUNKS: [&str; 3] = ["main", "master", "trunk"];
 pub enum JujutsuChange {
     Describe { message: String },
     Commit { message: String, author: CommitIdentity },
-    New { revision: String },
+    New { revision: String, bookmark: Option<String> },
     Edit { revision: String },
     Bookmark(JujutsuBookmarkChange),
     Undo { seen: String },
@@ -152,7 +153,7 @@ impl JujutsuRepository {
         }
         let (folder, seen) = self.snapshot(locked).await?;
         let left_out = too_large(seen);
-        if let JujutsuChange::New { revision } | JujutsuChange::Edit { revision } = change
+        if let JujutsuChange::New { revision, .. } | JujutsuChange::Edit { revision } = change
             && let Err(refusal) = self.require_reachable(change, revision, &folder).await
         {
             let unrecorded = self.working_copy_commit().await?;
@@ -164,7 +165,7 @@ impl JujutsuRepository {
         let current = self.working_copy_commit().await?;
         let name = self.workspace.workspace_name().to_owned();
         let target = match change {
-            JujutsuChange::New { revision } | JujutsuChange::Edit { revision } => {
+            JujutsuChange::New { revision, .. } | JujutsuChange::Edit { revision } => {
                 self.resolve(revision).await?
             }
             JujutsuChange::Bookmark(bookmark) => match bookmark.revision() {
@@ -402,10 +403,14 @@ async fn apply(
             changed.check_out(name.clone(), &commit).await.map_err(unreadable)?;
             (commit, format!("commit {short}"))
         }
-        JujutsuChange::New { .. } => (
-            changed.check_out(name.clone(), target).await.map_err(unreadable)?,
-            "new empty commit".to_owned(),
-        ),
+        JujutsuChange::New { bookmark, .. } => {
+            if let Some(bookmark) = bookmark {
+                let target = RefTarget::normal(target.id().clone());
+                changed.set_local_bookmark_target(RefName::new(bookmark), target);
+            }
+            let commit = changed.check_out(name.clone(), target).await.map_err(unreadable)?;
+            (commit, "new empty commit".to_owned())
+        }
         JujutsuChange::Edit { .. } => {
             changed.edit(name.clone(), target).await.map_err(unreadable)?;
             (target.clone(), format!("edit commit {short}"))

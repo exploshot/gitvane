@@ -1,8 +1,13 @@
 use std::path::Path;
 
 use crate::jujutsu_repository::fixture::Fixture;
-use crate::jujutsu_repository::{Opened, commit_request};
+use crate::jujutsu_repository::{Opened, commit_request, load};
 use git2::Oid;
+use jj_lib::backend::CommitId;
+use jj_lib::merge::Merge;
+use jj_lib::object_id::ObjectId as _;
+use jj_lib::ref_name::RefName;
+use pollster::block_on;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::split_changes::{SplitCommit, SplitCommitRequest, SplitPlan};
 use shared_types::{
@@ -107,6 +112,22 @@ impl Exchanged {
             expected_tip_oid: None,
         };
         self.opened.write(MutationOperation::FastForwardBranch { request }).await.unwrap();
+    }
+
+    fn aim(&self, [own, old, other]: [Oid; 3]) {
+        let (_, repo) = load(self.git.workdir().unwrap());
+        let mut change = repo.start_transaction();
+        let targets = [own, old, other].map(|id| CommitId::try_from_hex(id.to_string()));
+        assert!(targets.iter().all(Option::is_some));
+        let target = Merge::from_vec(targets.to_vec());
+        change.repo_mut().set_local_bookmark_target(RefName::new(TOPIC), target);
+        block_on(change.commit("move a branch")).unwrap();
+    }
+
+    fn rewrite_remote(&self) -> Oid {
+        let trunk = self.remote.refname_to_id("refs/heads/main").unwrap();
+        self.remote.reference(TOPIC_REFERENCE, trunk, true, ORIGIN).unwrap();
+        self.someone_pushes("theirs\n")
     }
 
     async fn pull(&self, policy: PullPolicy) -> PullOutcome {
@@ -359,9 +380,7 @@ async fn a_pull_over_a_rewritten_remote_brings_back_nothing_that_was_removed_the
         if own_commit {
             exchanged.commit_own().await;
         }
-        let trunk = exchanged.remote.refname_to_id("refs/heads/main").unwrap();
-        exchanged.remote.reference(TOPIC_REFERENCE, trunk, true, ORIGIN).unwrap();
-        let theirs = exchanged.someone_pushes("theirs\n").to_string();
+        let theirs = exchanged.rewrite_remote().to_string();
 
         let pulled = exchanged.pull(PullPolicy::Rebase).await;
         assert_eq!(pulled.status, PullStatus::Rebased);
@@ -373,6 +392,64 @@ async fn a_pull_over_a_rewritten_remote_brings_back_nothing_that_was_removed_the
         assert_eq!(exchanged.push().await.unwrap().to_string(), head);
         assert_eq!(std::fs::read_to_string(root.join(NOTE)).unwrap(), "theirs\n");
     }
+}
+
+#[tokio::test]
+async fn a_pull_after_a_fetch_leaves_no_own_commit_behind() {
+    let exchanged = Exchanged::new().await;
+    let pushed = exchanged.push().await.unwrap();
+    exchanged.commit_own().await;
+    let own = exchanged.topic(&exchanged.git);
+    let theirs = exchanged.someone_pushes("theirs\n");
+    exchanged.fetch().await;
+    exchanged.aim([theirs, pushed, own]);
+
+    let pulled = exchanged.pull(PullPolicy::Rebase).await;
+    assert_eq!(pulled.status, PullStatus::Rebased);
+    assert_eq!(exchanged.opened.resolve("@--").await.unwrap(), theirs.to_string());
+    let own = exchanged.opened.resolve("@-").await.unwrap();
+    let root = exchanged.git.workdir().unwrap();
+    assert_eq!(in_jujutsu(root)[0], (TOPIC_REFERENCE.to_owned(), own));
+    assert_eq!(std::fs::read_to_string(root.join("own")).unwrap(), "own\n");
+}
+
+#[tokio::test]
+async fn a_pull_without_own_commits_puts_the_branch_on_the_remote_commit() {
+    let exchanged = Exchanged::new().await;
+    let first = exchanged.topic(&exchanged.git);
+    exchanged.commit_own().await;
+    let pushed = exchanged.push().await.unwrap();
+    let theirs = exchanged.rewrite_remote();
+    exchanged.fetch().await;
+    exchanged.aim([first, pushed, theirs]);
+
+    let pulled = exchanged.pull(PullPolicy::Rebase).await;
+    assert_eq!(pulled.status, PullStatus::Rebased);
+    let root = exchanged.git.workdir().unwrap();
+    let both = [TOPIC_REFERENCE, TRACKED_TOPIC].map(|name| (name.to_owned(), theirs.to_string()));
+    assert_eq!(in_jujutsu(root), both);
+    assert_eq!(exchanged.opened.resolve("@-").await.unwrap(), theirs.to_string());
+}
+
+#[tokio::test]
+async fn a_pull_after_a_rewrite_changes_nothing_and_is_refused_once_the_remote_moved() {
+    let exchanged = Exchanged::new().await;
+    exchanged.push().await.unwrap();
+    let root = exchanged.git.workdir().unwrap();
+    let own = exchanged.amend("Again").await.to_string();
+    let folder = exchanged.opened.resolve("@").await.unwrap();
+    let references = in_jujutsu(root);
+
+    let pulled = exchanged.pull(PullPolicy::Rebase).await;
+    assert_eq!((pulled.status, pulled.head_oid), (PullStatus::UpToDate, Some(own.clone())));
+    assert_eq!(in_jujutsu(root), references);
+    assert_eq!(exchanged.opened.resolve("@").await.unwrap(), folder);
+
+    exchanged.someone_pushes("theirs\n");
+    let refused = exchanged.pull(PullPolicy::Rebase).await;
+    assert_eq!(refused.refusal_reason, Some(PullRefusalReason::Diverged));
+    assert_eq!(exchanged.topic(&exchanged.git).to_string(), own);
+    assert_eq!(exchanged.opened.resolve("@").await.unwrap(), folder);
 }
 
 #[tokio::test]

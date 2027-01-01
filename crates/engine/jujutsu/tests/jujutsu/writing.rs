@@ -88,7 +88,7 @@ fn each_change_is_one_operation_and_unsaved_work_is_recorded_first() {
         assert_eq!(note(root), "three\n");
 
         fixture.write(NOTE, "unsaved\n");
-        let new = JujutsuChange::New { revision: first.id().hex() };
+        let new = JujutsuChange::New { revision: first.id().hex(), bookmark: None };
         write(root, &new).unwrap();
         assert_eq!(note(root), "one\n");
         let history = open(root).history(0, 100, &|| Ok(())).unwrap();
@@ -148,7 +148,7 @@ fn a_commit_that_brings_an_ignored_local_file_is_refused_by_name() {
     let root = fixture.root();
     let before = operation_head(root);
 
-    let new = JujutsuChange::New { revision: with_file.id().hex() };
+    let new = JujutsuChange::New { revision: with_file.id().hex(), bookmark: None };
     let Err(Error::Jujutsu { refusal: JujutsuRefusal::FilesInTheWay, detail }) = write(root, &new)
     else {
         panic!("the local file was not named");

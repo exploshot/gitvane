@@ -711,17 +711,7 @@ fn repository_view(name: &str, repository: &str) -> SavedPrViewDto {
 }
 
 fn saved_filter_for(query: &str) -> PrQuery {
-    let mut model = RepositoryPullRequestsModel::default();
-    load(&mut model, &linked(false, false));
-    model.apply_account_views(Some(AccountViews {
-        account_id: "account".to_owned(),
-        views: Vec::new(),
-        last_sort_order: None,
-    }));
-    model.set_query(query.to_owned());
-    model.begin_view_naming().expect("saved view accepts the query");
-    model.edit_view_name("drafts".to_owned());
-    model.prepare_view_save().expect("prepared save").1.filter
+    saved_filter_if_accepted(query).expect("saved view accepts the query")
 }
 
 fn saved_filter_if_accepted(query: &str) -> Option<PrQuery> {

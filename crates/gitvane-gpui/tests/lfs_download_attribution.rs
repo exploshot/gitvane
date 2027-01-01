@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -294,8 +294,7 @@ fn a_checkout_question_keeps_its_size_and_answers_only_for_its_own_host_and_file
     assert_eq!(checked, 2);
 }
 
-#[test]
-fn a_second_host_is_asked_about_separately_after_the_first_answer() {
+fn repository_with_a_readme() -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().expect("root");
     let repository = repository_mount::init_repository(root.path());
     repository_mount::commit_files(
@@ -303,13 +302,20 @@ fn a_second_host_is_asked_about_separately_after_the_first_answer() {
         &[("readme".to_owned(), "base\n".to_owned())],
         "base",
     );
+    (root, repository)
+}
+
+fn is_asking(window: &mut gpui::VisualTestContext) -> bool {
+    support::redraw(window);
+    support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).is_some()
+}
+
+#[test]
+fn a_second_host_is_asked_about_separately_after_the_first_answer() {
+    let (root, _) = repository_with_a_readme();
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
-    let is_asking = |window: &mut gpui::VisualTestContext| {
-        support::redraw(window);
-        support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).is_some()
-    };
     assert!(!is_asking(window));
     let first = checkout_question(LfsPermission::Server("one.example.test".to_owned()), 1);
     let second = checkout_question(LfsPermission::Server("two.example.test".to_owned()), 1);
@@ -327,20 +333,10 @@ fn a_second_host_is_asked_about_separately_after_the_first_answer() {
 
 #[test]
 fn closing_a_tab_drops_the_open_and_the_waiting_questions_of_its_repository() {
-    let root = tempfile::tempdir().expect("root");
-    let repository = repository_mount::init_repository(root.path());
-    repository_mount::commit_files(
-        &repository,
-        &[("readme".to_owned(), "base\n".to_owned())],
-        "base",
-    );
+    let (root, repository) = repository_with_a_readme();
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
-    let is_asking = |window: &mut gpui::VisualTestContext| {
-        support::redraw(window);
-        support::bounds(window, element_ids::LFS_CONSENT_SELECTOR.to_owned()).is_some()
-    };
     let open = repository.canonicalize().expect("path");
     let question = |host: &str, repository: &Path| CheckoutQuestion {
         repository: repository.to_path_buf(),

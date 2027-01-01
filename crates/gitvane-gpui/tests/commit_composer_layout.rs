@@ -5,7 +5,10 @@ use gitvane_gpui::element_ids::{
     COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR, WORKING_LIST_ID,
     WORKING_PANEL_SELECTOR, working_group_selector, working_row_selector,
 };
-use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
+use gpui::{
+    Bounds, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    point, px, size,
+};
 use tokio::runtime::Runtime;
 
 use crate::click_support;
@@ -85,6 +88,29 @@ fn every_changed_file_of_a_small_window_can_be_scrolled_above_the_commit_form() 
     assert_eq!(reached, (0..UNTRACKED_FILES).collect::<BTreeSet<_>>());
 }
 
+fn wheel_to_row(
+    window: &mut VisualTestContext,
+    row: usize,
+    aim: impl Fn(&mut VisualTestContext, Bounds<Pixels>) -> Point<Pixels>,
+) -> bool {
+    for _ in 0..WHEEL_STEPS {
+        support::redraw(window);
+        let list = support::bounds(window, WORKING_LIST_ID.to_owned()).expect("file list");
+        if support::bounds(window, working_row_selector(row))
+            .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
+        {
+            return true;
+        }
+        let position = aim(window, list);
+        window.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0.0, -1.0)),
+            ..Default::default()
+        });
+    }
+    false
+}
+
 #[test]
 fn wheeling_over_the_untracked_heading_scrolls_the_list_to_its_last_file() {
     let (root, repository) = fixture();
@@ -102,22 +128,7 @@ fn wheeling_over_the_untracked_heading_scrolls_the_list_to_its_last_file() {
     let heading = support::bounds(window, working_group_selector(GROUP_UNTRACKED.as_str()))
         .expect("untracked heading never rendered");
     let last = UNTRACKED_ONLY_FILES - 1;
-    let mut reached_last = false;
-    for _ in 0..WHEEL_STEPS {
-        support::redraw(window);
-        let list = support::bounds(window, WORKING_LIST_ID.to_owned()).expect("file list");
-        if support::bounds(window, working_row_selector(last))
-            .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
-        {
-            reached_last = true;
-            break;
-        }
-        window.simulate_event(ScrollEvent {
-            position: heading.center(),
-            delta: ScrollDelta::Lines(point(0.0, -1.0)),
-            ..Default::default()
-        });
-    }
+    let reached_last = wheel_to_row(window, last, |_, _| heading.center());
     assert!(
         reached_last,
         "file{last}.txt never scrolled into the list's visible bounds while wheeling over \
@@ -147,24 +158,11 @@ fn wheeling_over_the_overlay_scrollbar_track_scrolls_the_list_to_its_last_file()
     });
 
     let last = UNTRACKED_ONLY_FILES - 1;
-    let mut reached_last = false;
-    for _ in 0..WHEEL_STEPS {
-        support::redraw(window);
-        let list = support::bounds(window, WORKING_LIST_ID.to_owned()).expect("file list");
-        if support::bounds(window, working_row_selector(last))
-            .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
-        {
-            reached_last = true;
-            break;
-        }
+    let reached_last = wheel_to_row(window, last, |window, list| {
         let thumb = point(list.right() - px(SCROLLBAR_EDGE_MARGIN_PX), list.center().y);
         window.simulate_mouse_move(thumb, None, Modifiers::default());
-        window.simulate_event(ScrollEvent {
-            position: thumb,
-            delta: ScrollDelta::Lines(point(0.0, -1.0)),
-            ..Default::default()
-        });
-    }
+        thumb
+    });
     assert!(
         reached_last,
         "file{last}.txt never scrolled into the list's visible bounds while wheeling over \

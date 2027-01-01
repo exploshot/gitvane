@@ -233,7 +233,8 @@ fn prepared(
             upstream_oid, newbase_oid, expected_head_oid, ..
         } => {
             let plan = engine_git::build_rebase_plan(path, upstream_oid, expected_head_oid)?;
-            let rebase = JujutsuRewrite::Rebase { plan, onto: newbase_oid.clone() };
+            let onto = newbase_oid.clone();
+            let rebase = JujutsuRewrite::Rebase { plan, onto, bookmark: None };
             (Some(JujutsuChange::Rewrite(rebase)), Vec::new())
         }
         operation => (change_of(operation), Vec::new()),
@@ -304,7 +305,8 @@ fn change_of(operation: &MutationOperation) -> Option<JujutsuChange> {
             Some(JujutsuChange::Rewrite(JujutsuRewrite::Edit(edit.clone())))
         }
         MutationOperation::ExecuteRebase { plan } => {
-            Some(JujutsuChange::Rewrite(JujutsuRewrite::Rebase { plan: plan.clone(), onto: None }))
+            let rebase = JujutsuRewrite::Rebase { plan: plan.clone(), onto: None, bookmark: None };
+            Some(JujutsuChange::Rewrite(rebase))
         }
         MutationOperation::SetBranchUpstream { request } => {
             let name = request.branch_name.trim_start_matches(LOCAL_BRANCHES);

@@ -4,6 +4,7 @@ use crate::jujutsu_repository::fixture::Fixture;
 use crate::jujutsu_repository::{Opened, commit_request};
 use git2::Oid;
 use shared_errors::{Error, JujutsuRefusal};
+use shared_types::split_changes::{SplitCommit, SplitCommitRequest, SplitPlan};
 use shared_types::{
     AmendedAuthor, BranchCreateRequest, BranchDeleteRequest, BranchUpstreamRequest, FetchRequest,
     HistoryEdit, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
@@ -61,7 +62,18 @@ impl Exchanged {
         self.opened.write(MutationOperation::CreateBranch { request }).await.unwrap();
     }
 
+    async fn commit_own(&self) {
+        std::fs::write(self.git.workdir().unwrap().join("own"), "own\n").unwrap();
+        let request = commit_request("Own");
+        self.opened.write(MutationOperation::CreateCommit { request }).await.unwrap();
+        self.move_to(self.opened.resolve("@-").await.unwrap()).await;
+    }
+
     async fn push(&self) -> Result<Oid, Error> {
+        self.push_over(None).await
+    }
+
+    async fn push_over(&self, expected_remote_oid: Option<String>) -> Result<Oid, Error> {
         let request = PushRefspecRequest {
             expected_address_digest: None,
             skip_lfs_push: false,
@@ -69,7 +81,7 @@ impl Exchanged {
             remote_name: ORIGIN.to_owned(),
             source_branch: TOPIC_REFERENCE.to_owned(),
             destination_branch: TOPIC_REFERENCE.to_owned(),
-            expected_remote_oid: None,
+            expected_remote_oid,
             no_verify: false,
             lfs_allowed: Vec::new(),
         };
@@ -325,11 +337,7 @@ async fn a_branch_moved_on_both_sides_is_rebased_by_the_next_pull() {
     let exchanged = Exchanged::new().await;
     exchanged.push().await.unwrap();
     let root = exchanged.git.workdir().unwrap();
-    std::fs::write(root.join("own"), "own\n").unwrap();
-    let request = commit_request("Own");
-    exchanged.opened.write(MutationOperation::CreateCommit { request }).await.unwrap();
-    let own = exchanged.opened.resolve("@-").await.unwrap();
-    exchanged.move_to(own).await;
+    exchanged.commit_own().await;
     let theirs = exchanged.someone_pushes("theirs\n").to_string();
 
     let refused = exchanged.pull(PullPolicy::FastForwardOnly).await;
@@ -343,21 +351,80 @@ async fn a_branch_moved_on_both_sides_is_rebased_by_the_next_pull() {
 }
 
 #[tokio::test]
-async fn a_dropped_commit_leaves_the_remote_with_the_push_and_one_undo_brings_it_back() {
+async fn a_pull_over_a_rewritten_remote_brings_back_nothing_that_was_removed_there() {
+    for own_commit in [true, false] {
+        let exchanged = Exchanged::new().await;
+        exchanged.push().await.unwrap();
+        let root = exchanged.git.workdir().unwrap();
+        if own_commit {
+            exchanged.commit_own().await;
+        }
+        let trunk = exchanged.remote.refname_to_id("refs/heads/main").unwrap();
+        exchanged.remote.reference(TOPIC_REFERENCE, trunk, true, ORIGIN).unwrap();
+        let theirs = exchanged.someone_pushes("theirs\n").to_string();
+
+        let pulled = exchanged.pull(PullPolicy::Rebase).await;
+        assert_eq!(pulled.status, PullStatus::Rebased);
+        let (head, parent) = if own_commit { ("@-", "@--") } else { ("@-", "@-") };
+        assert_eq!(exchanged.opened.resolve(parent).await.unwrap(), theirs);
+        let head = exchanged.opened.resolve(head).await.unwrap();
+        let both = [(TOPIC_REFERENCE, head.clone()), (TRACKED_TOPIC, theirs)];
+        assert_eq!(in_jujutsu(root), both.map(|(name, target)| (name.to_owned(), target)));
+        assert_eq!(exchanged.push().await.unwrap().to_string(), head);
+        assert_eq!(std::fs::read_to_string(root.join(NOTE)).unwrap(), "theirs\n");
+    }
+}
+
+#[tokio::test]
+async fn a_split_of_a_pushed_commit_keeps_everything_on_the_branch() {
+    for split in [1, 2] {
+        let exchanged = Exchanged::new().await;
+        let root = exchanged.git.workdir().unwrap();
+        std::fs::write(root.join("other"), "other\n").unwrap();
+        exchanged.commit_own().await;
+        let revision = exchanged.opened.resolve("@-").await.unwrap();
+        exchanged.opened.write(MutationOperation::EditCommit { revision }).await.unwrap();
+        let pushed = exchanged.push().await.unwrap();
+        let tree = |commit: Oid| exchanged.remote.find_commit(commit).unwrap().tree_id();
+
+        let listed = exchanged.opened.read(ReadOperation::ListSplitBlocks {}).await.unwrap();
+        let listed = listed.into_list_split_blocks().unwrap();
+        assert_eq!(listed.blocks.len(), 2);
+        let commits = listed.blocks.iter().take(split).map(|block| SplitCommit {
+            message: format!("With {}", block.path),
+            blocks: vec![block.number],
+        });
+        let request = SplitCommitRequest {
+            plan: SplitPlan { fingerprint: listed.fingerprint.clone(), commits: commits.collect() },
+            author: commit_request("").author,
+            no_verify: false,
+        };
+        exchanged.opened.write(MutationOperation::CreateSplitCommits { request }).await.unwrap();
+        assert_eq!(exchanged.push().await.unwrap(), exchanged.topic(&exchanged.git));
+        assert_ne!(exchanged.topic(&exchanged.remote), pushed);
+        assert_eq!(tree(exchanged.topic(&exchanged.remote)), tree(pushed));
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_commit_leaves_the_remote_only_when_asked_and_one_undo_brings_it_back() {
     let exchanged = Exchanged::new().await;
     let root = exchanged.git.workdir().unwrap();
-    std::fs::write(root.join("own"), "own\n").unwrap();
-    let request = commit_request("Own");
-    exchanged.opened.write(MutationOperation::CreateCommit { request }).await.unwrap();
     let dropped = exchanged.topic(&exchanged.git).to_string();
-    exchanged.move_to(exchanged.opened.resolve("@-").await.unwrap()).await;
+    exchanged.commit_own().await;
     let first = exchanged.push().await.unwrap();
 
-    let edit = HistoryEdit::Drop { commit_oid: dropped };
-    exchanged.opened.write(MutationOperation::HistoryEdit { edit }).await.unwrap();
+    let drop = || MutationOperation::HistoryEdit {
+        edit: HistoryEdit::Drop { commit_oid: dropped.clone() },
+    };
+    exchanged.opened.write(drop()).await.unwrap();
     let rewritten = exchanged.topic(&exchanged.git);
     assert_ne!(rewritten, first);
-    assert_eq!(exchanged.push().await.unwrap(), rewritten);
+    let again = exchanged.opened.write(drop()).await;
+    assert!(matches!(again, Err(Error::HistoryEditRefused { .. })), "{again:?}");
+    let refused = exchanged.push().await;
+    assert!(matches!(refused, Err(Error::PushNonFastForward { .. })), "{refused:?}");
+    assert_eq!(exchanged.push_over(Some(first.to_string())).await.unwrap(), rewritten);
     assert_eq!(std::fs::read_to_string(root.join(NOTE)).unwrap(), "one\n");
 
     exchanged.undo(&exchanged.step(UndoStepStatus::Applied).await).await;

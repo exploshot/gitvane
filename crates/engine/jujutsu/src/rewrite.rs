@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::mem::{replace, take};
+use std::mem::replace;
 use std::slice::from_ref;
 
 use futures_util::StreamExt as _;
@@ -8,7 +8,8 @@ use jj_lib::commit::Commit;
 use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
-use jj_lib::ref_name::WorkspaceNameBuf;
+use jj_lib::op_store::RefTarget;
+use jj_lib::ref_name::{RefName, WorkspaceNameBuf};
 use jj_lib::repo::{MutableRepo, Repo};
 use jj_lib::revset::ResolvedRevsetExpression;
 use jj_lib::rewrite::{
@@ -30,16 +31,18 @@ const BLANK_LINE: &str = "\n\n";
 const SQUASH_MARK: &str = "squash! ";
 const EMPTY_MESSAGE: &str = "a reword requires a non-empty replacement message";
 const FOLDS_FIRST: &str = "squash and fixup steps require a preceding applied commit";
+const HEAD_MOVED: &str = "the branch moved since the plan was made; make it again";
 const NEWEST: &str = "the commit is already the newest on the branch";
 const NOT_LINEAR: &str = "the range has a merge commit or a commit without one clear neighbour";
 const OLDEST: &str = "the commit is already the oldest on the branch";
 const ONTO_ITSELF: &str = "the new base is part of the range that moves";
+const REPLACED: &str = "the commit was replaced or removed since it was shown";
 const STALE_SPLIT: &str = "the files changed since the blocks were listed; list them again";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JujutsuRewrite {
     Edit(HistoryEdit),
-    Rebase { plan: RebasePlan, onto: Option<String> },
+    Rebase { plan: RebasePlan, onto: Option<String>, bookmark: Option<String> },
     Split(JujutsuSplit),
 }
 
@@ -70,11 +73,6 @@ pub(crate) struct Arranged {
     steps: Vec<Step>,
 }
 
-struct Places {
-    parents: HashMap<CommitId, Vec<CommitId>>,
-    dropped: HashMap<CommitId, Vec<CommitId>>,
-}
-
 impl JujutsuRewrite {
     pub(crate) async fn apply(
         &self,
@@ -85,11 +83,14 @@ impl JujutsuRewrite {
     ) -> Result<Applied, Error> {
         match self {
             Self::Split(split) => split.apply(changed, name, target).await,
-            Self::Edit(_) | Self::Rebase { .. } => Ok(Applied {
-                commit: arranged.apply(changed, target).await?,
-                description: self.description(arranged),
-                parts: Vec::new(),
-            }),
+            Self::Edit(_) | Self::Rebase { .. } => {
+                let commit = arranged.apply(changed, target).await?;
+                if let Self::Rebase { bookmark: Some(bookmark), .. } = self {
+                    arranged.settle(changed, RefName::new(bookmark));
+                }
+                let description = self.description(arranged);
+                Ok(Applied { commit, description, parts: Vec::new() })
+            }
         }
     }
 
@@ -127,17 +128,47 @@ impl JujutsuRepository {
     pub(crate) async fn arranged(&self, rewrite: &JujutsuRewrite) -> Result<Arranged, Error> {
         let arranged = match rewrite {
             JujutsuRewrite::Edit(edit) => self.edited(edit).await?,
-            JujutsuRewrite::Rebase { plan, onto } => self.planned(plan, onto.as_deref()).await?,
+            JujutsuRewrite::Rebase { plan, onto, .. } => {
+                self.planned(plan, onto.as_deref()).await?
+            }
             JujutsuRewrite::Split(split) => {
                 self.require_listed(split).await?;
                 Arranged::default()
             }
         }
         .without_untouched_start();
+        for commit in &arranged.range {
+            self.require_visible(commit).await?;
+        }
         if let Some(first) = arranged.range.first() {
             self.require_unpublished(first).await?;
         }
         Ok(arranged)
+    }
+
+    async fn require_visible(&self, commit: &Commit) -> Result<(), Error> {
+        let index = self.repo.index();
+        for head in self.repo.view().heads() {
+            if index.is_ancestor(commit.id(), head).await.map_err(unreadable)? {
+                return Ok(());
+            }
+        }
+        Err(refused(commit, REPLACED))
+    }
+
+    async fn require_head(&self, head: &Commit) -> Result<(), Error> {
+        let current = self.working_copy_commit().await?;
+        let named = |id: &CommitId| id == head.id();
+        if current.parent_ids().iter().any(named)
+            || self
+                .repo
+                .view()
+                .local_bookmarks()
+                .any(|(_, target)| target.present_adds().any(named))
+        {
+            return Ok(());
+        }
+        Err(refused(head, HEAD_MOVED))
     }
 
     async fn edited(&self, edit: &HistoryEdit) -> Result<Arranged, Error> {
@@ -206,7 +237,10 @@ impl JujutsuRepository {
             Some(onto) => self.resolve(onto).await?,
             None => upstream.clone(),
         };
-        let range = self.range(&upstream, self.resolve(&plan.head_oid).await?).await?;
+        let head = self.resolve(&plan.head_oid).await?;
+        self.require_head(&head).await?;
+        self.require_visible(&onto).await?;
+        let range = self.range(&upstream, head).await?;
         if let Some(first) = range.first()
             && self.repo.index().is_ancestor(first.id(), onto.id()).await.map_err(unreadable)?
         {
@@ -280,7 +314,7 @@ impl Arranged {
             return Ok(current.clone());
         };
         let groups = self.groups()?;
-        let Places { parents, dropped } = self.places(changed, head).await?;
+        let parents = self.places(changed, head).await?;
         let steps: HashMap<_, _> = self.steps.iter().map(|step| (step.commit.id(), step)).collect();
         let mut written = HashMap::new();
         changed
@@ -304,10 +338,6 @@ impl Arranged {
                     if let Some(message) = message {
                         builder = builder.set_description(message);
                     }
-                    if let Some(dropped) = dropped.get(&id) {
-                        let replaced = [builder.predecessors(), dropped.as_slice()].concat();
-                        builder = builder.set_predecessors(replaced);
-                    }
                     written.insert(id, builder.write().await?);
                     Ok(())
                 },
@@ -324,17 +354,26 @@ impl Arranged {
         }
     }
 
-    async fn places(&self, changed: &MutableRepo, head: &Commit) -> Result<Places, Error> {
-        let mut places = Places { parents: HashMap::new(), dropped: HashMap::new() };
-        let mut dropped = Vec::new();
+    fn settle(&self, changed: &mut MutableRepo, bookmark: &RefName) {
+        let held = changed.get_local_bookmark(bookmark);
+        let own: Vec<_> = held.present_adds().filter(|id| !self.onto.contains(id)).collect();
+        if let [own] = own.as_slice() {
+            let own = RefTarget::normal((*own).clone());
+            changed.set_local_bookmark_target(bookmark, own);
+        }
+    }
+
+    async fn places(
+        &self,
+        changed: &MutableRepo,
+        head: &Commit,
+    ) -> Result<HashMap<CommitId, Vec<CommitId>>, Error> {
+        let mut places = HashMap::new();
         let mut below = self.onto.clone();
         for step in &self.steps {
             let id = step.commit.id();
-            places.parents.insert(id.clone(), below.clone());
-            if step.action == RebaseAction::Drop {
-                dropped.push(id.clone());
-            } else {
-                places.dropped.insert(id.clone(), take(&mut dropped));
+            places.insert(id.clone(), below.clone());
+            if step.action != RebaseAction::Drop {
                 below = vec![id.clone()];
             }
         }
@@ -348,8 +387,7 @@ impl Arranged {
                     }
                 }
             }
-            places.parents.insert(child.id().clone(), parents);
-            places.dropped.insert(child.id().clone(), dropped.clone());
+            places.insert(child.id().clone(), parents);
         }
         Ok(places)
     }
@@ -411,18 +449,19 @@ impl JujutsuSplit {
                 .set_author(author.clone());
             parts.push(builder.write().await.map_err(unreadable)?);
         }
-        let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
-            return Err(Error::RebasePlanEmpty);
-        };
-        let rest = changed
-            .new_commit(vec![last.id().clone()], target.tree())
-            .write()
-            .await
-            .map_err(unreadable)?;
+        let last = parts.last().ok_or(Error::RebasePlanEmpty)?;
+        let finished = last.tree_ids() == target.tree_ids();
+        let mut rest = changed.new_commit(vec![last.id().clone()], target.tree());
+        if !finished {
+            rest = rest.set_description(target.description());
+        }
+        let rest = rest.write().await.map_err(unreadable)?;
+        let successor = if finished { last } else { &rest };
+        changed.set_rewritten_commit(target.id().clone(), successor.id().clone());
         changed.set_wc_commit(name.clone(), rest.id().clone()).map_err(unreadable)?;
         changed
             .transform_descendants(vec![target.id().clone()], async |mut rewriter| {
-                rewriter.replace_parent(first.id(), [rest.id()]);
+                rewriter.replace_parent(successor.id(), [rest.id()]);
                 if rewriter.parents_changed() {
                     rewriter.rebase().await?.write().await?;
                 }

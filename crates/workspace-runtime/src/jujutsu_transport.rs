@@ -35,6 +35,7 @@ pub(crate) struct Pull {
     name: String,
     remote: String,
     before: Option<String>,
+    published: Option<String>,
     expected: Option<String>,
     policy: PullPolicy,
     identity: Option<CommitIdentity>,
@@ -181,7 +182,12 @@ impl Pull {
         let named = |name: &str| {
             references.iter().map(|found| &found.branch).find(|branch| branch.full_name == name)
         };
-        let own = named(&format!("{LOCAL_BRANCHES}{}", self.name));
+        let own = format!("{LOCAL_BRANCHES}{}", self.name);
+        let moved_from = references
+            .iter()
+            .find(|found| found.branch.full_name == own)
+            .and_then(|found| found.moved_from.clone());
+        let own = named(&own);
         let upstream = format!("{REMOTE_BRANCHES}{}/{}", self.remote, self.name);
         let theirs = named(&upstream);
         let mut outcome = PullOutcome {
@@ -200,14 +206,14 @@ impl Pull {
             return Ok(refused(outcome, PullRefusalReason::RemoteChanged));
         }
         if own.conflicted || !repository.is_ancestor(&theirs.target_sha, &own.target_sha)? {
-            return self.rebased(outcome, root, repository, checkpoint);
+            return self.rebased(outcome, root, repository, moved_from, checkpoint);
         }
         outcome.head_oid = Some(own.target_sha.clone());
         if repository.is_ancestor(&own.target_sha, PARENT)? {
             return Ok(outcome);
         }
         if !repository.is_ancestor(PARENT, &own.target_sha)? {
-            return self.rebased(outcome, root, repository, checkpoint);
+            return self.rebased(outcome, root, repository, moved_from, checkpoint);
         }
         if !repository.status(checkpoint)?.status.entries.is_empty() {
             return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
@@ -223,6 +229,7 @@ impl Pull {
         outcome: PullOutcome,
         root: &Path,
         repository: &JujutsuRepository,
+        moved_from: Option<String>,
         checkpoint: Checkpoint<'_>,
     ) -> Result<PullOutcome, Error> {
         let (PullPolicy::Rebase, Some(before), Some(theirs)) =
@@ -232,15 +239,39 @@ impl Pull {
         };
         let above = repository.is_ancestor(before, PARENT)?;
         let head = if above { repository.revision(PARENT)?.commit.sha } else { before.clone() };
-        let plan = engine_git::build_rebase_plan(path_of(root)?, theirs, &head)?;
-        let change = JujutsuChange::Rewrite(JujutsuRewrite::Rebase { plan, onto: None });
+        let base = match moved_from.as_ref().or(self.published.as_ref()) {
+            Some(base) => base,
+            None => theirs,
+        };
+        let change = if repository.is_ancestor(&head, base)? {
+            if !repository.status(checkpoint)?.status.entries.is_empty() {
+                return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+            }
+            JujutsuChange::New { revision: theirs.clone() }
+        } else {
+            let mut plan = engine_git::build_rebase_plan(path_of(root)?, base, &head)?;
+            let mut shared = 0;
+            for (index, step) in plan.steps.iter().enumerate() {
+                if repository.is_ancestor(&step.commit_oid, theirs)? {
+                    shared = index + 1;
+                }
+            }
+            if let Some(last) = plan.steps.drain(..shared).next_back() {
+                plan.upstream_oid = last.commit_oid;
+            }
+            let (onto, bookmark) = (Some(theirs.clone()), Some(self.name.clone()));
+            JujutsuChange::Rewrite(JujutsuRewrite::Rebase { plan, onto, bookmark })
+        };
         let changed = JujutsuRepository::open_to_write(root, self.identity.as_ref())?
             .change(&change, checkpoint)?;
-        let rebase = execution(&change, &changed)?;
+        let (head, rebase) = match &change {
+            JujutsuChange::New { revision } => (revision.clone(), None),
+            change => (changed.commit.clone(), Some(execution(change, &changed)?)),
+        };
         Ok(PullOutcome {
-            head_oid: Some(changed.commit),
+            head_oid: Some(head),
             status: PullStatus::Rebased,
-            rebase: Some(rebase),
+            rebase,
             not_in_git: changed.unexported,
             ..outcome
         })
@@ -316,6 +347,12 @@ fn pull(
     let Some(remote) = remote else {
         return answered(Some(name), PullRefusalReason::MissingUpstream);
     };
+    let upstream = format!("{REMOTE_BRANCHES}{remote}/{name}");
+    let published = repository
+        .references(&checkpoint)?
+        .into_iter()
+        .find(|found| found.branch.full_name == upstream)
+        .map(|found| found.branch.target_sha);
     let refspecs = engine_git::configured_fetch_refspecs(path, &remote, environment)?;
     let fetch = TransportOperation::Fetch {
         request: FetchRequest {
@@ -333,7 +370,7 @@ fn pull(
     let identity = engine_git::get_commit_identity(path, environment)?;
     Ok(Prepared::Dispatched(
         fetch,
-        Exchange::Pulled(Pull { name, remote, before, expected, policy, identity }),
+        Exchange::Pulled(Pull { name, remote, before, published, expected, policy, identity }),
     ))
 }
 

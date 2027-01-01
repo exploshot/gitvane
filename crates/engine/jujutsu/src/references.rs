@@ -22,6 +22,7 @@ const TAGS: &str = "refs/tags/";
 pub struct JujutsuReference {
     pub branch: BranchRef,
     pub other_targets: Vec<String>,
+    pub moved_from: Option<String>,
 }
 
 impl JujutsuRepository {
@@ -206,5 +207,6 @@ fn reference(kind: RefKind, name: &str, target: &RefTarget) -> Option<JujutsuRef
             conflicted: !other_targets.is_empty(),
         },
         other_targets,
+        moved_from: target.removes().flatten().next().map(|id| id.hex()),
     })
 }

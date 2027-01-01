@@ -108,7 +108,8 @@ fn each_rewrite_is_one_operation_and_children_and_bookmarks_follow() {
             step(RebaseAction::Squash, sha(root, "@-")),
         ];
         let plan = RebasePlan { upstream_oid: sha(root, "@---"), head_oid: sha(root, "@-"), steps };
-        let squashed = rewrite(root, JujutsuRewrite::Rebase { plan, onto: None }).unwrap();
+        let squashed =
+            rewrite(root, JujutsuRewrite::Rebase { plan, onto: None, bookmark: None }).unwrap();
         assert_eq!(operations(), count + 1);
         assert_eq!(history(root), [folder_change.clone(), third.clone(), first.clone()]);
         assert_eq!(squashed.commit, sha(root, "topic"));

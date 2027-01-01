@@ -290,35 +290,34 @@ pub fn read_inventory(
     index: &DependencyIndex,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyInventoryOutcome> {
-    let read = (|| {
-        *locked(&index.searched.0)? = ecosystems.to_vec();
-        let entry = index.revision_for(path, revision.as_str(), ecosystems.to_vec())?;
-        let full = index.full(path, &entry, cache)?;
-        let mut read = scoped(&full, ecosystems);
-        read.notices.extend(local_licenses(&mut read.inventory, checkpoint)?);
-        let lockfiles = index.documents(
-            path,
-            &entry,
-            read.inventory
-                .nodes
-                .iter()
-                .filter(|node| node.identity.ecosystem == Ecosystem::Npm)
-                .filter_map(|node| node.lockfile.clone()),
-        )?;
-        read.notices.extend(apply_lockfile_licenses(&mut read.inventory, &lockfiles));
-        let sources = index.documents(path, &entry, license_sources().map(str::to_owned))?;
-        let nodes =
-            read.inventory.nodes.iter().map(|node| {
+    let read =
+        (|| {
+            *locked(&index.searched.0)? = ecosystems.to_vec();
+            let entry = index.revision_for(path, revision.as_str(), ecosystems.to_vec())?;
+            let full = index.full(path, &entry, cache)?;
+            let mut read = scoped(&full, ecosystems);
+            read.notices.extend(local_licenses(&mut read.inventory, checkpoint)?);
+            let lockfiles = index.documents(
+                path,
+                &entry,
+                read.inventory
+                    .nodes
+                    .iter()
+                    .filter(|node| node.identity.ecosystem == Ecosystem::Npm)
+                    .filter_map(|node| node.lockfile.clone()),
+            )?;
+            read.notices.extend(apply_lockfile_licenses(&mut read.inventory, &lockfiles));
+            let sources = index.documents(path, &entry, license_sources().map(str::to_owned))?;
+            let nodes = read.inventory.nodes.iter().map(|node| {
                 (&node.identity, node.resolved_version.as_str(), node.license.as_deref())
             });
-        match package_concerns(nodes, &sources) {
-            Ok(concerns) => read.license_concerns = concerns,
-            Err(error) => read
-                .notices
-                .push(DependencyNotice::UnreadableLicenseRules { detail: error.to_string() }),
-        }
-        Ok(DependencyInventoryOutcome::Ready(read))
-    })();
+            let (concerns, failure) = package_concerns(nodes, &sources);
+            read.license_concerns = concerns;
+            read.notices.extend(failure.map(|error| DependencyNotice::UnreadableLicenseRules {
+                detail: error.to_string(),
+            }));
+            Ok(DependencyInventoryOutcome::Ready(read))
+        })();
     settle(read, |reason| DependencyInventoryOutcome::Unavailable { reason })
 }
 

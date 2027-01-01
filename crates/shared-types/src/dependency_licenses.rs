@@ -28,6 +28,7 @@ pub enum LicenseConcern {
     NotOpenSource,
     StrongerThanRepository { repository: String },
     RepositoryUnknown,
+    RulesUnread,
     Unknown,
 }
 

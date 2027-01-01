@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{
     DependencyIdentity, DependencyInventory, DependencyInventoryDiff, DependencyLicense,
     DependencyNode, DependencyRelation, Ecosystem, LicenseChange, PackageLicenseConcern,
@@ -101,25 +101,43 @@ fn judge(
 pub fn package_concerns<'a>(
     packages: impl Iterator<Item = (&'a DependencyIdentity, &'a str, Option<&'a str>)>,
     documents: &BTreeMap<String, Vec<u8>>,
-) -> Result<Vec<PackageLicenseConcern>> {
-    let repository = repository_license(documents)?;
-    let deny =
-        documents.get(DENY_CONFIG_PATH).map(|bytes| DenyLicenses::parse(bytes)).transpose()?;
-    Ok(packages
+) -> (Vec<PackageLicenseConcern>, Option<Error>) {
+    let (repository, repository_failure) = match repository_license(documents) {
+        Ok(repository) => (repository, None),
+        Err(failure) => (None, Some(failure)),
+    };
+    let rules = documents.get(DENY_CONFIG_PATH).map(|bytes| DenyLicenses::parse(bytes));
+    let (deny, deny_failure) = match rules.transpose() {
+        Ok(deny) => (deny, None),
+        Err(failure) => (None, Some(failure)),
+    };
+    let concerns = packages
         .filter_map(|(identity, version, license)| {
-            let rule = deny.as_ref().filter(|_| identity.ecosystem == Ecosystem::CratesIo);
-            let concern = license_concern(
+            let cargo = identity.ecosystem == Ecosystem::CratesIo;
+            let rule = deny.as_ref().filter(|_| cargo);
+            let found = license_concern(
                 license,
                 repository.as_deref(),
                 rule.map(|rule| (rule, identity.name.as_str(), version)),
-            )?;
+            );
+            let unruled = cargo && deny_failure.is_some();
+            let concern = match found {
+                None if unruled => LicenseConcern::RulesUnread,
+                Some(LicenseConcern::RepositoryUnknown)
+                    if unruled || repository_failure.is_some() =>
+                {
+                    LicenseConcern::RulesUnread
+                }
+                found => found?,
+            };
             Some(PackageLicenseConcern {
                 identity: identity.clone(),
                 version: version.to_owned(),
                 concern,
             })
         })
-        .collect())
+        .collect();
+    (concerns, repository_failure.or(deny_failure))
 }
 
 fn not_judged(

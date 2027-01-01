@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use dependency_insights::deny_toml::DenyLicenses;
 use dependency_insights::license::{classify, license_change, license_concern as concern};
-use dependency_insights::license_diff::{LicenseDocuments, annotate_licenses};
+use dependency_insights::license_diff::{LicenseDocuments, annotate_licenses, package_concerns};
 use dependency_insights::license_source::repository_license;
 use shared_types::{
     DependencyComparison, DependencyIdentity, DependencyInventory, DependencyInventoryDiff,
@@ -98,6 +98,19 @@ fn a_change_is_stricter_only_when_the_kind_rises() {
     ];
     for (before, after, change) in cases {
         assert_eq!(license_change(before, after), change, "{before:?} {after:?}");
+    }
+}
+
+#[test]
+fn an_unreadable_rule_file_keeps_the_verdicts_which_do_not_need_it() {
+    let (closed, open) = (identity("closed"), identity("open"));
+    for (file, content) in [("deny.toml", "[licenses"), (MANIFEST, "[package")] {
+        let documents = BTreeMap::from([(file.to_owned(), content.as_bytes().to_vec())]);
+        let packages = [(&closed, "1.0.0", Some("BUSL-1.1")), (&open, "1.0.0", Some("AGPL-3.0"))];
+        let (concerns, failure) = package_concerns(packages.into_iter(), &documents);
+        assert!(failure.is_some(), "{file}");
+        let found: Vec<_> = concerns.into_iter().map(|known| known.concern).collect();
+        assert_eq!(found, [LicenseConcern::NotOpenSource, LicenseConcern::RulesUnread], "{file}");
     }
 }
 

@@ -60,6 +60,7 @@ pub struct NodeState {
     pub status: DependencyStatus,
     pub advisories: u32,
     pub troubled: bool,
+    pub unrecognised: bool,
 }
 
 #[derive(Debug)]
@@ -648,10 +649,15 @@ impl TreeRowView {
             status: state.status,
             advisories: state.advisories,
             license: node.license.as_deref().map(|license| {
-                shared_types::text_safety::bounded_line(
+                let bounded = shared_types::text_safety::bounded_line(
                     license,
                     shared_types::MAX_DEPENDENCY_LICENSE_BYTES,
-                )
+                );
+                if state.unrecognised {
+                    copy::dependency_licence_unrecognised(&bounded)
+                } else {
+                    bounded
+                }
             }),
             expandable: false,
             expanded: false,

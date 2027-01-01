@@ -163,7 +163,9 @@ fn license_reason(concern: &LicenseConcern) -> String {
         LicenseConcern::RepositoryUnknown => {
             copy::DEPENDENCY_LICENSE_REPOSITORY_UNKNOWN.to_string()
         }
-        LicenseConcern::Unknown => copy::DEPENDENCY_LICENSE_UNKNOWN.to_string(),
+        LicenseConcern::RulesUnread | LicenseConcern::Unknown => {
+            copy::DEPENDENCY_LICENSE_UNKNOWN.to_string()
+        }
     }
 }
 

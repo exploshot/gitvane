@@ -1312,6 +1312,9 @@ pub(super) fn package_state(
         Some(concern) if need != NeedGroup::Problem && concern.does_not_fit() => {
             (NeedGroup::Licence, LICENCE_STATUS)
         }
+        Some(LicenseConcern::RulesUnread) if need == NeedGroup::Fine => {
+            (NeedGroup::NotChecked, NOT_CHECKED_STATUS)
+        }
         _ => (need, status),
     }
 }
@@ -1336,7 +1339,8 @@ impl NodeFacts {
     fn node_state(&self) -> std::result::Result<NodeState, std::num::TryFromIntError> {
         let (need, status) = self.state();
         let advisories = u32::try_from(self.findings.len())?;
-        Ok(NodeState { status, advisories, troubled: need.is_problem() })
+        let unrecognised = matches!(self.licence, Some(LicenseConcern::Unknown));
+        Ok(NodeState { status, advisories, troubled: need.is_problem(), unrecognised })
     }
 
     fn fixed_from(&self) -> Option<&String> {
@@ -2049,6 +2053,22 @@ pub(super) fn only_unmaintained(findings: &[AdvisoryFinding]) -> bool {
         && live.all(|finding| finding.notice == Some(AdvisoryNotice::Unmaintained))
 }
 
+pub(super) fn licence_label(
+    license: Option<&str>,
+    concern: Option<&LicenseConcern>,
+) -> Option<String> {
+    match (license, concern) {
+        (None, _) => Some(copy::DEPENDENCY_LICENCE_UNKNOWN.to_string()),
+        (Some(license), Some(LicenseConcern::Unknown)) => {
+            Some(copy::dependency_licence_unrecognised(&bounded_line(
+                license,
+                shared_types::MAX_DEPENDENCY_LICENSE_BYTES,
+            )))
+        }
+        (Some(_), _) => None,
+    }
+}
+
 pub fn licence_reason(license: Option<&str>, concern: &LicenseConcern) -> Option<String> {
     match concern {
         LicenseConcern::StrongerThanRepository { repository } => {
@@ -2059,6 +2079,7 @@ pub fn licence_reason(license: Option<&str>, concern: &LicenseConcern) -> Option
         LicenseConcern::RepositoryUnknown => {
             license.map(copy::dependency_why_licence_repository_unknown)
         }
+        LicenseConcern::RulesUnread => Some(copy::DEPENDENCY_LICENCE_RULES_UNREAD.to_string()),
         LicenseConcern::Unknown => None,
     }
 }
@@ -2175,7 +2196,8 @@ fn inventory_row_view(
 }
 
 fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) -> Option<String> {
-    if facts.need() == NeedGroup::Licence {
+    let unruled = matches!(facts.licence, Some(LicenseConcern::RulesUnread));
+    if facts.need() == NeedGroup::Licence || unruled && facts.need() == NeedGroup::NotChecked {
         return facts.licence.as_ref().and_then(|concern| licence_reason(license, concern));
     }
     if let Some(card) = facts.findings.iter().max_by_key(|card| card.band) {
@@ -3313,22 +3335,25 @@ impl DependencyInsightsModel {
         if !state.manifests_open {
             manifests.truncate(MANIFEST_PREVIEW_COUNT);
         }
+        let label = licence_label(node.license.as_deref(), facts.licence.as_ref());
         Some(PackageFactsView {
             license: node
                 .license
                 .as_deref()
+                .filter(|_| label.is_none())
                 .map(|license| bounded_line(license, shared_types::MAX_DEPENDENCY_LICENSE_BYTES)),
             licence_problem: facts
                 .licence
                 .as_ref()
                 .filter(|concern| concern.does_not_fit())
                 .and_then(|concern| licence_reason(node.license.as_deref(), concern)),
-            licence_note: match &facts.licence {
-                Some(concern @ LicenseConcern::RepositoryUnknown) => {
-                    licence_reason(node.license.as_deref(), concern)
-                }
-                _ => node.license.is_none().then(|| copy::DEPENDENCY_LICENCE_UNKNOWN.to_string()),
-            },
+            licence_note: label.or_else(|| {
+                facts
+                    .licence
+                    .as_ref()
+                    .filter(|concern| !concern.does_not_fit())
+                    .and_then(|concern| licence_reason(node.license.as_deref(), concern))
+            }),
             help: facts.help_lines(matches!(node.relation, DependencyRelation::Direct), &chain),
             hidden_manifests: total - manifests.len(),
             manifests,

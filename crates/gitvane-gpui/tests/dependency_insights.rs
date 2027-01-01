@@ -879,7 +879,12 @@ fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
         truncated: false,
     };
     let resolved: Vec<_> = (0..4)
-        .map(|advisories| NodeState { status, advisories, troubled: advisories > 0 })
+        .map(|advisories| NodeState {
+            status,
+            advisories,
+            troubled: advisories > 0,
+            unrecognised: false,
+        })
         .collect();
     assert!(
         state.apply(generation, ExploreData::Tree(tree.clone().into()), resolved.clone()).is_none()
@@ -1751,4 +1756,25 @@ fn the_tree_names_a_licence_problem_deep_inside() {
     model.toggle_only_problems();
     project_forest(&mut model);
     assert_eq!(forest_rows(&model).len(), 4);
+}
+
+#[test]
+fn a_licence_text_which_is_not_recognised_is_said() {
+    let mut inventory = clear_inventory();
+    let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
+        panic!("a matched inventory is ready");
+    };
+    read.inventory.nodes[0].license = Some("Proprietary".to_owned());
+    read.license_concerns = vec![PackageLicenseConcern {
+        identity: root_identity(),
+        version: "2.0.0".to_owned(),
+        concern: LicenseConcern::Unknown,
+    }];
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, inventory);
+    let _ = model.select_row(PackageId::of(&root_identity())).expect("root selected");
+    let facts = model.selection_view().and_then(|view| view.facts).expect("package facts");
+    assert_eq!(facts.license, None);
+    assert!(facts.licence_note.is_some_and(|note| note.ends_with("Proprietary")));
 }

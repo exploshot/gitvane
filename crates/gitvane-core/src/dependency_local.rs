@@ -509,7 +509,7 @@ struct SummaryRead {
 fn judged_rows(
     rows: &[DependencyInsight],
     documents: &BTreeMap<String, Vec<u8>>,
-) -> Result<Vec<PackageLicenseConcern>> {
+) -> (Vec<PackageLicenseConcern>, Option<Error>) {
     let packages = rows.iter().filter_map(|row| {
         let version = row.resolved.as_ref()?.version.as_str();
         Some((&row.identity, version, row.releases.license.as_deref()))
@@ -531,13 +531,10 @@ async fn summarize(paths: &[String], read: SummaryRead) -> Result<DependencyDiff
     .await?;
     let mut notices = notices;
     notices.extend(unlicensed.filter(|notice| !notices.contains(notice)));
-    let license_concerns = match judged_rows(&insights, &documents) {
-        Ok(concerns) => concerns,
-        Err(error) => {
-            notices.push(DependencyNotice::UnreadableLicenseRules { detail: error.to_string() });
-            Vec::new()
-        }
-    };
+    let (license_concerns, failure) = judged_rows(&insights, &documents);
+    notices.extend(
+        failure.map(|error| DependencyNotice::UnreadableLicenseRules { detail: error.to_string() }),
+    );
     Ok(DependencyDiffSummary {
         license_concerns,
         notices,
@@ -1110,7 +1107,7 @@ where
         let mut base = base_rows.to_vec();
         withhold_unread(&mut base, |row| &row.identity, &head_rows, &notices);
         Ok(DependencyDetail {
-            license_concerns: judged_rows(&insights, &documents)?,
+            license_concerns: judged_rows(&insights, &documents).0,
             insights,
             comparison: compare_pair(&base, &head_rows, incomplete)?,
             corpus: corpus_status(&directory, &settings)?,

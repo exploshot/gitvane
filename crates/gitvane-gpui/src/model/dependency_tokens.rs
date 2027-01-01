@@ -12,7 +12,7 @@ use shared_types::{
 };
 
 use super::dependency_insights::{
-    NO_KNOWN_PROBLEM_STATUS, advisory_cards, insight_state, only_unmaintained,
+    NO_KNOWN_PROBLEM_STATUS, advisory_cards, insight_state, licence_label, only_unmaintained,
 };
 use super::dependency_policy_form::AdvisoryCardView;
 use crate::atoms::BadgeTone;
@@ -168,14 +168,29 @@ impl CardContext<'_> {
             .get(bare(version))
             .or_else(|| fetched.and_then(|fetched| fetched.release_days.get(bare(version))));
         let manifest = &current.identity.manifest_path;
-        let misfit = current.releases.license.clone().zip(resolved).and_then(|(after, version)| {
-            let known = self
-                .concerns
+        let known = resolved.and_then(|version| {
+            self.concerns
                 .iter()
                 .find(|known| known.identity == current.identity && known.version == version)
-                .filter(|known| known.concern.does_not_fit())?;
-            let before = before.filter(|before| **before != after).cloned();
-            Some(CardMisfit { before, after, concern: known.concern.clone() })
+        });
+        let misfit = current
+            .releases
+            .license
+            .clone()
+            .zip(known.filter(|known| known.concern.does_not_fit()))
+            .map(|(after, known)| {
+                let before = before.filter(|before| **before != after).cloned();
+                CardMisfit { before, after, concern: known.concern.clone() }
+            });
+        let license = current.releases.license.as_deref();
+        let licence = licence_label(license, known.map(|known| &known.concern)).or_else(|| {
+            current.releases.license.clone().map(|licence| {
+                if before == Some(&licence) {
+                    copy::dependency_card_licence_unchanged(licence)
+                } else {
+                    licence
+                }
+            })
         });
         Some(DependencyCardView {
             misfit,
@@ -190,13 +205,7 @@ impl CardContext<'_> {
                 .map(str::to_owned),
             fixes,
             verdict: advisory_verdict(current, self.offline),
-            licence: Some(match current.releases.license.clone() {
-                Some(licence) if before == Some(&licence) => {
-                    copy::dependency_card_licence_unchanged(licence)
-                }
-                Some(licence) => licence,
-                None => copy::DEPENDENCY_LICENCE_UNKNOWN.to_string(),
-            }),
+            licence,
             released: day.map(|day| copy::dependency_age_ago((self.today - day).max(0))),
         })
     }

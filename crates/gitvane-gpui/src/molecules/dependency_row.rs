@@ -437,19 +437,22 @@ pub fn dependency_tree_cells(
     let license = tree.license.clone().map(|license| meta_text(SharedString::from(license)));
     let mark = mark.filter(|_| !tree.reference || tree.troubled);
     let name = tree_name(tree).py(px(theme::SPACE_4_PX));
-    let cells = if compact {
-        vec![
-            v_flex().flex_1().min_w_0().child(name).children(version).children(license),
-            fixed_column(theme::DEPENDENCY_COLUMN_STATUS_PX).self_center().children(mark),
-        ]
+    let license = license.filter(|_| !compact).map(|license| {
+        fixed_column(theme::DEPENDENCY_COLUMN_MANIFEST_PX).self_center().child(license)
+    });
+    let status_width = if compact {
+        theme::DEPENDENCY_TREE_STATUS_COMPACT_PX
     } else {
-        vec![
-            name.flex_1(),
-            fixed_column(theme::DEPENDENCY_COLUMN_VERSION_PX).self_center().children(version),
-            fixed_column(theme::DEPENDENCY_COLUMN_MANIFEST_PX).self_center().children(license),
-            fixed_column(theme::DEPENDENCY_COLUMN_STATUS_PX).self_center().children(mark),
-        ]
+        theme::DEPENDENCY_COLUMN_STATUS_PX
     };
+    let cells = [
+        Some(name.flex_1()),
+        Some(fixed_column(theme::DEPENDENCY_COLUMN_VERSION_PX).self_center().children(version)),
+        license,
+        Some(fixed_column(status_width).self_center().children(mark)),
+    ]
+    .into_iter()
+    .flatten();
     std::iter::once(lead).chain(cells).map(IntoElement::into_any_element).collect()
 }
 

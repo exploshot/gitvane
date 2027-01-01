@@ -612,7 +612,7 @@ fn finding_view(finding: &AdvisoryFinding) -> DependencyFindingView {
     DependencyFindingView {
         title: bounded_line(&title, shared_types::MAX_ADVISORY_SUMMARY_BYTES),
         severity: severity_text(&finding.severity),
-        summary: bounded_passage(&finding.summary, shared_types::MAX_ADVISORY_SUMMARY_BYTES),
+        summary: advisory_passage(&finding.summary),
         fixed: copy::dependency_named_line(
             copy::DEPENDENCY_FIXED_IN.as_str(),
             &finding.fixed_versions,
@@ -2139,12 +2139,16 @@ pub(super) fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardVie
         .map(|finding| AdvisoryCardView {
             id: finding.identifier.primary.clone(),
             band: severity_band(&finding.severity),
-            summary: bounded_passage(&finding.summary, shared_types::MAX_ADVISORY_SUMMARY_BYTES),
+            summary: advisory_passage(&finding.summary),
             fixed_in: finding.fixed_versions.clone(),
             link: advisory_link(finding),
             record: finding.clone(),
         })
         .collect()
+}
+
+pub(super) fn advisory_passage(summary: &str) -> String {
+    bounded_passage(summary, shared_types::MAX_ADVISORY_SUMMARY_BYTES).replace('`', "")
 }
 
 fn advisory_link(finding: &AdvisoryFinding) -> Option<AdvisoryLink> {

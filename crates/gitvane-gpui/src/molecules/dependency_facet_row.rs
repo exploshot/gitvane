@@ -9,8 +9,16 @@ use crate::element_ids::{
     DEPENDENCIES_PART_FACET_LABEL, dependencies_chip_id, dependencies_facet_id,
     dependencies_part_id,
 };
-use crate::model::{DependencyAction, FacetRowView};
+use crate::model::{DependencyAction, FacetRowView, FacetValue};
 use crate::theme::{self, ThemeStyle};
+
+fn shown_label(row: &FacetRowView) -> &str {
+    let folders = matches!(row.value, FacetValue::Manifest(_));
+    match row.label.rmatch_indices('/').nth(1).filter(|_| folders) {
+        Some((cut, slash)) => &row.label[cut + slash.len()..],
+        None => &row.label,
+    }
+}
 
 pub fn dependency_facet_row(
     row: &FacetRowView,
@@ -31,7 +39,7 @@ pub fn dependency_facet_row(
                 .min_w_0()
                 .truncate()
                 .hint(SharedString::from(row.label.clone()))
-                .child(SharedString::from(row.label.clone())),
+                .child(SharedString::from(shown_label(row).to_owned())),
         )
         .child(div().ml_auto().child(count_badge(row.count_text())));
     pressable(

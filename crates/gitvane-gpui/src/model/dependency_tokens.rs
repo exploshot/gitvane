@@ -12,7 +12,8 @@ use shared_types::{
 };
 
 use super::dependency_insights::{
-    NO_KNOWN_PROBLEM_STATUS, advisory_cards, insight_state, licence_label, only_unmaintained,
+    NO_KNOWN_PROBLEM_STATUS, advisory_cards, advisory_passage, insight_state, licence_label,
+    only_unmaintained,
 };
 use super::dependency_policy_form::AdvisoryCardView;
 use crate::atoms::BadgeTone;
@@ -92,7 +93,10 @@ fn fixed_lines(change: &DependencyChange) -> Vec<String> {
             .iter()
             .find(|finding| identifier.matches(&finding.identifier.primary));
         match named {
-            Some(finding) => copy::dependency_named_line(&identifier.primary, [&finding.summary]),
+            Some(finding) => copy::dependency_named_line(
+                &identifier.primary,
+                [advisory_passage(&finding.summary)],
+            ),
             None => identifier.primary.clone(),
         }
     };

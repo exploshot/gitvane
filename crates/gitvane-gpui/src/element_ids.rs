@@ -1503,6 +1503,7 @@ pub const DEPENDENCIES_ONLY_PROBLEMS_ID: &str = "dependencies-only-problems";
 pub const DEPENDENCIES_SCAN_MANIFESTS_ID: &str = "dependencies-scan-manifests";
 pub const DEPENDENCIES_REFRESH_ADVISORIES_ID: &str = "dependencies-refresh-advisories";
 pub const DEPENDENCIES_CONFIG_OPEN_ID: &str = "dependencies-config-open";
+pub const LABELLED_ROW_LABEL_SELECTOR: &str = "labelled-row-label";
 pub const DEPENDENCIES_COOLDOWN_HOLD_ID: &str = "dependencies-cooldown-hold";
 pub const DEPENDENCIES_COOLDOWN_CARGO_ID: &str = "dependencies-cooldown-cargo";
 pub const DEPENDENCIES_COOLDOWN_NPM_ID: &str = "dependencies-cooldown-npm";

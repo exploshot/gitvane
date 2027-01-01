@@ -11,6 +11,7 @@ use gitvane_gpui::atoms::{ActionHandler, BadgeTone, FocusRing, IconName};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     DEPENDENCY_STATUS_COLUMN_SELECTOR, DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR,
+    LABELLED_ROW_LABEL_SELECTOR,
 };
 use gitvane_gpui::model::{
     AdvisoryVerdict, DependencyAction, DependencyCardView, DependencyColumn, DependencyDetailView,
@@ -18,7 +19,7 @@ use gitvane_gpui::model::{
     DependencyLineView, DependencyStatus, ExploreData, ExploreView, FacetGroup, NodeState,
     PackageFactsView, PackageId, PolicyField, RefSide, StatusNote,
 };
-use gitvane_gpui::molecules::inventory_row;
+use gitvane_gpui::molecules::{inventory_row, labelled_row};
 use gitvane_gpui::organisms::{PolicyHost, PolicyTyped, dependency_detail_pane};
 use gitvane_gpui::runtime::{ReleaseSource, RepositoryRuntime};
 use gitvane_gpui::theme;
@@ -1340,6 +1341,41 @@ fn the_cooldown_bypassed_chip_fits_inside_the_status_column() {
     assert!(
         chip.origin.x >= column.origin.x && chip.right() <= column.right(),
         "cooldown bypassed chip {chip:?} escapes the status column {column:?}"
+    );
+}
+
+const NARROW_COLUMN_WIDTH_PX: f32 = 200.0;
+const WIDE_VALUE_WIDTH_PX: f32 = 120.0;
+const WIDE_VALUE_SELECTOR: &str = "labelled-row-value";
+
+struct NarrowRowHost;
+
+impl Render for NarrowRowHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let value = div()
+            .flex_none()
+            .w(px(WIDE_VALUE_WIDTH_PX))
+            .debug_selector(|| WIDE_VALUE_SELECTOR.to_owned())
+            .child(WIDE_VALUE_SELECTOR);
+        div()
+            .w(px(NARROW_COLUMN_WIDTH_PX))
+            .child(labelled_row(copy::DEPENDENCY_COOLDOWN_HOLD.as_str().repeat(2), value))
+    }
+}
+
+#[test]
+fn a_long_label_and_its_value_never_lie_on_each_other() {
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let (_, window) = cx.add_window_view(|_, _| NarrowRowHost);
+    support::redraw(window);
+
+    let label = support::bounds(window, LABELLED_ROW_LABEL_SELECTOR.to_owned()).expect("label");
+    let value = support::bounds(window, WIDE_VALUE_SELECTOR.to_owned()).expect("value");
+    assert!(
+        value.left() >= label.right() || value.top() >= label.bottom(),
+        "value {value:?} lies on label {label:?}"
     );
 }
 

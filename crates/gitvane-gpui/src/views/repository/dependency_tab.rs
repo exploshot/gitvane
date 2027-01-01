@@ -1022,7 +1022,7 @@ impl RepositoryView {
             Some(delta) => {
                 Some(dependency_delta_pane(&delta, self.dependency_policy_host(cx), &handler))
             }
-            None => model.selection_view().map(|selection| {
+            None => model.selection_view().filter(|_| !comparing).map(|selection| {
                 dependency_detail_pane(&selection, Some(self.dependency_policy_host(cx)), &handler)
             }),
         };

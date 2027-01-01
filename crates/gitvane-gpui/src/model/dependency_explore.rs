@@ -148,6 +148,7 @@ pub struct ExploreView {
     pub declared: Vec<(LocationKind, String)>,
     pub tree: Vec<TreeRowView>,
     pub tree_truncated: bool,
+    pub brought: usize,
     pub usages: UsagesView,
     pub fix: FixView,
 }
@@ -423,6 +424,12 @@ impl ExploreState {
         ExploreView {
             declared,
             tree: self.rows.clone(),
+            brought: self
+                .tree
+                .as_ref()
+                .zip(self.root)
+                .and_then(|(tree, root)| tree.nodes.get(root))
+                .map_or(0, |node| node.children.len()),
             tree_truncated: self.rows_capped
                 || self.tree.as_ref().is_some_and(|tree| tree.truncated),
             usages: match &self.usages {

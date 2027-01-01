@@ -231,7 +231,6 @@ pub(super) fn dependency_brings_section(
     explore: &ExploreView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Option<Div> {
-    let root = explore.tree.first()?;
     let truncated = explore
         .tree_truncated
         .then(|| meta_text(copy::DEPENDENCY_TREE_TRUNCATED).into_any_element());
@@ -240,9 +239,9 @@ pub(super) fn dependency_brings_section(
         row.depth -= 1;
         tree_row(position, &row, on_action)
     });
-    (root.members > 0).then(|| {
+    (explore.brought > 0).then(|| {
         section(
-            &copy::dependency_brings_heading(root.members),
+            &copy::dependency_brings_heading(explore.brought),
             tree.chain(truncated).collect(),
             None,
         )

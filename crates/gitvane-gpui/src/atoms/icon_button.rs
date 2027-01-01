@@ -61,6 +61,7 @@ pub fn hinted_icon_button(
             (frame, color)
         }
     };
+    let color = if enabled { color } else { palette.text_faint };
     control(
         frame.flex().flex_none().items_center().justify_center().child(icon(name, color)),
         id.clone(),

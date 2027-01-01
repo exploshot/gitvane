@@ -28,8 +28,8 @@ use crate::model::{
     DependencyRefsView, RefSide,
 };
 use crate::molecules::{
-    DropdownAlign, SwitcherPanel, dependency_facet_row, dependency_policy_row, disabled_reason,
-    labelled_row, menu_highlight, menu_row, open_on_arrows, settings_group, switcher_dropdown,
+    DropdownAlign, SwitcherPanel, dependency_facet_row, dependency_policy_row, labelled_row,
+    menu_highlight, menu_row, open_on_arrows, settings_group, switcher_dropdown,
 };
 use crate::theme;
 
@@ -73,7 +73,7 @@ fn data_row(
     let tooltip: Caption = tooltip.into();
     labelled_row(
         label,
-        layout::inline(layout::NORMAL).children(status).child(icon_button(
+        layout::inline(layout::NORMAL).min_w_0().children(status).child(icon_button(
             id,
             IconName::RefreshCw,
             tooltip,
@@ -262,7 +262,7 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                     .view
                     .advisories_status
                     .clone()
-                    .map(|text| muted_text(text).into_any_element()),
+                    .map(|text| muted_text(text).min_w_0().into_any_element()),
                 !props.view.syncing,
                 DependencyAction::SyncCorpus,
                 on_action,
@@ -384,17 +384,13 @@ fn cooldown_section(
         DEPENDENCIES_CONFIG_OPEN_ID,
         copy::DEPENDENCY_CONFIG_OPEN,
         action_press_if(config_refusal.is_none(), on_action, DependencyAction::OpenConfig),
-    );
+    )
+    .when_some(config_refusal, |config, reason| config.aria_description(reason).hint(reason));
     section(
         copy::DEPENDENCY_SECTION_COOLDOWN,
-        std::iter::once(hold.into_any_element()).chain(overrides_rows(view, on_action)).chain(
-            std::iter::once(
-                div()
-                    .child(config)
-                    .children(config_refusal.map(disabled_reason))
-                    .into_any_element(),
-            ),
-        ),
+        std::iter::once(hold.into_any_element())
+            .chain(overrides_rows(view, on_action))
+            .chain(std::iter::once(config.into_any_element())),
     )
 }
 

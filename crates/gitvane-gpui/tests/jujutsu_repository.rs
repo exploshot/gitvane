@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gitvane_gpui::element_ids::{
     BRANCH_SWITCHER_ID, STACK_TOGGLE_ID, toolbar_action_id, working_bulk_id,
@@ -19,6 +19,7 @@ use crate::{click_support, repository_mount, support};
 const TRACKED: &str = "a.txt";
 
 fn add_jujutsu(root: &Path) {
+    workspace_runtime::jujutsu::keep_indexes_in(PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
     let settings = UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None)
         .expect("settings");
     let store = root.join(".git");

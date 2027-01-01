@@ -29,6 +29,7 @@ struct Opened {
 
 impl Opened {
     fn new(root: &Path) -> Self {
+        workspace_runtime::jujutsu::keep_indexes_in(PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
         let path = root.canonicalize().unwrap();
         let scope = Arc::new(RepositoryScope::default());
         let identity = repository_identity_from_directory(&path).unwrap();

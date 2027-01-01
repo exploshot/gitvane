@@ -4,6 +4,7 @@ pub mod advisory;
 mod agent_environment_cache;
 pub mod guest_layer_cache;
 pub mod host_program;
+pub mod jujutsu_index;
 #[cfg(unix)]
 mod owned_remote_data;
 #[cfg(unix)]

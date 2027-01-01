@@ -22,7 +22,8 @@ const PROGRAM_STARTERS: [&str; 7] = [
 ];
 
 fn open(fixture: &Fixture) -> JujutsuRepository {
-    JujutsuRepository::open(fixture.root()).unwrap()
+    let index = tempfile::tempdir().unwrap();
+    JujutsuRepository::open(fixture.root(), index.path()).unwrap()
 }
 
 fn operation_heads(root: &Path) -> Vec<std::ffi::OsString> {
@@ -159,7 +160,8 @@ fn a_conflict_inside_a_commit_is_marked_and_readable() {
 fn an_unknown_store_format_is_refused() {
     let fixture = Fixture::beside_git();
     fixture.write(STORE_TYPE, "another");
-    let outcome = JujutsuRepository::open(fixture.root());
+    let index = tempfile::tempdir().unwrap();
+    let outcome = JujutsuRepository::open(fixture.root(), index.path());
     assert!(matches!(
         outcome.err(),
         Some(Error::Jujutsu { refusal: JujutsuRefusal::UnsupportedStore, .. })

@@ -13,6 +13,7 @@ test = false
 futures-util = { workspace = true }
 jj-lib = { workspace = true }
 pollster = { workspace = true }
+rustix = { workspace = true, features = ["system"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 

@@ -390,6 +390,7 @@ async fn serve_claimed(
             tokio::runtime::Handle::try_current().map_err(|_| invalid())?,
             Arc::new(discard_index_progress),
         ));
+        workspace_runtime::jujutsu::keep_indexes_in(daemon_data_directory(&config.path, owned));
         let services = ReadServices {
             remote_credentials: Some(Arc::clone(&credentials)),
             graph_cache: Some(Arc::clone(&graph_cache)),

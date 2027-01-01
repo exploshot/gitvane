@@ -21,7 +21,7 @@ use shared_types::{
     RepositoryUnavailableReason,
 };
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::agent_notes::{set_agent_notes_allowed, show_agent_notes_allowed};
@@ -1095,12 +1095,14 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 let path = entry.path.clone();
                 let removed =
                     store.remove_recent_repository(entry.profile.into(), entry.path).await?;
+                let index = workspace_runtime::jujutsu::forget_index(Path::new(&path));
                 let places = forget_preview_places(Arc::new(store), preview_values(), path).await;
                 let kept = data_dir::app_data_dir()
                     .and_then(|directory| ExplainAnswers::File(directory).forget(&forgotten));
                 let text = format!("{}\n", views::sanitize(&removed.path));
-                Ok(Output::new(RECENT_REMOVE_COMMAND, &removed, text)?
-                    .with_warning(kept.err().or(places.err()).map(|error| error.to_string())))
+                Ok(Output::new(RECENT_REMOVE_COMMAND, &removed, text)?.with_warning(
+                    kept.err().or(places.err()).or(index.err()).map(|error| error.to_string()),
+                ))
             }
             RecentCommand::Relocate { entry, to } => {
                 let canonical = workspace_runtime::dashboard_session::relocate_recent(

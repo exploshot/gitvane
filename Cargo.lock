@@ -2705,6 +2705,7 @@ dependencies = [
  "futures-util",
  "jj-lib",
  "pollster 1.0.3",
+ "rustix",
  "shared-errors",
  "shared-types",
  "tempfile",

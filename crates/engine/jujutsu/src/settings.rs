@@ -27,6 +27,7 @@ const USER_EMAIL: &str = "user.email";
 const AUTO_TRACK: &str = "snapshot.auto-track";
 const MAX_NEW_FILE: &str = "snapshot.max-new-file-size";
 const OPERATION_USER: &str = "operation.username";
+const OPERATION_HOST: &str = "operation.hostname";
 const FOLLOWED: [&str; 8] = [
     USER_NAME,
     USER_EMAIL,
@@ -81,8 +82,10 @@ pub(crate) fn settings(
     if let Some(user) = std::env::var_os(USER).and_then(|user| user.into_string().ok()) {
         base.set_value(OPERATION_USER, user).map_err(unreadable)?;
     }
+    let host = rustix::system::uname().nodename().to_string_lossy().into_owned();
+    base.set_value(OPERATION_HOST, host.as_str()).map_err(unreadable)?;
     config.add_layer(base);
-    config.add_layer(followed(root)?);
+    config.add_layer(followed(root, &host)?);
     let mut overrides = ConfigLayer::empty(ConfigSource::EnvOverrides);
     for (variable, name) in OVERRIDES {
         if let Some(value) = std::env::var_os(variable).and_then(|value| value.into_string().ok()) {
@@ -118,7 +121,7 @@ pub(crate) fn new_files(root: &Path, settings: &UserSettings) -> Result<NewFiles
     Ok(NewFiles { tracked, largest })
 }
 
-fn followed(root: &Path) -> Result<ConfigLayer, Error> {
+fn followed(root: &Path, hostname: &str) -> Result<ConfigLayer, Error> {
     let mut written = StackedConfig::empty();
     for (source, path) in config_files(root)? {
         if path.is_file() {
@@ -136,7 +139,7 @@ fn followed(root: &Path) -> Result<ConfigLayer, Error> {
         workspace_path: Some(root),
         commit_backend_name: None,
         command: None,
-        hostname: "",
+        hostname,
         environment: &environment,
     };
     let resolved = resolve(&written, &context).map_err(unreadable)?;

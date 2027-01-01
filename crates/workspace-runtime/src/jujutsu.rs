@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use engine_git::GitEnvironmentPolicy;
 use engine_jujutsu::{
@@ -10,12 +11,31 @@ use shared_types::{
     AmendedAuthor, CheckoutOutcome, CommitIdentity, CommitMarks, CommitNode, CommitOutcome,
     CommitRequest, DiffFile, DiffFileStats, DiffTarget, RepositoryStatus, SwitchWithChangesOutcome,
 };
+use store::jujutsu_index::JujutsuIndex;
 
+use crate::app_data::{DataDirectory, app_data_dir};
 use crate::foreign_diff::{DiffBudget, diff_file, stats_of};
 use crate::lease_gate::repository_str;
 use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 use crate::repository_scope::RepositoryAdmission;
+
+static INDEX_HOME: OnceLock<DataDirectory> = OnceLock::new();
+
+pub fn keep_indexes_in(data_dir: impl Into<DataDirectory>) {
+    INDEX_HOME.get_or_init(|| data_dir.into());
+}
+
+fn index_home() -> Result<PathBuf, Error> {
+    match INDEX_HOME.get() {
+        Some(data_dir) => data_dir.path().map(Path::to_owned),
+        None => app_data_dir(),
+    }
+}
+
+pub fn forget_index(root: &Path) -> Result<(), Error> {
+    JujutsuIndex::forget(&index_home()?, root)
+}
 
 pub(crate) fn writes(operation: &MutationOperation) -> bool {
     matches!(
@@ -124,7 +144,8 @@ pub fn colocated(root: &Path) -> Result<Option<JujutsuRepository>, Error> {
         .to_str()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: root.to_path_buf() })?;
     let metadata = engine_git::repository_metadata(path)?;
-    let repository = JujutsuRepository::open(root)?;
+    let index = JujutsuIndex::lease(&index_home()?, root)?;
+    let repository = JujutsuRepository::open(root, index.path())?;
     Ok(repository.keeps_commits_in(metadata.common())?.then_some(repository))
 }
 

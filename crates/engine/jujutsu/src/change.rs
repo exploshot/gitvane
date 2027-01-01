@@ -3,6 +3,7 @@ use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
 use jj_lib::commit::Commit;
+use jj_lib::default_backend_factories::default_backend_factories;
 use jj_lib::git::{self, GitImportOptions};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, WorkspaceNameBuf};
@@ -13,7 +14,7 @@ use shared_errors::{Error, JujutsuRefusal};
 use shared_types::CommitIdentity;
 
 use crate::read::{contained, refused, unreadable};
-use crate::repository::at_latest_operation;
+use crate::repository::{at_latest_operation, loaded};
 use crate::settings::store_directory;
 use crate::{Checkpoint, JujutsuRepository};
 
@@ -47,7 +48,12 @@ struct Applied {
 impl JujutsuRepository {
     pub fn open_to_write(root: &Path, otherwise: Option<&CommitIdentity>) -> Result<Self, Error> {
         require_known_index(root)?;
-        Self::opened(root, otherwise)
+        let factories = default_backend_factories();
+        contained(async {
+            let workspace = loaded(root, otherwise, &factories)?;
+            let repo = at_latest_operation(&workspace).await?;
+            Ok(Self { workspace, repo })
+        })
     }
 
     pub fn change(

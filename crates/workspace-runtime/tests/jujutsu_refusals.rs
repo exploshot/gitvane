@@ -250,6 +250,7 @@ fn a_jujutsu_write_holds_the_whole_repository_and_a_git_write_its_worktree() {
 
 #[tokio::test]
 async fn a_colocated_repository_refuses_each_listed_write_and_admits_the_rest() {
+    workspace_runtime::jujutsu::keep_indexes_in(PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
     let root = tempfile::tempdir().unwrap();
     let path = repository(root.path());
     std::fs::create_dir_all(path.join(JUJUTSU_STORE)).unwrap();

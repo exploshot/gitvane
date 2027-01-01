@@ -219,6 +219,7 @@ fn collect_local_branches(
             upstream_gone,
             ahead: 0,
             behind: 0,
+            conflicted: false,
         });
     }
 
@@ -348,6 +349,7 @@ fn collect_remote_branches(
             upstream_gone: None,
             ahead: 0,
             behind: 0,
+            conflicted: false,
         });
     }
     Ok(())
@@ -381,6 +383,7 @@ fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error
             upstream_gone: None,
             ahead: 0,
             behind: 0,
+            conflicted: false,
         });
     }
     Ok(())

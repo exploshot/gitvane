@@ -1,0 +1,200 @@
+use std::path::Path;
+
+use crate::jujutsu_repository::fixture::Fixture;
+use crate::jujutsu_repository::{Opened, commit_request};
+use git2::Oid;
+use jj_lib::object_id::ObjectId as _;
+use shared_errors::{Error, JujutsuRefusal};
+use shared_types::{
+    AmendedAuthor, BranchCreateRequest, FetchRequest, PullPolicy, PullRequest, PullStatus,
+    PushRefspecRequest,
+};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::transport::TransportOperation;
+
+const NOTE: &str = "note";
+const ORIGIN: &str = "origin";
+const TOPIC: &str = "topic";
+const TOPIC_REFERENCE: &str = "refs/heads/topic";
+const TRACKED_TOPIC: &str = "refs/remotes/origin/topic";
+
+struct Exchanged {
+    opened: Opened,
+    git: git2::Repository,
+    remote: git2::Repository,
+    _fixture: Fixture,
+    _directory: tempfile::TempDir,
+}
+
+impl Exchanged {
+    async fn new() -> Self {
+        let mut fixture = Fixture::beside_git();
+        for content in ["one\n", "two\n"] {
+            fixture.write(NOTE, content);
+            fixture.commit(content);
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let remote = git2::Repository::init_bare(directory.path()).unwrap();
+        let git = git2::Repository::open(fixture.root()).unwrap();
+        git.remote(ORIGIN, directory.path().to_str().unwrap()).unwrap();
+        let opened = Opened::new(fixture.root());
+        let exchanged = Self { opened, git, remote, _fixture: fixture, _directory: directory };
+        exchanged.create("@-").await;
+        exchanged
+    }
+
+    async fn create(&self, start_point: &str) {
+        let request = BranchCreateRequest {
+            branch_name: TOPIC.to_owned(),
+            start_point: start_point.to_owned(),
+        };
+        self.opened.write(MutationOperation::CreateBranch { request }).await.unwrap();
+    }
+
+    async fn push(&self) -> Result<Oid, Error> {
+        let request = PushRefspecRequest {
+            expected_address_digest: None,
+            skip_lfs_push: false,
+            expected_local_oid: None,
+            remote_name: ORIGIN.to_owned(),
+            source_branch: TOPIC_REFERENCE.to_owned(),
+            destination_branch: TOPIC_REFERENCE.to_owned(),
+            expected_remote_oid: None,
+            no_verify: false,
+            lfs_allowed: Vec::new(),
+        };
+        let pushed = self.opened.transport(TransportOperation::PushRefspec { request }).await?;
+        assert!(pushed.into_push_refspec().unwrap().warnings.is_empty());
+        Ok(self.topic(&self.remote))
+    }
+
+    async fn fetch(&self) {
+        let request = FetchRequest {
+            remote_name: ORIGIN.to_owned(),
+            refspecs: vec!["+refs/heads/*:refs/remotes/origin/*".to_owned()],
+            prune: true,
+            download_tags: false,
+        };
+        self.opened.transport(TransportOperation::Fetch { request }).await.unwrap();
+    }
+
+    fn topic(&self, repository: &git2::Repository) -> Oid {
+        repository.refname_to_id(TOPIC_REFERENCE).unwrap()
+    }
+
+    async fn amend(&self, message: &str) -> Oid {
+        let commit = self.topic(&self.git).to_string();
+        self.opened.write(MutationOperation::EditCommit { revision: commit }).await.unwrap();
+        let request = commit_request(message);
+        let amend = MutationOperation::AmendCommit { request, author: AmendedAuthor::Kept };
+        let MutationResult::AmendCommit(amended) = self.opened.write(amend).await.unwrap() else {
+            panic!("not amended");
+        };
+        Oid::from_str(&amended.commit_oid).unwrap()
+    }
+
+    fn someone_pushes(&self, content: &str) -> Oid {
+        let parent = self.remote.find_commit(self.topic(&self.remote)).unwrap();
+        let author = git2::Signature::now("Bob", "bob@example.com").unwrap();
+        let blob = self.remote.blob(content.as_bytes()).unwrap();
+        let mut tree = self.remote.treebuilder(None).unwrap();
+        tree.insert(NOTE, blob, 0o100644).unwrap();
+        let tree = self.remote.find_tree(tree.write().unwrap()).unwrap();
+        self.remote
+            .commit(Some(TOPIC_REFERENCE), &author, &author, content, &tree, &[&parent])
+            .unwrap()
+    }
+
+    async fn head_branch(&self) -> Option<String> {
+        let ReadResult::Branches(branches) =
+            self.opened.read(ReadOperation::Branches {}).await.unwrap()
+        else {
+            panic!("not branches");
+        };
+        branches.into_iter().find(|branch| branch.is_head).map(|branch| branch.name)
+    }
+}
+
+fn in_jujutsu(root: &Path) -> Vec<(String, String)> {
+    let index = tempfile::tempdir().unwrap();
+    let repository = engine_jujutsu::JujutsuRepository::open(root, index.path()).unwrap();
+    let references = repository.references(&|| Ok(())).unwrap();
+    references.into_iter().map(|found| (found.branch.full_name, found.branch.target_sha)).collect()
+}
+
+#[tokio::test]
+async fn a_rewritten_branch_replaces_only_the_remote_commit_seen_last() {
+    let exchanged = Exchanged::new().await;
+    let first = exchanged.push().await.unwrap();
+    assert_eq!(first, exchanged.topic(&exchanged.git));
+    let again = exchanged.amend("Again").await;
+    assert_ne!(again, first);
+    assert_eq!(exchanged.push().await.unwrap(), again);
+    let root = exchanged.git.workdir().unwrap();
+    let both = [TOPIC_REFERENCE, TRACKED_TOPIC].map(|name| (name.to_owned(), again.to_string()));
+    assert_eq!(in_jujutsu(root), both);
+
+    let theirs = exchanged.someone_pushes("theirs\n");
+    exchanged.amend("Once more").await;
+    let refused = exchanged.push().await;
+    assert!(matches!(refused, Err(Error::PushOverwriteRefused { .. })), "{refused:?}");
+    assert_eq!(exchanged.topic(&exchanged.remote), theirs);
+}
+
+#[tokio::test]
+async fn a_commit_without_a_message_is_not_pushed() {
+    let exchanged = Exchanged::new().await;
+    let request = commit_request("Third");
+    exchanged.opened.write(MutationOperation::CreateCommit { request }).await.unwrap();
+    let working_copy = exchanged.opened.resolve("@").await.unwrap();
+    let request = shared_types::BranchFastForwardRequest {
+        branch_name: TOPIC.to_owned(),
+        target: Some(working_copy.clone()),
+        expected_tip_oid: None,
+    };
+    exchanged.opened.write(MutationOperation::FastForwardBranch { request }).await.unwrap();
+    assert!(matches!(
+        exchanged.push().await,
+        Err(Error::Jujutsu { refusal: JujutsuRefusal::CommitUndescribed, detail })
+            if detail == working_copy
+    ));
+    assert!(exchanged.remote.find_reference(TOPIC_REFERENCE).is_err());
+}
+
+#[tokio::test]
+async fn a_pull_moves_an_untouched_folder_and_a_deleted_remote_branch_hides_no_commit() {
+    let exchanged = Exchanged::new().await;
+    exchanged.push().await.unwrap();
+    let root = exchanged.git.workdir().unwrap();
+    let pull = || TransportOperation::Pull {
+        request: PullRequest {
+            target: None,
+            expected_branch: Some(TOPIC.to_owned()),
+            policy: PullPolicy::FastForwardOnly,
+        },
+    };
+    let pulled = async || {
+        exchanged.opened.transport(pull()).await.unwrap().into_pull_branch().unwrap().status
+    };
+    assert_eq!(exchanged.head_branch().await.as_deref(), Some(TOPIC));
+    assert_eq!(pulled().await, PullStatus::UpToDate);
+
+    let theirs = exchanged.someone_pushes("theirs\n");
+    std::fs::write(root.join(NOTE), "unsaved\n").unwrap();
+    assert_eq!(pulled().await, PullStatus::Refused);
+    assert_eq!(std::fs::read_to_string(root.join(NOTE)).unwrap(), "unsaved\n");
+    std::fs::write(root.join(NOTE), "two\n").unwrap();
+    assert_eq!(pulled().await, PullStatus::FastForwarded);
+    assert_eq!(std::fs::read_to_string(root.join(NOTE)).unwrap(), "theirs\n");
+    assert_eq!(exchanged.opened.resolve("@-").await.unwrap(), theirs.to_string());
+    let both = [TOPIC_REFERENCE, TRACKED_TOPIC].map(|name| (name.to_owned(), theirs.to_string()));
+    assert_eq!(in_jujutsu(root), both);
+    assert_eq!(exchanged.topic(&exchanged.git), theirs);
+
+    exchanged.remote.find_reference(TOPIC_REFERENCE).unwrap().delete().unwrap();
+    exchanged.fetch().await;
+    assert!(in_jujutsu(root).is_empty());
+    assert!(exchanged.git.find_reference(TOPIC_REFERENCE).is_err());
+    assert_eq!(exchanged.opened.resolve("@-").await.unwrap(), theirs.to_string());
+}

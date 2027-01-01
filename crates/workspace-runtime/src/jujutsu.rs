@@ -3,15 +3,15 @@ use std::sync::OnceLock;
 
 use engine_git::GitEnvironmentPolicy;
 use engine_jujutsu::{
-    Checkpoint, JujutsuChange, JujutsuChangedFile, JujutsuComparison, JujutsuRepository,
-    MAX_FILE_BYTES,
+    Checkpoint, JujutsuBookmarkChange, JujutsuChange, JujutsuChangedFile, JujutsuComparison,
+    JujutsuRepository, MAX_FILE_BYTES,
 };
 use engine_shared::JUJUTSU_DIRECTORY;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{
-    AmendedAuthor, CheckoutOutcome, CommitIdentity, CommitMarks, CommitNode, CommitOutcome,
-    CommitRequest, DiffFile, DiffFileStats, DiffTarget, RepositoryStatus, SwitchChangesChoice,
-    SwitchWithChangesOutcome,
+    AmendedAuthor, BranchFastForwardOutcome, BranchRef, CheckoutOutcome, CommitIdentity,
+    CommitMarks, CommitNode, CommitOutcome, CommitRequest, DiffFile, DiffFileStats, DiffTarget,
+    RepositoryStatus, SwitchChangesChoice, SwitchWithChangesOutcome,
 };
 use store::jujutsu_index::JujutsuIndex;
 use texts::copy;
@@ -23,6 +23,8 @@ use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 use crate::repository_scope::RepositoryAdmission;
 
+pub(crate) const LOCAL_BRANCHES: &str = "refs/heads/";
+pub(crate) const REMOTE_BRANCHES: &str = "refs/remotes/";
 const PARENT_SUFFIX: char = '-';
 const BYTES_PER_MEGABYTE: usize = 1024 * 1024;
 
@@ -52,6 +54,11 @@ pub(crate) fn writes(operation: &MutationOperation) -> bool {
             | MutationOperation::CheckoutCommit { .. }
             | MutationOperation::SwitchWithChanges { .. }
             | MutationOperation::EditCommit { .. }
+            | MutationOperation::CreateBranch { .. }
+            | MutationOperation::DeleteBranch { .. }
+            | MutationOperation::RenameBranch { .. }
+            | MutationOperation::FastForwardBranch { .. }
+            | MutationOperation::SetBranchUpstream { .. }
     )
 }
 
@@ -77,6 +84,12 @@ pub(crate) fn write(
     if let MutationOperation::SwitchWithChanges { request } = operation.guarded() {
         engine_git::require_expected_head(repository_str(admission)?, request)?;
     }
+    let previous = match operation.guarded() {
+        MutationOperation::FastForwardBranch { request } => {
+            Some(engine_git::resolve_revision(path_of(root)?, &request.branch_name)?)
+        }
+        _ => None,
+    };
     let identity = match &change {
         JujutsuChange::Commit { author, .. } => Some(author.clone()),
         _ => engine_git::get_commit_identity(repository_str(admission)?, environment)?,
@@ -85,9 +98,16 @@ pub(crate) fn write(
         JujutsuRepository::open_to_write(root, identity.as_ref())?.change(&change, checkpoint)?;
     let left_out = (!changed.left_out.is_empty())
         .then(|| format!("{}\n", copy::jujutsu_left_out(changed.left_out.join(", "))));
+    let unexported = (!changed.unexported.is_empty())
+        .then(|| format!("{}\n", copy::jujutsu_not_in_git(changed.unexported.join(", "))));
+    if let Some(line) = &unexported {
+        tracing::warn!("{}", line.trim_end());
+    }
+    let warning = [left_out, unexported].into_iter().flatten().reduce(|all, line| all + &line);
     let renamed = matches!(change, JujutsuChange::Describe { .. })
         .then(|| format!("{}\n", copy::JUJUTSU_DESCRIBES));
-    let committed = CommitOutcome { commit_oid: changed.commit, stdout: renamed, stderr: left_out };
+    let moved = changed.commit.clone();
+    let committed = CommitOutcome { commit_oid: changed.commit, stdout: renamed, stderr: warning };
     let checkout = CheckoutOutcome {
         head_oid: Some(changed.working_copy),
         branch_name: None,
@@ -99,6 +119,20 @@ pub(crate) fn write(
         MutationOperation::Checkout { .. } => MutationResult::Checkout(checkout),
         MutationOperation::CheckoutCommit { .. } => MutationResult::CheckoutCommit(checkout),
         MutationOperation::EditCommit { .. } => MutationResult::EditCommit(checkout),
+        MutationOperation::CreateBranch { .. } => MutationResult::CreateBranch(()),
+        MutationOperation::DeleteBranch { .. } => MutationResult::DeleteBranch(()),
+        MutationOperation::RenameBranch { .. } => MutationResult::RenameBranch(()),
+        MutationOperation::SetBranchUpstream { .. } => MutationResult::SetBranchUpstream(()),
+        MutationOperation::FastForwardBranch { request } => {
+            let previous_oid = previous.ok_or(Error::JujutsuRepository)?;
+            MutationResult::FastForwardBranch(BranchFastForwardOutcome {
+                branch_name: request.branch_name.clone(),
+                up_to_date: previous_oid == moved,
+                previous_oid,
+                target_oid: moved,
+                unreadable_worktrees: Vec::new(),
+            })
+        }
         _ => MutationResult::SwitchWithChanges(SwitchWithChangesOutcome {
             checkout,
             stash: None,
@@ -132,8 +166,37 @@ fn change_of(operation: &MutationOperation) -> Option<JujutsuChange> {
         MutationOperation::EditCommit { revision } => {
             Some(JujutsuChange::Edit { revision: revision.clone() })
         }
+        MutationOperation::CreateBranch { request } => bookmark(JujutsuBookmarkChange::Create {
+            name: request.branch_name.clone(),
+            revision: request.start_point.clone(),
+        }),
+        MutationOperation::DeleteBranch { request } => bookmark(JujutsuBookmarkChange::Delete {
+            name: request.branch_name.clone(),
+            expected: request.expected_tip_oid.clone(),
+        }),
+        MutationOperation::RenameBranch { request } => bookmark(JujutsuBookmarkChange::Rename {
+            from: request.current_name.clone(),
+            to: request.new_name.clone(),
+        }),
+        MutationOperation::FastForwardBranch { request } => bookmark(JujutsuBookmarkChange::Move {
+            name: request.branch_name.clone(),
+            revision: request.target.clone()?,
+            expected: request.expected_tip_oid.clone(),
+        }),
+        MutationOperation::SetBranchUpstream { request } => {
+            let name = request.branch_name.trim_start_matches(LOCAL_BRANCHES);
+            let upstream = request.upstream_ref.trim_start_matches(REMOTE_BRANCHES);
+            bookmark(JujutsuBookmarkChange::Track {
+                name: name.to_owned(),
+                remote: upstream.strip_suffix(&format!("/{name}"))?.to_owned(),
+            })
+        }
         _ => None,
     }
+}
+
+fn bookmark(change: JujutsuBookmarkChange) -> Option<JujutsuChange> {
+    Some(JujutsuChange::Bookmark(change))
 }
 
 fn own_dates(request: &CommitRequest) -> bool {
@@ -163,8 +226,30 @@ pub fn colocated(root: &Path) -> Result<Option<JujutsuRepository>, Error> {
     Ok(repository.keeps_commits_in(metadata.common())?.then_some(repository))
 }
 
-fn path_of(root: &Path) -> Result<&str, Error> {
+pub(crate) fn path_of(root: &Path) -> Result<&str, Error> {
     root.to_str().ok_or_else(|| Error::RepositoryPathUnavailable { path: root.to_path_buf() })
+}
+
+pub(crate) fn with_jujutsu_branches(
+    repository: &JujutsuRepository,
+    branches: &mut [BranchRef],
+    checkpoint: Checkpoint<'_>,
+) -> Result<(), Error> {
+    let current = repository.current_bookmark()?.map(|name| format!("{LOCAL_BRANCHES}{name}"));
+    let known = repository.references(checkpoint)?;
+    for branch in branches {
+        branch.is_head = current.as_ref() == Some(&branch.full_name);
+        let Some(found) = known.iter().find(|found| found.branch.full_name == branch.full_name)
+        else {
+            continue;
+        };
+        branch.conflicted = found.branch.conflicted;
+        if found.branch.upstream.is_some() {
+            branch.upstream.clone_from(&found.branch.upstream);
+            (branch.ahead, branch.behind) = (found.branch.ahead, found.branch.behind);
+        }
+    }
+    Ok(())
 }
 
 pub fn unnamed_heads(root: &Path) -> Result<Vec<String>, Error> {
@@ -221,6 +306,8 @@ fn differs_from_git(operation: &ReadOperation) -> bool {
                 | ReadOperation::GraphPage { .. }
                 | ReadOperation::CommitRange { .. }
                 | ReadOperation::FirstWindowPreview { .. }
+                | ReadOperation::Branches {}
+                | ReadOperation::BranchRefs {}
         )
 }
 
@@ -318,6 +405,9 @@ impl JujutsuReads<'_> {
                 if let Some((target, path)) = asked {
                     files.extend(self.files(&target, |file| file == path)?);
                 }
+            }
+            ReadResult::Branches(branches) => {
+                with_jujutsu_branches(&self.repository, branches, self.checkpoint)?;
             }
             ReadResult::CommitRange(range) => range.marks = self.marks(&range.nodes)?,
             ReadResult::RevealCommit(reveal) => {

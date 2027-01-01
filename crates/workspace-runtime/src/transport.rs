@@ -1,4 +1,5 @@
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
+use crate::jujutsu_transport::{self, Prepared};
 use crate::mutations::{HeldPublication, MutationAdmission};
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
@@ -292,9 +293,16 @@ where
             }
             let fetch_publication = std::cell::RefCell::new(None);
             external_checkpoint(engine_git::TransportCheckpointPhase::BeforeDispatch)?;
-            if !operation.keeps_jujutsu_state()? {
-                admission.require_without_jujutsu()?;
-            }
+            let (operation, exchange) = match jujutsu_transport::prepared(
+                &admission,
+                operation,
+                environment,
+                LazyPublication::new(gate.as_ref(), Arc::clone(&publication_admission))
+                    .try_only(unattended),
+            )? {
+                Prepared::Answered(result) => return Ok(result),
+                Prepared::Dispatched(operation, exchange) => (operation, exchange),
+            };
             let path = admission
                 .canonical()
                 .to_str()
@@ -348,7 +356,9 @@ where
                         if let Some(pending) = pending.take() {
                             crate::undo::finish(path, pending, environment);
                         }
-                        dispatched
+                        dispatched.and_then(|result| {
+                            exchange.settled(admission.canonical(), result, &checkpoint)
+                        })
                     },
                 )
             });

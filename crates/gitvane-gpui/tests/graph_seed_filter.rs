@@ -21,6 +21,7 @@ fn branch(full_name: &str) -> BranchRef {
         upstream_gone: None,
         ahead: 0,
         behind: 0,
+        conflicted: false,
     }
 }
 

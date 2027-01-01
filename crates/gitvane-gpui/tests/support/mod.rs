@@ -65,6 +65,7 @@ pub fn branch(name: &str, is_head: bool, oid: &str) -> shared_types::BranchRef {
         upstream_gone: None,
         ahead: 0,
         behind: 0,
+        conflicted: false,
     }
 }
 

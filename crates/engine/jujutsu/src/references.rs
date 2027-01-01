@@ -10,10 +10,11 @@ use jj_lib::revset::ResolvedRevsetExpression;
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
 
+use crate::change::TRUNKS;
 use crate::read::{contained, unreadable};
 use crate::{Checkpoint, JujutsuRepository};
 
-const BOOKMARKS: &str = "refs/heads/";
+pub(crate) const BOOKMARKS: &str = "refs/heads/";
 pub(crate) const REMOTE_BOOKMARKS: &str = "refs/remotes/";
 const TAGS: &str = "refs/tags/";
 
@@ -52,15 +53,64 @@ impl JujutsuRepository {
         })
     }
 
+    pub fn current_bookmark(&self) -> Result<Option<String>, Error> {
+        contained(async {
+            let working_copy = self.working_copy_commit().await?;
+            let index = self.repo.index();
+            let (mut below, mut above) = (Vec::new(), Vec::new());
+            for (name, target) in self.repo.view().local_bookmarks() {
+                let Some(id) = target.as_normal() else {
+                    continue;
+                };
+                if index.is_ancestor(id, working_copy.id()).await.map_err(unreadable)? {
+                    below.push((name.as_str(), id));
+                } else if let [parent] = working_copy.parent_ids()
+                    && !self.is_root(parent)
+                    && index.is_ancestor(parent, id).await.map_err(unreadable)?
+                {
+                    above.push((name.as_str(), id));
+                }
+            }
+            let nearest =
+                index.heads(&mut below.iter().map(|(_, id)| *id)).await.map_err(unreadable)?;
+            let (names, trunk): (Vec<&str>, bool) = match nearest.as_slice() {
+                [] => (above.into_iter().map(|(name, _)| name).collect(), true),
+                [nearest] => {
+                    let at = below.iter().filter(|(_, id)| *id == nearest);
+                    (at.map(|(name, _)| *name).collect(), false)
+                }
+                _ => return Ok(None),
+            };
+            let preferred: Vec<&str> =
+                names.iter().copied().filter(|name| TRUNKS.contains(name) == trunk).collect();
+            Ok(match (names.as_slice(), preferred.as_slice()) {
+                ([name], _) | (_, [name]) => Some((*name).to_owned()),
+                _ => None,
+            })
+        })
+    }
+
+    pub fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, Error> {
+        contained(async {
+            let ancestor = self.resolve(ancestor).await?;
+            let descendant = self.resolve(descendant).await?;
+            let index = self.repo.index();
+            index.is_ancestor(ancestor.id(), descendant.id()).await.map_err(unreadable)
+        })
+    }
+
     pub fn heads_without_reference(&self) -> Result<Vec<String>, Error> {
         let view = self.repo.view();
         let local = view
             .local_bookmarks()
             .map(|(name, target)| (format!("{BOOKMARKS}{}", name.as_str()), target));
-        let remote = view.all_remote_bookmarks().map(|(symbol, remote)| {
-            let name = remote_name(symbol.remote.as_str(), symbol.name);
-            (format!("{REMOTE_BOOKMARKS}{name}"), &remote.target)
-        });
+        let remote = view
+            .all_remote_bookmarks()
+            .filter(|(symbol, _)| symbol.remote != REMOTE_NAME_FOR_LOCAL_GIT_REPO)
+            .map(|(symbol, remote)| {
+                let name = remote_name(symbol.remote.as_str(), symbol.name);
+                (format!("{REMOTE_BOOKMARKS}{name}"), &remote.target)
+            });
         let mut named = HashSet::new();
         for (reference, target) in local.chain(remote) {
             if let Some(id) = target.as_normal()
@@ -133,6 +183,7 @@ fn reference(kind: RefKind, name: &str, target: &RefTarget) -> Option<JujutsuRef
         RefKind::RemoteBranch => REMOTE_BOOKMARKS,
         RefKind::Tag => TAGS,
     };
+    let other_targets: Vec<_> = targets.collect();
     Some(JujutsuReference {
         branch: BranchRef {
             name: name.to_owned(),
@@ -145,7 +196,8 @@ fn reference(kind: RefKind, name: &str, target: &RefTarget) -> Option<JujutsuRef
             upstream_gone: None,
             ahead: 0,
             behind: 0,
+            conflicted: !other_targets.is_empty(),
         },
-        other_targets: targets.collect(),
+        other_targets,
     })
 }

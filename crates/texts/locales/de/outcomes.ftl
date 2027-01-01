@@ -40,5 +40,6 @@ kept-partial-clone-pack = { $path }, das vom Remote eines Partial Clone stammt
 kept-other-repository = { $path }, dem Objektspeicher eines anderen Repositorys
 jujutsu-describes = In einem Jujutsu-Repository beschreibt das den aktuellen Commit (@). Der Commit davor bleibt, wie er ist.
 jujutsu-left-out = Zu groß, deshalb nicht im Commit: { $files }
+jujutsu-not-in-git = Git nimmt diese Branch-Namen nicht an, deshalb kennt sie nur jj: { $branches }
 jujutsu-stays-out = Nicht versionierte Dateien kommen nicht in den Commit: Sie sind zu groß, oder deine jj-Einstellungen lassen sie aus.
 jujutsu-not-shown = Größer als { $megabytes } MB, deshalb wird der Inhalt nicht gezeigt.

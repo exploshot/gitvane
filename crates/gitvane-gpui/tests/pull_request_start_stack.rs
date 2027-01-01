@@ -31,6 +31,7 @@ fn local(name: &str, tip: &str) -> BranchRef {
         upstream_gone: None,
         ahead: 0,
         behind: 0,
+        conflicted: false,
     }
 }
 

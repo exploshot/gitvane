@@ -1,10 +1,9 @@
-use std::collections::HashMap;
 use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
 use jj_lib::commit::Commit;
 use jj_lib::default_backend_factories::default_backend_factories;
-use jj_lib::git::{self, GitImportOptions};
+use jj_lib::git;
 use jj_lib::git_backend::GitBackend;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
@@ -16,6 +15,7 @@ use shared_errors::{Error, JujutsuRefusal};
 use shared_types::CommitIdentity;
 
 use crate::beside_git::unreadable_git;
+use crate::bookmarks::{JujutsuBookmarkChange, export_references, import_references};
 use crate::history::HEAD_REVISION;
 use crate::read::{contained, refused, unreadable};
 use crate::references::REMOTE_BOOKMARKS;
@@ -27,7 +27,7 @@ const INDEX_SEGMENTS: &str = "index/segments";
 const INDEX_VERSION: u32 = 6;
 const INDEX_OF_ANOTHER_VERSION: &str = "the commit index has another version";
 const BEHIND: &str = "the working copy is behind the operation log";
-const TRUNKS: [&str; 3] = ["main", "master", "trunk"];
+pub(crate) const TRUNKS: [&str; 3] = ["main", "master", "trunk"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JujutsuChange {
@@ -35,6 +35,7 @@ pub enum JujutsuChange {
     Commit { message: String, author: CommitIdentity },
     New { revision: String },
     Edit { revision: String },
+    Bookmark(JujutsuBookmarkChange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +44,7 @@ pub struct JujutsuChanged {
     pub commit: String,
     pub working_copy: String,
     pub left_out: Vec<String>,
+    pub unexported: Vec<String>,
 }
 
 struct Applied {
@@ -53,6 +55,7 @@ struct Applied {
 struct Written {
     commit: Commit,
     left_out: Vec<String>,
+    unexported: Vec<String>,
 }
 
 impl JujutsuRepository {
@@ -94,6 +97,7 @@ impl JujutsuRepository {
                 commit: written.commit.id().hex(),
                 working_copy: working_copy.id().hex(),
                 left_out: written.left_out,
+                unexported: written.unexported,
             })
         })
     }
@@ -143,26 +147,35 @@ impl JujutsuRepository {
             JujutsuChange::New { revision } | JujutsuChange::Edit { revision } => {
                 self.resolve(revision).await?
             }
+            JujutsuChange::Bookmark(bookmark) => match bookmark.revision() {
+                Some(revision) => self.resolve(revision).await?,
+                None => current.clone(),
+            },
             JujutsuChange::Describe { .. } | JujutsuChange::Commit { .. } => current.clone(),
         };
-        if !matches!(change, JujutsuChange::New { .. }) {
+        if !matches!(change, JujutsuChange::New { .. } | JujutsuChange::Bookmark(_)) {
             self.require_unpublished(&target).await?;
         }
         if matches!(change, JujutsuChange::Edit { .. }) && target.id() == current.id() {
-            return Ok(Written { commit: current, left_out });
+            return Ok(Written { commit: current, left_out, unexported: Vec::new() });
         }
         if matches!(change, JujutsuChange::New { .. } | JujutsuChange::Edit { .. }) {
             self.require_free_places(&current.tree(), &target.tree()).await?;
         }
         let mut transaction = self.repo.start_transaction();
         transaction.set_workspace_name(&name);
-        let applied = apply(transaction.repo_mut(), change, &name, &target).await?;
-        transaction.repo_mut().rebase_descendants().await.map_err(unreadable)?;
-        if beside_git {
-            self.hand_to_git(transaction.repo_mut(), &name, &current).await?;
+        let applied = apply(transaction.repo_mut(), change, &name, &target, beside_git).await?;
+        if !transaction.repo().has_changes() {
+            return Ok(Written { commit: applied.commit, left_out, unexported: Vec::new() });
         }
+        transaction.repo_mut().rebase_descendants().await.map_err(unreadable)?;
+        let unexported = if beside_git {
+            self.hand_to_git(transaction.repo_mut(), &name, &current).await?
+        } else {
+            Vec::new()
+        };
         self.repo = transaction.commit(applied.description).await.map_err(unreadable)?;
-        Ok(Written { commit: applied.commit, left_out })
+        Ok(Written { commit: applied.commit, left_out, unexported })
     }
 
     async fn take_over_git_head(
@@ -234,13 +247,8 @@ impl JujutsuRepository {
     }
 
     async fn take_over_git_references(&mut self) -> Result<(), Error> {
-        let options = GitImportOptions {
-            abandon_unreachable_commits: false,
-            record_synthetic_predecessors: false,
-            remote_auto_track_bookmarks: HashMap::new(),
-        };
         let mut transaction = self.repo.start_transaction();
-        git::import_refs(transaction.repo_mut(), &options).await.map_err(unreadable)?;
+        import_references(transaction.repo_mut()).await?;
         if transaction.repo().has_changes() {
             transaction.repo_mut().rebase_descendants().await.map_err(unreadable)?;
             self.repo = transaction.commit("import git refs").await.map_err(unreadable)?;
@@ -253,16 +261,15 @@ impl JujutsuRepository {
         changed: &mut MutableRepo,
         name: &WorkspaceNameBuf,
         before: &Commit,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<String>, Error> {
         let now = match changed.view().get_wc_commit_id(name).cloned() {
             Some(id) => self.commit(&id).await?,
-            None => return Ok(()),
+            None => return Ok(Vec::new()),
         };
         git::reset_head(changed, name, self.workspace.workspace_root(), (Some(before), &now))
             .await
             .map_err(unreadable)?;
-        git::export_refs(changed).map_err(unreadable)?;
-        Ok(())
+        export_references(changed)
     }
 
     async fn require_unpublished(&self, commit: &Commit) -> Result<(), Error> {
@@ -295,7 +302,7 @@ impl JujutsuRepository {
         Ok(false)
     }
 
-    fn is_default_branch(&self, symbol: RemoteRefSymbol<'_>) -> Result<bool, Error> {
+    pub(crate) fn is_default_branch(&self, symbol: RemoteRefSymbol<'_>) -> Result<bool, Error> {
         let Some(backend) = self.repo.store().backend_impl::<GitBackend>() else {
             return Ok(false);
         };
@@ -317,6 +324,7 @@ async fn apply(
     change: &JujutsuChange,
     name: &WorkspaceNameBuf,
     target: &Commit,
+    beside_git: bool,
 ) -> Result<Applied, Error> {
     let short = target.id().hex();
     Ok(match change {
@@ -348,6 +356,10 @@ async fn apply(
             changed.edit(name.clone(), target).await.map_err(unreadable)?;
             Applied { commit: target.clone(), description: format!("edit commit {short}") }
         }
+        JujutsuChange::Bookmark(bookmark) => Applied {
+            commit: target.clone(),
+            description: bookmark.apply(changed, target, beside_git).await?,
+        },
     })
 }
 

@@ -30,6 +30,7 @@ fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u3
         upstream_gone: None,
         ahead,
         behind: 0,
+        conflicted: false,
     }
 }
 

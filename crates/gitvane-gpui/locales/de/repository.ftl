@@ -146,6 +146,7 @@ code-search-words-only = Es wurde nur nach Wörtern gesucht
 code-consent-failed = Die Zustimmung zur Codesuche nach Bedeutung wurde nicht gespeichert
 code-share-full = Im Team-Space ist kein Platz mehr für den geteilten Code-Index
 sidebar-remote-actions = Remote-Aktionen
+branch-conflicted-note = zeigt auf mehrere Commits
 upstream-gone-note = Upstream fehlt auf dem Remote
 core-count = { $count ->
     [one] { $count } Kern

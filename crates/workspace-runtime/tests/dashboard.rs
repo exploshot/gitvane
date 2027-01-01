@@ -109,6 +109,7 @@ fn branch(name: &str, kind: RefKind, is_head: bool, upstream: Option<&str>) -> B
         upstream_gone: None,
         ahead: 2,
         behind: 1,
+        conflicted: false,
     }
 }
 

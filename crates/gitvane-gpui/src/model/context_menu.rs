@@ -3,11 +3,11 @@ use super::WriteAction;
 use std::path::{Path, PathBuf};
 
 use shared_types::{
-    BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest,
-    CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, DestructiveOperation,
-    HistoryEdit, PatchApplyRequest, PushRefspecRequest, RebaseAvailability, ResetMode,
-    ResetRequest, RevertRequest, StashEntry, StashSaveRequest, TagAnnotation, TagCreateRequest,
-    Worktree, WorktreeLockRequest,
+    BranchDeleteRequest, BranchFastForwardRequest, BranchRef, BranchRenameRequest,
+    BranchUpstreamRequest, CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest,
+    DestructiveOperation, HistoryEdit, PatchApplyRequest, PushRefspecRequest, RebaseAvailability,
+    ResetMode, ResetRequest, RevertRequest, StashEntry, StashSaveRequest, TagAnnotation,
+    TagCreateRequest, Worktree, WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 use workspace_runtime::signing_rows::{SigningKey, SigningRow};
@@ -30,7 +30,7 @@ use super::{
     RepositorySurface, SavedAction, SavedKind, SavedRow, SidebarLayout, TAG_REF_PREFIX, ViewMove,
 };
 use crate::copy;
-use crate::element_ids::EDIT_COMMIT_SLUG;
+use crate::element_ids::{EDIT_COMMIT_SLUG, MOVE_BRANCH_SLUG};
 use crate::model::AgentFolders;
 use crate::model::NoteLine;
 use crate::shortcuts::{
@@ -321,6 +321,7 @@ super::enum_metadata! {
         Checkout => (copy::COMMON_CHECKOUT.as_str(), "checkout"),
         CheckoutCommit => (copy::MENU_CHECKOUT_COMMIT.as_str(), "checkout-commit"),
         EditCommit => (copy::MENU_EDIT_COMMIT.as_str(), EDIT_COMMIT_SLUG),
+        MoveBranchHere => (copy::MENU_MOVE_BRANCH_HERE.as_str(), MOVE_BRANCH_SLUG),
         Merge => (copy::MENU_MERGE_INTO_CURRENT.as_str(), "merge"),
         MergeFastForwardOnly => (
             copy::MENU_MERGE_FAST_FORWARD_ONLY.as_str(),
@@ -542,6 +543,7 @@ impl ContextCommand {
     fn job(self) -> Option<(::texts::Text, ::texts::Text)> {
         match self {
             Self::EditCommit => Some((copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED)),
+            Self::MoveBranchHere => Some((copy::JOB_CONTEXT_MOVE_BRANCH, copy::MOVE_BRANCH_FAILED)),
             Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
             Self::Delete | Self::DeleteTag => {
                 Some((copy::JOB_CONTEXT_DELETE, copy::COMMON_COULD_NOT_DELETE))
@@ -778,6 +780,7 @@ const COMMIT_GROUPS: &[Group] = &[
         C::CreateBranch,
         C::CheckoutCommit,
         C::EditCommit,
+        C::MoveBranchHere,
         C::CreateWorktree,
         C::ResetSoft,
         C::ResetMixed,
@@ -940,7 +943,9 @@ fn blocked(
     head: Option<&BranchRef>,
 ) -> Option<&'static str> {
     match (target, command) {
-        (_, C::ResetCurrent | C::ResetSoft | C::ResetMixed | C::ResetHard) => headed(head),
+        (_, C::MoveBranchHere | C::ResetCurrent | C::ResetSoft | C::ResetMixed | C::ResetHard) => {
+            headed(head)
+        }
         (
             ContextTarget::Branch(branch, context),
             C::Checkout | C::Delete | C::Merge | C::MergeFastForwardOnly | C::Rebase,
@@ -1080,7 +1085,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
 }
 
 fn offered(kind: RepositoryKind, command: ContextCommand) -> bool {
-    if command == C::EditCommit {
+    if matches!(command, C::EditCommit | C::MoveBranchHere) {
         return kind == RepositoryKind::Jujutsu;
     }
     !kind.history_only()
@@ -1096,13 +1101,12 @@ fn write_action(command: ContextCommand) -> Option<WriteAction> {
         C::Checkout | C::CheckoutCommit | C::EditCommit => Some(WriteAction::Checkout),
         C::Rename
         | C::Delete
-        | C::DeleteTag
+        | C::MoveBranchHere
         | C::SetUpstream
-        | C::CreateTag
-        | C::CreateAnnotatedTag
         | C::CreateBranch
         | C::StartWork
         | C::DeleteFolderBranches => Some(WriteAction::Branch),
+        C::CreateTag | C::CreateAnnotatedTag | C::DeleteTag => Some(WriteAction::Tag),
         C::Merge
         | C::MergeFastForwardOnly
         | C::Rebase
@@ -1150,7 +1154,11 @@ pub fn items_in(
                     let reason = kind
                         .refusal_for(write_action(*command))
                         .map(|text| text.as_str())
-                        .or_else(|| blocked(target, *command, head));
+                        .or_else(|| {
+                            let free = kind == RepositoryKind::Jujutsu
+                                && matches!(command, C::Checkout | C::Delete);
+                            blocked(target, *command, head).filter(|_| !free)
+                        });
                     ContextItem {
                         command: *command,
                         enabled: reason.is_none(),
@@ -1468,6 +1476,19 @@ fn effect_on_mainline(
         }
         (ContextTarget::Commit { sha, .. }, C::EditCommit) => {
             plan(command, MutationOperation::EditCommit { revision: sha.clone() })?
+        }
+        (ContextTarget::Commit { sha, .. }, C::MoveBranchHere) => {
+            let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
+            plan(
+                command,
+                MutationOperation::FastForwardBranch {
+                    request: BranchFastForwardRequest {
+                        branch_name: head.name.clone(),
+                        target: Some(sha.clone()),
+                        expected_tip_oid: Some(head.target_sha.clone()),
+                    },
+                },
+            )?
         }
         (_, C::CreateBranch) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;

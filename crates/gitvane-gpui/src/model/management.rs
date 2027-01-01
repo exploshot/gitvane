@@ -219,15 +219,15 @@ impl ManagementAction {
             Self::SaveStash | Self::ApplyStash(_) | Self::PopStash(_) | Self::DropStash(_) => {
                 Some(WriteAction::Stash)
             }
-            Self::CreateBranch | Self::RemoveBranch(_) | Self::RemoveSelected => {
-                Some(WriteAction::Branch)
-            }
+            Self::CreateBranch => Some(WriteAction::Branch),
             Self::OpenRemoteAdd
             | Self::SubmitRemote
             | Self::EditRemote(_)
             | Self::RemoveRemote(_) => Some(WriteAction::Remote),
             Self::CreateTeamDocument | Self::RebindTeamDocument => Some(WriteAction::TeamDocument),
-            Self::RemoveWorktree(_)
+            Self::RemoveBranch(_)
+            | Self::RemoveSelected
+            | Self::RemoveWorktree(_)
             | Self::ForceRemoveWorktree(_)
             | Self::RemoveWorktreeWithBranch(_)
             | Self::PruneWorktrees => Some(WriteAction::Worktree),

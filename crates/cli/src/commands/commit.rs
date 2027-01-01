@@ -18,6 +18,8 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "commit";
+const HEAD: &str = "HEAD";
+const WORKING_COPY: &str = "@";
 const MESSAGE_HELP: &str =
     "Commit message; required unless --amend, which keeps the old one, or --suggest";
 const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit; in a Jujutsu repository, describe the current commit (@)";
@@ -132,7 +134,10 @@ pub(crate) async fn confirm_rewrite(
     if !args.amend {
         return Ok(());
     }
-    let head_oid = crate::commands::revision::resolve_revision(target, command, "HEAD").await?;
+    let status = target.read(ReadOperation::Status {}).await?;
+    expect_read!(status, Status(status), command);
+    let rewritten = if status.jujutsu { WORKING_COPY } else { HEAD };
+    let head_oid = crate::commands::revision::resolve_revision(target, command, rewritten).await?;
     let operation = DestructiveOperation::RewriteRange { upstream_oid: None, head_oid };
     warn_rewrite(target, operation, args.yes).await
 }

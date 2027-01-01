@@ -1,0 +1,288 @@
+use std::path::Path;
+
+use engine_git::{GitEnvironmentPolicy, TransportCheckpointPhase};
+use engine_jujutsu::{Checkpoint, JujutsuChange, JujutsuExchange, JujutsuRepository};
+use shared_errors::Error;
+use shared_types::{
+    FetchRequest, PullOutcome, PullRefusalReason, PullRequest, PullStatus, PushOutcome, PushWarning,
+};
+
+use crate::jujutsu::{LOCAL_BRANCHES, REMOTE_BRANCHES, colocated, path_of, with_jujutsu_branches};
+use crate::repository_scope::RepositoryAdmission;
+use crate::transport::{LazyPublication, TransportOperation, TransportResult};
+
+const PARENT: &str = "@-";
+
+pub(crate) enum Prepared {
+    Answered(TransportResult),
+    Dispatched(TransportOperation, Exchange),
+}
+
+pub(crate) enum Exchange {
+    Apart,
+    Fetched,
+    Pushed { remote: String, name: String },
+    Deleted { remote: String, name: String },
+    Pulled(Pull),
+}
+
+pub(crate) struct Pull {
+    name: String,
+    remote: String,
+    before: Option<String>,
+    expected: Option<String>,
+}
+
+pub(crate) fn prepared(
+    admission: &RepositoryAdmission,
+    operation: TransportOperation,
+    environment: GitEnvironmentPolicy,
+    publication: LazyPublication<'_>,
+) -> Result<Prepared, Error> {
+    match admission.require_without_jujutsu() {
+        Ok(()) => return Ok(Prepared::Dispatched(operation, Exchange::Apart)),
+        Err(Error::JujutsuRepository) => {}
+        Err(error) => return Err(error),
+    }
+    let root = admission.canonical();
+    let pulls = matches!(
+        operation,
+        TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. }
+    );
+    if !pulls && !operation.keeps_jujutsu_state()? {
+        return Err(Error::JujutsuRepository);
+    }
+    if !follows_git(root)? {
+        return if pulls {
+            Err(Error::JujutsuRepository)
+        } else {
+            Ok(Prepared::Dispatched(operation, Exchange::Apart))
+        };
+    }
+    let (operation, exchange) = match operation {
+        TransportOperation::Pull { request }
+        | TransportOperation::PullAbortingConflicts { request } => {
+            return pull(root, &request, environment);
+        }
+        TransportOperation::Push { request } => {
+            let (remote, name) = (&request.remote_name, &request.branch_name);
+            expected_before_push(root, publication, [name, remote, name])?;
+            let exchange = pushed(remote, name);
+            (TransportOperation::Push { request }, exchange)
+        }
+        TransportOperation::PushRefspec { mut request } => {
+            let (remote, destination) = (&request.remote_name, &request.destination_branch);
+            let names = [request.source_branch.as_str(), remote, destination];
+            let expected = expected_before_push(root, publication, names)?;
+            let exchange = pushed(remote, destination);
+            if request.expected_remote_oid.is_none() {
+                request.expected_remote_oid = expected;
+            }
+            (TransportOperation::PushRefspec { request }, exchange)
+        }
+        TransportOperation::DeleteRemoteBranch { request } => {
+            let (remote, name) = (request.remote_name.clone(), request.branch_name.clone());
+            let exchange = Exchange::Deleted { remote, name };
+            (TransportOperation::DeleteRemoteBranch { request }, exchange)
+        }
+        operation @ (TransportOperation::Fetch { .. } | TransportOperation::Unshallow { .. }) => {
+            (operation, Exchange::Fetched)
+        }
+        operation => (operation, Exchange::Apart),
+    };
+    Ok(Prepared::Dispatched(operation, exchange))
+}
+
+impl Exchange {
+    pub(crate) fn settled(
+        self,
+        root: &Path,
+        mut result: TransportResult,
+        checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    ) -> Result<TransportResult, Error> {
+        let follow = |exchange: JujutsuExchange<'_>| {
+            checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
+            JujutsuRepository::open_to_write(root, None)?.exchange_references(exchange)
+        };
+        match self {
+            Self::Apart => {}
+            Self::Fetched => {
+                if !matches!(&result, TransportResult::Fetch(fetched) if fetched.updates.is_empty())
+                {
+                    follow(JujutsuExchange::Everything)?;
+                }
+            }
+            Self::Pushed { remote, name } => {
+                let followed = follow(JujutsuExchange::Joined { remote: &remote, name: &name });
+                if let (
+                    Err(error),
+                    TransportResult::Push(PushOutcome { warnings, .. })
+                    | TransportResult::PushRefspec(PushOutcome { warnings, .. }),
+                ) = (followed, &mut result)
+                {
+                    tracing::warn!(%error, "the pushed branch is not recorded in Jujutsu");
+                    warnings.push(PushWarning::TrackingRefStale);
+                }
+            }
+            Self::Deleted { remote, name } => {
+                follow(JujutsuExchange::Released { remote: &remote, name: &name })?;
+            }
+            Self::Pulled(pull) => {
+                let joined = JujutsuExchange::Joined { remote: &pull.remote, name: &pull.name };
+                let repository = follow(joined)?;
+                let checkpoint = || checkpoint(TransportCheckpointPhase::BeforeDispatch);
+                result = TransportResult::Pull(pull.finished(root, &repository, &checkpoint)?);
+            }
+        }
+        Ok(result)
+    }
+}
+
+impl Pull {
+    fn finished(
+        self,
+        root: &Path,
+        repository: &JujutsuRepository,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<PullOutcome, Error> {
+        let references = repository.references(checkpoint)?;
+        let named = |name: &str| {
+            references.iter().map(|found| &found.branch).find(|branch| branch.full_name == name)
+        };
+        let own = named(&format!("{LOCAL_BRANCHES}{}", self.name));
+        let upstream = format!("{REMOTE_BRANCHES}{}/{}", self.remote, self.name);
+        let theirs = named(&upstream);
+        let mut outcome = PullOutcome {
+            remote_name: Some(self.remote),
+            upstream_ref: Some(upstream),
+            previous_oid: self.before.clone(),
+            target_oid: theirs.map(|branch| branch.target_sha.clone()),
+            head_oid: self.before,
+            status: PullStatus::UpToDate,
+            ..unstarted(Some(self.name))
+        };
+        let (Some(own), Some(theirs)) = (own, theirs) else {
+            return Ok(refused(outcome, PullRefusalReason::UpstreamGone));
+        };
+        if self.expected.is_some_and(|expected| expected != theirs.target_sha) {
+            return Ok(refused(outcome, PullRefusalReason::RemoteChanged));
+        }
+        if own.conflicted || !repository.is_ancestor(&theirs.target_sha, &own.target_sha)? {
+            return Ok(refused(outcome, PullRefusalReason::Diverged));
+        }
+        outcome.head_oid = Some(own.target_sha.clone());
+        if repository.is_ancestor(&own.target_sha, PARENT)? {
+            return Ok(outcome);
+        }
+        if !repository.is_ancestor(PARENT, &own.target_sha)? {
+            return Ok(refused(outcome, PullRefusalReason::Diverged));
+        }
+        if !repository.status(checkpoint)?.status.entries.is_empty() {
+            return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+        }
+        let new = JujutsuChange::New { revision: own.target_sha.clone() };
+        JujutsuRepository::open_to_write(root, None)?.change(&new, checkpoint)?;
+        outcome.status = PullStatus::FastForwarded;
+        Ok(outcome)
+    }
+}
+
+fn follows_git(root: &Path) -> Result<bool, Error> {
+    let opened = colocated(root).and_then(|found| match found {
+        Some(_) => JujutsuRepository::open_to_write(root, None).map(|_| true),
+        None => Ok(false),
+    });
+    match opened {
+        Err(error @ Error::Jujutsu { .. }) => {
+            tracing::warn!(%error, "the Jujutsu store does not follow this transport");
+            Ok(false)
+        }
+        opened => opened,
+    }
+}
+
+fn pushed(remote: &str, destination: &str) -> Exchange {
+    Exchange::Pushed {
+        remote: remote.to_owned(),
+        name: destination.trim_start_matches(LOCAL_BRANCHES).to_owned(),
+    }
+}
+
+fn expected_before_push(
+    root: &Path,
+    publication: LazyPublication<'_>,
+    [source, remote, destination]: [&str; 3],
+) -> Result<Option<String>, Error> {
+    publication.enter_for(TransportCheckpointPhase::PushBeforeUpload)?;
+    let expected = JujutsuRepository::open_to_write(root, None)
+        .and_then(|repository| repository.exchange_references(JujutsuExchange::Everything))
+        .and_then(|repository| repository.expected_before_push(source, remote, destination));
+    publication.finish()?;
+    expected
+}
+
+fn pull(
+    root: &Path,
+    request: &PullRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<Prepared, Error> {
+    let path = path_of(root)?;
+    let repository = colocated(root)?.ok_or(Error::JujutsuRepository)?;
+    let answered = |name: Option<String>, reason| {
+        Ok(Prepared::Answered(TransportResult::Pull(refused(unstarted(name), reason))))
+    };
+    let Some(name) = repository.current_bookmark()? else {
+        return answered(None, PullRefusalReason::DetachedHead);
+    };
+    if request.expected_branch.as_ref().is_some_and(|expected| *expected != name) {
+        return answered(Some(name), PullRefusalReason::HeadChanged);
+    }
+    let checkpoint = || Ok(());
+    let mut branches = engine_git::list_branches_with_checkpoint(path, &checkpoint)?;
+    with_jujutsu_branches(&repository, &mut branches, &checkpoint)?;
+    let full_name = format!("{LOCAL_BRANCHES}{name}");
+    let own = branches.iter().find(|branch| branch.full_name == full_name);
+    let before = own.map(|branch| branch.target_sha.clone());
+    let remote = match &request.target {
+        Some(target) => (target.branch_name == name).then(|| target.remote_name.clone()),
+        None => own
+            .and_then(|branch| branch.upstream.as_ref())
+            .and_then(|upstream| upstream.strip_suffix(&format!("/{name}")).map(str::to_owned)),
+    };
+    let Some(remote) = remote else {
+        return answered(Some(name), PullRefusalReason::MissingUpstream);
+    };
+    let refspecs = engine_git::configured_fetch_refspecs(path, &remote, environment)?;
+    let fetch = TransportOperation::Fetch {
+        request: FetchRequest {
+            remote_name: remote.clone(),
+            refspecs,
+            prune: true,
+            download_tags: true,
+        },
+    };
+    if !fetch.keeps_jujutsu_state()? {
+        return Err(Error::JujutsuRepository);
+    }
+    let expected = request.target.as_ref().map(|target| target.expected_oid.clone());
+    Ok(Prepared::Dispatched(fetch, Exchange::Pulled(Pull { name, remote, before, expected })))
+}
+
+fn unstarted(branch_name: Option<String>) -> PullOutcome {
+    PullOutcome {
+        local_changes: None,
+        branch_name,
+        remote_name: None,
+        upstream_ref: None,
+        previous_oid: None,
+        target_oid: None,
+        head_oid: None,
+        status: PullStatus::Refused,
+        refusal_reason: None,
+        rebase: None,
+    }
+}
+
+fn refused(outcome: PullOutcome, reason: PullRefusalReason) -> PullOutcome {
+    PullOutcome { status: PullStatus::Refused, refusal_reason: Some(reason), ..outcome }
+}

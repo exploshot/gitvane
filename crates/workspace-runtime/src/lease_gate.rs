@@ -361,7 +361,12 @@ impl MutationAdmission for LeaseMutationAdmission {
             TransportOperation::FetchMissing { .. } => true,
             _ => false,
         };
-        if !only_adds {
+        let follows_git = match admission.require_without_jujutsu() {
+            Ok(()) => false,
+            Err(Error::JujutsuRepository) => true,
+            Err(error) => return Err(error),
+        };
+        if !only_adds || follows_git {
             return self.acquire(admission);
         }
         self.acquire_repository(

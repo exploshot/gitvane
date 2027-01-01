@@ -615,6 +615,8 @@ pub struct BranchRef {
     pub upstream_gone: Option<String>,
     pub ahead: u32,
     pub behind: u32,
+    #[serde(default)]
+    pub conflicted: bool,
 }
 
 impl BranchRef {

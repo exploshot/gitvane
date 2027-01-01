@@ -998,7 +998,11 @@ fn branch_row(
         behind,
         readout: None,
         tooltip: Some(tooltip),
-        meta: branch.upstream_gone.is_some().then(|| copy::UPSTREAM_GONE_NOTE.to_owned()),
+        meta: branch
+            .conflicted
+            .then_some(copy::BRANCH_CONFLICTED_NOTE)
+            .or(branch.upstream_gone.as_ref().map(|_| copy::UPSTREAM_GONE_NOTE))
+            .map(|note| note.to_owned()),
         overlap_hint: None,
     }
 }
@@ -1401,6 +1405,7 @@ pub enum WriteAction {
     Checkout,
     Stage,
     Branch,
+    Tag,
     Rebase,
     Pull,
     Stash,
@@ -1412,7 +1417,8 @@ pub enum WriteAction {
     Agent,
 }
 
-const JUJUTSU_OPEN: &[WriteAction] = &[WriteAction::Commit, WriteAction::Checkout];
+const JUJUTSU_OPEN: &[WriteAction] =
+    &[WriteAction::Commit, WriteAction::Checkout, WriteAction::Branch, WriteAction::Pull];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryKind {

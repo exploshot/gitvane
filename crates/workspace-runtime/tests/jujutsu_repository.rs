@@ -1,5 +1,5 @@
 #[path = "../../engine/jujutsu/tests/fixture/mod.rs"]
-mod fixture;
+pub(crate) mod fixture;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,6 +27,9 @@ use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
+use workspace_runtime::transport::{
+    TransportOperation, TransportRequest, TransportResult, execute_guarded_transport,
+};
 
 const NOTE: &str = "note";
 const EXTRA: &str = "extra";
@@ -34,14 +37,14 @@ const KEPT_COMMITS: &str = "refs/jj/keep/";
 const PUBLISHED_BRANCH: &str = "refs/remotes/origin/develop";
 const PUBLISHED_HEAD: &str = "refs/remotes/origin/HEAD";
 
-struct Opened {
+pub(crate) struct Opened {
     path: PathBuf,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
 }
 
 impl Opened {
-    fn new(root: &Path) -> Self {
+    pub(crate) fn new(root: &Path) -> Self {
         workspace_runtime::jujutsu::keep_indexes_in(PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
         let path = root.canonicalize().unwrap();
         let scope = Arc::new(RepositoryScope::default());
@@ -50,7 +53,7 @@ impl Opened {
         Self { path, scope, scheduler: GitScheduler::new(Default::default()).unwrap() }
     }
 
-    async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Error> {
+    pub(crate) async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Error> {
         execute_read(
             Arc::clone(&self.scope),
             &self.scheduler,
@@ -63,7 +66,33 @@ impl Opened {
         .await
     }
 
-    async fn write(&self, operation: MutationOperation) -> Result<MutationResult, Error> {
+    pub(crate) async fn transport(
+        &self,
+        operation: TransportOperation,
+    ) -> Result<TransportResult, Error> {
+        let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
+        let data = tempfile::tempdir().unwrap();
+        execute_guarded_transport(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            Arc::new(engine_git::MissingCredentialSource),
+            crate::memory_key_vault::memory_vault(),
+            Arc::new(LeaseMutationAdmission::new(Arc::clone(&self.scope), leases)),
+            TransportRequest {
+                path: self.path.clone(),
+                operation,
+                job: None,
+                environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: data.path().to_owned(),
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn write(
+        &self,
+        operation: MutationOperation,
+    ) -> Result<MutationResult, Error> {
         let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
         let data = tempfile::tempdir().unwrap();
         execute_guarded_mutation(
@@ -81,7 +110,7 @@ impl Opened {
         .await
     }
 
-    async fn resolve(&self, revision: &str) -> Result<String, Error> {
+    pub(crate) async fn resolve(&self, revision: &str) -> Result<String, Error> {
         let revision = revision.to_owned();
         self.read(ReadOperation::ResolveRevision { revision }).await?.into_resolve_revision()
     }
@@ -149,7 +178,7 @@ async fn a_conflict_inside_a_commit_is_one_changed_file() {
     assert_eq!(paths.collect::<Vec<_>>(), [NOTE]);
 }
 
-fn commit_request(message: &str) -> CommitRequest {
+pub(crate) fn commit_request(message: &str) -> CommitRequest {
     CommitRequest {
         message: message.to_owned(),
         author: Signature {

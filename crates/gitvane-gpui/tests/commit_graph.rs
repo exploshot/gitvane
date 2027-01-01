@@ -461,6 +461,7 @@ fn ref_of(name: &str, kind: RefKind, is_head: bool, upstream: bool, target: usiz
         upstream_gone: None,
         ahead: 0,
         behind: 0,
+        conflicted: false,
     }
 }
 

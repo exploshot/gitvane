@@ -128,6 +128,8 @@ mod interactive_reads;
 mod job_deadlines;
 #[path = "../jobs.rs"]
 mod jobs;
+#[path = "../jujutsu_exchange.rs"]
+mod jujutsu_exchange;
 #[path = "../jujutsu_refusals.rs"]
 mod jujutsu_refusals;
 #[path = "../jujutsu_repository.rs"]

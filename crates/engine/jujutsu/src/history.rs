@@ -179,7 +179,7 @@ impl JujutsuRepository {
         })
     }
 
-    fn is_root(&self, id: &CommitId) -> bool {
+    pub(crate) fn is_root(&self, id: &CommitId) -> bool {
         id == self.repo.store().root_commit_id()
     }
 

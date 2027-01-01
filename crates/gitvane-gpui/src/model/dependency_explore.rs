@@ -649,12 +649,12 @@ impl TreeRowView {
             ),
             status: state.status,
             advisories: state.advisories,
-            license: licence_label(node.license.as_deref(), state.licence_gap).or_else(|| {
-                node.license.as_deref().map(|license| {
-                    shared_types::text_safety::bounded_line(
+            license: node.license.as_deref().and_then(|license| {
+                licence_label(Some(license), state.licence_gap).or_else(|| {
+                    Some(shared_types::text_safety::bounded_line(
                         license,
                         shared_types::MAX_DEPENDENCY_LICENSE_BYTES,
-                    )
+                    ))
                 })
             }),
             expandable: false,

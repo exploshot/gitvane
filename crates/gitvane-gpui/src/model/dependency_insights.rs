@@ -2217,7 +2217,7 @@ fn detail_report(scan: bool, detail: &DependencyDetail) -> Option<Vec<String>> {
 }
 
 fn row_note(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) -> Option<String> {
-    let label = licence_label(license, facts.licence.as_ref());
+    let label = license.and_then(|license| licence_label(Some(license), facts.licence.as_ref()));
     if facts.need() == NeedGroup::NotChecked
         && matches!(facts.licence, Some(LicenseConcern::RulesUnread))
     {

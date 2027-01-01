@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use engine_lore::{Checkpoint, LoreChangedFile, LoreFileAction, LoreRevision};
+use engine_lore::{Checkpoint, LoreChangedFile, LoreComparison, LoreFileAction, LoreRevision};
 use shared_errors::{Error, ForeignRepositoryKind};
 use shared_types::{
     CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffTarget, GraphCursor,
@@ -86,18 +86,34 @@ impl LoreRepository {
             ReadOperation::CommitIdentity {} => self
                 .author(engine_git::GitEnvironmentPolicy::ScrubInherited)
                 .map(ReadResult::CommitIdentity),
-            ReadOperation::Diff { target } => self.diff(target, checkpoint).map(ReadResult::Diff),
+            ReadOperation::Diff { target } => {
+                self.diff(self.comparison(target, checkpoint)?, checkpoint).map(ReadResult::Diff)
+            }
             ReadOperation::DiffFiles { target, .. } => {
-                self.summaries(target, checkpoint).map(ReadResult::DiffFiles)
+                let comparison = self.comparison(target, checkpoint)?;
+                self.summaries(comparison, checkpoint).map(ReadResult::DiffFiles)
             }
             ReadOperation::DiffFile { target, path } => {
                 self.diff_file(target, path, checkpoint).map(ReadResult::DiffFile)
             }
+            ReadOperation::DiffPath { target: DiffTarget::WorkdirToIndex, path, .. } => {
+                let named = LoreComparison::Working(std::slice::from_ref(path));
+                let mut files = self.diff(named, checkpoint)?;
+                files.retain(|file| !file.content_unchanged);
+                Ok(ReadResult::DiffPath(files))
+            }
             ReadOperation::DiffPath { target, path, .. } => self
                 .diff_file(target, path, checkpoint)
                 .map(|file| ReadResult::DiffPath(vec![file])),
+            ReadOperation::DiffStats { target: DiffTarget::WorkdirToIndex, paths, .. }
+                if !paths.is_empty() =>
+            {
+                self.stats(LoreComparison::Working(paths), &[], checkpoint)
+                    .map(ReadResult::DiffStats)
+            }
             ReadOperation::DiffStats { target, paths, .. } => {
-                self.stats(target, paths, checkpoint).map(ReadResult::DiffStats)
+                let comparison = self.comparison(target, checkpoint)?;
+                self.stats(comparison, paths, checkpoint).map(ReadResult::DiffStats)
             }
             ReadOperation::FileAtRevision { path, revision } => {
                 let revision = self.commit(revision, checkpoint)?.sha;
@@ -187,7 +203,7 @@ impl LoreRepository {
         })
     }
 
-    fn status(&self, checkpoint: Checkpoint<'_>) -> Result<RepositoryStatus, Error> {
+    pub(crate) fn status(&self, checkpoint: Checkpoint<'_>) -> Result<RepositoryStatus, Error> {
         let history = engine_lore::history(&self.root, None, 1, checkpoint)?;
         Ok(RepositoryStatus {
             head: None,
@@ -200,12 +216,13 @@ impl LoreRepository {
         })
     }
 
-    fn compared_revision<'a>(
+    fn comparison<'a>(
         &self,
         target: &'a DiffTarget,
         checkpoint: Checkpoint<'_>,
-    ) -> Result<&'a str, Error> {
+    ) -> Result<LoreComparison<'a>, Error> {
         let (parent, revision) = match target {
+            DiffTarget::IndexToHead => return Ok(LoreComparison::Staged),
             DiffTarget::EmptyTreeToTree { new_sha } => (None, new_sha),
             DiffTarget::TreeToTree { old_sha, new_sha } => (Some(old_sha), new_sha),
             _ => return Err(self.refusal()),
@@ -213,32 +230,24 @@ impl LoreRepository {
         if engine_lore::revision(&self.root, revision, checkpoint)?.parents.first() != parent {
             return Err(Error::Validation { reason: NOT_A_PARENT.to_owned() });
         }
-        Ok(revision)
+        Ok(LoreComparison::Revision(revision))
     }
 
-    fn summaries(
+    pub(crate) fn summaries(
         &self,
-        target: &DiffTarget,
+        comparison: LoreComparison<'_>,
         checkpoint: Checkpoint<'_>,
     ) -> Result<Vec<DiffFileSummary>, Error> {
-        let changed = engine_lore::changed_files(
-            &self.root,
-            self.compared_revision(target, checkpoint)?,
-            checkpoint,
-        )?;
+        let changed = engine_lore::changed_files(&self.root, comparison, checkpoint)?;
         Ok(changed.files.into_iter().map(summary).collect())
     }
 
-    fn diff(
+    pub(crate) fn diff(
         &self,
-        target: &DiffTarget,
+        comparison: LoreComparison<'_>,
         checkpoint: Checkpoint<'_>,
     ) -> Result<Vec<DiffFile>, Error> {
-        let changes = engine_lore::file_changes(
-            &self.root,
-            self.compared_revision(target, checkpoint)?,
-            checkpoint,
-        )?;
+        let changes = engine_lore::file_changes(&self.root, comparison, checkpoint)?;
         let budget = DiffBudget::new(checkpoint);
         changes
             .files
@@ -257,20 +266,13 @@ impl LoreRepository {
             .collect()
     }
 
-    fn stats(
+    pub(crate) fn stats(
         &self,
-        target: &DiffTarget,
+        comparison: LoreComparison<'_>,
         paths: &[String],
         checkpoint: Checkpoint<'_>,
     ) -> Result<Vec<DiffFileStats>, Error> {
-        if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead) {
-            return Ok(Vec::new());
-        }
-        let changes = engine_lore::file_changes(
-            &self.root,
-            self.compared_revision(target, checkpoint)?,
-            checkpoint,
-        )?;
+        let changes = engine_lore::file_changes(&self.root, comparison, checkpoint)?;
         changes
             .files
             .into_iter()
@@ -295,13 +297,17 @@ impl LoreRepository {
         path: &str,
         checkpoint: Checkpoint<'_>,
     ) -> Result<DiffFile, Error> {
-        let revision = self.compared_revision(target, checkpoint)?;
-        let file = engine_lore::changed_files(&self.root, revision, checkpoint)?
+        let named = [path.to_owned()];
+        let comparison = match target {
+            DiffTarget::WorkdirToIndex => LoreComparison::Working(&named),
+            target => self.comparison(target, checkpoint)?,
+        };
+        let file = engine_lore::changed_files(&self.root, comparison, checkpoint)?
             .files
             .into_iter()
             .find(|file| file.path == path)
-            .ok_or_else(|| Error::RevisionNotFound { revision: revision.to_owned() })?;
-        let contents = engine_lore::file_contents(&self.root, revision, path, checkpoint)?;
+            .ok_or_else(|| Error::RevisionNotFound { revision: path.to_owned() })?;
+        let contents = engine_lore::file_contents(&self.root, comparison, path, checkpoint)?;
         let sides = [contents.before.as_deref(), contents.after.as_deref()];
         diff_file(summary(file), sides, &DiffBudget::new(checkpoint))
     }

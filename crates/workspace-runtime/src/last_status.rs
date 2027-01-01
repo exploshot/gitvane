@@ -4,6 +4,7 @@ use shared_errors::{Error, Result};
 use shared_types::RepositoryStatus;
 use store::{LastStatus, SqlStore};
 
+use crate::lore::LoreRepository;
 use crate::unix_millis;
 
 const CLOCK_UNAVAILABLE: &str = "the system clock cannot date a status";
@@ -22,6 +23,10 @@ pub fn known(store: &SqlStore, worktree: &Path) -> Result<Option<LastStatus>> {
     let Some(path) = worktree.to_str() else {
         return Ok(None);
     };
+    if let Some(lore) = LoreRepository::at(worktree) {
+        let head_sha = lore.status(&|| Ok(()))?.head_sha;
+        return Ok(Some(last).filter(|last| last.status.head_sha == head_sha));
+    }
     let (head_sha, branch) = engine_git::resolve_head_state(path)?;
     Ok(Some(last).filter(|last| last.status.head_sha == head_sha && last.status.head == branch))
 }

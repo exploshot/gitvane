@@ -17,13 +17,15 @@ use crate::lore::LoreRepository;
 use crate::mutations::{MutationOperation, MutationResult};
 
 const PRIVATE_DIRECTORY: &str = "lore-helper";
-const WRITE_DEADLINE: Duration = Duration::from_secs(30 * 60);
+const CHANGE_DEADLINE: Duration = Duration::from_secs(30 * 60);
+const STATUS_DEADLINE: Duration = Duration::from_secs(60);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const WHOLE_TREE: &str = ".";
+const LITERAL_PATH: &str = ":(literal)";
 const NO_FORCE: &str = "a Lore repository does not stage ignored files";
 const NO_DATES: &str = "a Lore revision takes no date of its own";
 const NO_BACKUP: &str = "GitVane keeps no backup of discarded changes in a Lore repository";
-const UNEXPECTED_ANSWER: &str = "the helper answered something else than asked";
+pub(crate) const UNEXPECTED_ANSWER: &str = "the helper answered something else than asked";
 const PRIVATE_OPERATION: &str = "prepare_lore_helper";
 
 pub(crate) struct LoreMutation {
@@ -131,7 +133,7 @@ impl LoreRepository {
         }
     }
 
-    fn call(
+    pub(crate) fn call(
         &self,
         call: LoreCall,
         data_dir: &Path,
@@ -147,12 +149,12 @@ impl LoreRepository {
             path: Some(private.clone()),
             detail: error.to_string(),
         })?;
-        let helper = LoreHelper {
-            program: &program,
-            private: &private,
-            deadline: WRITE_DEADLINE,
-            grace: STOP_GRACE,
+        let deadline = match call {
+            LoreCall::Status => STATUS_DEADLINE,
+            _ => CHANGE_DEADLINE,
         };
+        let helper =
+            LoreHelper { program: &program, private: &private, deadline, grace: STOP_GRACE };
         helper.run(&LoreRequest::new(self.root().to_path_buf(), call), stop)
     }
 }
@@ -164,7 +166,11 @@ fn invalid(reason: &str) -> Error {
 fn inside(paths: impl IntoIterator<Item = String>) -> Vec<PathBuf> {
     paths
         .into_iter()
-        .map(|path| if path == WHOLE_TREE { PathBuf::new() } else { PathBuf::from(path) })
+        .map(|path| match path.strip_prefix(LITERAL_PATH) {
+            Some(path) => PathBuf::from(path),
+            None if path == WHOLE_TREE => PathBuf::new(),
+            None => PathBuf::from(path),
+        })
         .collect()
 }
 

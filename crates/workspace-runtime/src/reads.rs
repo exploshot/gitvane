@@ -1364,7 +1364,8 @@ pub async fn execute_read_in_lane(
         let kind = operation.kind();
         let read = move |context: JobContext| -> Result<ReadResult, Error> {
             context.checkpoint()?;
-            let result = lore.read(&operation, &|| context.checkpoint())?;
+            let data_dir = crate::app_data::app_data_dir()?;
+            let result = lore.read_working(&operation, &data_dir, &|| context.checkpoint())?;
             context.checkpoint()?;
             Ok(result)
         };

@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -209,6 +209,11 @@ impl DashboardSource for RuntimeDashboardSource {
             }
             let token = self.statuses.token(&path)?;
             let scope = Arc::clone(&self.scope);
+            if let Some(lore) = scope.lore_repository(Path::new(&path))? {
+                let store = Arc::clone(&self.store);
+                let stored = move || lore.stored_status(&store, &|| Ok(()));
+                return run_blocking(DASHBOARD_OPERATION, stored).await;
+            }
             let scheduler = Arc::clone(&self.scheduler);
             let services = self.services.clone();
             let environment = self.environment;

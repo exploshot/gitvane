@@ -54,6 +54,21 @@ async fn a_lore_repository_is_read_and_is_no_git_repository() {
     assert_eq!(file.hunks.len(), 1);
     assert_eq!(file.hunks[0].lines[0].content, "one\n");
 
+    let missing = read(ReadOperation::Status {}).await.unwrap_err();
+    assert!(matches!(missing, Error::Lore { refusal: LoreRefusal::HelperNotInstalled, .. }));
+    std::fs::write(path.join("a.txt"), "two\n").unwrap();
+    let working = ReadOperation::DiffPath {
+        target: DiffTarget::WorkdirToIndex,
+        path: "a.txt".to_owned(),
+        ignore_whitespace: false,
+    };
+    let ReadResult::DiffPath(files) = read(working).await.unwrap() else {
+        panic!("not a working file diff");
+    };
+    let lines: Vec<&str> =
+        files[0].hunks[0].lines.iter().map(|line| line.content.as_str()).collect();
+    assert_eq!(lines, ["one\n", "two\n"]);
+
     assert!(matches!(
         scope.admit(&path),
         Err(Error::UnsupportedRepository { kind: ForeignRepositoryKind::Lore, .. })

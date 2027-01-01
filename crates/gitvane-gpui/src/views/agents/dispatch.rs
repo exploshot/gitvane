@@ -1,8 +1,6 @@
 use crate::element_ids;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{AsyncApp, Context, WeakEntity};
 
@@ -11,11 +9,11 @@ use super::reload_state::RunsJob;
 use crate::copy;
 use crate::jobs::{JobCanceller, JobOutcome, JobTracking};
 use crate::messages::failure_detail;
-use crate::model::{AgentTaskDraft, PendingAgentStart, TaskSubmission, flow_package};
+use crate::model::{AgentTaskDraft, PendingAgentStart, RunControl, TaskSubmission, flow_package};
 use crate::runtime::RuntimeFuture;
 use shared_errors::Error;
 use shared_types::{AgentRun, AgentRunId};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 impl AgentsView {
     pub(super) fn rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
@@ -30,11 +28,13 @@ impl AgentsView {
     pub(super) fn perform_rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
         let (admitted, run_exists) = oneshot::channel();
         let work = self.runs_backend.rerun(run_id, admitted);
-        Self::follow_admitted(run_exists, Self::show_admitted, cx);
+        let (stop, stopped) = watch::channel(false);
+        Self::follow_admitted(run_exists, stopped, Self::show_admitted, cx);
         let folder = self.runs.folder_of(run_id);
         let start = folder.map(|path| PendingAgentStart::Rerun { path, run_id });
         self.begin_agent_run(
             work,
+            stop,
             start,
             |view| view.rerun_pending = false,
             |view| view.rerun_pending = false,
@@ -163,20 +163,28 @@ impl AgentsView {
         }
         let (admitted, run_exists) = oneshot::channel();
         let work = self.runs_backend.submit(path.clone(), submission.clone(), admitted);
-        Self::follow_admitted(run_exists, Self::task_started, cx);
+        let (stop, stopped) = watch::channel(false);
+        Self::follow_admitted(run_exists, stopped, Self::task_started, cx);
         let start = Some(PendingAgentStart::Submit { path, submission });
-        self.begin_agent_run(work, start, |_| {}, Self::release_task, cx);
+        self.begin_agent_run(work, stop, start, |_| {}, Self::release_task, cx);
     }
 
     fn follow_admitted(
         run_exists: oneshot::Receiver<AgentRun>,
+        mut stopped: watch::Receiver<bool>,
         on_admitted: fn(&mut Self, AgentRun, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let Ok(run) = run_exists.await else { return };
+            let control = (run.run_id, run.revision, RunControl::Cancel);
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| on_admitted(view, run, cx));
+            }
+            if stopped.wait_for(|stop| *stop).await.is_ok()
+                && let Some(view) = this.upgrade()
+            {
+                view.update(cx, |view, cx| view.run_control(control, cx));
             }
         })
         .detach();
@@ -200,20 +208,20 @@ impl AgentsView {
     fn begin_agent_run(
         &mut self,
         work: RuntimeFuture<AgentRun>,
+        stop: watch::Sender<bool>,
         start: Option<PendingAgentStart>,
         on_started: fn(&mut Self),
         on_failed: fn(&mut Self),
         cx: &mut Context<Self>,
     ) {
-        let cancel_requested = Arc::new(AtomicBool::new(false));
-        let canceller: JobCanceller = {
-            let cancel_requested = Arc::clone(&cancel_requested);
-            Rc::new(move |_, _| cancel_requested.store(true, Ordering::SeqCst))
-        };
+        let cancel_requested = stop.subscribe();
+        let canceller: JobCanceller = Rc::new(move |_, _| {
+            stop.send_replace(true);
+        });
         let backend = self.runs_backend.clone();
         let work: RuntimeFuture<StartedRun> = Box::pin(async move {
             let run = work.await?;
-            if !cancel_requested.load(Ordering::SeqCst) {
+            if !*cancel_requested.borrow() {
                 return Ok(StartedRun { run, cancelled: false, cancel_error: None });
             }
             let cancelled = match backend.detail(run.run_id, None, None).await {

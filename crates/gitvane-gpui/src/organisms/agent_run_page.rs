@@ -351,8 +351,11 @@ fn happened(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
         window_button(AGENT_PAGE_LOG_ID, copy::AGENT_PAGE_FULL_LOG, AgentWindow::Log, on_action),
     );
     let rows = page.activity.iter().enumerate();
+    let waits = matches!(run.state, RunState::Queued | RunState::WaitingForAccount);
+    let waiting = waits.then(|| page.model.state_tail()).flatten();
     layout::column(layout::COMPACT)
         .child(heading)
+        .children(waiting.map(|(line, _)| muted_text(line)))
         .child(v_flex().children(rows.map(|(index, row)| activity_row(index, row, run, on_action))))
 }
 

@@ -133,10 +133,7 @@ impl RunServices {
     async fn lost_revision(&self, run_id: AgentRunId) -> Result<Option<u64>> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
-        let lost = matches!(
-            record.run.state,
-            RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
-        ) && !self.owner_live(&record)?;
+        let lost = has_owner(record.run.state) && !self.owner_live(&record)?;
         Ok(lost.then_some(record.run.revision))
     }
 
@@ -162,7 +159,22 @@ impl RunServices {
         }
         self.start_queue_worker();
         self.queue_notify.notify_one();
-        Ok(Some(self.store.get_agent_run(run_id).await?.run))
+        let run = self.store.get_agent_run(run_id).await?.run;
+        if matches!(run.state, RunState::Failed | RunState::Cancelled) {
+            self.release_orphaned_terminal_output(run_id).await?;
+            self.release_ended_account(run_id);
+        }
+        Ok(Some(run))
+    }
+
+    fn release_ended_account(&self, run_id: AgentRunId) {
+        let cleanup = self.current_account_pool().and_then(|pool| match pool {
+            Some(pool) => pool.cancel(run_id),
+            None => Ok(()),
+        });
+        if let Err(error) = cleanup {
+            eprintln!("agent run account cancellation failed: {error}");
+        }
     }
 
     pub(super) fn owner_conflict(&self, record: &AgentRunRecord) -> Result<Error> {
@@ -178,10 +190,7 @@ impl RunServices {
         }))
     }
 
-    pub(super) async fn cancel_recovery_blocked(
-        &self,
-        original: &AgentRunRecord,
-    ) -> Result<AgentRun> {
+    pub(super) async fn cancel_unowned(&self, original: &AgentRunRecord) -> Result<AgentRun> {
         let _reconcile = self.reconcile_lock.lock().await;
         let record = self.store.get_agent_run(original.run.run_id).await?;
         if record.run.revision != original.run.revision {
@@ -229,8 +238,10 @@ impl RunServices {
                 run_id: record.run.run_id.to_hex(),
             }));
         }
-        let intent = self.terminal_transition(&record, RunTransition::CancelRequested).await?;
-        let current = self.store.get_agent_run(intent.run_id).await?;
+        if record.run.state != RunState::Cancelling {
+            self.terminal_transition(&record, RunTransition::CancelRequested).await?;
+        }
+        let current = self.store.get_agent_run(record.run.run_id).await?;
         let mut cancelled = self
             .terminal_transition(&current, RunTransition::confirmed_cancellation(&current.run))
             .await?;
@@ -251,6 +262,7 @@ impl RunServices {
                 .await?;
             cancelled = self.remove_ended_review_worktree(cancelled).await?;
         }
+        self.release_ended_account(cancelled.run_id);
         self.queue_notify.notify_one();
         Ok(cancelled)
     }
@@ -345,13 +357,7 @@ impl RunServices {
             let cancelled =
                 transition_record_async(self.store.as_ref(), &intent, RunTransition::Cancelled)
                     .await?;
-            let cleanup = self.current_account_pool().and_then(|pool| match pool {
-                Some(pool) => pool.cancel(run_id),
-                None => Ok(()),
-            });
-            if let Err(error) = cleanup {
-                eprintln!("agent run account cancellation failed: {error}");
-            }
+            self.release_ended_account(run_id);
             self.queue_notify.notify_one();
             return self.retain_active_worktree(cancelled).await;
         }
@@ -363,9 +369,16 @@ impl RunServices {
             let Some(entry) = live.get_mut(&run_id) else {
                 drop(live);
                 if matches!(action, Control::Cancel)
-                    && record.run.state == RunState::RecoveryBlocked
+                    && (record.run.state == RunState::RecoveryBlocked
+                        || (has_owner(record.run.state)
+                            && !self.owner_live(&record)?
+                            && self
+                                .backend
+                                .borrow()
+                                .runner_for(record.run.required_isolation)
+                                .is_some()))
                 {
-                    return self.cancel_recovery_blocked(&record).await;
+                    return self.cancel_unowned(&record).await;
                 }
                 return Err(self.owner_conflict(&record)?);
             };
@@ -609,4 +622,11 @@ impl RunServices {
         self.paused_proofs.lock().await.remove(&run_id);
         Ok(cleaned.run)
     }
+}
+
+pub(super) fn has_owner(state: RunState) -> bool {
+    matches!(
+        state,
+        RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
+    )
 }

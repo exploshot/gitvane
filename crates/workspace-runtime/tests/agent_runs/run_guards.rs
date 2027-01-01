@@ -525,6 +525,37 @@ async fn a_run_whose_lease_holder_was_killed_settles_after_restart() {
 }
 
 #[tokio::test]
+async fn a_run_left_preparing_by_a_closed_app_is_ended_when_the_next_app_lists_it() {
+    let fixture = fixture().await;
+    let queued = queued_run(&fixture).await;
+    let run_id = queued.run.run_id;
+    let lease = released_lease(&fixture, run_id);
+    seed_worktree(&fixture, repository_path(&fixture), &queued, &lease).await;
+
+    let restarted = with_guest_runner(&fixture).with_owned_command_runs();
+    let overview = restarted.overview(None).await.expect("listed runs");
+
+    assert_eq!(overview.runs.len(), 1);
+    assert_ended(&fixture, run_id, RunFailure::AppClosed).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_run_without_an_owner_ends_as_cancelled() {
+    let fixture = fixture().await;
+    let queued = queued_run(&fixture).await;
+    let lease = released_lease(&fixture, queued.run.run_id);
+    let ActiveWorktreeRun { record, .. } =
+        seed_worktree(&fixture, repository_path(&fixture), &queued, &lease).await;
+
+    let restarted = with_guest_runner(&fixture).with_owned_command_runs();
+    let cancelled =
+        restarted.cancel(record.run.run_id, record.run.revision).await.expect("cancelled run");
+
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(cancelled.failure, None);
+}
+
+#[tokio::test]
 async fn lost_handle_with_dead_runner_settles_after_fence() {
     let fixture = fixture().await;
     let services = with_guest_runner(&fixture);

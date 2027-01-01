@@ -138,6 +138,41 @@ impl RunServices {
         Ok(Some(package.in_virtual_machine(sign_ins, stays)))
     }
 
+    pub(super) async fn release_ended_accounts(&self) {
+        if let Err(error) = self.release_ended_leases().await {
+            eprintln!("agent run account cleanup failed: {error}");
+        }
+    }
+
+    async fn release_ended_leases(&self) -> Result<()> {
+        let Some(pool) = self.current_account_pool()? else { return Ok(()) };
+        for run_id in pool.lease_holders()? {
+            if self.live.lock().await.contains_key(&run_id) {
+                continue;
+            }
+            let record = match self.store.get_agent_run(run_id).await {
+                Ok(record) => record,
+                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => continue,
+                Err(error) => return Err(error),
+            };
+            if !matches!(
+                record.run.state,
+                RunState::Completed | RunState::Failed | RunState::Cancelled
+            ) {
+                continue;
+            }
+            match self.run_folder_holder(&record) {
+                Ok(Some(_)) => {}
+                Ok(None) => pool.cancel(run_id)?,
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                    pool.cancel(run_id)?
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn acquire_account(
         &self,
         record: &AgentRunRecord,
@@ -145,6 +180,7 @@ impl RunServices {
         let Some(package) = self.account_package(record)? else {
             return Ok(Some((None, None)));
         };
+        self.release_ended_accounts().await;
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
         match pool.acquire_for_dispatch(&package)? {
             PoolAdmission::Queued => Ok(None),

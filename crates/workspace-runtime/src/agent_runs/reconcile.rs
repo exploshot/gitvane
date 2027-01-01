@@ -37,9 +37,11 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for mut record in page.rows {
-                if !self.permits_run(record.run.run_id)?
-                    || matches!(scope, ReconcileScope::Run(run_id) if run_id != record.run.run_id)
-                {
+                let chosen = match scope {
+                    ReconcileScope::Run(run_id) => run_id == record.run.run_id,
+                    _ => self.permits_run(record.run.run_id)?,
+                };
+                if !chosen {
                     continue;
                 }
                 if !self.in_reconciliation_scope(&record) {

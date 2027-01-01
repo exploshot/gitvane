@@ -398,8 +398,10 @@ pub async fn execute(
             services.resume_external_admitted(run_id, revision).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Cancel { run_id, revision, expected_fence } => {
-            let revision =
-                controlled_revision(services, admission, run_id, revision, expected_fence).await?;
+            granted_run(services, admission, run_id).await?;
+            if let Some(fence) = expected_fence {
+                services.verify_fence(run_id, fence).await?;
+            }
             services.cancel(run_id, revision).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Steer { revision, instruction } => {

@@ -1,3 +1,4 @@
+use super::flow_local_tasks::{apply_transition, seed_queued_run};
 use super::run_guards::{guest_runner, stored};
 use super::*;
 use agents::microvm::backend::{
@@ -13,7 +14,10 @@ use agents::microvm::session::{
     SessionGateway, SessionServices, SessionSpec, SqlSessionRecords, SystemSessionClock,
 };
 use agents::microvm::share::WorktreeShare;
-use agents::{AccountPool, AccountPreference, ModelAccount, SystemAccountPoolClock};
+use agents::{
+    AccountPool, AccountPreference, ModelAccount, PoolAdmission, PoolPackage, RunTransition,
+    SystemAccountPoolClock,
+};
 use sha2::{Digest, Sha256};
 use shared_errors::{MicroVmSessionId, Result};
 use shared_types::account_registry::{
@@ -538,6 +542,31 @@ async fn guest_egress_is_bound_to_the_credential_of_the_leased_account() {
     );
     assert!(matches!(submitted, Err(Error::AgentRun { reason: AgentRunError::Persistence })));
     assert_eq!(stored(&fixture, run_id).await.run.state, RunState::Failed);
+}
+
+#[tokio::test]
+async fn the_sign_in_of_an_ended_run_is_free_for_the_next_run() {
+    let (fixture, services, host) = guest_fixture().await;
+    let services = services.with_owned_command_runs();
+    let path = fixture.path.to_str().expect("path UTF-8");
+    let queued = seed_queued_run(&fixture, path, RunKind::LocalTask, "ended task").await;
+    let ended = apply_transition(&fixture.store, &queued, &RunTransition::Cancelled).await;
+    let pool =
+        AccountPool::load_existing(Arc::clone(&fixture.store), Arc::new(SystemAccountPoolClock))
+            .expect("account pool")
+            .expect("configured pool");
+    let family = model_family(AccountToolKind::ClaudeCode).to_owned();
+    let package =
+        PoolPackage::new(ended.run.run_id, family, Some(account_id(PINNED_ACCOUNT)), true)
+            .expect("package");
+    assert!(matches!(pool.acquire(&package), Ok(PoolAdmission::Leased(_))));
+
+    let request = pinned_request(&fixture);
+    let run_id = request.run_id;
+    let submitted = services.submit(request).await;
+
+    assert!(!host.0.lock().expect("host calls").is_empty(), "{submitted:?}");
+    assert_ne!(stored(&fixture, run_id).await.run.state, RunState::Queued);
 }
 
 #[tokio::test]

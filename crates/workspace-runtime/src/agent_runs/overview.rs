@@ -57,6 +57,18 @@ impl RunServices {
             let listed: HashSet<AgentRunId> = runs.iter().map(|run| run.run_id).collect();
             runs.extend(own.into_iter().filter(|run| !listed.contains(&run.run_id)));
         }
+        for run in &mut runs {
+            if !control::has_owner(run.state) {
+                continue;
+            }
+            let record = self.store.get_agent_run(run.run_id).await?;
+            if self.admit_record(&record).is_ok()
+                && let Some(settled) = self.settle_lost(run.run_id).await?
+            {
+                *run = settled;
+            }
+        }
+        self.release_ended_accounts().await;
         let mut ids: Vec<&str> = runs.iter().map(|run| run.repository_id.as_str()).collect();
         ids.extend(home.iter().map(|(id, _)| id.as_str()));
         ids.sort_unstable();

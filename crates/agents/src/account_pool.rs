@@ -305,6 +305,10 @@ impl AccountPool {
         })
     }
 
+    pub fn lease_holders(&self) -> Result<Vec<AgentRunId>> {
+        self.change(|state| Ok(state.leases.keys().copied().collect()))
+    }
+
     pub fn sign_in_holders(&self) -> Result<Vec<(AccountId, AgentRunId)>> {
         self.change(|state| {
             Ok(state

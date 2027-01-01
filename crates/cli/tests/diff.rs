@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{TRACKED, assert_failure, assert_success, gv_in, json_in};
+use common::{TRACKED, assert_failure, assert_success, commit_index, gv_in, json_in, json_ok};
 use std::path::Path;
 
 const ABBREV_LEN: usize = 8;
@@ -18,9 +18,7 @@ fn unstaged_diff_reports_the_working_tree_change() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
 
-    let (exit, reply) = json_in(&fixture.path, ["diff"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diff");
+    let reply = json_ok(&fixture.path, ["diff"], "diff", "diff");
     let files = reply["result"]["data"].as_array().unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0]["newPath"], TRACKED);
@@ -41,9 +39,7 @@ fn staged_diff_reports_the_index_change_against_head() {
     std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
     stage_tracked(&fixture.repo);
 
-    let (exit, reply) = json_in(&fixture.path, ["diff", "--staged"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diff");
+    let reply = json_ok(&fixture.path, ["diff", "--staged"], "diff", "diff");
     let files = reply["result"]["data"].as_array().unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0]["newPath"], TRACKED);
@@ -64,9 +60,7 @@ fn commit_diff_compares_the_working_tree_against_the_given_commit() {
     fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
     std::fs::write(fixture.path.join(TRACKED), "three\n").unwrap();
 
-    let (exit, reply) = json_in(&fixture.path, ["diff", "--commit", &first_sha]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diff");
+    let reply = json_ok(&fixture.path, ["diff", "--commit", &first_sha], "diff", "diff");
     let files = reply["result"]["data"].as_array().unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0]["newPath"], TRACKED);
@@ -124,9 +118,7 @@ fn stat_reports_added_and_deleted_line_counts() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), "two\nthree\n").unwrap();
 
-    let (exit, reply) = json_in(&fixture.path, ["diff", "--stat", TRACKED]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diffStats");
+    let reply = json_ok(&fixture.path, ["diff", "--stat", TRACKED], "diff", "diffStats");
     let stats = reply["result"]["data"].as_array().unwrap();
     assert_eq!(stats.len(), 1);
     assert_eq!(stats[0]["path"], TRACKED);
@@ -174,14 +166,9 @@ fn path_with_two_dots_is_not_misclassified_as_a_revision_range() {
     let mut index = fixture.repo.index().unwrap();
     index.add_path(Path::new(path)).unwrap();
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    commit_index(&fixture, "second");
     std::fs::write(fixture.path.join(path), "changed\n").unwrap();
-    let (exit, reply) = json_in(&fixture.path, ["diff", path]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diffFile");
+    let reply = json_ok(&fixture.path, ["diff", path], "diff", "diffFile");
     assert_eq!(reply["result"]["data"]["newPath"], path);
 }
 
@@ -193,10 +180,7 @@ fn revision_and_existing_path_ambiguity_requires_separator() {
     let mut index = fixture.repo.index().unwrap();
     index.add_path(Path::new(path)).unwrap();
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    commit_index(&fixture, "second");
     std::fs::write(fixture.path.join(path), "changed\n").unwrap();
     let ambiguous = json_in(&fixture.path, ["diff", path]);
     assert_eq!(ambiguous.0, 2);
@@ -219,13 +203,7 @@ fn every_argument_after_separator_is_a_path() {
         index.add_path(Path::new(path)).unwrap();
     }
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "add revision paths", &tree, &[&parent])
-        .unwrap();
+    commit_index(&fixture, "add revision paths");
     for path in paths {
         std::fs::write(fixture.path.join(path), "after\n").unwrap();
     }
@@ -250,22 +228,14 @@ fn range_path_validation_uses_both_trees_after_deletion() {
     let mut index = fixture.repo.index().unwrap();
     index.remove_path(Path::new(TRACKED)).unwrap();
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "remove tracked path", &tree, &[&parent])
-        .unwrap();
+    commit_index(&fixture, "remove tracked path");
     let range = format!("{old}..HEAD");
 
     for arguments in [
         vec!["diff", "--range", &range, "--name-only", TRACKED],
         vec!["diff", &old, "HEAD", "--name-only", TRACKED],
     ] {
-        let (exit, reply) = json_in(&fixture.path, &arguments);
-        assert_eq!(exit, 0, "{arguments:?}: {reply}");
-        assert_success(&reply, "diff", "diffFiles");
+        let reply = json_ok(&fixture.path, &arguments, "diff", "diffFiles");
         let files = reply["result"]["data"].as_array().unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0]["oldPath"], TRACKED);

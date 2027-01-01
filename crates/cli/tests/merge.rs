@@ -1,7 +1,7 @@
 use crate::common;
 
-use crate::common::commit_path;
-use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, json_in};
+use common::{AUTHOR, EMAIL, TRACKED, assert_failure, json_in};
+use common::{commit_path, json_ok};
 use git2::{Repository, RepositoryState, build::CheckoutBuilder};
 use std::path::Path;
 #[cfg(unix)]
@@ -337,9 +337,7 @@ fn gv_merge_conflict_resolve_continue_records_both_parents_and_default_message()
     let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--ours"]);
     assert_eq!(exit, 0, "{resolved}");
     assert!(!refreshed_index(&fixture.repo).has_conflicts());
-    let (exit, continued) = json_in(&fixture.path, ["merge", "continue"]);
-    assert_eq!(exit, 0, "{continued}");
-    assert_success(&continued, "merge.continue", "continueMerge");
+    json_ok(&fixture.path, ["merge", "continue"], "merge.continue", "continueMerge");
     let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(commit.parent_count(), 2);
     assert_eq!(commit.parent_id(0).unwrap(), ours);
@@ -453,9 +451,7 @@ fn gv_merge_abort_restores_head_index_and_worktree() {
     let before_index = refreshed_index(&fixture.repo).write_tree().unwrap();
     let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
     assert_eq!(exit, 5, "{started}");
-    let (exit, aborted) = json_in(&fixture.path, ["merge", "abort"]);
-    assert_eq!(exit, 0, "{aborted}");
-    assert_success(&aborted, "merge.abort", "abortMerge");
+    let aborted = json_ok(&fixture.path, ["merge", "abort"], "merge.abort", "abortMerge");
     assert_eq!(aborted["result"]["data"]["status"], "aborted");
     assert_eq!(fixture.repo.head().unwrap().target(), Some(ours));
     assert_eq!(refreshed_index(&fixture.repo).write_tree().unwrap(), before_index);
@@ -476,9 +472,7 @@ fn gv_merge_continue_finishes_a_conflict_started_by_stock_git() {
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
     let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--theirs"]);
     assert_eq!(exit, 0, "{resolved}");
-    let (exit, continued) = json_in(&fixture.path, ["merge", "continue"]);
-    assert_eq!(exit, 0, "{continued}");
-    assert_success(&continued, "merge.continue", "continueMerge");
+    json_ok(&fixture.path, ["merge", "continue"], "merge.continue", "continueMerge");
     let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(commit.parent_count(), 2);
     assert_eq!(commit.parent_id(0).unwrap(), ours);

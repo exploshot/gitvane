@@ -1,13 +1,11 @@
 use crate::common;
 
-use common::{assert_success, gv_in, json_in};
+use common::{assert_success, gv_in, json_in, json_ok};
 
 #[test]
 fn undo_list_reports_an_empty_journal_in_json_and_human_output() {
     let fixture = common::repository();
-    let (exit, reply) = json_in(&fixture.path, ["undo", "--list"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "undo.list", "listUndoSteps");
+    let reply = json_ok(&fixture.path, ["undo", "--list"], "undo.list", "listUndoSteps");
     let data = &reply["result"]["data"];
     assert!(data["entries"].as_array().unwrap().is_empty());
     assert!(data["unreadableEntries"].as_array().unwrap().is_empty());

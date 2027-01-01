@@ -1,8 +1,8 @@
 use crate::common;
 
 use common::{
-    assert_failure, assert_success, close_and_wait, close_broken_and_wait, json_in, spawn_take,
-    write_stdin,
+    assert_failure, assert_success, close_and_wait, close_broken_and_wait, json_in, json_ok,
+    spawn_take, write_stdin,
 };
 #[cfg(target_os = "linux")]
 use gitvane_cli::commands::lease;
@@ -67,9 +67,7 @@ fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
     let input = vec![b'x'; STDIN_DRAIN_BUFFER_BYTES + 1];
     write_stdin(&mut held, &input);
 
-    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
-    assert_eq!(list_exit, 0, "{listed}");
-    assert_success(&listed, "lease.list", "leases");
+    let listed = json_ok(&fixture.path, ["lease", "list"], "lease.list", "leases");
     let held_leases = listed["result"]["data"]
         .as_array()
         .unwrap_or_else(|| panic!("expected an array in {listed}"));
@@ -88,9 +86,7 @@ fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
     assert_eq!(released_reply["result"]["data"]["leaseId"], lease_id);
     assert_eq!(released_reply["result"]["data"]["state"], "released");
 
-    let (released_exit, released) = json_in(&fixture.path, ["lease", "list"]);
-    assert_eq!(released_exit, 0, "{released}");
-    assert_success(&released, "lease.list", "leases");
+    let released = json_ok(&fixture.path, ["lease", "list"], "lease.list", "leases");
     let released_leases = released["result"]["data"]
         .as_array()
         .unwrap_or_else(|| panic!("expected an array in {released}"));
@@ -127,9 +123,7 @@ fn take_broken_stdout_pipe_releases_lease_in_text_and_json_modes() {
         assert_eq!(output.status.code(), Some(141));
         assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
 
-        let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
-        assert_eq!(list_exit, 0, "{listed}");
-        assert_success(&listed, "lease.list", "leases");
+        let listed = json_ok(&fixture.path, ["lease", "list"], "lease.list", "leases");
         let leases = listed["result"]["data"].as_array().unwrap();
         assert!(!leases.is_empty(), "expected a released lease record");
         assert_eq!(leases.len(), 1);
@@ -144,9 +138,7 @@ fn break_frees_worktree_while_original_holder_is_still_running() {
     assert_success(&first.reply, "lease.take", "lease");
     let lease_id = first.reply["result"]["data"]["leaseId"].as_str().unwrap();
     let first_fence = first.reply["result"]["data"]["fence"].as_u64().unwrap();
-    let (break_exit, broken) = json_in(&fixture.path, ["lease", "break", lease_id]);
-    assert_eq!(break_exit, 0, "{broken}");
-    assert_success(&broken, "lease.break", "lease");
+    let broken = json_ok(&fixture.path, ["lease", "break", lease_id], "lease.break", "lease");
     assert_eq!(broken["result"]["data"]["state"], "broken");
 
     let successor = spawn_take(&fixture.path, "second", "recovery");
@@ -154,9 +146,7 @@ fn break_frees_worktree_while_original_holder_is_still_running() {
     assert!(successor.reply["result"]["data"]["fence"].as_u64().unwrap() > first_fence);
     let failed_release = close_broken_and_wait(first);
     assert_eq!(failed_release["status"], "failure");
-    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
-    assert_eq!(list_exit, 0, "{listed}");
-    assert_success(&listed, "lease.list", "leases");
+    let listed = json_ok(&fixture.path, ["lease", "list"], "lease.list", "leases");
     let leases = listed["result"]["data"].as_array().unwrap();
     assert!(!leases.is_empty());
     assert_eq!(leases.len(), 1);

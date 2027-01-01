@@ -1,7 +1,7 @@
 use crate::common;
-use crate::common::commit_path;
 use crate::common::configure_noninteractive as configure_identity;
 use crate::rebase::on_disk_conflicts;
+use common::{commit_path, json_ok};
 
 use common::{TRACKED, gv_in, json_in, repository};
 use std::fs;
@@ -57,9 +57,7 @@ fn reset_soft_and_mixed_match_stock_git_index_and_worktree() {
             .output()
             .unwrap();
         assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
-        let (exit, reply) = json_in(&fixture.path, ["reset", &branch, &target, "--mode", mode]);
-        assert_eq!(exit, 0, "{reply}");
-        common::assert_success(&reply, "reset", "resetBranch");
+        json_ok(&fixture.path, ["reset", &branch, &target, "--mode", mode], "reset", "resetBranch");
         assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 
         for args in [["ls-files", "-s"], ["status", "--porcelain"]] {
@@ -265,9 +263,7 @@ fn conflicted_revert_matches_git_and_can_abort_or_continue() {
     assert_eq!(list_exit, 0);
     assert_eq!(list_reply["result"]["data"].as_array().unwrap().len(), 1);
 
-    let (abort_exit, abort_reply) = json_in(&fixture.path, ["revert", "--abort"]);
-    assert_eq!(abort_exit, 0);
-    common::assert_success(&abort_reply, "revert", "abortRevert");
+    json_ok(&fixture.path, ["revert", "--abort"], "revert", "abortRevert");
     assert_eq!(fixture.repo.head().unwrap().target().unwrap(), third);
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), THIRD_CONTENT);
@@ -279,9 +275,7 @@ fn conflicted_revert_matches_git_and_can_abort_or_continue() {
     let (stage_exit, stage_reply) = json_in(&fixture.path, ["stage", TRACKED]);
     assert_eq!(stage_exit, 0);
     assert_eq!(stage_reply["status"], "success");
-    let (continue_exit, continue_reply) = json_in(&fixture.path, ["revert", "--continue"]);
-    assert_eq!(continue_exit, 0);
-    common::assert_success(&continue_reply, "revert", "continueRevert");
+    json_ok(&fixture.path, ["revert", "--continue"], "revert", "continueRevert");
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
     assert_ne!(fixture.repo.head().unwrap().target().unwrap(), third);
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), RESOLVED_CONTENT);

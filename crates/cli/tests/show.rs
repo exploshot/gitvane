@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in};
+use common::{TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in, json_ok};
 use std::os::unix::fs::symlink;
 
 #[test]
@@ -9,9 +9,7 @@ fn show_resolves_short_id_and_parent_expression() {
     commit_file(&fixture, TRACKED, "second\n");
     let short = &fixture.head.to_string()[..8];
     for revision in [short, "HEAD~1"] {
-        let (exit, reply) = json_in(&fixture.path, ["show", revision]);
-        assert_eq!(exit, 0);
-        assert_success(&reply, "show", "show");
+        let reply = json_ok(&fixture.path, ["show", revision], "show", "show");
         assert_eq!(reply["result"]["data"]["commit"]["sha"], fixture.head.to_string());
         let files = reply["result"]["data"]["files"].as_array().unwrap();
         assert_eq!(

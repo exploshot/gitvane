@@ -1,5 +1,5 @@
 use crate::common;
-use crate::common::commit_path;
+use common::{commit_path, json_ok};
 
 use crate::common::signature;
 use common::{gv_in, json_in};
@@ -96,9 +96,7 @@ fn conflicts_list_reports_exactly_the_conflicted_path() {
     let fixture = build();
     let expected_conflicts = conflict_count(&fixture.repo);
     assert!(expected_conflicts > 0);
-    let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
-    assert_eq!(exit, 0);
-    common::assert_success(&reply, "conflicts.list", "mergeConflicts");
+    let reply = json_ok(&fixture.path, ["conflicts", "list"], "conflicts.list", "mergeConflicts");
     let conflicts = reply["result"]["data"].as_array().unwrap();
     assert_eq!(conflicts.len(), expected_conflicts);
     assert_eq!(conflicts[0]["path"], SHARED_FILE);
@@ -109,9 +107,7 @@ fn conflicts_list_json_marks_non_utf8_sides_as_base64() {
     let fixture = build_with_contents(b"\xff", b"\xfe");
     let expected_conflicts = conflict_count(&fixture.repo);
     assert!(expected_conflicts > 0);
-    let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
-    assert_eq!(exit, 0);
-    common::assert_success(&reply, "conflicts.list", "mergeConflicts");
+    let reply = json_ok(&fixture.path, ["conflicts", "list"], "conflicts.list", "mergeConflicts");
     let conflicts = reply["result"]["data"].as_array().unwrap();
     assert_eq!(conflicts.len(), expected_conflicts);
     let conflict = &conflicts[0];

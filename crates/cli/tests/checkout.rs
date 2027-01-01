@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::common;
 
-use common::{Fixture, TRACKED, assert_failure, assert_success, json_in};
+use common::{Fixture, TRACKED, assert_failure, assert_success, json_in, json_ok};
 
 const TOPIC_CONTENT: &str = "two\n";
 const DIRTY_CONTENT: &str = "dirty-conflict\n";
@@ -38,9 +38,7 @@ fn checkout_switches_head_and_rewrites_the_tracked_file() {
     let fixture = common::repository();
     let topic_oid = create_topic_branch(&fixture);
 
-    let (exit, reply) = json_in(&fixture.path, ["checkout", "topic"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "checkout", "checkout");
+    let reply = json_ok(&fixture.path, ["checkout", "topic"], "checkout", "checkout");
     assert_eq!(reply["result"]["data"]["headOid"], topic_oid.to_string());
     assert_eq!(reply["result"]["data"]["branchName"], "topic");
 
@@ -50,9 +48,7 @@ fn checkout_switches_head_and_rewrites_the_tracked_file() {
 }
 
 fn checkout_topic(fixture: &Fixture) {
-    let (exit, reply) = json_in(&fixture.path, ["checkout", "topic"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "checkout", "checkout");
+    json_ok(&fixture.path, ["checkout", "topic"], "checkout", "checkout");
 }
 
 #[test]

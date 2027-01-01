@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 use crate::common;
 
-use crate::common::signature;
 use common::{AUTHOR, EMAIL, gv_in, json_in};
+use common::{json_ok, signature};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -293,9 +293,7 @@ fn rebase_recoveries_lists_and_aborts_a_retained_edit_pause() {
     let entries = list_reply["result"]["data"]["entries"].as_array().unwrap();
     assert!(!entries.is_empty());
     assert_eq!(entries.len(), 1);
-    let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);
-    assert_eq!(abort_exit, 0, "{abort_reply}");
-    common::assert_success(&abort_reply, "rebase.abort", "abortRebase");
+    json_ok(&fixture.path, ["rebase", "abort"], "rebase.abort", "abortRebase");
     assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
 }
 
@@ -460,13 +458,9 @@ fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
     );
     assert_eq!(topic_tip(&fixture.repo), original_tip);
 
-    let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);
-    assert_eq!(abort_exit, 0);
-    common::assert_success(&abort_reply, "rebase.abort", "abortNativeRebase");
+    json_ok(&fixture.path, ["rebase", "abort"], "rebase.abort", "abortNativeRebase");
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
-    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
-    assert_eq!(plan_exit, 0);
-    common::assert_success(&plan_reply, "rebase.plan", "buildRebase");
+    json_ok(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH], "rebase.plan", "buildRebase");
 }
 
 #[test]

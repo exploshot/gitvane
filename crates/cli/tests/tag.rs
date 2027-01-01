@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{assert_failure, assert_success, json_in};
+use common::{assert_failure, assert_success, json_in, json_ok};
 use std::process::Command;
 
 const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
@@ -252,9 +252,7 @@ fn describe_prints_the_name_marks_a_dirty_tree_and_exits_like_git() {
     );
     let head = fixture.repo.find_object(fixture.head, None).unwrap();
     fixture.repo.tag("v1.0", &head, &common::signature(), "release", false).unwrap();
-    let (exit, reply) = json_in(&fixture.path, ["describe", "--dirty"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "describe", "describe");
+    let reply = json_ok(&fixture.path, ["describe", "--dirty"], "describe", "describe");
     assert_eq!(reply["result"]["data"], "v1.0");
     std::fs::write(fixture.path.join(common::TRACKED), "changed\n").unwrap();
     let marked = common::gv_in(&fixture.path, ["describe", "--long", "--dirty=+"]);

@@ -1,7 +1,7 @@
 use crate::common;
 use test_support::git_output as git_in;
 
-use common::{assert_failure, assert_success, gv_in, json_in};
+use common::{assert_failure, gv_in, json_in, json_ok};
 use std::process::Command;
 
 fn config_and_tracking(repository: &std::path::Path) -> (Vec<u8>, Vec<u8>) {
@@ -127,9 +127,7 @@ fn remote_show_strips_push_url_credentials_from_human_and_json_output() {
     assert!(!human_text.contains("secret-user"));
     assert!(!human_text.contains("secret-token"));
 
-    let (exit, reply) = json_in(&fixture.path, ["remote", "show", "origin"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "remote.show", "remoteShow");
+    let reply = json_ok(&fixture.path, ["remote", "show", "origin"], "remote.show", "remoteShow");
     let serialized = reply.to_string();
     assert!(serialized.contains("https://example.invalid/push.git"));
     assert!(!serialized.contains("secret-user"));

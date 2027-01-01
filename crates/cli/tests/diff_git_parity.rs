@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{TRACKED, assert_success, gv_in, json_in};
+use common::{TRACKED, assert_success, commit_index, gv_in, json_in, json_ok};
 use std::path::Path;
 use std::process::Output;
 
@@ -27,10 +27,7 @@ fn patch_with_multiple_paths_matches_stock_git() {
         index.add_path(Path::new(path)).unwrap();
     }
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[&parent]).unwrap();
+    commit_index(&fixture, "base");
     for path in [FIRST, SECOND, OTHER] {
         std::fs::write(fixture.path.join(path), "after\n").unwrap();
     }
@@ -49,9 +46,7 @@ fn patch_with_multiple_paths_matches_stock_git() {
     assert!(text.contains("+after"), "{text}");
     assert!(!text.contains(OTHER), "{text}");
 
-    let (exit, reply) = json_in(&fixture.path, ["diff", "--", SECOND, FIRST]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diff");
+    let reply = json_ok(&fixture.path, ["diff", "--", SECOND, FIRST], "diff", "diff");
     let files = reply["result"]["data"].as_array().unwrap();
     assert_eq!(files.len(), 2);
     assert_eq!(files[0]["newPath"], FIRST);
@@ -88,10 +83,7 @@ fn directory_patch_includes_all_descendants_and_excludes_siblings() {
         index.add_path(Path::new(path)).unwrap();
     }
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[&parent]).unwrap();
+    commit_index(&fixture, "base");
     for path in [FIRST, SECOND, SIBLING] {
         std::fs::write(fixture.path.join(path), "changed\n").unwrap();
     }
@@ -112,9 +104,7 @@ fn directory_patch_includes_all_descendants_and_excludes_siblings() {
     assert!(!text.contains(SIBLING));
     assert!(!text.contains(UNTRACKED));
 
-    let (exit, reply) = json_in(&fixture.path, ["diff", DIRECTORY_PATH]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diff");
+    let reply = json_ok(&fixture.path, ["diff", DIRECTORY_PATH], "diff", "diff");
     let files = reply["result"]["data"].as_array().unwrap();
     assert_eq!(files.len(), 2);
 
@@ -194,13 +184,7 @@ fn trailing_slash_excludes_a_deleted_file_replaced_by_an_untracked_directory() {
     let mut index = fixture.repo.index().unwrap();
     index.add_path(Path::new(COLLISION)).unwrap();
     index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = crate::common::signature();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "collision", &tree, &[&parent])
-        .unwrap();
+    commit_index(&fixture, "collision");
     std::fs::remove_file(fixture.path.join(COLLISION)).unwrap();
     std::fs::create_dir(fixture.path.join(COLLISION)).unwrap();
     std::fs::write(fixture.path.join(CHILD), "untracked\n").unwrap();
@@ -217,9 +201,7 @@ fn trailing_slash_excludes_a_deleted_file_replaced_by_an_untracked_directory() {
     assert_eq!(exit, 0);
     assert_success(&reply, "diff", "diff");
     assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
-    let (exit, reply) = json_in(&fixture.path, ["diff", "--hunks", DIRECTORY_PATH]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diffHunks");
+    let reply = json_ok(&fixture.path, ["diff", "--hunks", DIRECTORY_PATH], "diff", "diffHunks");
     assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
 }
 
@@ -347,9 +329,7 @@ fn assert_stat_parity(repository: &Path, selector: &[&str]) {
     assert_eq!(human.status.code(), stock.status.code());
     let human_text = String::from_utf8(human.stdout).unwrap();
     assert_eq!(human_text, stock_text);
-    let (exit, reply) = json_in(repository, &gv_args);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diffStats");
+    let reply = json_ok(repository, &gv_args, "diff", "diffStats");
     let stats = reply["result"]["data"].as_array().unwrap();
     assert_eq!(stats.len(), paths.len());
     for (path, (count_path, added, deleted)) in paths.into_iter().zip(counts) {
@@ -376,9 +356,7 @@ fn assert_name_parity(repository: &Path, selector: &[&str], path: &str) {
     let human = gv_in(repository, &gv_args);
     assert_eq!(human.status.code(), stock.status.code());
     assert_eq!(String::from_utf8(human.stdout).unwrap(), stock_text);
-    let (exit, reply) = json_in(repository, &gv_args);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diffFiles");
+    let reply = json_ok(repository, &gv_args, "diff", "diffFiles");
     let files = reply["result"]["data"].as_array().unwrap();
     assert_eq!(files.len(), expected.len());
     for (file, path) in files.iter().zip(expected) {
@@ -397,9 +375,7 @@ fn assert_unfiltered_name_parity(repository: &Path, selector: &[&str]) {
     let human = gv_in(repository, &gv_args);
     assert_eq!(human.status.code(), stock.status.code());
     assert_eq!(human.stdout, stock.stdout);
-    let (exit, reply) = json_in(repository, &gv_args);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "diff", "diffFiles");
+    let reply = json_ok(repository, &gv_args, "diff", "diffFiles");
     assert_eq!(reply["result"]["data"].as_array().unwrap().len(), paths.len());
 }
 
@@ -464,9 +440,7 @@ fn binary_stat_reports_old_and_new_bytes_like_stock_git() {
         let human = gv_in(&fixture.path, &gv_args);
         assert_eq!(human.status.code(), stock.status.code());
         assert_eq!(String::from_utf8(human.stdout).unwrap(), stock_text);
-        let (exit, reply) = json_in(&fixture.path, &gv_args);
-        assert_eq!(exit, 0);
-        assert_success(&reply, "diff", "diffStats");
+        let reply = json_ok(&fixture.path, &gv_args, "diff", "diffStats");
         let stats = reply["result"]["data"].as_array().unwrap();
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0]["path"], TRACKED);

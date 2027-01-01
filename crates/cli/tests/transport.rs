@@ -1,7 +1,7 @@
 use crate::common;
 use test_support::commit_child_tree;
 
-use common::{assert_failure, assert_success, json_in};
+use common::{assert_failure, assert_success, json_in, json_ok};
 use gitvane_cli::reply::{EXIT_CONFLICT, EXIT_CREDENTIAL, EXIT_REFUSED};
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
@@ -159,9 +159,7 @@ fn push_publishes_a_new_branch() {
     let bare_path = init_bare_remote(fixture.temp.path(), "push-remote.git");
     add_remote(&fixture.repo, "origin", &bare_path);
 
-    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &branch]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "push", "pushRefspec");
+    let reply = json_ok(&fixture.path, ["push", "origin", &branch], "push", "pushRefspec");
     let outcome = &reply["result"]["data"];
     assert_eq!(outcome["remoteName"], "origin");
     assert_eq!(outcome["branchName"], branch);
@@ -205,9 +203,7 @@ fn push_publishes_lightweight_and_annotated_tags() {
     add_remote(&fixture.repo, "origin", &bare_path);
 
     for tag_name in [LIGHTWEIGHT_TAG, ANNOTATED_TAG] {
-        let (exit, reply) = json_in(&fixture.path, ["push", "origin", tag_name]);
-        assert_eq!(exit, 0, "{reply}");
-        assert_success(&reply, "push", "pushRefspec");
+        json_ok(&fixture.path, ["push", "origin", tag_name], "push", "pushRefspec");
 
         let local = fixture.repo.find_reference(&format!("refs/tags/{tag_name}")).unwrap();
         let bare = git2::Repository::open_bare(&bare_path).unwrap();
@@ -309,9 +305,7 @@ fn fetch_updates_remote_tracking_refs() {
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     let advanced = commit_in_bare(&bare, &branch, fixture.head);
 
-    let (exit, reply) = json_in(&fixture.path, ["fetch", "origin", "--prune"]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "fetch", "fetch");
+    let reply = json_ok(&fixture.path, ["fetch", "origin", "--prune"], "fetch", "fetch");
     let updates = reply["result"]["data"]["updates"].as_array().unwrap();
     assert!(!updates.is_empty(), "expected at least 1 ref update, got {}", updates.len());
     assert_eq!(updates.len(), 1);
@@ -392,9 +386,7 @@ fn pull_fast_forwards_the_current_branch() {
     let refreshed = json_in(&fixture.path, ["fetch", "origin"]);
     assert_eq!(refreshed.0, 0, "{}", refreshed.1);
 
-    let (exit, reply) = json_in(&fixture.path, ["pull", "--policy", "fast-forward-only"]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "pull", "pull");
+    let reply = json_ok(&fixture.path, ["pull", "--policy", "fast-forward-only"], "pull", "pull");
     let outcome = &reply["result"]["data"];
     assert_eq!(outcome["status"], "fastForwarded");
     assert_eq!(outcome["headOid"], advanced.to_string());
@@ -597,9 +589,7 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
     std::fs::write(fixture.path.join(common::TRACKED), "resolved\n").unwrap();
     let stage = json_in(&fixture.path, ["stage", common::TRACKED]);
     assert_eq!(stage.0, 0, "{}", stage.1);
-    let (continue_exit, continue_reply) = json_in(&fixture.path, ["rebase", "continue"]);
-    assert_eq!(continue_exit, 0, "{continue_reply}");
-    assert_success(&continue_reply, "rebase.continue", "continueNativeRebase");
+    json_ok(&fixture.path, ["rebase", "continue"], "rebase.continue", "continueNativeRebase");
     let completed_repo = git2::Repository::open(&fixture.path).unwrap();
     assert_eq!(completed_repo.state(), git2::RepositoryState::Clean);
     assert_ne!(completed_repo.head().unwrap().target(), Some(local_tip));

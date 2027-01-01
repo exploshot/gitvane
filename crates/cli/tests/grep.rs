@@ -1,13 +1,11 @@
 use crate::common;
 
-use common::{NESTED, TRACKED, assert_success, commit_file, gv_in, json_in, matched};
+use common::{NESTED, TRACKED, commit_file, gv_in, json_in, json_ok, matched};
 
 #[test]
 fn grep_reads_revision_and_working_tree_separately() {
     let fixture = common::repository();
-    let (exit, reply) = json_in(&fixture.path, ["grep", "one", "HEAD"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "grep", "grep");
+    let reply = json_ok(&fixture.path, ["grep", "one", "HEAD"], "grep", "grep");
     assert_eq!(matched(&reply), [TRACKED]);
     let first = &reply["result"]["data"]["matches"][0];
     assert_eq!((first["line"].clone(), first["text"].clone()), (1.into(), "one".into()));

@@ -1,4 +1,4 @@
-use crate::common::{TRACKED, assert_success, json_in, repository};
+use crate::common::{TRACKED, assert_success, json_in, json_ok, repository};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -32,9 +32,7 @@ fn gv_log_follow_and_path_alias_emit_file_history_json() {
     }
     let nested = fixture.path.join("nested");
     std::fs::create_dir(&nested).unwrap();
-    let (code, reply) = json_in(&nested, ["log", "--follow", "../tracked.txt"]);
-    assert_eq!(code, 0);
-    assert_success(&reply, "log", "fileHistory");
+    let reply = json_ok(&nested, ["log", "--follow", "../tracked.txt"], "log", "fileHistory");
     assert_eq!(reply["result"]["data"][0]["path"], TRACKED);
 }
 

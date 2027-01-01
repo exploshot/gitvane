@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{TRACKED, assert_failure, assert_success, gv_in, json_in};
+use common::{TRACKED, assert_failure, gv_in, json_in, json_ok};
 use gitvane_cli::target::PathDisplay;
 use shared_types::{MergeState, RepositoryStatus};
 use std::process::Command;
@@ -30,9 +30,7 @@ fn status_reports_modified_and_untracked_entries_in_json_and_table() {
     std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
     std::fs::write(fixture.path.join(UNTRACKED), "new\n").unwrap();
     let expected = [TRACKED, UNTRACKED];
-    let (exit, reply) = json_in(&fixture.path, ["status"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "status", "status");
+    let reply = json_ok(&fixture.path, ["status"], "status", "status");
     let status = &reply["result"]["data"];
     assert!(status.get("mergeState").is_none());
     assert_eq!(status["headSha"], fixture.head.to_string());

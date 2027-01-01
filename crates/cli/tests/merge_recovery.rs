@@ -1,4 +1,4 @@
-use crate::common::{TRACKED, assert_failure, assert_success, json_in};
+use crate::common::{TRACKED, assert_failure, assert_success, json_in, json_ok};
 use crate::merge::conflicting;
 use git2::{Repository, RepositoryState};
 use serde_json::Value;
@@ -19,9 +19,7 @@ fn start(path: &Path) {
 }
 
 fn status(path: &Path) -> Value {
-    let (exit, reply) = json_in(path, ["merge", "status"]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "merge.status", "mergeRecovery");
+    let reply = json_ok(path, ["merge", "status"], "merge.status", "mergeRecovery");
     reply["result"]["data"].clone()
 }
 

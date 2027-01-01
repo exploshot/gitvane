@@ -133,6 +133,11 @@ pub fn commit_file(fixture: &Fixture, relative: &str, content: impl AsRef<[u8]>)
     commit_path(&fixture.repo, relative, content, "add file");
 }
 
+pub fn commit_index(fixture: &Fixture, message: &str) -> git2::Oid {
+    let parents = [fixture.head];
+    test_support::commit_staged_to(&fixture.repo, Some("HEAD"), &parents, message, &signature())
+}
+
 pub fn commit_on(
     repo: &git2::Repository,
     reference: &str,
@@ -298,6 +303,18 @@ where
 
 fn assert_json_stderr(stderr: &[u8]) {
     assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(stderr));
+}
+
+#[track_caller]
+pub fn json_ok<I, S>(repository: &Path, arguments: I, command: &str, operation: &str) -> Value
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let (exit, reply) = json_in(repository, arguments);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, command, operation);
+    reply
 }
 
 pub fn assert_success(reply: &Value, command: &str, operation: &str) {

@@ -1,7 +1,7 @@
 use crate::common;
 use test_support::commit_child_tree;
 
-use common::{assert_failure, assert_success, create_contained_branch, json_in};
+use common::{assert_failure, assert_success, create_contained_branch, json_in, json_ok};
 use git2::BranchType;
 use std::ffi::OsStr;
 #[cfg(unix)]
@@ -233,9 +233,7 @@ fn branch_delete_removes_a_merged_non_current_branch() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch("doomed", &head_commit, false).unwrap();
-    let (exit, reply) = json_in(&fixture.path, ["branch", "delete", "doomed"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "branch.delete", "deleteBranch");
+    json_ok(&fixture.path, ["branch", "delete", "doomed"], "branch.delete", "deleteBranch");
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert!(repo.find_branch("doomed", BranchType::Local).is_err());
 }

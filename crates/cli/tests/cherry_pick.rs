@@ -1,5 +1,4 @@
-use crate::common::commit_path;
-use crate::common::{self, Fixture, TRACKED, json_in};
+use crate::common::{self, Fixture, TRACKED, commit_path, json_in, json_ok};
 use std::fs;
 
 const SOURCE_BRANCH: &str = "refs/heads/cherry-pick-source";
@@ -82,9 +81,7 @@ fn cherry_pick_resolves_with_existing_conflict_command_and_continues_remaining_c
     assert_eq!(conflicts[0]["path"], TRACKED);
     let (exit, reply) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--theirs"]);
     assert_eq!(exit, 0, "{reply}");
-    let (exit, reply) = json_in(&fixture.path, ["cherry-pick", "--continue"]);
-    assert_eq!(exit, 0, "{reply}");
-    common::assert_success(&reply, "cherry-pick", "continueCherryPick");
+    json_ok(&fixture.path, ["cherry-pick", "--continue"], "cherry-pick", "continueCherryPick");
     let history = history(&fixture);
     assert!(history.len() >= MINIMUM_HISTORY);
     assert_eq!(history[2], target);
@@ -122,9 +119,7 @@ fn cherry_pick_skip_applies_the_next_commit_and_preserves_ours() {
     assert_ne!(exit, 0, "{reply}");
     assert!(reply["result"]["data"]["conflict"].is_string(), "{reply}");
     assert!(git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
-    let (exit, reply) = json_in(&fixture.path, ["cherry-pick", "--skip"]);
-    assert_eq!(exit, 0, "{reply}");
-    common::assert_success(&reply, "cherry-pick", "skipCherryPick");
+    json_ok(&fixture.path, ["cherry-pick", "--skip"], "cherry-pick", "skipCherryPick");
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.parent_id(0).unwrap(), target);
     assert_eq!(head.message().unwrap(), SECOND_MESSAGE);

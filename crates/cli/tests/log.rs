@@ -1,7 +1,7 @@
 use crate::common;
 use crate::common::commit_path as append_commit;
 
-use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json_in};
+use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json_in, json_ok};
 use gitvane_cli::commands::log;
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -165,9 +165,7 @@ fn assert_pickaxe_log_matches_git(
     let stock = git_log_shas(directory, &git_args);
     assert!(!stock.is_empty());
     assert_eq!(stock, expected);
-    let (exit, reply) = json_in(directory, gv_args);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "log", "historySearch");
+    let reply = json_ok(directory, gv_args, "log", "historySearch");
     assert_eq!(reply["result"]["data"]["examined"], examined);
     let hits = reply["result"]["data"]["hits"].as_array().unwrap();
     assert_eq!(hits.len(), expected.len());
@@ -414,9 +412,7 @@ fn log_author_and_date_flags_match_git_across_cursor_pages() {
             if let Some(value) = cursor.as_deref() {
                 args.extend(["--cursor", value]);
             }
-            let (exit, reply) = json_in(&fixture.path, args);
-            assert_eq!(exit, 0, "{reply}");
-            assert_success(&reply, "log", "graphPage");
+            let reply = json_ok(&fixture.path, args, "log", "graphPage");
             let page = &reply["result"]["data"];
             let nodes = page["nodes"].as_array().unwrap();
             assert_eq!(nodes.len(), 1);
@@ -479,9 +475,7 @@ fn filtered_log_matches_git_in_a_bare_repository() {
         assert!(!expected.is_empty());
         let mut args = vec!["log"];
         args.extend(flags);
-        let (exit, reply) = json_in(&bare, args);
-        assert_eq!(exit, 0, "{reply}");
-        assert_success(&reply, "log", "graphPage");
+        let reply = json_ok(&bare, args, "log", "graphPage");
         let actual: Vec<_> = reply["result"]["data"]["nodes"]
             .as_array()
             .unwrap()
@@ -680,9 +674,7 @@ fn log_resolves_short_ids_and_parent_expressions() {
     let second = append_commit(&fixture.repo, TRACKED, "two\n", "second");
     let short = &fixture.head.to_string()[..8];
     for revision in [short, "HEAD~1"] {
-        let (exit, reply) = json_in(&fixture.path, ["log", revision]);
-        assert_eq!(exit, 0);
-        assert_success(&reply, "log", "graphPage");
+        let reply = json_ok(&fixture.path, ["log", revision], "log", "graphPage");
         let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
         assert_eq!(nodes.len(), fixture.repo.find_commit(fixture.head).unwrap().parent_count() + 1);
         assert!(!nodes.is_empty());
@@ -762,9 +754,7 @@ fn portable_cursor_rejects_tampering_and_resumes_captured_history() {
     assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
 
     append_commit(&fixture.repo, TRACKED, "three\n", "third");
-    let (exit, reply) = json_in(&fixture.path, ["log", "--cursor", &cursor]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "log", "graphPage");
+    let reply = json_ok(&fixture.path, ["log", "--cursor", &cursor], "log", "graphPage");
     assert_eq!(reply["result"]["data"]["nodes"][0]["summary"], "fixture");
 }
 
@@ -913,9 +903,7 @@ fn log_range_lists_only_commits_reachable_from_the_tip_and_not_the_base() {
     let expected: BTreeSet<String> = walk.map(|oid| oid.unwrap().to_string()).collect();
     assert_eq!(expected.len(), RANGE_COMMITS);
     let range = format!("{RANGE_BASE_BRANCH}..HEAD");
-    let (exit, reply) = json_in(&fixture.path, ["log", &range]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "log", "graphPage");
+    let reply = json_ok(&fixture.path, ["log", &range], "log", "graphPage");
     let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
     let actual: BTreeSet<String> =
         nodes.iter().map(|node| node["sha"].as_str().unwrap().to_owned()).collect();

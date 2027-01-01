@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{assert_success, gv_in, json_in};
+use common::{gv_in, json_ok};
 
 #[test]
 fn changelog_json_and_text_share_grouped_release_data() {
@@ -24,9 +24,7 @@ fn changelog_json_and_text_share_grouped_release_data() {
     let last = fixture.repo.find_object(second, None).unwrap();
     fixture.repo.tag_lightweight("v2", &last, false).unwrap();
 
-    let (exit, reply) = json_in(&fixture.path, ["changelog", "v1..v2"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "changelog", "changelog");
+    let reply = json_ok(&fixture.path, ["changelog", "v1..v2"], "changelog", "changelog");
     let groups = reply["result"]["data"]["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0]["kind"], "feat");
@@ -62,9 +60,7 @@ fn changelog_control_bytes_are_safe_in_text_and_json_output() {
     let last = fixture.repo.find_object(second, None).unwrap();
     fixture.repo.tag_lightweight("v2", &last, false).unwrap();
 
-    let (exit, reply) = json_in(&fixture.path, ["changelog", "v1..v2"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "changelog", "changelog");
+    let reply = json_ok(&fixture.path, ["changelog", "v1..v2"], "changelog", "changelog");
     let markdown = reply["result"]["data"]["markdown"].as_str().unwrap();
     assert!(markdown.contains("\\u{1b}"));
     assert!(!markdown.contains('\u{1b}'));

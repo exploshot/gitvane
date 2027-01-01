@@ -1,6 +1,6 @@
 use crate::common;
 
-use crate::common::configure_identity;
+use common::{configure_identity, json_ok};
 use common::{gv_in, json_in, repository};
 use std::ffi::OsStr;
 use std::fs;
@@ -87,9 +87,7 @@ fn commit_creates_commit_from_staged_tree() {
     let fixture = repository();
     configure_identity(&fixture.repo);
     test_support::write_and_stage(&fixture.repo, NEW_FILE, "content\n");
-    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", MESSAGE]);
-    assert_eq!(exit, 0);
-    common::assert_success(&reply, "commit", "createCommit");
+    let reply = json_ok(&fixture.path, ["commit", "-m", MESSAGE], "commit", "createCommit");
     let new_oid = reply["result"]["data"]["commitOid"].as_str().unwrap();
     let commit = fixture.repo.find_commit(git2::Oid::from_str(new_oid).unwrap()).unwrap();
     assert_eq!(commit.message().unwrap(), format!("{MESSAGE}\n"));
@@ -168,10 +166,7 @@ fn commit_works_beside_a_cherry_pick_sequence_left_open() {
     fs::write(sequencer.join("todo"), format!("pick {head} left over\n")).unwrap();
     test_support::write_and_stage(&fixture.repo, NEW_FILE, "content\n");
 
-    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", MESSAGE]);
-
-    assert_eq!(exit, 0);
-    common::assert_success(&reply, "commit", "createCommit");
+    json_ok(&fixture.path, ["commit", "-m", MESSAGE], "commit", "createCommit");
 }
 
 #[test]
@@ -181,8 +176,5 @@ fn commit_works_during_a_bisect() {
     fs::write(fixture.repo.path().join("BISECT_LOG"), "").unwrap();
     test_support::write_and_stage(&fixture.repo, NEW_FILE, "content\n");
 
-    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", MESSAGE]);
-
-    assert_eq!(exit, 0);
-    common::assert_success(&reply, "commit", "createCommit");
+    json_ok(&fixture.path, ["commit", "-m", MESSAGE], "commit", "createCommit");
 }

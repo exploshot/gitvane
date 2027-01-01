@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{assert_failure, assert_success, gv_in, json_in};
+use common::{assert_failure, assert_success, gv_in, json_in, json_ok};
 use std::{collections::BTreeMap, path::Path, time::SystemTime};
 
 fn file_states(root: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> {
@@ -249,10 +249,7 @@ fn worktree_prune_recovers_recorded_contents_and_reports_unrecorded_staging() {
     std::fs::create_dir(&legacy).unwrap();
     std::fs::write(legacy.join(STAGED_FILE), b"legacy").unwrap();
 
-    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
-
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    let reply = json_ok(&fixture.path, ["worktree", "prune"], "worktree.prune", "pruneWorktrees");
     let data = &reply["result"]["data"];
     assert_eq!(data["prunedRegistrations"], serde_json::json!([]));
     assert_eq!(data["recoveredStagedPaths"], serde_json::json!([staging_dir]));
@@ -356,10 +353,7 @@ fn worktree_prune_reports_untrusted_marker_outside_known_checkout_parents() {
     )
     .unwrap();
 
-    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
-
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    let reply = json_ok(&fixture.path, ["worktree", "prune"], "worktree.prune", "pruneWorktrees");
     assert_eq!(reply["result"]["data"]["unrecoveredStagedPaths"], serde_json::json!([marker]));
     assert!(stage.is_dir());
     assert!(marker.is_file());

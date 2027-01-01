@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{NESTED, TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in, paths};
+use common::{NESTED, TRACKED, assert_failure, commit_file, gv_in, json_in, json_ok, paths};
 
 #[test]
 fn ls_tree_distinguishes_recursive_path_and_file_listings() {
@@ -9,9 +9,7 @@ fn ls_tree_distinguishes_recursive_path_and_file_listings() {
     let tree = fixture.repo.head().unwrap().peel_to_tree().unwrap();
     assert!(tree.len() > 1);
 
-    let (exit, shallow) = json_in(&fixture.path, ["ls-tree", "HEAD"]);
-    assert_eq!(exit, 0);
-    assert_success(&shallow, "ls-tree", "ls-tree");
+    let shallow = json_ok(&fixture.path, ["ls-tree", "HEAD"], "ls-tree", "ls-tree");
     assert_eq!(paths(&shallow).len(), tree.len());
     assert!(paths(&shallow).contains(&"dir".to_owned()));
 

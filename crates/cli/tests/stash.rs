@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{TRACKED, assert_failure, assert_success, gv_in, json_in};
+use common::{TRACKED, assert_failure, assert_success, gv_in, json_in, json_ok};
 use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -24,9 +24,7 @@ fn dirty(fixture: &common::Fixture, content: &str) {
 }
 
 fn save(fixture: &common::Fixture, message: &str) {
-    let (exit, reply) = json_in(&fixture.path, ["stash", "save", "-m", message]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "stash.save", "saveStash");
+    json_ok(&fixture.path, ["stash", "save", "-m", message], "stash.save", "saveStash");
 }
 
 fn stash_count(fixture: &common::Fixture) -> usize {
@@ -101,9 +99,7 @@ fn stash_save_captures_same_second_same_size_edit_like_stock_git() {
     assert_eq!(saved_tracked_blob(&stock_fixture), RACY_EDIT.as_bytes());
 
     let fixture = racily_clean_fixture();
-    let (exit, reply) = json_in(&fixture.path, ["stash", "save", "-m", "racy edit"]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "stash.save", "saveStash");
+    json_ok(&fixture.path, ["stash", "save", "-m", "racy edit"], "stash.save", "saveStash");
     assert_eq!(stash_count(&fixture), 1);
     assert_eq!(saved_tracked_blob(&fixture), saved_tracked_blob(&stock_fixture));
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), RACY_BASE.as_bytes());
@@ -127,9 +123,7 @@ fn stash_apply_reapplies_the_change_without_removing_the_stash() {
     dirty(&fixture, DIRTY_CONTENT);
     save(&fixture, "wip");
 
-    let (exit, reply) = json_in(&fixture.path, ["stash", "apply", "0"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "stash.apply", "applyStash");
+    let reply = json_ok(&fixture.path, ["stash", "apply", "0"], "stash.apply", "applyStash");
     let changed = reply["result"]["data"]["changedPaths"].as_array().unwrap();
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["path"], TRACKED);
@@ -144,9 +138,7 @@ fn stash_pop_reapplies_the_change_and_removes_the_stash() {
     dirty(&fixture, DIRTY_CONTENT);
     save(&fixture, "wip");
 
-    let (exit, reply) = json_in(&fixture.path, ["stash", "pop", "0"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "stash.pop", "popStash");
+    let reply = json_ok(&fixture.path, ["stash", "pop", "0"], "stash.pop", "popStash");
     let changed = reply["result"]["data"]["changedPaths"].as_array().unwrap();
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["path"], TRACKED);
@@ -213,9 +205,7 @@ fn stash_show_stat_and_patch_match_stock_git_without_changing_worktree() {
     let default_stat = gv_in(&fixture.path, ["stash", "show"]);
     assert_eq!(default_stat.status.code(), Some(0));
     assert_eq!(default_stat.stdout, stock_show(&fixture, &[]).as_bytes());
-    let (stat_exit, stat_reply) = json_in(&fixture.path, ["stash", "show", oid]);
-    assert_eq!(stat_exit, 0);
-    assert_success(&stat_reply, "stash.show", "diffStats");
+    let stat_reply = json_ok(&fixture.path, ["stash", "show", oid], "stash.show", "diffStats");
     let stats = stat_reply["result"]["data"].as_array().unwrap();
     assert_eq!(stats.len(), 1);
     assert_eq!(stats[0]["path"], TRACKED);
@@ -320,9 +310,7 @@ fn stash_drop_removes_the_stash_without_reapplying_it() {
     dirty(&fixture, DIRTY_CONTENT);
     save(&fixture, "wip");
 
-    let (exit, reply) = json_in(&fixture.path, ["stash", "drop", "0"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "stash.drop", "dropStash");
+    json_ok(&fixture.path, ["stash", "drop", "0"], "stash.drop", "dropStash");
     assert_eq!(stash_count(&fixture), 0);
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), CLEAN_CONTENT.as_bytes());
 }
@@ -357,10 +345,7 @@ fn save_with_paths_stashes_only_those_files() {
     dirty(&fixture, DIRTY_CONTENT);
     std::fs::write(fixture.path.join(UNTRACKED_FILE), UNTRACKED_BODY).unwrap();
 
-    let (exit, reply) = json_in(&fixture.path, ["stash", "save", "--", TRACKED]);
-
-    assert_eq!(exit, 0);
-    assert_success(&reply, "stash.save", "saveStash");
+    json_ok(&fixture.path, ["stash", "save", "--", TRACKED], "stash.save", "saveStash");
     assert_eq!(std::fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), CLEAN_CONTENT);
     assert_eq!(std::fs::read_to_string(fixture.path.join(UNTRACKED_FILE)).unwrap(), UNTRACKED_BODY);
     assert_eq!(stash_count(&fixture), 1);
@@ -392,9 +377,7 @@ fn a_stash_refused_for_a_marked_file_goes_through_after_unmark() {
     let refused = gv_in(&fixture.path, ["stash", "save", "-u"]);
     assert!(!refused.status.success());
 
-    let (exit, reply) = json_in(&fixture.path, ["stash", "unmark", TRACKED]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_success(&reply, "stash.unmark", "clearIndexMarks");
+    json_ok(&fixture.path, ["stash", "unmark", TRACKED], "stash.unmark", "clearIndexMarks");
     save(&fixture, "after");
 
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), CLEAN_CONTENT.as_bytes());

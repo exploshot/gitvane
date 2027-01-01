@@ -14,9 +14,9 @@ use lore_revision::runtime::execution_context;
 
 use crate::calls::BUSY;
 
-const WITH_UNMARKED_CHANGES: StatusOptions = StatusOptions {
+const MARKED_CHANGES: StatusOptions = StatusOptions {
     staged: true,
-    scan: true,
+    scan: false,
     check_dirty: false,
     reset: false,
     sync_point: false,
@@ -28,11 +28,12 @@ pub(crate) async fn scanned(
     root: &Path,
     globals: LoreGlobalArgs,
     callback: LoreEventCallback,
+    scan: bool,
 ) -> i32 {
     let execution = ExecutionContext::new_client(globals, EventDispatcher::new(callback));
     LORE_CONTEXT
         .scope(Arc::new(execution), async move {
-            let detail = match opened_for_reading(root).await {
+            let detail = match opened_for_reading(root, scan).await {
                 Ok(()) => LoreErrorDetail::default(),
                 Err(detail) => detail,
             };
@@ -41,7 +42,7 @@ pub(crate) async fn scanned(
         .await
 }
 
-async fn opened_for_reading(root: &Path) -> Result<(), LoreErrorDetail> {
+async fn opened_for_reading(root: &Path, scan: bool) -> Result<(), LoreErrorDetail> {
     let prepared = prepare_open(root, RepositoryAccess::ReadOnly, None)
         .await
         .map_err(|error| LoreErrorDetail::from_error(&error))?;
@@ -55,7 +56,7 @@ async fn opened_for_reading(root: &Path) -> Result<(), LoreErrorDetail> {
     let repository =
         prepared.finish().await.map_err(|error| LoreErrorDetail::from_error(&error))?;
     drop(hold);
-    status_boxed(repository, None, WITH_UNMARKED_CHANGES)
+    status_boxed(repository, None, StatusOptions { scan, ..MARKED_CHANGES })
         .await
         .map_err(|error| LoreErrorDetail::from_error(&error))
 }

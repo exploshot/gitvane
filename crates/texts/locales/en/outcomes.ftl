@@ -41,5 +41,6 @@ kept-other-repository = the alternate object store { $path }, which belongs to a
 jujutsu-describes = In a Jujutsu repository this describes the current commit (@); the commit before it stays as it is.
 jujutsu-left-out = Too large, so not in the commit: { $files }
 jujutsu-not-in-git = Git does not accept these branch names, so only jj knows them: { $branches }
+lore-commit-written = The work was cut short, but the commit was written.
 jujutsu-stays-out = Untracked files stay out of the commit: they are too large, or your jj settings leave them out.
 jujutsu-not-shown = Larger than { $megabytes } MB, so the content is not shown.

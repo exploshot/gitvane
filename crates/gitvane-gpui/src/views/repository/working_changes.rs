@@ -454,10 +454,10 @@ impl RepositoryView {
         for result in results {
             if let MutationResult::CreateCommit(outcome) | MutationResult::AmendCommit(outcome) =
                 result
-                && let Some(left_out) = &outcome.stderr
-                && self.kind() == RepositoryKind::Jujutsu
+                && let Some(note) = &outcome.stderr
+                && self.kind() != RepositoryKind::Git
             {
-                self.warn(left_out.trim_end(), None, cx);
+                self.warn(note.trim_end(), None, cx);
             }
         }
         let lines: Vec<String> = results

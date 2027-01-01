@@ -12,10 +12,12 @@ use lore_revision::repository::{ImmutableStoreHold, try_hold_immutable_store};
 use shared_errors::{LoreRefusal, Result};
 
 use crate::format::{control_directory, require_known};
-use crate::paths::{named, require_no_link, require_taken};
+use crate::paths::{named, require_files, require_no_link, require_taken};
 use crate::scan::scanned;
 
 const ON: u8 = 1;
+const OFF: u8 = 0;
+const DISCARD_GROUP: usize = 32;
 const CASE_CHANGE_IS_AN_ERROR: u32 = 0;
 const NO_TOKEN: u32 = 0;
 pub(crate) const BUSY: i32 = LoreErrorCode::WouldBlock as i32;
@@ -25,10 +27,11 @@ const SUCCESS: i32 = LoreErrorCode::None as i32;
 
 enum Seen {
     Committed { revision: String, number: u64 },
-    At { branch: String, staged_revision: Option<String> },
+    At { branch: String },
     Changed(LoreEntry),
     Complained(String),
     LeftOut(String),
+    Reset { path: String, moved_from: Option<String> },
 }
 
 pub struct Session {
@@ -64,18 +67,17 @@ impl Session {
 
     pub fn status(&self, root: &Path) -> Result<LoreOutcome> {
         let seen = self.run(root, String::new(), |globals, callback| {
-            let only_looking = LoreGlobalArgs { dry_run: ON, local: ON, ..globals };
-            scanned(root, only_looking, callback)
+            scanned(root, only_looking(globals), callback, true)
         })?;
-        let mut tree = LoreWorkingTree { branch: None, staged_revision: None, entries: Vec::new() };
+        let mut tree = LoreWorkingTree { branch: None, entries: Vec::new() };
         for seen in seen {
             match seen {
-                Seen::At { branch, staged_revision } => {
-                    tree.branch = Some(branch);
-                    tree.staged_revision = staged_revision;
-                }
+                Seen::At { branch } => tree.branch = Some(branch),
                 Seen::Changed(entry) => tree.entries.push(entry),
-                Seen::Committed { .. } | Seen::Complained(_) | Seen::LeftOut(_) => {}
+                Seen::Committed { .. }
+                | Seen::Complained(_)
+                | Seen::LeftOut(_)
+                | Seen::Reset { .. } => {}
             }
         }
         Ok(LoreOutcome::Status(tree))
@@ -83,25 +85,54 @@ impl Session {
 
     pub fn unstage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
         let args = lore::file::LoreFileUnstageArgs { paths: named(root, paths)? };
-        let allowed = || require_no_link(root, paths.iter().filter_map(|path| path.parent()));
-        self.change(root, paths, allowed, |globals, callback| {
-            lore::file::unstage(globals, args, callback)
+        self.change(root, paths, async || {
+            require_no_link(root, paths.iter().filter_map(|path| path.parent()))?;
+            self.called(root, String::new(), |globals, callback| {
+                lore::file::unstage(globals, args, callback)
+            })
+            .await
         })
     }
 
     pub fn discard(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
-        if let Some(folder) = paths.iter().find(|path| is_folder(&root.join(path))) {
-            return Err(refused(LoreRefusal::Failed, format!("{folder:?} is a folder")));
-        }
+        named(root, paths)?;
+        self.change(root, paths, async || {
+            require_files(root, paths)?;
+            let planned = self.reset(root, paths, ON).await?;
+            require_taken(root, paths, &left_out(&planned))?;
+            let moves =
+                planned.iter().any(|seen| matches!(seen, Seen::Reset { moved_from: Some(_), .. }));
+            require_no_link(root, touched(&planned))?;
+            let size = if moves { paths.len().max(1) } else { DISCARD_GROUP };
+            let mut done = Vec::new();
+            for group in paths.chunks(size) {
+                match self.reset_checked(root, group).await {
+                    Ok(seen) => done.push(seen),
+                    Err(error) if done.is_empty() => return Err(error),
+                    Err(error) => {
+                        return Err(refused(LoreRefusal::DiscardUnfinished, error.to_string()));
+                    }
+                }
+            }
+            Ok(done.into_iter().flatten().collect())
+        })
+    }
+
+    async fn reset_checked(&self, root: &Path, paths: &[PathBuf]) -> Result<Vec<Seen>> {
+        require_files(root, paths)?;
+        self.reset(root, paths, OFF).await
+    }
+
+    async fn reset(&self, root: &Path, paths: &[PathBuf], dry_run: u8) -> Result<Vec<Seen>> {
         let args = lore::file::LoreFileResetArgs {
             paths: named(root, paths)?,
             revision: LoreString::default(),
             purge: ON,
         };
-        let allowed = || require_no_link(root, paths.iter().map(PathBuf::as_path));
-        self.change(root, paths, allowed, |globals, callback| {
-            lore::file::reset(globals, args, callback)
+        self.called(root, String::new(), |globals, callback| {
+            lore::file::reset(LoreGlobalArgs { dry_run, ..globals }, args, callback)
         })
+        .await
     }
 
     pub fn stage(&self, root: &Path, paths: &[PathBuf]) -> Result<LoreOutcome> {
@@ -110,9 +141,12 @@ impl Session {
             case_change: CASE_CHANGE_IS_AN_ERROR,
             scan: ON,
         };
-        let allowed = || require_no_link(root, paths.iter().map(PathBuf::as_path));
-        self.change(root, paths, allowed, |globals, callback| {
-            lore::file::stage(globals, args, callback)
+        self.change(root, paths, async || {
+            require_no_link(root, paths.iter().map(PathBuf::as_path))?;
+            self.called(root, String::new(), |globals, callback| {
+                lore::file::stage(globals, args, callback)
+            })
+            .await
         })
     }
 
@@ -121,12 +155,18 @@ impl Session {
             message: message.into(),
             ..Default::default()
         };
-        let committed = self.write(
-            root,
-            author,
-            || Ok(()),
-            |globals, callback| lore::revision::commit(globals, args, callback),
-        )?;
+        let committed = self.write(root, async || {
+            let staged = self
+                .called(root, String::new(), |globals, callback| {
+                    scanned(root, only_looking(globals), callback, false)
+                })
+                .await?;
+            require_no_link(root, read_by_a_commit(&staged))?;
+            self.called(root, author, |globals, callback| {
+                lore::revision::commit(globals, args, callback)
+            })
+            .await
+        })?;
         committed
             .into_iter()
             .find_map(|seen| match seen {
@@ -138,22 +178,13 @@ impl Session {
             .ok_or_else(|| refused(LoreRefusal::Failed, "the commit names no revision"))
     }
 
-    fn change<Call: Future<Output = i32>>(
+    fn change(
         &self,
         root: &Path,
         paths: &[PathBuf],
-        allowed: impl FnOnce() -> Result<()>,
-        call: impl FnOnce(LoreGlobalArgs, LoreEventCallback) -> Call,
+        work: impl AsyncFnOnce() -> Result<Vec<Seen>>,
     ) -> Result<LoreOutcome> {
-        let seen = self.write(root, String::new(), allowed, call)?;
-        let left_out: Vec<String> = seen
-            .into_iter()
-            .filter_map(|seen| match seen {
-                Seen::LeftOut(path) => Some(path),
-                _ => None,
-            })
-            .collect();
-        require_taken(root, paths, &left_out)?;
+        require_taken(root, paths, &left_out(&self.write(root, work)?))?;
         Ok(LoreOutcome::Changed)
     }
 
@@ -166,12 +197,10 @@ impl Session {
         lore::runtime().block_on(self.called(root, identity, call))
     }
 
-    fn write<Call: Future<Output = i32>>(
+    fn write(
         &self,
         root: &Path,
-        identity: String,
-        allowed: impl FnOnce() -> Result<()>,
-        call: impl FnOnce(LoreGlobalArgs, LoreEventCallback) -> Call,
+        work: impl AsyncFnOnce() -> Result<Vec<Seen>>,
     ) -> Result<Vec<Seen>> {
         let control = control_directory(root)?;
         lore::runtime().block_on(async {
@@ -186,8 +215,7 @@ impl Session {
                 }
             }
             require_known(root)?;
-            allowed()?;
-            let seen = self.called(root, identity, call).await;
+            let seen = work().await;
             drop(hold);
             seen
         })
@@ -254,11 +282,9 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
             revision: commit.revision.to_string(),
             number: commit.revision_number,
         }),
-        LoreEvent::RepositoryStatusRevision(at) => Some(Seen::At {
-            branch: at.branch_name.to_string(),
-            staged_revision: (!at.revision_staged.is_zero())
-                .then(|| at.revision_staged.to_string()),
-        }),
+        LoreEvent::RepositoryStatusRevision(at) => {
+            Some(Seen::At { branch: at.branch_name.to_string() })
+        }
         LoreEvent::RepositoryStatusFile(file) => Some(Seen::Changed(LoreEntry {
             path: file.path.to_string(),
             moved_from: (!file.from_path.is_empty()).then(|| file.from_path.to_string()),
@@ -273,6 +299,10 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
             conflicted: file.flag_conflict_unresolved != 0,
             size: file.size,
         })),
+        LoreEvent::FileResetFile(file) => Some(Seen::Reset {
+            path: file.path.to_string(),
+            moved_from: (!file.from_path.is_empty()).then(|| file.from_path.to_string()),
+        }),
         LoreEvent::PathIgnore(ignored) => Some(Seen::LeftOut(ignored.path.to_string())),
         LoreEvent::Complete(complete) if complete.status != SUCCESS => {
             Some(Seen::Complained(complete.error.message.to_string()))
@@ -281,6 +311,34 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
     }
 }
 
-fn is_folder(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
+fn only_looking(globals: LoreGlobalArgs) -> LoreGlobalArgs {
+    LoreGlobalArgs { dry_run: ON, local: ON, ..globals }
+}
+
+fn read_by_a_commit(seen: &[Seen]) -> impl Iterator<Item = &Path> {
+    seen.iter().filter_map(|seen| match seen {
+        Seen::Changed(entry) if entry.staged && entry.action != LoreAction::Deleted => {
+            Some(Path::new(&entry.path))
+        }
+        _ => None,
+    })
+}
+
+fn left_out(seen: &[Seen]) -> Vec<&str> {
+    seen.iter()
+        .filter_map(|seen| match seen {
+            Seen::LeftOut(path) => Some(path.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn touched(seen: &[Seen]) -> impl Iterator<Item = &Path> {
+    seen.iter()
+        .filter_map(|seen| match seen {
+            Seen::Reset { path, moved_from } => Some(std::iter::once(path).chain(moved_from)),
+            _ => None,
+        })
+        .flatten()
+        .map(Path::new)
 }

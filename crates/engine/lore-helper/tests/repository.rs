@@ -30,6 +30,7 @@ const LIBRARY_ROOT: &str = "GITVANE_LORE_TEST_ROOT";
 const CREATE_SIDE: &str = "create side";
 const SWITCH_TO_MAIN: &str = "switch to main";
 const MERGE_SIDE: &str = "merge side";
+const MARK_MOVED: &str = "mark moved";
 
 struct Workspace {
     folder: TempDir,
@@ -158,20 +159,29 @@ impl Outside {
     const FILES: [&str; 2] = ["file", "other"];
     const CONTENT: &[u8] = b"outside\n";
 
-    fn linked_into(workspace: &Workspace) -> Self {
+    fn create() -> Self {
         let outside = Self { folder: TempDir::new().unwrap() };
         for name in Self::FILES {
             std::fs::write(outside.folder.path().join(name), Self::CONTENT).unwrap();
         }
+        outside
+    }
+
+    fn linked_into(workspace: &Workspace) -> Self {
+        let outside = Self::create();
         workspace.write("folder/file", b"folder\n");
         workspace.write("single", b"single\n");
         workspace.committed(&["folder/file", "single"], "a folder and a file");
+        outside.replace(workspace);
+        outside
+    }
+
+    fn replace(&self, workspace: &Workspace) {
         let root = workspace.root();
         std::fs::remove_dir_all(root.join("folder")).unwrap();
         std::fs::remove_file(root.join("single")).unwrap();
-        symlink(outside.folder.path(), root.join("folder")).unwrap();
-        symlink(outside.folder.path().join("file"), root.join("single")).unwrap();
-        outside
+        symlink(self.folder.path(), root.join("folder")).unwrap();
+        symlink(self.folder.path().join("file"), root.join("single")).unwrap();
     }
 
     fn assert_untouched(&self) {
@@ -183,16 +193,63 @@ impl Outside {
 }
 
 const THROUGH_LINKS: [&str; 4] = ["folder", "folder/file", "folder/other", "single"];
+const SPELLED_OTHERWISE: [&str; 4] = ["FOLDER", "Folder/FILE", "FOLDER/other", "SINGLE"];
+const MANY_FILES: usize = 70;
 
 #[test]
 fn a_discard_never_follows_a_link_out_of_the_repository() {
     let workspace = Workspace::create();
     let outside = Outside::linked_into(&workspace);
-    for path in THROUGH_LINKS {
+    for path in THROUGH_LINKS.into_iter().chain(SPELLED_OTHERWISE) {
         let discarded = workspace.discard(&[path]);
         outside.assert_untouched();
         assert_eq!(refusal(discarded), LoreRefusal::LinkInPath, "{path}");
     }
+}
+
+#[test]
+fn a_discard_never_moves_a_file_back_through_a_link() {
+    let workspace = Workspace::create();
+    for path in ["folder/gone", "single"] {
+        workspace.write(path, b"gone\n");
+    }
+    workspace.committed(&["folder/gone", "single"], "a file that moves");
+    std::fs::rename(workspace.root().join("folder/gone"), workspace.root().join("moved")).unwrap();
+    workspace.library(MARK_MOVED);
+    let outside = Outside::create();
+    outside.replace(&workspace);
+    let discarded = workspace.discard(&["moved"]);
+    outside.assert_untouched();
+    assert_eq!(workspace.content("moved").as_deref(), Some(b"gone\n".as_slice()));
+    assert_eq!(refusal(discarded), LoreRefusal::LinkInPath);
+}
+
+#[test]
+fn a_commit_never_reads_a_staged_file_through_a_link() {
+    let workspace = Workspace::create();
+    for path in ["folder/file", "single"] {
+        workspace.write(path, b"staged\n");
+    }
+    workspace.stage(&["folder/file", "single"]).unwrap();
+    let revisions = || history(workspace.root(), None, 10, &|| Ok(())).unwrap().revisions;
+    let before = revisions();
+    let outside = Outside::create();
+    outside.replace(&workspace);
+    assert_eq!(refusal(workspace.commit("through a link")), LoreRefusal::LinkInPath);
+    assert_eq!(revisions(), before);
+}
+
+#[test]
+fn many_files_are_discarded_at_once() {
+    let workspace = Workspace::create();
+    let names: Vec<String> = (0..MANY_FILES).map(|number| format!("{number}.txt")).collect();
+    let paths: Vec<&str> = names.iter().map(String::as_str).collect();
+    paths.iter().for_each(|path| workspace.write(path, b"one\n"));
+    workspace.committed(&paths, "many files");
+    paths.iter().for_each(|path| workspace.write(path, b"another\n"));
+    assert_eq!(workspace.changes().len(), MANY_FILES);
+    workspace.discard(&paths).unwrap();
+    assert_eq!(workspace.changes(), []);
 }
 
 #[test]
@@ -401,9 +458,6 @@ fn unstaging_keeps_the_file_and_discarding_touches_only_the_named_ones() {
     assert_eq!(workspace.changes(), staged);
 
     workspace.write("changed.txt", b"once more\n");
-    let revision = workspace.status().staged_revision.unwrap();
-    let held = file_at(workspace.root(), &revision, "changed.txt", &|| Ok(())).unwrap();
-    assert_eq!(held, b"another\n");
     assert_eq!(refusal(workspace.discard(&["changed.txt"])), LoreRefusal::Failed);
     assert_eq!(workspace.content("changed.txt").as_deref(), Some(b"once more\n".as_slice()));
 
@@ -458,8 +512,11 @@ fn our_reader_knows_what_is_staged_and_what_changed_afterwards() {
     workspace.write("changed.bin", &large);
     workspace.write("gone.txt", b"back\n");
     std::fs::remove_file(workspace.root().join("new.txt")).unwrap();
-    let later = [LoreStagedFile::Changed, LoreStagedFile::Back, LoreStagedFile::Gone];
+    let later = [LoreStagedFile::AsStaged, LoreStagedFile::Back, LoreStagedFile::Gone];
     assert_eq!(compared().into_values().collect::<Vec<_>>(), later);
+    let staged = LoreComparison::Staged;
+    let now = file_contents(workspace.root(), staged, "changed.bin", &|| Ok(())).unwrap();
+    assert!(now.after.as_ref() == Some(&large));
 
     let left = ["kept.txt", "left.txt", "other.txt"].map(str::to_owned);
     let working =
@@ -475,6 +532,13 @@ fn our_reader_knows_what_is_staged_and_what_changed_afterwards() {
         (LoreFileAction::Added, false),
     ];
     assert_eq!(before, expected);
+
+    let revision = match workspace.commit("what is on disk").unwrap() {
+        LoreOutcome::Committed { revision, .. } => revision,
+        other => panic!("expected a commit, got {other:?}"),
+    };
+    let committed = file_at(workspace.root(), &revision, "changed.bin", &|| Ok(())).unwrap();
+    assert!(committed == large, "a commit takes the file as it is on disk");
 }
 
 #[test]
@@ -602,6 +666,13 @@ fn a_library_call_runs_here() {
                 link_messages: LoreArray::from_vec(Vec::new()),
             };
             runtime.block_on(lore::branch::merge_start(globals, args, None))
+        }
+        MARK_MOVED => {
+            let args = lore::file::LoreFileDirtyMoveArgs {
+                from_path: root.join("folder/gone").into(),
+                to_path: root.join("moved").into(),
+            };
+            runtime.block_on(lore::file::dirty_move(globals, args, None))
         }
         other => panic!("unknown call {other}"),
     };

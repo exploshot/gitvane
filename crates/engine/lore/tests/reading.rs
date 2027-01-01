@@ -61,30 +61,40 @@ fn work_cut_short_says_what_it_left_behind() {
     let mut fixture = Fixture::new();
     let first = fixture.revision(1, [0; 32], &[]);
     let second = fixture.revision(2, first, &[]);
+    let third = fixture.revision(3, second, &[]);
     fixture.commit(&first);
-    let read = |fixture: &Fixture| LorePosition::read(fixture.root(), &|| Ok(())).unwrap();
-    let before = read(&fixture);
-    let told = |work, after: &LorePosition| match before.clone().cut_short(
+    let before = LorePosition::read(fixture.root(), &|| Ok(())).unwrap();
+    let commit = LoreWork::Commit { message: "revision 2".to_owned() };
+    let told = |fixture: &Fixture, work: &LoreWork| match before.clone().cut_short(
+        fixture.root(),
         work,
-        after.clone(),
-        "ended".to_owned(),
+        "ended",
+        &|| Ok(()),
     ) {
-        Error::Lore { refusal, detail } => (refusal, detail),
-        other => panic!("{other:?}"),
+        Ok(written) => Ok(written.id),
+        Err(Error::Lore { refusal, .. }) => Err(refusal),
+        Err(other) => panic!("{other:?}"),
     };
-    let revision = blake3::Hash::from_bytes(second).to_hex().to_string();
-    let ended = || "ended".to_owned();
 
-    assert_eq!(told(LoreWork::Staging, &before), (LoreRefusal::NothingChanged, ended()));
-    assert_eq!(told(LoreWork::Commit, &before), (LoreRefusal::NothingChanged, ended()));
-    assert_eq!(told(LoreWork::Discard, &before), (LoreRefusal::DiscardUnfinished, ended()));
+    assert_eq!(told(&fixture, &LoreWork::Staging), Err(LoreRefusal::NothingChanged));
+    assert_eq!(told(&fixture, &commit), Err(LoreRefusal::NothingChanged));
+    assert_eq!(told(&fixture, &LoreWork::Discard), Err(LoreRefusal::DiscardUnfinished));
     fixture.anchor("anchor-staged", &second);
-    let after = read(&fixture);
-    assert_eq!(told(LoreWork::Staging, &after), (LoreRefusal::StagingUnfinished, ended()));
+    assert_eq!(told(&fixture, &LoreWork::Staging), Err(LoreRefusal::StagingUnfinished));
     fixture.anchor("anchor-committing", &second);
-    let after = read(&fixture);
-    assert_eq!(told(LoreWork::Commit, &after), (LoreRefusal::CommitUnsettled, revision.clone()));
+    assert_eq!(told(&fixture, &commit), Err(LoreRefusal::CommitUnsettled));
     fixture.commit(&second);
-    let after = read(&fixture);
-    assert_eq!(told(LoreWork::Commit, &after), (LoreRefusal::CommitWritten, revision));
+    let written = blake3::Hash::from_bytes(second).to_hex().to_string();
+    assert_eq!(told(&fixture, &commit), Ok(written));
+    let other = LoreWork::Commit { message: "another message".to_owned() };
+    assert_eq!(told(&fixture, &other), Err(LoreRefusal::HistoryMoved));
+    fixture.commit(&third);
+    let same_message = LoreWork::Commit { message: "revision 3".to_owned() };
+    assert_eq!(told(&fixture, &same_message), Err(LoreRefusal::HistoryMoved));
+
+    std::fs::remove_dir_all(fixture.root().join(".lore")).unwrap();
+    for work in [&LoreWork::Staging, &commit] {
+        assert_eq!(told(&fixture, work), Err(LoreRefusal::OutcomeUnknown));
+    }
+    assert_eq!(told(&fixture, &LoreWork::Discard), Err(LoreRefusal::DiscardUnfinished));
 }

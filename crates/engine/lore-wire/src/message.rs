@@ -54,7 +54,6 @@ pub struct LoreEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoreWorkingTree {
     pub branch: Option<String>,
-    pub staged_revision: Option<String>,
     pub entries: Vec<LoreEntry>,
 }
 

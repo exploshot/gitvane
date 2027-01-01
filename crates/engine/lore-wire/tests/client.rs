@@ -85,7 +85,7 @@ fn status_of(path_bytes: usize) -> LoreReply {
         conflicted: false,
         size: 1,
     };
-    let tree = LoreWorkingTree { branch: None, staged_revision: None, entries: vec![entry] };
+    let tree = LoreWorkingTree { branch: None, entries: vec![entry] };
     LoreReply::of(Ok(LoreOutcome::Status(tree)))
 }
 

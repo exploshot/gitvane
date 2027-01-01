@@ -4,12 +4,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use engine_git::StagePathspecOutcome;
-use engine_lore::{LorePosition, LoreWork};
+use engine_lore::{LorePosition, LoreRevision, LoreWork};
 use engine_lore_wire::{HELPER_PROGRAM, LoreCall, LoreHelper, LoreOutcome, LoreRequest, refused};
 use shared_errors::{DiscardRejection, Error, LoreRefusal};
 use shared_types::{
     CommitIdentity, CommitOutcome, CommitRequest, DiscardCaptureOutcome, JobId, Signature,
 };
+use texts::copy;
 
 use crate::jobs::{
     GitScheduler, JobContext, MutationInterruption, mutation_submission_job, named_job_for_request,
@@ -71,7 +72,7 @@ impl LoreRepository {
         stop: &dyn Fn() -> bool,
     ) -> Result<MutationResult, Error> {
         let change = |call| match self.change(call, data_dir, stop)? {
-            LoreOutcome::Changed => Ok(()),
+            (LoreOutcome::Changed, _) => Ok(()),
             _ => Err(refused(LoreRefusal::Failed, UNEXPECTED_ANSWER)),
         };
         match operation {
@@ -110,11 +111,11 @@ impl LoreRepository {
                 }
                 let call = LoreCall::Commit { message, author: written_author(author) };
                 match self.change(call, data_dir, stop)? {
-                    LoreOutcome::Committed { revision, .. } => {
+                    (LoreOutcome::Committed { revision, .. }, note) => {
                         Ok(MutationResult::CreateCommit(CommitOutcome {
                             commit_oid: revision,
                             stdout: None,
-                            stderr: None,
+                            stderr: note,
                         }))
                     }
                     _ => Err(refused(LoreRefusal::Failed, UNEXPECTED_ANSWER)),
@@ -139,19 +140,21 @@ impl LoreRepository {
         call: LoreCall,
         data_dir: &Path,
         stop: &dyn Fn() -> bool,
-    ) -> Result<LoreOutcome, Error> {
-        let work = match call {
-            LoreCall::Commit { .. } => LoreWork::Commit,
+    ) -> Result<(LoreOutcome, Option<String>), Error> {
+        let work = match &call {
+            LoreCall::Commit { message, .. } => LoreWork::Commit { message: message.clone() },
             LoreCall::Discard { .. } => LoreWork::Discard,
             _ => LoreWork::Staging,
         };
         let before = LorePosition::read(self.root(), &|| Ok(()))?;
         match self.call(call, data_dir, stop) {
             Err(Error::Lore { refusal: LoreRefusal::Stopped, detail }) => {
-                let after = LorePosition::read(self.root(), &|| Ok(()))?;
-                Err(before.cut_short(work, after, detail))
+                let written = before.cut_short(self.root(), &work, &detail, &|| Ok(()))?;
+                let LoreRevision { id: revision, number, .. } = written;
+                let note = format!("{}\n", copy::LORE_COMMIT_WRITTEN);
+                Ok((LoreOutcome::Committed { revision, number }, Some(note)))
             }
-            outcome => outcome,
+            outcome => Ok((outcome?, None)),
         }
     }
 

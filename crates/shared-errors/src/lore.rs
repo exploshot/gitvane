@@ -17,8 +17,9 @@ pub enum LoreRefusal {
     NothingChanged,
     StagingUnfinished,
     DiscardUnfinished,
-    CommitWritten,
+    HistoryMoved,
     CommitUnsettled,
+    OutcomeUnknown,
 }
 
 impl std::fmt::Display for LoreRefusal {
@@ -40,7 +41,9 @@ impl std::fmt::Display for LoreRefusal {
             Self::HelperNotInstalled => {
                 "the program GitVane uses to change Lore repositories is not installed"
             }
-            Self::LinkInPath => "this path leads through a link, so Lore did not touch it",
+            Self::LinkInPath => {
+                "this path leads through a link, so nothing was changed; stage everything at once, or remove the link"
+            }
             Self::PathRefused => "Lore does not take a path with such a name",
             Self::NothingChanged => "the work was cut short and nothing changed",
             Self::StagingUnfinished => {
@@ -49,9 +52,14 @@ impl std::fmt::Display for LoreRefusal {
             Self::DiscardUnfinished => {
                 "the discard was cut short, so some files may already be reset"
             }
-            Self::CommitWritten => "the work was cut short, but your changes are committed as",
+            Self::HistoryMoved => {
+                "the work was cut short and the history changed meanwhile, so look at the history"
+            }
             Self::CommitUnsettled => {
                 "the commit was cut short while it was saved; commit again before you stage anything else, then Lore finishes it or drops it"
+            }
+            Self::OutcomeUnknown => {
+                "the work was cut short and it is not known what it changed, so look at the repository"
             }
         })
     }

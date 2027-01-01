@@ -118,6 +118,5 @@ release-target-not-merged = { $branch } steht auf dem Server bei { $found }, ohn
 release-too-many-commits = Mit { $ref_name } würden { $total } Commits diesen Computer verlassen. Führe zuerst einen Fetch oder Push aus.
 jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioniert liegen. Verschiebe sie zuerst: { $files }
 jujutsu-git-paused = Git steckt hier mitten in einer Aktion ({ $action }). Schließe sie zuerst mit Git ab oder brich sie ab.
-lore-link-in-path = { $path } führt über einen Link. GitVane hat dort nichts geändert.
+lore-link-in-path = { $path } führt über einen Link. GitVane hat dort nichts geändert. Stage alle Änderungen auf einmal oder entferne den Link.
 lore-path-refused = Lore nimmt den Pfad { $path } wegen seines Namens nicht an.
-lore-commit-written = Die Arbeit wurde abgebrochen, deine Änderungen sind aber als { $revision } committet.

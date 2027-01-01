@@ -14422,6 +14422,7 @@ dependencies = [
  "engine-git",
  "engine-jujutsu",
  "engine-lore",
+ "engine-lore-wire",
  "engine-shared",
  "futures-util",
  "getrandom 0.3.4",

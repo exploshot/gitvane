@@ -229,8 +229,9 @@ fn all_inside(root: &Path, paths: &[PathBuf]) -> Result<LoreArray<LoreString>> {
 
 fn inside(root: &Path, path: &Path) -> Result<LoreString> {
     let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
-    if plain && path.components().next().is_some() && path.to_str().is_some() {
-        return Ok(root.join(path).into());
+    if plain && path.to_str().is_some() {
+        let whole = path.as_os_str().is_empty();
+        return Ok(if whole { root.into() } else { root.join(path).into() });
     }
     Err(refused(LoreRefusal::Failed, format!("{path:?} is not a path inside the repository")))
 }

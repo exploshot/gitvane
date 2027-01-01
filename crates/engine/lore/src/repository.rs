@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, LoreRefusal};
 
@@ -7,6 +7,8 @@ use crate::read::{self, absent, array, refused, unreadable};
 use crate::store::{Hash, Id, Store};
 
 const CONTROL_DIRECTORIES: [&str; 2] = [".lore", ".urc"];
+const CONFIG_FILE: &str = "config.toml";
+const IDENTITY_KEY: &str = "identity";
 const STORE_DIRECTORIES: [&str; 2] = ["immutable", "mutable"];
 const SHARED_STORE_TABLES: [&str; 2] = ["shared_store_to_use", "global_store_to_use"];
 const SHARED_STORE_SWITCHES: [&str; 2] = ["use_shared_store", "use_global_store"];
@@ -26,9 +28,29 @@ fn id(path: &Path) -> Result<Option<Id>, Error> {
     read::file(path, ID_BYTES)?.map(|bytes| array(&bytes, 0)).transpose()
 }
 
-fn uses_shared_store(config: &[u8]) -> Result<bool, Error> {
+pub fn configured_author(root: &Path) -> Result<Option<String>, Error> {
+    let path = control_directory(root)?.join(CONFIG_FILE);
+    let Some(config) = read::file(&path, MAX_CONFIG_BYTES)? else { return Ok(None) };
+    let table = parsed(&config)?;
+    let identity = table.get(IDENTITY_KEY).and_then(toml::Value::as_str).map(str::trim);
+    Ok(identity.filter(|identity| !identity.is_empty()).map(str::to_owned))
+}
+
+fn control_directory(root: &Path) -> Result<PathBuf, Error> {
+    CONTROL_DIRECTORIES
+        .iter()
+        .map(|name| root.join(name))
+        .find(|directory| directory.is_dir())
+        .ok_or_else(|| unreadable("there is no Lore directory"))
+}
+
+fn parsed(config: &[u8]) -> Result<toml::Table, Error> {
     let text = std::str::from_utf8(config).map_err(|error| unreadable(error.to_string()))?;
-    let table: toml::Table = text.parse().map_err(|_| unreadable("config.toml is not TOML"))?;
+    text.parse().map_err(|_| unreadable("config.toml is not TOML"))
+}
+
+fn uses_shared_store(config: &[u8]) -> Result<bool, Error> {
+    let table = parsed(config)?;
     Ok(SHARED_STORE_TABLES.iter().filter_map(|name| table.get(*name)).any(|section| {
         SHARED_STORE_SWITCHES
             .iter()
@@ -38,14 +60,10 @@ fn uses_shared_store(config: &[u8]) -> Result<bool, Error> {
 
 impl<'a> Repository<'a> {
     pub(crate) fn open(root: &Path, checkpoint: Checkpoint<'a>) -> Result<Self, Error> {
-        let control = CONTROL_DIRECTORIES
-            .iter()
-            .map(|name| root.join(name))
-            .find(|directory| directory.is_dir())
-            .ok_or_else(|| unreadable("there is no Lore directory"))?;
+        let control = control_directory(root)?;
         let partition =
             id(&control.join("id"))?.ok_or_else(|| unreadable("the repository has no id"))?;
-        if let Some(config) = read::file(&control.join("config.toml"), MAX_CONFIG_BYTES)?
+        if let Some(config) = read::file(&control.join(CONFIG_FILE), MAX_CONFIG_BYTES)?
             && uses_shared_store(&config)?
         {
             return Err(refused(LoreRefusal::SharedStore, "see config.toml"));

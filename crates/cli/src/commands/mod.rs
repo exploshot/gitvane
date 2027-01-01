@@ -170,10 +170,10 @@ const UNDO_ID_HELP: &str =
 const UNDO_YES_HELP: &str =
     "Confirm commits on remote-tracking refs from the last fetch; this does not push";
 const UNDO_LIST_HELP: &str = "List this worktree's undo journal steps";
-const STAGE_ABOUT: &str = "Stage one or more paths";
-const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
-const RESTORE_ABOUT: &str = "Discard working-tree changes to tracked paths";
-const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
+const STAGE_ABOUT: &str = "Stage one or more paths (Lore: experimental)";
+const UNSTAGE_ABOUT: &str = "Unstage one or more paths (Lore: experimental)";
+const RESTORE_ABOUT: &str = "Discard working-tree changes to tracked paths (Lore: experimental)";
+const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree (Lore: experimental)";
 const MERGE_ABOUT: &str = "Start, continue or abort a merge";
 const RESET_ABOUT: &str = "Reset a branch to a commit, or reset paths in the index";
 const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
@@ -959,7 +959,7 @@ where
         }
         _ => None,
     };
-    if let Some(output) = lore::run(&command, global)? {
+    if let Some(output) = on_heap(|| lore::run(&command, global)).await? {
         return Ok(output);
     }
     let target = match on_heap(|| Target::open_leased(global, lease)).await {

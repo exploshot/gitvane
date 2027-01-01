@@ -17,7 +17,7 @@ use texts::Text;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
-const COMMAND: &str = "commit";
+pub(super) const COMMAND: &str = "commit";
 const HEAD: &str = "HEAD";
 const WORKING_COPY: &str = "@";
 const MESSAGE_HELP: &str =
@@ -43,7 +43,8 @@ const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";
 const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
 pub(super) const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
 pub(super) const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
-const MESSAGE_REQUIRED: &str = "--message is required unless --amend or --suggest is given";
+pub(super) const MESSAGE_REQUIRED: &str =
+    "--message is required unless --amend or --suggest is given";
 const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; a person must confirm it in a terminal before it is committed, --yes never does. Never offered to agents";
 const SUGGEST_HINT_HELP: &str = "Typed text to guide the suggestion; requires --suggest";
 const SUGGEST_AGAIN_HELP: &str = "Ask again, shorter or with more detail; requires --suggest";

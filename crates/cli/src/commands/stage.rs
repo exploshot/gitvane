@@ -15,10 +15,11 @@ use workspace_runtime::hunk_id::{parse_hunk_id, resolve_refreshed_selection, res
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
-const STAGE_COMMAND: &str = "stage";
-const UNSTAGE_COMMAND: &str = "unstage";
-const RESTORE_COMMAND: &str = "restore";
-const RESTORE_CONFIRM_REQUIRED: &str = "restore discards working-tree changes and requires --yes";
+pub(super) const STAGE_COMMAND: &str = "stage";
+pub(super) const UNSTAGE_COMMAND: &str = "unstage";
+pub(super) const RESTORE_COMMAND: &str = "restore";
+pub(super) const RESTORE_CONFIRM_REQUIRED: &str =
+    "restore discards working-tree changes and requires --yes";
 const RESTORE_CONFIRM_HELP: &str = "Confirm discarding the working-tree changes";
 pub const RESTORE_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
 pub const PATH_HELP: &str = "File path relative to the current directory";
@@ -72,15 +73,15 @@ pub struct PathsArgs {
 }
 
 #[derive(Debug, serde::Serialize)]
-struct StageOutcome {
-    paths: Vec<String>,
+pub(super) struct StageOutcome {
+    pub(super) paths: Vec<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
-struct RestoreOutput {
-    paths: Vec<String>,
+pub(super) struct RestoreOutput {
+    pub(super) paths: Vec<String>,
     #[serde(flatten)]
-    discard: DiscardCaptureOutcome,
+    pub(super) discard: DiscardCaptureOutcome,
 }
 
 pub async fn stage(args: StageArgs, target: &Target) -> Result<Output, Failure> {

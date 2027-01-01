@@ -1,5 +1,6 @@
 use crate::jobs::{GitScheduler, MutationInterruption, named_job_for_request};
 use crate::local_review_quality::corruption_cause;
+use crate::lore_write::{self, LoreMutation};
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
 };
@@ -1182,6 +1183,10 @@ pub async fn execute_guarded_mutation(
     settings: GuardedMutationSettings,
 ) -> Result<MutationResult, Error> {
     let GuardedMutationSettings { environment, data_dir } = settings;
+    if let Some(lore) = scope.lore_repository(&path)? {
+        let mutation = LoreMutation { operation, job, data_dir, stop: None };
+        return lore_write::mutate(scheduler, lore, mutation, || Ok(())).await;
+    }
     let admission =
         admit_and_validate_scheduled_repository(Arc::clone(&scope), scheduler, &path).await?;
     execute_admitted_guarded_mutation(

@@ -58,7 +58,19 @@ pub fn get_commit_identity(
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<CommitIdentity>, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
-    let author = crate::caller_config::signature(&repo, environment, true);
+    commit_identity(crate::caller_config::signature(&repo, environment, true))
+}
+
+pub fn commit_identity_outside_repositories(
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<CommitIdentity>, Error> {
+    let config = crate::caller_config::load(None, environment)?;
+    commit_identity(crate::caller_config::configured_signature(&config, true))
+}
+
+fn commit_identity(
+    author: Result<git2::Signature<'static>, git2::Error>,
+) -> Result<Option<CommitIdentity>, Error> {
     let author = match author {
         Ok(author) => author,
         Err(error) if error.code() == ErrorCode::NotFound => {

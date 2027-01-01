@@ -11,6 +11,7 @@ use shared_errors::{Error, LoreRefusal};
 
 use crate::read::{Budget, too_large, unreadable};
 use crate::repository::Repository;
+pub use crate::repository::configured_author;
 use crate::revision::{FileNode, Files, State};
 use crate::store::{Hash, Id};
 

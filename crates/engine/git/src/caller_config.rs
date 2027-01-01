@@ -160,7 +160,13 @@ pub(crate) fn signature(
     if policy == GitEnvironmentPolicy::HonourCaller {
         return if author { repo.author_from_env() } else { repo.committer_from_env() };
     }
-    let config = repo.config()?;
+    configured_signature(&repo.config()?, author)
+}
+
+pub(crate) fn configured_signature(
+    config: &Config,
+    author: bool,
+) -> Result<git2::Signature<'static>, git2::Error> {
     let role = if author { "author" } else { "committer" };
     let field = |key: &str| match config.get_string(&format!("{role}.{key}")) {
         Err(error) if error.code() == ErrorCode::NotFound => {

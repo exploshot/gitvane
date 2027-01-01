@@ -11,6 +11,7 @@ pub enum LoreRefusal {
     Stopped,
     Failed,
     HelperUnavailable,
+    HelperNotInstalled,
 }
 
 impl std::fmt::Display for LoreRefusal {
@@ -29,6 +30,9 @@ impl std::fmt::Display for LoreRefusal {
             Self::Stopped => "the work on this Lore repository was stopped",
             Self::Failed => "Lore could not finish the work",
             Self::HelperUnavailable => "the Lore helper program of GitVane could not run",
+            Self::HelperNotInstalled => {
+                "the program GitVane uses to change Lore repositories is not installed"
+            }
         })
     }
 }

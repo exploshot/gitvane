@@ -35,6 +35,7 @@ use crate::jobs::{
 };
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::lfs_files::ask_for_left_files;
+use crate::lore_write::{self, LoreMutation};
 use crate::mutations::{
     AdmittedMutationRequest, GuardedMutationSettings, MutationAdmission, MutationChecks,
     MutationOperation, MutationResult, execute_checked_guarded_mutation, execute_guarded_mutation,
@@ -620,6 +621,16 @@ impl DashboardSession {
     where
         C: FnOnce() -> Result<()> + Send + 'static,
     {
+        if remote_endpoint(&path).is_none()
+            && let Some(lore) = self.scope.lore_repository(&path)?
+        {
+            let data_dir = crate::app_data::app_data_dir()?;
+            let mutation = LoreMutation { operation, job: None, data_dir, stop };
+            self.statuses.forget()?;
+            let outcome = lore_write::mutate(&self.scheduler, lore, mutation, before_effect).await;
+            self.statuses.forget()?;
+            return outcome;
+        }
         let admission = self.admit_local(&path).await?;
         let request = AdmittedMutationRequest {
             operation,

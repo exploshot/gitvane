@@ -1,14 +1,11 @@
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::OnceLock;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-
+use engine_shared::SidecarUnavailable;
 use git2::{ObjectType, Oid};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
@@ -41,10 +38,6 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(8);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const HELPER_NAME: &str = "gitvane-structural-helper";
 const HELPER_CURRENT_DIRECTORY: &str = "/";
-const HELPER_MISSING: &str = "missing";
-const HELPER_NOT_EXECUTABLE: &str = "not executable";
-const HELPER_EXECUTABLE_UNKNOWN: &str = "running executable is unavailable";
-const HELPER_ALREADY_CONFIGURED: &str = "running executable was already configured";
 const CLEANUP_KILL: &str = "kill";
 const CLEANUP_WAIT: &str = "wait";
 const CLEANUP_WRITER: &str = "join writer";
@@ -53,9 +46,6 @@ const CLEANUP_WORKERS: &str = "join workers";
 const HELPER_POLL: &str = "poll structural helper";
 const WORKER_PANICKED: &str = "worker thread panicked";
 const BOTH_WORKERS_PANICKED: &str = "writer and reader threads panicked";
-#[cfg(unix)]
-const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
-static HELPER_EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructuralResolution {
     Resolved(Vec<u8>),
@@ -233,55 +223,20 @@ pub fn cleanup_helper(
     join_helper_threads(writer, reader)
 }
 
-pub fn configure_helper_executable(executable: PathBuf) -> Result<()> {
-    let resolved = std::fs::canonicalize(&executable).map_err(|_| {
-        Error::StructuralHelperUnavailable { path: executable, reason: HELPER_EXECUTABLE_UNKNOWN }
-    })?;
-    HELPER_EXECUTABLE.set(resolved).map_err(|path| Error::StructuralHelperUnavailable {
-        path,
-        reason: HELPER_ALREADY_CONFIGURED,
-    })
+fn unavailable(helper: SidecarUnavailable) -> Error {
+    Error::StructuralHelperUnavailable { path: helper.path, reason: helper.reason }
 }
 
 fn helper_path() -> Result<PathBuf> {
-    let executable = match HELPER_EXECUTABLE.get() {
-        Some(path) => path.clone(),
-        None => std::env::current_exe().map_err(|_| Error::StructuralHelperUnavailable {
-            path: PathBuf::from(HELPER_NAME),
-            reason: HELPER_EXECUTABLE_UNKNOWN,
-        })?,
-    };
-    resolve_helper_path_for_executable(&executable)
+    engine_shared::sidecar(HELPER_NAME).map_err(unavailable)
 }
 
 pub fn resolve_helper_path_for_executable(executable: &Path) -> Result<PathBuf> {
-    if !executable.is_absolute() {
-        return Err(Error::StructuralHelperUnavailable {
-            path: executable.to_path_buf(),
-            reason: HELPER_EXECUTABLE_UNKNOWN,
-        });
-    }
-    let executable =
-        std::fs::canonicalize(executable).map_err(|_| Error::StructuralHelperUnavailable {
-            path: executable.to_path_buf(),
-            reason: HELPER_EXECUTABLE_UNKNOWN,
-        })?;
-    let parent = executable.parent().ok_or_else(|| Error::StructuralHelperUnavailable {
-        path: executable.to_path_buf(),
-        reason: HELPER_EXECUTABLE_UNKNOWN,
-    })?;
-    let path = parent.join(format!("{HELPER_NAME}{}", std::env::consts::EXE_SUFFIX));
-    let metadata = std::fs::symlink_metadata(&path).map_err(|_| {
-        Error::StructuralHelperUnavailable { path: path.clone(), reason: HELPER_MISSING }
-    })?;
-    if !metadata.is_file() {
-        return Err(Error::StructuralHelperUnavailable { path, reason: HELPER_MISSING });
-    }
-    #[cfg(unix)]
-    if metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK == 0 {
-        return Err(Error::StructuralHelperUnavailable { path, reason: HELPER_NOT_EXECUTABLE });
-    }
-    Ok(path)
+    engine_shared::sidecar_of(executable, HELPER_NAME).map_err(unavailable)
+}
+
+pub fn configure_helper_executable(executable: PathBuf) -> Result<()> {
+    engine_shared::configure_own_executable(executable).map_err(unavailable)
 }
 
 fn valid_path(path: &str) -> bool {

@@ -75,6 +75,7 @@ jj-lib = { version = "=0.48.0", default-features = false, features = ["git"] }
 pollster = "=1.0.3"
 engine-shared = { path = "crates/engine/shared" }
 engine-lore = { path = "crates/engine/lore" }
+engine-lore-wire = { path = "crates/engine/lore-wire" }
 gitvane-cli = { path = "crates/cli" }
 gitvane-core = { path = "crates/gitvane-core" }
 review-analysis = { path = "crates/review-analysis" }

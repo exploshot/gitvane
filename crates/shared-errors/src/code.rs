@@ -783,6 +783,7 @@ define_error_codes! {
     Error::Lore { refusal: LoreRefusal::Stopped, .. } => "lore_stopped", Refused,
     Error::Lore { refusal: LoreRefusal::Failed, .. } => "lore_failed", Internal,
     Error::Lore { refusal: LoreRefusal::HelperUnavailable, .. } => "lore_helper_unavailable", Internal,
+    Error::Lore { refusal: LoreRefusal::HelperNotInstalled, .. } => "lore_helper_not_installed", NotFound,
     Error::RepositoryForeignOwner { .. } => "repository_foreign_owner", Refused,
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,

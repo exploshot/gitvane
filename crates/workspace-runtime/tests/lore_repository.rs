@@ -4,18 +4,19 @@ mod fixture;
 use std::sync::Arc;
 
 use fixture::Fixture;
-use shared_errors::{Error, ForeignRepositoryKind};
+use shared_errors::{DiscardRejection, Error, ForeignRepositoryKind, LoreRefusal};
 use shared_types::{DiffTarget, GraphPageRequest};
 use workspace_runtime::graph_rows::GraphRows;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lore::LoreRepository;
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 #[tokio::test]
-async fn a_lore_repository_is_read_and_refuses_writes() {
+async fn a_lore_repository_is_read_and_is_no_git_repository() {
     let mut fixture = Fixture::new();
     let revision = fixture.revision(1, [0; 32], &[("a.txt", b"one\n".as_slice())]);
     fixture.commit(&revision);
@@ -88,4 +89,38 @@ fn a_merge_keeps_its_lanes_across_history_pages() {
     assert_eq!(rows.nodes()[0].parents.len(), 2);
     assert_eq!(rows.lane_count(), 2);
     assert_ne!(rows.lane_of(1), rows.lane_of(2));
+}
+
+#[tokio::test]
+async fn a_write_names_the_missing_helper_and_a_discard_asks_first() {
+    let mut fixture = Fixture::new();
+    let revision = fixture.revision(1, [0; 32], &[("a.txt", b"one\n".as_slice())]);
+    fixture.commit(&revision);
+    let path = fixture.root().canonicalize().unwrap();
+    let lore = LoreRepository::at(&path).unwrap();
+    let private = tempfile::tempdir().unwrap();
+    let write = |operation| lore.write(operation, private.path(), &|| false).unwrap_err();
+
+    let missing = write(MutationOperation::StageFile { path: "a.txt".to_owned() });
+    assert!(matches!(
+        missing,
+        Error::Lore { refusal: LoreRefusal::HelperNotInstalled, detail } if detail.contains("gitvane-lore")
+    ));
+    let discard = |confirm_without_backup| MutationOperation::RestorePaths {
+        paths: vec!["a.txt".to_owned()],
+        confirm_without_backup,
+        confirmed_unsaved_paths: Vec::new(),
+    };
+    assert!(matches!(
+        write(discard(false)),
+        Error::Discard { reason: DiscardRejection::SaveRequired { paths, .. } } if paths == ["a.txt"]
+    ));
+    assert!(matches!(
+        write(discard(true)),
+        Error::Lore { refusal: LoreRefusal::HelperNotInstalled, .. }
+    ));
+    assert!(matches!(
+        write(MutationOperation::DeleteDiscard { id: "one".to_owned() }),
+        Error::UnsupportedRepository { kind: ForeignRepositoryKind::Lore, .. }
+    ));
 }

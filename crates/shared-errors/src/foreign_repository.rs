@@ -8,9 +8,9 @@ impl ForeignRepositoryKind {
     pub(crate) fn refusal(self, path: &std::path::Path) -> String {
         let folder = path.display();
         match self {
-            Self::Lore => format!(
-                "'{folder}' is a {self} repository: GitVane only reads its history and files"
-            ),
+            Self::Lore => {
+                format!("'{folder}' is a {self} repository: GitVane cannot do this there yet")
+            }
             Self::Jujutsu => format!(
                 "'{folder}' is a {self} repository without Git storage beside it: GitVane reads \
                  a {self} repository only when it has a .git folder too"

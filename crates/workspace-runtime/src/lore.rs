@@ -83,6 +83,9 @@ impl LoreRepository {
             ReadOperation::InProgressOperations {} => {
                 Ok(ReadResult::InProgressOperations(Default::default()))
             }
+            ReadOperation::CommitIdentity {} => self
+                .author(engine_git::GitEnvironmentPolicy::ScrubInherited)
+                .map(ReadResult::CommitIdentity),
             ReadOperation::Diff { target } => self.diff(target, checkpoint).map(ReadResult::Diff),
             ReadOperation::DiffFiles { target, .. } => {
                 self.summaries(target, checkpoint).map(ReadResult::DiffFiles)

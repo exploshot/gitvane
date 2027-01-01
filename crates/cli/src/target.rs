@@ -1433,14 +1433,7 @@ impl Local {
     }
 
     fn path_argument_from(&self, directory: &Path, value: &str) -> Result<String, Failure> {
-        let supplied = Path::new(value);
-        let absolute =
-            if supplied.is_absolute() { supplied.to_path_buf() } else { directory.join(supplied) };
-        let canonical = canonicalize_argument_path(&absolute)?;
-        let relative = canonical.strip_prefix(&self.path).map_err(|_| {
-            Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
-        })?;
-        owned_path_string(relative)
+        path_inside(&self.path, directory, value)
     }
 
     fn subproject_path_argument(&self, value: &str) -> Result<String, Failure> {
@@ -1840,6 +1833,17 @@ fn path_argument_failure(name: &str, path: PathBuf, error: &std::io::Error) -> F
     }
     Error::Repo { operation: PATH_ARGUMENT_OPERATION, path: Some(path), detail: error.to_string() }
         .into()
+}
+
+pub(crate) fn path_inside(root: &Path, directory: &Path, value: &str) -> Result<String, Failure> {
+    let supplied = Path::new(value);
+    let absolute =
+        if supplied.is_absolute() { supplied.to_path_buf() } else { directory.join(supplied) };
+    let canonical = canonicalize_argument_path(&absolute)?;
+    let relative = canonical.strip_prefix(root).map_err(|_| {
+        Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
+    })?;
+    owned_path_string(relative)
 }
 
 fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {

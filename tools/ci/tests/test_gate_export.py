@@ -104,7 +104,8 @@ class GateExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             destination, artifact = self.published_artifact(root)
-            command = self.supervised_export_command(root, destination, STALLED)
+            command = self.supervised_export_command(root, destination, STALLED,
+                                                     supervisor_silence_seconds=str(PROCESS_START_SECONDS))
             result = subprocess.run(command, cwd=root, capture_output=True, text=True,
                                     timeout=PROCESS_START_SECONDS, check=False)
             self.assertNotEqual(result.returncode, 0)

@@ -48,7 +48,7 @@ jobs:
           - parts: lore-helper-linux
             platform: linux/amd64
           - parts: lore-helper-macos
-            platform: linux/amd64
+            platform: linux/arm64
     timeout-minutes: 30
     environment: ci
     env: &part-env

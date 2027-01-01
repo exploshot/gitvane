@@ -8,7 +8,6 @@ pub enum JujutsuRefusal {
     ForcedBranch,
     GitPaused,
     OtherIndex,
-    PruneWorkspaces,
     Published,
     StaleWorkingCopy,
     StartConflicted,
@@ -38,9 +37,6 @@ impl std::fmt::Display for JujutsuRefusal {
             }
             Self::OtherIndex => {
                 "another version of jj works on this repository; GitVane only reads it"
-            }
-            Self::PruneWorkspaces => {
-                "a Jujutsu repository is not pruned; remove each missing workspace itself"
             }
             Self::Published => "this commit is already published and stays as it is",
             Self::StaleWorkingCopy => {

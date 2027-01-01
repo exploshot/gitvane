@@ -124,7 +124,10 @@ impl JujutsuRepository {
         })
     }
 
-    async fn require_current(&self, locked: &dyn LockedWorkingCopy) -> Result<(), Error> {
+    pub(crate) async fn require_current(
+        &self,
+        locked: &dyn LockedWorkingCopy,
+    ) -> Result<(), Error> {
         let commit = self.working_copy_commit().await?;
         match WorkingCopyFreshness::check_stale(locked, &commit, &self.repo)
             .await

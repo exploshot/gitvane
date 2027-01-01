@@ -8,6 +8,7 @@ mod operations;
 mod places;
 mod read;
 mod references;
+mod removal;
 mod repository;
 mod rewrite;
 mod settings;
@@ -22,9 +23,10 @@ pub use comparison::{JujutsuChangedFile, JujutsuComparison, JujutsuFileContents,
 pub use history::{JujutsuHistory, JujutsuRevision, WORKING_COPY_REVISION};
 pub use operations::{JujutsuStep, JujutsuSteps};
 pub use references::JujutsuReference;
+pub use removal::JujutsuRemovalSteps;
 pub use repository::JujutsuRepository;
 pub use rewrite::{JujutsuPart, JujutsuRewrite, JujutsuSplit};
 pub use working_copy::JujutsuStatus;
-pub use workspaces::{JujutsuWorkspace, require_no_inner_repository};
+pub use workspaces::JujutsuWorkspace;
 
 pub type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;

@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use engine_git::{GitEnvironmentPolicy, WorktreePlacement};
-use engine_jujutsu::{Checkpoint, JujutsuRepository, JujutsuWorkspace, WORKING_COPY_REVISION};
+use engine_jujutsu::{
+    Checkpoint, JujutsuRemovalSteps, JujutsuRepository, JujutsuWorkspace, WORKING_COPY_REVISION,
+};
 use shared_errors::{Error, JujutsuRefusal, WorktreeAddRefusal};
 use shared_types::{
     CheckoutOutcome, RepositoryStatus, Worktree, WorktreeState, WorktreeUnavailableReason,
@@ -13,7 +15,7 @@ use crate::mutations::{MutationOperation, MutationResult};
 use crate::repository_scope::RepositoryAdmission;
 
 const GITLINK: &str = ".git";
-const REMOVE_OPERATION: &str = "remove workspace";
+const NAMED: &str = ", ";
 
 struct NewWorkspace<'a> {
     name: &'a str,
@@ -99,11 +101,16 @@ pub(super) fn write(
         MutationOperation::AddWorktreeFromStart { force_branch: true, branch_name, .. } => {
             return Err(refusal(JujutsuRefusal::ForcedBranch, branch_name));
         }
-        MutationOperation::PruneWorktrees { .. } => {
-            return Err(refusal(JujutsuRefusal::PruneWorkspaces, WORKING_COPY_REVISION));
+        MutationOperation::PruneWorktrees { abandon_cleanup: None } => {
+            target.open()?.restore_removals()?;
+            let main = repository_str(admission)?;
+            MutationResult::PruneWorktrees(engine_git::prune_worktrees(main)?)
         }
         MutationOperation::Checkout { request } if request.target == WORKING_COPY_REVISION => {
-            let updated = target.open()?.update_stale(checkpoint)?;
+            let repository = target.open()?;
+            let conflicted = !repository.is_one_plain_change()?;
+            require_nothing_staged(repository_str(admission)?, conflicted)?;
+            let updated = repository.update_stale(checkpoint)?;
             MutationResult::Checkout(CheckoutOutcome {
                 head_oid: Some(updated.working_copy),
                 branch_name: None,
@@ -165,35 +172,45 @@ impl Target<'_> {
     }
 
     fn remove(&self, folder: &Path, removal: Removal) -> Result<WorktreeState, Error> {
-        let workspace = self.open()?.removable_workspace(folder)?;
+        let main = repository_str(self.admission)?;
+        let repository = self.open()?;
+        let Some(workspace) = repository.removable_workspace(folder)? else {
+            let folder = path_of(folder)?;
+            return match removal {
+                Removal::Folder => take_back(main, folder),
+                Removal::Registration => {
+                    Err(Error::WorktreeNotAWorkingTree { worktree_path: folder.to_owned() })
+                }
+            };
+        };
         let path = path_of(&workspace.path)?.to_owned();
-        let present = workspace
-            .path
-            .try_exists()
-            .map_err(|error| refusal(JujutsuRefusal::Unreadable, &error.to_string()))?;
-        let delete = present && removal == Removal::Folder;
-        let mut staged = None;
-        if delete {
-            self.open_at(&workspace.path)?.record_changes(self.checkpoint)?;
-        }
-        if delete && workspace.path.join(GITLINK).is_file() || !present {
-            let main = repository_str(self.admission)?;
-            match engine_git::stage_recorded_worktree_removal(main, &path, &mut staged) {
-                Ok(_) => {}
-                Err(Error::WorktreeNotAWorkingTree { .. }) if !present => {}
-                Err(error) => return Err(error),
-            }
-        } else if delete {
-            engine_jujutsu::require_no_inner_repository(&workspace.path)?;
-        }
-        self.open()?.forget_workspace(&workspace.name, self.checkpoint)?;
-        match staged {
-            Some(staged) => staged.delete()?,
-            None if delete => std::fs::remove_dir_all(&workspace.path).map_err(|error| {
-                let detail = format!("{path}: {error}");
-                Error::Worktree { operation: REMOVE_OPERATION, detail }
-            })?,
-            None => {}
+        let absolute = workspace.path.is_absolute();
+        let present = absolute
+            && workspace
+                .path
+                .try_exists()
+                .map_err(|error| refusal(JujutsuRefusal::Unreadable, &error.to_string()))?;
+        if present && removal == Removal::Folder {
+            let require = |conflicted: bool| -> Result<(), Error> {
+                engine_git::require_removable_registration(main, &path)?;
+                if workspace.path.join(GITLINK).is_file() {
+                    require_nothing_staged(&path, conflicted)?;
+                }
+                Ok(())
+            };
+            let dropped = || unregister(main, &path);
+            let steps = JujutsuRemovalSteps {
+                require: &require,
+                unregister: &dropped,
+                checkpoint: self.checkpoint,
+            };
+            repository.remove_workspace(self.open_at(&workspace.path)?, &workspace, &steps)?;
+        } else if absolute && !present {
+            engine_git::require_removable_registration(main, &path)?;
+            repository.forget_workspace(&workspace.name, self.checkpoint)?;
+            unregister(main, &path)?;
+        } else {
+            repository.forget_workspace(&workspace.name, self.checkpoint)?;
         }
         let worktree = worktree_of(workspace)?;
         Ok(WorktreeState {
@@ -213,17 +230,32 @@ impl Target<'_> {
     }
 }
 
+fn require_nothing_staged(folder: &str, conflicted: bool) -> Result<(), Error> {
+    let staged = engine_git::staged_only_paths(folder, conflicted)?;
+    if staged.is_empty() {
+        return Ok(());
+    }
+    Err(refusal(JujutsuRefusal::Unrecorded, &staged.join(NAMED)))
+}
+
+fn unregister(main: &str, folder: &str) -> Result<(), Error> {
+    match take_back(main, folder) {
+        Ok(_) | Err(Error::WorktreeNotAWorkingTree { .. }) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 fn refusal(refusal: JujutsuRefusal, detail: &str) -> Error {
     Error::Jujutsu { refusal, detail: detail.to_owned() }
 }
 
-fn take_back(main: &str, folder: &str) -> Result<(), Error> {
+fn take_back(main: &str, folder: &str) -> Result<WorktreeState, Error> {
     let mut staged = None;
-    engine_git::stage_worktree_removal(main, folder, 0, None, &mut staged)?;
-    match staged {
-        Some(removal) => removal.delete(),
-        None => Ok(()),
+    let state = engine_git::stage_worktree_removal(main, folder, 0, None, &mut staged)?;
+    if let Some(removal) = staged {
+        removal.delete()?;
     }
+    Ok(state)
 }
 
 pub(super) fn listed(repository: &JujutsuRepository) -> Result<Vec<Worktree>, Error> {
@@ -231,7 +263,11 @@ pub(super) fn listed(repository: &JujutsuRepository) -> Result<Vec<Worktree>, Er
 }
 
 fn worktree_of(workspace: JujutsuWorkspace) -> Result<Worktree, Error> {
-    let unavailable_reason = match workspace.path.try_exists() {
+    let found = match workspace.path.is_absolute() {
+        true => workspace.path.try_exists(),
+        false => Ok(false),
+    };
+    let unavailable_reason = match found {
         Ok(true) => None,
         Ok(false) => Some(WorktreeUnavailableReason::Missing),
         Err(_) => Some(WorktreeUnavailableReason::PermissionDenied),

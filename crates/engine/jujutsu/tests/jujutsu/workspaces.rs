@@ -1,7 +1,8 @@
+use std::cell::Cell;
 use std::path::Path;
 
 use crate::fixture::Fixture;
-use engine_jujutsu::{JujutsuChange, JujutsuRepository};
+use engine_jujutsu::{Checkpoint, JujutsuChange, JujutsuRemovalSteps, JujutsuRepository};
 use jj_lib::object_id::ObjectId as _;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::CommitIdentity;
@@ -101,4 +102,65 @@ fn a_folder_that_is_behind_is_brought_up_to_date_without_losing_a_byte() {
     assert_eq!(kept.as_deref(), Some(b"unsaved\n".as_slice()));
     let again = writable(root).update_stale(&|| Ok(())).unwrap();
     assert_eq!(again.operation, updated.operation);
+}
+
+fn remove(root: &Path, folder: &Path, checkpoint: Checkpoint<'_>) -> Result<(), Error> {
+    let repository = writable(root);
+    let workspace = repository.removable_workspace(folder)?.unwrap();
+    let steps = JujutsuRemovalSteps { require: &|_| Ok(()), unregister: &|| Ok(()), checkpoint };
+    repository.remove_workspace(writable(folder), &workspace, &steps)
+}
+
+fn unrecorded(removed: Result<(), Error>, named: &str) {
+    assert!(matches!(
+        removed,
+        Err(Error::Jujutsu { refusal: JujutsuRefusal::Unrecorded, detail }) if detail.contains(named)
+    ));
+}
+
+#[test]
+fn a_workspace_folder_stays_unless_all_of_it_is_recorded_and_forgotten() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let second = elsewhere.path().canonicalize().unwrap().join(SECOND);
+    let root = fixture.root();
+    writable(root).add_workspace(SECOND, &second, &first.id().hex(), None, &|| Ok(())).unwrap();
+
+    std::fs::create_dir(second.join(".git")).unwrap();
+    unrecorded(remove(root, &second, &|| Ok(())), ".git");
+    std::fs::remove_dir(second.join(".git")).unwrap();
+
+    std::fs::create_dir_all(second.join("inner/.jj")).unwrap();
+    unrecorded(remove(root, &second, &|| Ok(())), "inner");
+    std::fs::remove_dir_all(second.join("inner")).unwrap();
+
+    let late = elsewhere.path().canonicalize().unwrap().join("second.gitvane-removing/late");
+    let written = remove(root, &second, &|| {
+        if !second.exists() {
+            std::fs::write(&late, "late\n").unwrap();
+        }
+        Ok(())
+    });
+    unrecorded(written, "late");
+    assert_eq!(read(&second, "late"), "late\n");
+
+    let calls = Cell::new(0);
+    let failed = remove(root, &second, &|| {
+        if !second.exists() {
+            calls.set(calls.get() + 1);
+        }
+        match calls.get() {
+            2 => Err(Error::JujutsuRepository),
+            _ => Ok(()),
+        }
+    });
+    assert!(matches!(failed, Err(Error::JujutsuRepository)));
+    assert_eq!(read(&second, NOTE), "one\n");
+    assert_eq!(open(root).workspaces().unwrap().len(), 2);
+
+    remove(root, &second, &|| Ok(())).unwrap();
+    assert!(!second.exists());
+    assert_eq!(open(root).workspaces().unwrap().len(), 1);
 }

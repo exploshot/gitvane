@@ -4,7 +4,6 @@ use crate::external_filter::filtered_statuses;
 enum LocalChanges<'a> {
     Backup(Option<&'a [String]>),
     Drop,
-    Recorded,
 }
 
 pub(crate) fn remove_worktree(
@@ -41,18 +40,60 @@ pub fn stage_worktree_removal(
     )
 }
 
-pub fn stage_recorded_worktree_removal(
-    repo_path: &str,
-    worktree_path: &str,
-    staged: &mut Option<StagedWorktreeRemoval>,
-) -> Result<WorktreeState, Error> {
-    let changes = LocalChanges::Recorded;
-    remove_worktree_internal(repo_path, worktree_path, 0, false, None, None, changes).map(
-        |removed| {
-            *staged = removed.staged;
-            removed.state
-        },
-    )
+pub fn require_removable_registration(repo_path: &str, folder: &str) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    let path = Path::new(folder);
+    let linked = removal_file_type(&path.join(GITLINK_FILE))?.is_some();
+    let found = require_linked_worktree(&repo, path, REMOVE_OPERATION, MAIN_WORKTREE_NOT_REMOVABLE)
+        .map_err(|error| not_a_working_tree_if_unmatched(error, folder));
+    let worktree = match found {
+        Ok(worktree) => worktree,
+        Err(Error::WorktreeNotAWorkingTree { .. }) if !linked => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let locked = worktree.is_locked().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    if !matches!(locked, WorktreeLockStatus::Unlocked) {
+        return Err(Error::WorktreeRemoveLocked { worktree_path: folder.to_owned() });
+    }
+    let name = worktree
+        .name()
+        .map_err(|error| git_err(REMOVE_OPERATION, error))?
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    if linked && !worktree_links_match(&admin, path)? {
+        return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
+    }
+    if admin_modules_present(&admin)? {
+        return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
+    }
+    Ok(())
+}
+
+pub fn staged_only_paths(folder: &str, keeps_conflicts: bool) -> Result<Vec<String>, Error> {
+    let repo = open_repository(folder)?;
+    let index = repo.index().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    let mut options = StatusOptions::new();
+    options.include_untracked(false).update_index(false);
+    let staged = GitStatus::INDEX_NEW | GitStatus::INDEX_MODIFIED | GitStatus::INDEX_TYPECHANGE;
+    let edited = GitStatus::WT_MODIFIED | GitStatus::WT_DELETED | GitStatus::WT_TYPECHANGE;
+    let mut paths = Vec::new();
+    for entry in filtered_statuses(&repo, REMOVE_OPERATION, &mut options)?.iter() {
+        let status = entry.status();
+        let path = entry.path().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+        let only_staged = if status.is_conflicted() {
+            !keeps_conflicts
+        } else {
+            status.intersects(staged)
+                && status.intersects(edited)
+                && !index
+                    .get_path(Path::new(path), 0)
+                    .is_some_and(|entry| crate::commit::is_intent_to_add(&entry))
+        };
+        if only_staged {
+            paths.push(path.to_owned());
+        }
+    }
+    Ok(paths)
 }
 
 pub(crate) fn remove_named_worktree(
@@ -444,7 +485,7 @@ fn remove_worktree_internal(
                 &format!("{NESTED_REPOSITORY_BLOCKER}: {}: {block}", checkout.display()),
             ));
         }
-        if modified + untracked > 0 && !matches!(changes, LocalChanges::Recorded) {
+        if modified + untracked > 0 {
             return Err(Error::WorktreeRemoveDirtyCounts {
                 worktree_path: worktree_path.to_string(),
                 modified,

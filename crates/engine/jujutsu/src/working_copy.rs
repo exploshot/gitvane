@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use futures_util::StreamExt as _;
+use jj_lib::gitignore::GitIgnoreFile;
 use jj_lib::matchers::NothingMatcher;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
@@ -12,13 +14,18 @@ use shared_types::{DiffFileStatus, RepositoryStatus, StatusEntry, WorkingTreeSta
 
 use crate::comparison::{JujutsuChangedFile, JujutsuComparison};
 use crate::read::{contained, unreadable};
-use crate::settings::new_files;
+use crate::settings::{NewFiles, new_files};
 use crate::{Checkpoint, JujutsuRepository};
 
 #[derive(Clone, Debug)]
 pub struct JujutsuStatus {
     pub status: RepositoryStatus,
     pub stale: bool,
+}
+
+pub(crate) struct SnapshotRules {
+    new: NewFiles,
+    ignores: Arc<GitIgnoreFile>,
 }
 
 pub(crate) struct WorkingFiles {
@@ -76,10 +83,25 @@ impl JujutsuRepository {
         &self,
         locked: &mut dyn LockedWorkingCopy,
     ) -> Result<(MergedTree, SnapshotStats), Error> {
-        let new = new_files(self.workspace.workspace_root(), self.repo.settings())?;
+        self.snapshot_by(locked, &self.snapshot_rules()?).await
+    }
+
+    pub(crate) fn snapshot_rules(&self) -> Result<SnapshotRules, Error> {
+        Ok(SnapshotRules {
+            new: new_files(self.workspace.workspace_root(), self.repo.settings())?,
+            ignores: self.ignores()?,
+        })
+    }
+
+    pub(crate) async fn snapshot_by(
+        &self,
+        locked: &mut dyn LockedWorkingCopy,
+        rules: &SnapshotRules,
+    ) -> Result<(MergedTree, SnapshotStats), Error> {
+        let SnapshotRules { new, ignores } = rules;
         locked
             .snapshot(&SnapshotOptions {
-                base_ignores: self.ignores()?,
+                base_ignores: ignores.clone(),
                 progress: None,
                 start_tracking_matcher: new.tracked.as_ref(),
                 force_tracking_matcher: &NothingMatcher,

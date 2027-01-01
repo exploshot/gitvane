@@ -772,7 +772,6 @@ define_error_codes! {
     Error::Jujutsu { refusal: JujutsuRefusal::ForcedBranch, .. } => "jujutsu_forced_branch", Refused,
     Error::Jujutsu { refusal: JujutsuRefusal::GitPaused, .. } => "jujutsu_git_paused", Refused,
     Error::Jujutsu { refusal: JujutsuRefusal::OtherIndex, .. } => "jujutsu_other_index", Refused,
-    Error::Jujutsu { refusal: JujutsuRefusal::PruneWorkspaces, .. } => "jujutsu_prune_workspaces", Refused,
     Error::Jujutsu { refusal: JujutsuRefusal::Published, .. } => "jujutsu_published", Refused,
     Error::Jujutsu { refusal: JujutsuRefusal::StaleWorkingCopy, .. } => "jujutsu_stale_working_copy", Refused,
     Error::Jujutsu { refusal: JujutsuRefusal::StartConflicted, .. } => "jujutsu_start_conflicted", Refused,

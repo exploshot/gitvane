@@ -30,8 +30,9 @@ use recovery::{
 
 pub use removal::{
     preview_worktree_removal_with_branch, remove_worktree_registration,
-    remove_worktree_with_branch, set_worktree_lock, settle_staged_worktree_removal,
-    stage_recorded_worktree_removal, stage_worktree_removal, stage_worktree_removal_with_branch,
+    remove_worktree_with_branch, require_removable_registration, set_worktree_lock,
+    settle_staged_worktree_removal, stage_worktree_removal, stage_worktree_removal_with_branch,
+    staged_only_paths,
 };
 
 pub(crate) use removal::{

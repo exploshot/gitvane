@@ -788,7 +788,6 @@ jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioni
 jujutsu-forced-branch = In einem Jujutsu-Repository wird kein vorhandener Branch verschoben.
 jujutsu-git-paused = Git steckt hier mitten in einer Aktion. Schließe sie zuerst mit Git ab oder brich sie ab.
 jujutsu-other-index = Mit diesem Repository arbeitet eine andere jj-Version. GitVane liest es nur.
-jujutsu-prune-workspaces = Ein Jujutsu-Repository wird nicht bereinigt. Entferne jeden fehlenden Arbeitsbereich einzeln.
 jujutsu-published = Dieser Commit ist schon veröffentlicht und bleibt, wie er ist.
 jujutsu-stale-working-copy = Der Ordner hängt hinter dem Repository zurück. Bring ihn zuerst auf den neuen Stand.
 jujutsu-start-conflicted = Der Start-Commit hat Konflikte. Löse sie zuerst.

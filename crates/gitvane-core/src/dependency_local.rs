@@ -1066,7 +1066,7 @@ pub async fn compare_inventories<R, F>(
     read: &R,
     state: &Arc<store::SqlStore>,
     directory: &Path,
-    cache: &store::StoreHandle,
+    cache: Option<Arc<store::StoreHandle>>,
     base: String,
     head: String,
 ) -> Result<DependencyCompareOutcome>
@@ -1090,9 +1090,9 @@ where
             withhold_unread(&mut base.direct, |row| &row.identity, &head.direct, &head.notices);
             let nodes = &mut base.inventory.nodes;
             withhold_unread(nodes, |node| &node.identity, &head.direct, &head.notices);
-            if online_scan_available(&settings) {
-                fill_cached_licenses(cache, &mut base.inventory, &base.direct)?;
-                fill_cached_licenses(cache, &mut head.inventory, &head.direct)?;
+            if let Some(cache) = cache.filter(|_| online_scan_available(&settings)) {
+                fill_cached_licenses(&cache, &mut base.inventory, &base.direct)?;
+                fill_cached_licenses(&cache, &mut head.inventory, &head.direct)?;
             }
             let incomplete = base.incomplete.or(head.incomplete);
             let mut diff = diff_inventories(

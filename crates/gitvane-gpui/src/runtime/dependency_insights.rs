@@ -213,12 +213,11 @@ impl RepositoryRuntime {
         head: String,
     ) -> RuntimeFuture<DependencyCompareOutcome> {
         let source = self.dependency_source();
-        let session = Arc::clone(&self.session);
-        self.on_providers(move |providers| async move {
+        let cache = self.providers.as_ref().map(|providers| Arc::clone(&providers.cache));
+        self.on_session(move |session| async move {
             let source = source?;
-            let cache = providers?.cache;
             let read = |operation| session.load(path.clone(), operation);
-            compare_inventories(&read, &source.store, &source.directory, &cache, base, head).await
+            compare_inventories(&read, &source.store, &source.directory, cache, base, head).await
         })
     }
 

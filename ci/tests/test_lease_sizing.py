@@ -293,14 +293,13 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIn('await runCargo(() => shard.stdout())', shards)
         self.assertIn('await runCargo(() => serialContainer.stdout())', shards)
 
-    def test_clippy_beside_macos_ends_with_the_full_workspace_lint(self):
+    def test_clippy_beside_macos_lints_the_workspace_in_one_feature_set(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         body = method_body(source, 'verifyBody')
-        self.assertIn('await macosClippySettled\n      return beside.withExec(CLIPPY_ALL_TARGETS).stdout()', body)
-        self.assertIn('clippyProduction(lint).withExec(CLIPPY_BESIDE_MACOS).sync()', body)
-        self.assertIn('.finally(settleMacosClippy)', body)
+        self.assertIn('const clippyLane = (): Promise<string> => runLint(clippy)', body)
+        self.assertIn('clippyProduction(lint.withExec(CLIPPY_ALL_TARGETS))', body)
         self.assertIn('sizeRustcTokens(capacity, sizing, SIDE_BY_SIDE_CARGO_PROCESSES)', body)
-        self.assertIn("'--exclude', 'gitvane-gpui'", source)
+        self.assertNotIn("'--exclude'", source)
 
     def test_full_check_builds_the_guest_pins_beside_the_volume_chain(self):
         source = (ROOT / 'ci/src/index.ts').read_text()

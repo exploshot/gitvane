@@ -194,8 +194,6 @@ const EXCLUSIVE_CARGO_VOLUMES = [CARGO_SHARDED_TEST_VOLUME, MACOS_RELEASE_VOLUME
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
 const CLIPPY_ALL_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS]
-// gitvane-gpui holds the heavy rustc lock, so its lint waits for macOS Clippy
-const CLIPPY_BESIDE_MACOS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', 'gitvane-gpui', '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS]
 const SIDE_BY_SIDE_LINTS = 2
 const SIDE_BY_SIDE_CARGO_PROCESSES = 3
 const EXECUTED_DIRECTORY = '/tmp/executed'
@@ -1624,8 +1622,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const sharesTokens = rustcTokens !== undefined
     const runCargo = limitConcurrency(sizing.cargoConcurrency)
     const runLint = sharesTokens ? limitConcurrency(sideBySideTokens === undefined ? 1 : SIDE_BY_SIDE_LINTS) : runCargo
-    let settleMacosClippy = (): void => {}
-    const macosClippySettled = new Promise<void>(resolve => { settleMacosClippy = resolve })
     const runPackageTests = sharesTokens ? limitConcurrency(1) : runCargo
     const shardConcurrency = sharesTokens ? SHARED_GATE_TEST_SHARDS : sizing.cargoConcurrency
     const runShards = sharesTokens ? limitConcurrency(shardConcurrency) : runCargo
@@ -1641,12 +1637,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST]))
       .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
     const clippy = (): Promise<string> => (outside ? clippyPackages(lint, laneGates.map(gate => gate.packageName)) : clippyProduction(lint.withExec(CLIPPY_ALL_TARGETS))).stdout()
-    const clippyBesideMacos = async (): Promise<string> => {
-      const beside = await clippyProduction(lint).withExec(CLIPPY_BESIDE_MACOS).sync()
-      await macosClippySettled
-      return beside.withExec(CLIPPY_ALL_TARGETS).stdout()
-    }
-    const clippyLane = (): Promise<string> => runLint(sideBySideTokens === undefined ? clippy : clippyBesideMacos)
+    const clippyLane = (): Promise<string> => runLint(clippy)
     const workspaceRust = (): Promise<string> => prepared.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
       .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
       .withExec(PRODUCTION_BINARIES_BUILD)
@@ -1717,7 +1708,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
     const macosClippyRunner = macosSdk === undefined
       ? undefined
-      : () => this.macosClippy(source, macosSdk, runId, sizing.cargoJobs, rustcTokens).finally(settleMacosClippy)
+      : () => this.macosClippy(source, macosSdk, runId, sizing.cargoJobs, rustcTokens)
     const timedTasks = (tasks: Array<{ name: string; run: () => Promise<string> }>) => tasks.map(({ name, run }) => ({ name, run: async () => {
       const started = Date.now()
       try {

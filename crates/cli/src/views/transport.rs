@@ -84,13 +84,13 @@ pub fn push(outcome: &PushOutcome) -> String {
         remote_oid,
     ];
     let headers = [
-        copy::COMMON_REMOTE.as_str(),
-        copy::COMMON_BRANCH.as_str(),
+        copy::COMMON_REMOTE_HEADER.as_str(),
+        copy::COMMON_BRANCH_HEADER.as_str(),
         copy::TRANSPORT_HEADER_LOCAL.as_str(),
         copy::TRANSPORT_HEADER_OLD_REMOTE_OID.as_str(),
         copy::TRANSPORT_HEADER_REMOTE_OID.as_str(),
     ];
-    let table = render_table(&copy::TRANSPORT_PUSHED, headers, vec![row]);
+    let table = render_table(&copy::COMMON_PUSHED, headers, vec![row]);
     format!("{table}{}", warnings(&outcome.warnings))
 }
 

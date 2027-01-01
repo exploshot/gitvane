@@ -164,4 +164,3 @@ author-mannequin = Platzhalter
 review-find-of-more = { $position } von { $total }+
 review-find-results-more = { $total }+ Treffer
 full-size-title = Diagramm
-review-agent-lookup-failed = Nur in deinen Nachrichten gespeichert; die Suche nach dem Agent ist fehlgeschlagen: { $error }

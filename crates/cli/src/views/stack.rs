@@ -30,7 +30,7 @@ pub fn overlaps(report: &WorktreeOverlapReport) -> String {
         [
             copy::STACK_HEADER_LEFT.as_str(),
             copy::STACK_HEADER_RIGHT.as_str(),
-            copy::COMMON_PATH.as_str(),
+            copy::COMMON_PATH_HEADER.as_str(),
         ],
         rows,
     );
@@ -62,7 +62,7 @@ pub fn overlaps(report: &WorktreeOverlapReport) -> String {
             &copy::STACK_OVERLAPS_TRUNCATED,
             [
                 copy::COMMON_WORKTREE.as_str(),
-                copy::COMMON_FILES.as_str(),
+                copy::COMMON_FILES_HEADER.as_str(),
                 copy::STACK_HEADER_PATHS.as_str(),
             ],
             truncated,
@@ -87,10 +87,10 @@ pub fn list(stacks: &[Stack]) -> String {
         })
         .collect();
     render_table(
-        &copy::STACK_LIST_TITLE,
+        &copy::COMMON_STACKS,
         [
-            copy::COMMON_NAME.as_str(),
-            copy::COMMON_ID.as_str(),
+            copy::COMMON_NAME_HEADER.as_str(),
+            copy::COMMON_ID_2.as_str(),
             copy::STACK_HEADER_TRUNK.as_str(),
             copy::STACK_HEADER_NODES.as_str(),
         ],
@@ -122,7 +122,7 @@ pub fn list_candidates(candidates: &[shared_types::StackDiscoveryCandidate]) -> 
     render_table(
         &copy::STACK_CANDIDATES_TITLE,
         [
-            copy::COMMON_ID.as_str(),
+            copy::COMMON_ID_2.as_str(),
             copy::STACK_HEADER_TRUNK.as_str(),
             copy::STACK_HEADER_NODES.as_str(),
             copy::STACK_HEADER_OVERLAPS.as_str(),
@@ -202,7 +202,11 @@ pub fn show(stack: &Stack) -> String {
             [sanitize(&node.branch_name), sanitize(&node.tip_oid)]
         })
         .collect();
-    render_table(&title, [copy::COMMON_BRANCH.as_str(), copy::STACK_HEADER_TIP.as_str()], rows)
+    render_table(
+        &title,
+        [copy::COMMON_BRANCH_HEADER.as_str(), copy::STACK_HEADER_TIP.as_str()],
+        rows,
+    )
 }
 
 pub fn stale_lines(stale_tips: &[StaleTip]) -> String {
@@ -243,10 +247,10 @@ pub fn plan(draft: Option<&StackPlanDraft>) -> String {
     render_table(
         &plan_title(draft),
         [
-            copy::COMMON_ID.as_str(),
-            copy::COMMON_BRANCH.as_str(),
+            copy::COMMON_ID_2.as_str(),
+            copy::COMMON_BRANCH_HEADER.as_str(),
             copy::STACK_HEADER_TITLE.as_str(),
-            copy::COMMON_SOURCE.as_str(),
+            copy::COMMON_SOURCE_HEADER.as_str(),
         ],
         rows,
     )
@@ -275,10 +279,10 @@ pub fn plan_show(
     let mut text = render_table(
         &plan_title(draft),
         [
-            copy::COMMON_ID.as_str(),
-            copy::COMMON_BRANCH.as_str(),
+            copy::COMMON_ID_2.as_str(),
+            copy::COMMON_BRANCH_HEADER.as_str(),
             copy::STACK_HEADER_TITLE.as_str(),
-            copy::COMMON_SOURCE.as_str(),
+            copy::COMMON_SOURCE_HEADER.as_str(),
             copy::STACK_HEADER_BASE.as_str(),
         ],
         rows,
@@ -314,7 +318,7 @@ fn plan_source(source: &StackPlanLayerSource) -> String {
             copy::stack_plan_source_existing(sanitize(branch))
         }
         StackPlanLayerSource::Commits { oids } => copy::stack_plan_source_commits(oids.len()),
-        StackPlanLayerSource::Empty => copy::STACK_PLAN_SOURCE_EMPTY.to_owned(),
+        StackPlanLayerSource::Empty => copy::STACK_PLAN_SOURCE_EMPTY_LINE.to_owned(),
     }
 }
 
@@ -338,9 +342,9 @@ pub fn bind_provider_preview(preview: &StackProviderBindPreview, token: &str) ->
         render_table(
             &copy::STACK_BINDINGS_TITLE,
             [
-                copy::COMMON_BRANCH.as_str(),
+                copy::COMMON_BRANCH_HEADER.as_str(),
                 copy::STACK_HEADER_PR.as_str(),
-                copy::COMMON_STATE.as_str()
+                copy::COMMON_STATE_HEADER.as_str()
             ],
             rows
         ),
@@ -380,7 +384,7 @@ fn current_topology(edges: &[StackPreviewEdge]) -> String {
         .map(|edge| {
             let tip = match &edge.child_oid {
                 Some(oid) => sanitize(oid),
-                None => copy::COMMON_UNAVAILABLE.to_owned(),
+                None => copy::COMMON_UNAVAILABLE_2.to_owned(),
             };
             [
                 sanitize(&edge.child_branch),
@@ -435,7 +439,7 @@ pub fn preview(preview: &StackPreview, show_before: bool, show_verdicts: bool) -
             .collect();
         text.push_str(&render_table(
             &copy::STACK_VERDICTS_TITLE,
-            [copy::COMMON_BRANCH.as_str(), copy::COMMON_VERDICT.as_str()],
+            [copy::COMMON_BRANCH_HEADER.as_str(), copy::COMMON_VERDICT.as_str()],
             rows,
         ));
     }
@@ -511,8 +515,8 @@ pub fn restore_points(points: &[StackRestorePoint]) -> String {
         })
         .collect();
     render_table(
-        &copy::STACK_RESTORE_POINTS_TITLE,
-        [copy::COMMON_OPERATION.as_str(), copy::COMMON_STATUS.as_str()],
+        &copy::COMMON_RESTORE_POINTS,
+        [copy::COMMON_OPERATION.as_str(), copy::COMMON_STATUS_HEADER.as_str()],
         rows,
     )
 }
@@ -556,10 +560,10 @@ pub fn submission_preview(preview: &StackSubmissionPreview, token: &str) -> Stri
     format!(
         "{}\n{}\n",
         render_table(
-            &copy::STACK_SUBMISSION_TITLE,
+            &copy::STACK_SUBMISSION_TITLE_LINE,
             [
                 copy::STACK_HEADER_ORDER.as_str(),
-                copy::COMMON_BRANCH.as_str(),
+                copy::COMMON_BRANCH_HEADER.as_str(),
                 copy::COMMON_ACTION.as_str()
             ],
             rows
@@ -589,17 +593,17 @@ pub fn land_preview(approval: &StackLandApproval, stop: Option<&str>, token: &st
         })
         .collect();
     let mut text = render_table(
-        &copy::STACK_LAND_TITLE,
+        &copy::STACK_LAND_TITLE_LINE,
         [
             copy::STACK_HEADER_ORDER.as_str(),
             copy::STACK_HEADER_PR.as_str(),
-            copy::COMMON_HEAD.as_str(),
+            copy::COMMON_HEAD_2.as_str(),
             copy::STACK_HEADER_CURRENT_BASE.as_str(),
         ],
         rows,
     );
     if preview.merge_queue {
-        text.push_str(&format!("\n{}", copy::STACK_LAND_QUEUE_NOTE));
+        text.push_str(&format!("\n{}", copy::STACK_LAND_QUEUE_NOTE_LINE));
     }
     if let Some(number) = approval.queued {
         text.push_str(&format!("\n{}", copy::stack_land_under_way(number)));
@@ -607,14 +611,14 @@ pub fn land_preview(approval: &StackLandApproval, stop: Option<&str>, token: &st
     for write in &approval.writes {
         let number = write.change_request_number;
         let action = match write.action {
-            StackLandAction::Unstack => copy::stack_land_unstack(number),
-            StackLandAction::Retarget => copy::stack_land_retarget(number),
-            StackLandAction::Enqueue => copy::stack_land_enqueue(number),
-            StackLandAction::Close => copy::stack_land_close(number),
+            StackLandAction::Unstack => copy::stack_land_unstack_line(number),
+            StackLandAction::Retarget => copy::stack_land_retarget_line(number),
+            StackLandAction::Enqueue => copy::stack_land_enqueue_line(number),
+            StackLandAction::Close => copy::stack_land_close_line(number),
         };
         text.push_str(&format!("\n{action}"));
         if write.later {
-            text.push_str(&format!(" {}", copy::STACK_LAND_LATER));
+            text.push_str(&format!(" {}", copy::STACK_LAND_LATER_LINE));
         }
     }
     if let Some(stop) = stop {
@@ -648,7 +652,11 @@ pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) ->
         .collect();
     let mut text = render_table(
         &copy::STACK_LAND_RESULT_TITLE,
-        [copy::COMMON_BRANCH.as_str(), copy::STACK_HEADER_PR.as_str(), copy::COMMON_STATE.as_str()],
+        [
+            copy::COMMON_BRANCH_HEADER.as_str(),
+            copy::STACK_HEADER_PR.as_str(),
+            copy::COMMON_STATE_HEADER.as_str(),
+        ],
         rows,
     );
     if let Some(failure) = &receipt.failure {

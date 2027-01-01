@@ -59,12 +59,12 @@ impl PreviewComparison {
         &mut self,
         number: u64,
         head: &PreviewTarget,
-    ) -> std::result::Result<(String, String, u64), &'static str> {
+    ) -> std::result::Result<(String, String, u64), ::texts::Text> {
         let base = self
             .bases
             .get(&number)
             .filter(|base| **base != head.revision)
-            .ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING.as_str())?
+            .ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)?
             .clone();
         let pinned =
             PreviewTarget { pull_request_id: head.pull_request_id.clone(), revision: base.clone() };

@@ -1,8 +1,6 @@
-worktrees-title = Worktrees
 worktrees-none = Keine Worktrees.
 worktrees-header-agent = AGENT
 worktrees-dirty = geändert
-worktrees-clean = sauber
 worktrees-no-branch = (kein Branch)
 worktrees-no-head = (keiner)
 worktrees-locked = gesperrt

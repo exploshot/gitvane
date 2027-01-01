@@ -4,7 +4,6 @@ queue-filter-plans = Plans and agents
 queue-label-plan = Plan needs you
 queue-label-remote = Remote closed
 queue-label-checks = Checks failing
-queue-label-conflicts = Merge conflicts
 queue-label-agent = Agent finished
 queue-label-agent-asks = Agent asks
 queue-label-agent-needs-you = Agent needs you

@@ -54,8 +54,8 @@ pub fn churn_legend() -> Div {
             .child(SharedString::from(format!("{}{label}", symbols::INSIGHTS_LEGEND_BULLET)))
     };
     layout::inline(layout::NORMAL)
-        .child(key(copy::INSIGHTS_ADDITIONS.into(), theme::palette().success))
-        .child(key(copy::INSIGHTS_DELETIONS.into(), theme::palette().danger))
+        .child(key(copy::COMMON_ADDITIONS.into(), theme::palette().success))
+        .child(key(copy::COMMON_DELETIONS.into(), theme::palette().danger))
 }
 
 fn slot_labels(

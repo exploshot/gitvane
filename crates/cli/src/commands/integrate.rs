@@ -314,7 +314,7 @@ fn session_text(
     let state = match conflict_state {
         SessionConflictState::Ready => copy::INTEGRATE_READY,
         SessionConflictState::Conflicted { .. } => copy::INTEGRATE_CONFLICTED,
-        SessionConflictState::Unavailable => copy::COMMON_UNAVAILABLE,
+        SessionConflictState::Unavailable => copy::COMMON_UNAVAILABLE_2,
     };
     let line = copy::integrate_session(
         texts::words(&session.request.operation),

@@ -27,6 +27,5 @@ agent-usage-run-count = { $count ->
     [one] { $count } Run
    *[other] { $count } Runs
 }
-agent-usage-failed = { $count } fehlgeschlagen
 agent-run-waits-for = Wartet auf deine Antwort, um { $tool } zu benutzen
 agent-run-queued-word = in der Warteschlange

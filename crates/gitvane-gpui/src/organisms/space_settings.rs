@@ -267,7 +267,7 @@ fn device_group(
 }
 
 pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
-    let page = copy::SPACE_GROUP_SPACES;
+    let page = copy::COMMON_SPACES;
     let Some(overview) = &model.overview else {
         let retry = !model.loading;
         return muted_row(copy::JOB_SPACE_LOADING.as_str()).child(control(

@@ -5,7 +5,6 @@ history-dropped = weggefallene Commits: { $count }
 history-blobs-removed = entfernte Blobs: { $count }
 history-blobs-redacted = geschwärzte Blobs: { $count }
 history-signatures = weggefallene Signaturen: { $count }
-history-matched = Gefundene Pfade
 history-affected = Betroffene Refs
 history-restored = Wiederhergestellte Refs
 history-header-backup = SICHERUNG

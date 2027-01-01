@@ -188,7 +188,7 @@ pub fn push_outcome_rows(outcome: &PushOutcome) -> Vec<ManagedRow> {
     vec![
         row(
             format!("{UPDATE_ROW_PREFIX}pushed"),
-            copy::ENGINE_PUSHED,
+            copy::COMMON_PUSHED,
             copy::arrow(&outcome.branch_name, &outcome.remote_name),
             Vec::new(),
             &copy::ABOUT_ROW_PUSHED,

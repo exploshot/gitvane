@@ -99,7 +99,6 @@ account-preference-subscription-first-detail = The key is charged only while the
 account-preference-subscription-only-detail = At its limit a run waits or ends with the reason. The key is used only when you choose it.
 account-preference-key-first-detail = At the spending limit of the key the run ends with the reason. It does not move to the subscription.
 account-preference-subscription-only-label = Subscription only
-account-preference-key-first-label = API key first
 account-preference-allow-label = Agents may use it
 account-preference-deny-label = Only when I choose it for a run
 account-preference-no-total-limit = Outside flows there is no total limit over several runs; flow runs have their own. Change the limit per run in Model providers.

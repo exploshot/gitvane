@@ -1728,7 +1728,9 @@ impl AppShell {
                     Err(error) => return shell.report(copy::PR_LOCAL_LOAD_FAILED, error, cx),
                 };
                 for (label, error) in failures {
-                    shell.report(copy::local_pull_requests_failed_in(&label), error, cx);
+                    let summary =
+                        Label::sentence(move || copy::local_pull_requests_failed_in(&label));
+                    shell.report(summary, error, cx);
                 }
                 match shell.dashboard.read(cx).pull_request_panel().cloned() {
                     Some(panel) => {

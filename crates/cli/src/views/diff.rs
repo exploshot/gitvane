@@ -26,7 +26,7 @@ pub fn hunks(entries: &[HunkEntry]) -> String {
         .iter()
         .map(|entry| [sanitize(&entry.id), sanitize(entry.header.trim_end())])
         .collect();
-    let headers = [copy::COMMON_ID.as_str(), copy::DIFF_HUNKS_HEADER_HEADER.as_str()];
+    let headers = [copy::COMMON_ID_2.as_str(), copy::DIFF_HUNKS_HEADER_HEADER.as_str()];
     render_table(&copy::DIFF_HUNKS_TITLE, headers, rows)
 }
 
@@ -73,7 +73,9 @@ fn lfs_blob_status(blob: &Option<DiffBlob>) -> Option<&LfsBlobStatus> {
 fn lfs_size_and_state(status: &LfsBlobStatus) -> (u64, &'static str) {
     match status {
         LfsBlobStatus::Found { size } => (*size, copy::DIFF_LFS_HERE.as_str()),
-        LfsBlobStatus::NotDownloaded { size } => (*size, copy::DIFF_LFS_ABSENT.as_str()),
+        LfsBlobStatus::NotDownloaded { size } => {
+            (*size, copy::PREVIEW_IMAGE_NOT_DOWNLOADED.as_str())
+        }
         LfsBlobStatus::Damaged { size } => (*size, copy::DIFF_LFS_DAMAGED.as_str()),
     }
 }
@@ -234,7 +236,7 @@ pub fn stats(entries: &[DiffFileStats]) -> String {
         output.push_str(&format!(" {path:path_width$} | {changes:>count_width$} {bars}\n"));
     }
     let files = ready.len();
-    output.push_str(&format!(" {}", copy::diff_files_changed(files)));
+    output.push_str(&format!(" {}", copy::common_count_one_file_changed_other_files(files)));
     if insertions > 0 || deletions == 0 {
         output.push_str(&format!(", {}", copy::diff_insertions(insertions)));
     }

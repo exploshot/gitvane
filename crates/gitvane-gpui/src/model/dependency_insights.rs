@@ -694,9 +694,9 @@ fn identity_items(identities: &[DependencyIdentity]) -> Vec<String> {
 
 fn comparison_lines(comparison: &DependencyComparison) -> Vec<(&'static str, Vec<String>)> {
     [
-        (copy::DEPENDENCY_INTRODUCED.as_str(), identifier_items(&comparison.introduced)),
-        (copy::DEPENDENCY_FIXED.as_str(), identifier_items(&comparison.fixed)),
-        (copy::DEPENDENCY_UNCHANGED.as_str(), identifier_items(&comparison.unchanged)),
+        (copy::COMMON_INTRODUCED_ADVISORIES.as_str(), identifier_items(&comparison.introduced)),
+        (copy::COMMON_FIXED_ADVISORIES.as_str(), identifier_items(&comparison.fixed)),
+        (copy::COMMON_UNCHANGED_ADVISORIES.as_str(), identifier_items(&comparison.unchanged)),
         (copy::DEPENDENCY_ADDED.as_str(), identity_items(&comparison.added)),
         (copy::DEPENDENCY_REMOVED.as_str(), identity_items(&comparison.removed)),
         (copy::DEPENDENCY_INCOMPARABLE.as_str(), identity_items(&comparison.incomparable)),
@@ -710,7 +710,7 @@ fn freshness_label(freshness: AdvisoryFreshness) -> ::texts::Text {
     match freshness {
         AdvisoryFreshness::Fresh => copy::DEPENDENCY_FRESH,
         AdvisoryFreshness::Stale => copy::DEPENDENCY_STALE,
-        AdvisoryFreshness::Absent => copy::DEPENDENCY_ABSENT,
+        AdvisoryFreshness::Absent => copy::COMMON_ABSENT,
         AdvisoryFreshness::Invalid => copy::DEPENDENCY_INVALID,
     }
 }

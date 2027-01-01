@@ -43,9 +43,9 @@ pub(crate) enum Held {
 pub(crate) struct Next {
     pub(crate) step: Option<SpaceStep>,
     pub(crate) held: Held,
-    pub(crate) outcome: Option<(SpaceId, String, AdminOutcome)>,
+    pub(crate) outcome: Option<(SpaceId, ::texts::Label, AdminOutcome)>,
     pub(crate) failure: Option<Error>,
-    pub(crate) code_failure: Option<(SpaceId, &'static str, String)>,
+    pub(crate) code_failure: Option<(SpaceId, ::texts::Text, String)>,
     pub(crate) left: Option<SpaceId>,
     pub(crate) link: Option<String>,
     pub(crate) done: Option<(SpaceId, String)>,
@@ -86,11 +86,7 @@ pub(crate) async fn advance(
             match new_recovery_code(&service, space).await {
                 Ok(step) => Next::show(step, Held::Nothing),
                 Err(error) => Next {
-                    code_failure: Some((
-                        space,
-                        copy::SPACE_WITHOUT_CODE.as_str(),
-                        error.to_string(),
-                    )),
+                    code_failure: Some((space, copy::SPACE_WITHOUT_CODE, error.to_string())),
                     ..Next::default()
                 },
             }
@@ -131,19 +127,19 @@ pub(crate) async fn advance(
         (SpaceStep::RecoveryCode { space, forced: true, .. }, Held::Replacement(recovered)) => {
             let failure = service.replace_recovery(recovered).await.err();
             let code_failure = failure.map(|error| {
-                (space, copy::SPACE_RECOVERY_PENDING.as_str(), copy::space_code_unsure(&error))
+                (space, copy::SPACE_RECOVERY_PENDING, copy::space_code_unsure(&error))
             });
             Next { code_failure, ..Next::default() }
         }
         (SpaceStep::RecoveryCode { space, code, forced: false }, _) => {
             let key = RecoveryKey::from_code(&code)?;
             let outcome = service.set_recovery(space, Some(&key)).await?;
-            let summary = copy::space_line(space, copy::SPACE_ATTENTION.as_str());
+            let summary = copy::space_line(space, copy::SPACE_ATTENTION);
             Next { outcome: Some((space, summary, outcome)), ..Next::default() }
         }
         (SpaceStep::Remove { space, removal, label, .. }, _) => {
             let outcome = service.remove(space, removal).await?;
-            let summary = copy::space_removal_open(&label);
+            let summary = copy::space_removal_open(label);
             Next { outcome: Some((space, summary, outcome)), ..Next::default() }
         }
         (SpaceStep::Delete { space, .. }, _) => {

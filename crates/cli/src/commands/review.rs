@@ -159,7 +159,7 @@ pub fn submit_review_output(result: SubmitReviewDraftReceipt) -> Result<Output, 
     if result.confirmed {
         Output::new(SUBMIT_COMMAND, &result, copy::REVIEW_SUBMITTED.to_owned())
     } else {
-        Ok(Output::new(SUBMIT_COMMAND, &result, copy::REVIEW_UNCONFIRMED.to_owned())?
+        Ok(Output::new(SUBMIT_COMMAND, &result, copy::REVIEW_UNCONFIRMED_LINE.to_owned())?
             .with_exit_class(ErrorClass::Conflict))
     }
 }
@@ -256,7 +256,7 @@ impl AgentRuns {
     pub(super) fn lines(&self) -> impl Iterator<Item = String> {
         let unreadable = self
             .unreadable_agent_runs
-            .map(|count| format!("{}\t{count}", copy::REVIEW_RUNS_UNREADABLE));
+            .map(|count| format!("{}\t{count}", copy::REVIEW_RUNS_UNREADABLE_LINE));
         let unavailable = self.agent_runs_unavailable.as_ref().map(|reason| {
             format!("{}\t{}", copy::REVIEW_RUNS_UNAVAILABLE, views::sanitize(reason))
         });
@@ -551,7 +551,7 @@ pub async fn run(
             if result.unreadable_agent_runs > 0 {
                 lines.push(format!(
                     "{}\t{}",
-                    copy::REVIEW_RUNS_UNREADABLE,
+                    copy::REVIEW_RUNS_UNREADABLE_LINE,
                     result.unreadable_agent_runs
                 ));
             }

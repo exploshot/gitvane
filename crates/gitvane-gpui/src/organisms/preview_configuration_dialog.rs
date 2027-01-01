@@ -60,7 +60,7 @@ pub fn preview_configuration_dialog(
                 .child(muted_text(copy::PREVIEW_CONFIGURE_HELP))
                 .children(
                     form.removes_comments()
-                        .then(|| muted_text(copy::PREVIEW_CONFIGURE_REMOVES_COMMENTS)),
+                        .then(|| muted_text(copy::COMMON_SAVING_REMOVES_THE_COMMENTS_FROM_GITVANE)),
                 ),
         )
         .cancel(

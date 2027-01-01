@@ -5,7 +5,7 @@ multiplan-question-count = { $count ->
     [one] { $count } question
    *[other] { $count } questions
  }
-multiplan-shared-cut = a member shares more plans than can be shown; the rest is left out
+multiplan-shared-cut-line = a member shares more plans than can be shown; the rest is left out
 multiplan-shared-unreadable = the programmes of your spaces could not be read: { $error }
 multiplan-presence-nobody = nobody else is here
 multiplan-presence-typing = typing

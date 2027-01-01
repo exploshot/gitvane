@@ -601,7 +601,7 @@ impl RepositoryView {
             return;
         };
         let report = copy::bisect_report(good, bad, &first_bad, &tested);
-        copy_to_clipboard(report, copy::COPIED_REPORT.as_str(), cx);
+        copy_to_clipboard(report, copy::COPIED_REPORT, cx);
         cx.notify();
     }
 

@@ -104,7 +104,6 @@ conflict-blank-line = (blank line)
 conflict-rebase-sides-swapped = During a rebase the sides are swapped: your own work is on the right.
 rebase-dropped-note = removed
 rebase-folds-note = folds into previous
-rebase-title = Rebase plan
 rebase-pick = pick
 rebase-edit = edit
 rebase-squash = squash

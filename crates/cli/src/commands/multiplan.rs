@@ -578,7 +578,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 found => {
                     let found = found?;
                     let cut = found.as_ref().is_some_and(|shared| shared.cut);
-                    (found, cut.then(|| copy::MULTIPLAN_SHARED_CUT.to_owned()))
+                    (found, cut.then(|| copy::MULTIPLAN_SHARED_CUT_LINE.to_owned()))
                 }
             };
             let analysis = match &reported {

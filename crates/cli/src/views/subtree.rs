@@ -8,20 +8,20 @@ const SKIPPED_SEPARATOR: &str = ", ";
 pub fn list(listing: &SubtreeListing) -> String {
     let complete = listing.complete && listing.malformed_count == 0;
     if listing.entries.is_empty() && complete {
-        return format!("{}\n{}\n", copy::SUBTREE_TITLE, copy::SUBTREE_NONE);
+        return format!("{}\n{}\n", copy::COMMON_SUBTREES, copy::SUBTREE_NONE_LINE);
     }
     if listing.entries.is_empty() {
-        return format!("{}\n{}\n", copy::SUBTREE_TITLE, copy::SUBTREE_INCOMPLETE);
+        return format!("{}\n{}\n", copy::COMMON_SUBTREES, copy::SUBTREE_INCOMPLETE_LINE);
     }
     let rows = listing.entries.iter().map(row).collect();
     let headers = [
         copy::SUBTREE_HEADER_PREFIX.as_str(),
-        copy::COMMON_REMOTE.as_str(),
+        copy::COMMON_REMOTE_HEADER.as_str(),
         copy::SUBTREE_HEADER_LAST_SYNC.as_str(),
     ];
-    let mut rendered = render_table(&copy::SUBTREE_TITLE, headers, rows);
+    let mut rendered = render_table(&copy::COMMON_SUBTREES, headers, rows);
     if !complete {
-        rendered.push_str(&format!("{}\n", copy::SUBTREE_INCOMPLETE));
+        rendered.push_str(&format!("{}\n", copy::SUBTREE_INCOMPLETE_LINE));
     }
     rendered
 }

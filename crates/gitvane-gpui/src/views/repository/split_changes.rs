@@ -66,7 +66,8 @@ impl RepositoryView {
             return push_note(&self.messages, copy::SPLIT_NOT_WHILE_AMENDING, None, cx);
         }
         if let Some(kind) = self.unfinished_operation() {
-            let line = copy::split_waits(kind.job_label());
+            let job = kind.job_label();
+            let line = Label::sentence(move || copy::split_waits(job));
             return push_note(&self.messages, line, None, cx);
         }
         if !self.release_source(cx) {
@@ -252,7 +253,8 @@ impl RepositoryView {
         }
         match &outcome.stopped {
             Some(stopped) => {
-                let summary = copy::split_stopped(stopped.commit_number);
+                let number = stopped.commit_number;
+                let summary = Label::sentence(move || copy::split_stopped(number));
                 let detail = Some(stopped.detail.clone());
                 push_severity(&self.messages, MessageSeverity::Error, summary, detail, None, cx);
             }

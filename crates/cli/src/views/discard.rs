@@ -11,17 +11,17 @@ fn joined(paths: &[String]) -> String {
 
 pub fn render(listing: &DiscardListing) -> String {
     let mut text = if listing.entries.is_empty() {
-        format!("{}\n{}\n", copy::DISCARD_TITLE, copy::DISCARD_NONE)
+        format!("{}\n{}\n", copy::DISCARD_TITLE_LINE, copy::DISCARD_NONE)
     } else {
         let rows = listing.entries.iter().map(row).collect();
         let headers = [
             "ID",
             copy::COMMON_OPERATION.as_str(),
             copy::DISCARD_HEADER_CREATED.as_str(),
-            copy::COMMON_FILES.as_str(),
+            copy::COMMON_FILES_HEADER.as_str(),
             copy::DISCARD_HEADER_BYTES.as_str(),
         ];
-        render_table(&copy::DISCARD_TITLE, headers, rows)
+        render_table(&copy::DISCARD_TITLE_LINE, headers, rows)
     };
     let unreadable = &listing.unreadable_entries;
     if !unreadable.is_empty() {
@@ -45,7 +45,7 @@ pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
     let id = sanitize(&outcome.id);
     let restored = outcome.restored_paths.len();
     let line = match outcome.status {
-        DiscardRestoreStatus::Applied => copy::discard_restored(id, restored),
+        DiscardRestoreStatus::Applied => copy::discard_restored_line(id, restored),
         DiscardRestoreStatus::Conflicted => copy::discard_conflicted(
             id,
             restored,
@@ -92,15 +92,15 @@ pub fn note(capture: &DiscardCaptureOutcome) -> String {
         let note = match reason {
             DiscardNotSavedReason::TooManyPaths => copy::DISCARD_TOO_MANY_PATHS,
             DiscardNotSavedReason::TooLarge => copy::DISCARD_TOO_LARGE,
-            DiscardNotSavedReason::Failed => copy::DISCARD_FAILED,
+            DiscardNotSavedReason::Failed => copy::DISCARD_FAILED_LINE,
         };
         text.push_str(&format!("{note}\n"));
     }
     if capture.evicted > 0 {
-        text.push_str(&format!("{}\n", copy::discard_evicted(capture.evicted)));
+        text.push_str(&format!("{}\n", copy::discard_evicted_line(capture.evicted)));
     }
     if let Some(warning) = &capture.cleanup_warning {
-        text.push_str(&format!("{}\n", copy::discard_cleanup_warning(sanitize(warning))));
+        text.push_str(&format!("{}\n", copy::discard_cleanup_warning_line(sanitize(warning))));
     }
     text
 }

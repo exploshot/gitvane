@@ -100,7 +100,7 @@ fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
             id,
             copy::CONSENT_COPY_DIGEST,
             press(move |_, _, cx: &mut App| {
-                copy_to_clipboard(digest.clone(), copy::COPIED_DIGEST.as_str(), cx)
+                copy_to_clipboard(digest.clone(), copy::COPIED_DIGEST, cx)
             }),
         )
         .flex_none(),

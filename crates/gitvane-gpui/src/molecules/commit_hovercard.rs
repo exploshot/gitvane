@@ -52,7 +52,7 @@ pub fn identity(
 pub fn copy_target(selector: String, sha: &str) -> impl IntoElement {
     let target = sha.to_owned();
     hash_copy_button(selector.into(), sha, IconName::Copy, move |_, _, cx| {
-        copy_to_clipboard(target.clone(), copy::COPIED_COMMIT_ID.as_str(), cx)
+        copy_to_clipboard(target.clone(), copy::COPIED_COMMIT_ID, cx)
     })
 }
 
@@ -85,7 +85,7 @@ pub fn issue_pill(key: SharedString, on_issue: &IssueOpen, on_hover: &IssueHover
             SharedString::from(COMMIT_CARD_ISSUE_COPY_SELECTOR),
             copy::COMMIT_CARD_COPY_ISSUE.to_owned(),
             IconName::Copy,
-            move |_, _, cx| copy_to_clipboard(target.clone(), copy::COPIED_ISSUE_KEY.as_str(), cx),
+            move |_, _, cx| copy_to_clipboard(target.clone(), copy::COPIED_ISSUE_KEY, cx),
         ))
 }
 
@@ -126,7 +126,7 @@ fn refs(card: &CommitCardView) -> Option<Div> {
                         )),
                     SharedString::from(selector),
                     press(move |_, _, cx| {
-                        copy_to_clipboard(target.clone(), copy::COPIED_REF_NAME.as_str(), cx)
+                        copy_to_clipboard(target.clone(), copy::COPIED_REF_NAME, cx)
                     }),
                 )
             })),

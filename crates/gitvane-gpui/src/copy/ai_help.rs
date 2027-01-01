@@ -33,7 +33,7 @@ pub fn ai_help_test_result(report: &AiHelpTestReport) -> String {
         parts.push(super::AI_HELP_TEST_LOCAL_NOTE.as_str().to_owned());
     }
     if report.paid {
-        parts.push(super::AI_HELP_TEST_PAID_NOTE.as_str().to_owned());
+        parts.push(super::COMMON_MAY_COST_MONEY.as_str().to_owned());
     }
     parts.join(DOT_SEPARATOR)
 }

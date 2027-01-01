@@ -23,38 +23,38 @@ use crate::views::{provider_comment_lines, render_table, sanitize};
 pub use crate::copy::PR_PIPELINE_IN_FORK as PIPELINE_IN_FORK;
 
 const SHOW_FIELDS: [Text; 13] = [
-    copy::PR_FIELD_ID,
-    copy::PR_FIELD_REPOSITORY,
+    copy::COMMON_ID_3,
+    copy::COMMON_REPOSITORY,
     copy::PR_FIELD_REMOTE_ID,
     copy::PR_FIELD_NUMBER,
-    copy::PR_FIELD_TITLE,
-    copy::PR_FIELD_STATE,
-    copy::PR_FIELD_AUTHOR,
+    copy::COMMON_TITLE,
+    copy::COMMON_STATE,
+    copy::COMMON_AUTHOR,
     copy::PR_FIELD_BASE_OID,
     copy::PR_FIELD_HEAD_OID,
     copy::PR_FIELD_REVIEW_DECISION,
-    copy::PR_FIELD_LABELS,
+    copy::COMMON_LABELS,
     copy::PR_FIELD_FETCHED_AT,
     copy::PR_FIELD_UPDATED_AT,
 ];
 const DISPLAY_FIELDS: [Text; 17] = [
-    copy::PR_FIELD_DRAFT,
-    copy::PR_FIELD_HEAD_BRANCH,
-    copy::PR_FIELD_BASE_BRANCH,
+    copy::COMMON_DRAFT,
+    copy::COMMON_HEAD_BRANCH,
+    copy::COMMON_BASE_BRANCH,
     copy::PR_FIELD_CI_ROLLUP,
     copy::PR_FIELD_CI_SUCCESS,
     copy::PR_FIELD_CI_FAILURE,
     copy::PR_FIELD_CI_CANCELLED,
     copy::PR_FIELD_CI_PENDING,
-    copy::PR_FIELD_REVIEWERS,
-    copy::PR_FIELD_COMMENTS,
-    copy::PR_FIELD_ADDITIONS,
-    copy::PR_FIELD_DELETIONS,
-    copy::PR_FIELD_CHANGED_FILES,
+    copy::COMMON_REVIEWERS,
+    copy::COMMON_COMMENTS,
+    copy::COMMON_ADDITIONS,
+    copy::COMMON_DELETIONS,
+    copy::COMMON_CHANGED_FILES,
     copy::PR_FIELD_LABEL_COLORS,
-    copy::PR_FIELD_DESCRIPTION,
-    copy::PR_FIELD_ASSIGNEES,
-    copy::PR_FIELD_STACK,
+    copy::COMMON_DESCRIPTION,
+    copy::COMMON_ASSIGNEES,
+    copy::COMMON_STACK,
 ];
 const MERGE_STATE_LABEL: &str = "state";
 const MERGE_METHODS_LABEL: &str = "methods";
@@ -221,7 +221,7 @@ pub fn inbox(page: &PrInboxPage) -> String {
             copy::STACK_HEADER_TITLE.as_str(),
             copy::PR_HEADER_REPOSITORY.as_str(),
             copy::PR_HEADER_ACCOUNT.as_str(),
-            copy::COMMON_STATE.as_str(),
+            copy::COMMON_STATE_HEADER.as_str(),
         ],
         rows,
     )
@@ -235,7 +235,11 @@ pub fn inbox_filters(page: &SavedPrInboxFilterPage) -> String {
         .collect();
     render_table(
         &copy::PR_FILTER_TITLE,
-        [copy::STACK_HEADER_ORDER.as_str(), copy::COMMON_NAME.as_str(), copy::COMMON_ID.as_str()],
+        [
+            copy::STACK_HEADER_ORDER.as_str(),
+            copy::COMMON_NAME_HEADER.as_str(),
+            copy::COMMON_ID_2.as_str(),
+        ],
         rows,
     )
 }
@@ -257,8 +261,8 @@ pub fn saved_views(page: &SavedPrViewPage) -> String {
         &copy::PR_VIEWS_TITLE,
         [
             copy::STACK_HEADER_ORDER.as_str(),
-            copy::COMMON_NAME.as_str(),
-            copy::COMMON_ID.as_str(),
+            copy::COMMON_NAME_HEADER.as_str(),
+            copy::COMMON_ID_2.as_str(),
             copy::PR_HEADER_ORIGIN.as_str(),
         ],
         rows,
@@ -291,7 +295,7 @@ pub fn saved_view_matches(matches: &SavedPrViewResults) -> String {
 pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
     let verdict = match &outcome.resolution {
         ForwardRepositoryLinkResolution::Unavailable => {
-            copy::COMMON_REPOSITORY_UNAVAILABLE.to_owned()
+            copy::COMMON_REPOSITORY_UNAVAILABLE_LINE.to_owned()
         }
         ForwardRepositoryLinkResolution::Superseded { replacement_remote_id, .. } => {
             match replacement_remote_id {
@@ -402,16 +406,16 @@ pub fn pull_request_list(result: &PrPageResponse) -> String {
         })
         .collect();
     render_table(
-        &copy::PR_LIST_TITLE,
+        &copy::COMMON_PULL_REQUESTS,
         [
             copy::PR_HEADER_NUMBER.as_str(),
             copy::STACK_HEADER_TITLE.as_str(),
-            copy::COMMON_STATE.as_str(),
+            copy::COMMON_STATE_HEADER.as_str(),
             copy::PR_HEADER_DRAFT.as_str(),
             copy::PR_HEADER_AUTHOR.as_str(),
             copy::PR_HEADER_LABELS.as_str(),
             copy::STACK_HEADER_BASE.as_str(),
-            copy::COMMON_HEAD.as_str(),
+            copy::COMMON_HEAD_2.as_str(),
             copy::PR_HEADER_REVIEW.as_str(),
             copy::PR_HEADER_COMMENTS.as_str(),
             copy::PR_HEADER_UPDATED.as_str(),
@@ -453,7 +457,7 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
             let kind = match reviewer.kind {
                 Some(PullRequestReviewerDisplayKind::User) => copy::PR_REVIEWER_USER,
                 Some(PullRequestReviewerDisplayKind::Team) => copy::PR_REVIEWER_TEAM,
-                None => copy::COMMON_UNAVAILABLE,
+                None => copy::COMMON_UNAVAILABLE_2,
             };
             with_detail(
                 format!("{kind}: {}", sanitize(&reviewer.login)),
@@ -499,7 +503,7 @@ fn listed<T>(items: Option<&[T]>, render: impl Fn(&T) -> String) -> String {
     match items {
         Some([]) => copy::COMMON_NONE_KEINE.to_owned(),
         Some(items) => items.iter().map(render).collect::<Vec<_>>().join(", "),
-        None => copy::COMMON_UNAVAILABLE.to_owned(),
+        None => copy::COMMON_UNAVAILABLE_2.to_owned(),
     }
 }
 
@@ -513,14 +517,14 @@ fn ci_state(rollup: Option<&str>) -> String {
 fn available(value: Option<&str>) -> String {
     match value {
         Some(value) => sanitize(value),
-        None => copy::COMMON_UNAVAILABLE.to_owned(),
+        None => copy::COMMON_UNAVAILABLE_2.to_owned(),
     }
 }
 
 fn optional_value(value: Option<impl ToString>) -> String {
     match value {
         Some(value) => value.to_string(),
-        None => copy::COMMON_UNAVAILABLE.to_owned(),
+        None => copy::COMMON_UNAVAILABLE_2.to_owned(),
     }
 }
 

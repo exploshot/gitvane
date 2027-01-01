@@ -1,8 +1,8 @@
 companion-relay-not-offered = Relay: der Kontoserver bietet keines an
 companion-relay-unreachable = Relay: der Kontoserver ist nicht erreichbar
 companion-serving = Gekoppelte Companions werden bedient als { $fingerprint }
-companion-given-name = Name laut Companion: { $name }
-companion-fingerprint = Fingerprint { $fingerprint }
+companion-given-name-line = Name laut Companion: { $name }
+companion-fingerprint-line = Fingerprint { $fingerprint }
 companion-pair-confirmed = Companion gekoppelt
 companion-pair-declined = Companion abgelehnt
 companion-pair-ended = Der Kopplungscode ist abgelaufen oder der Companion ist weg

@@ -347,11 +347,10 @@ impl RepositoryView {
                 Ok(ReleaseFetch::Offline) => view.releases_offline(generation, cx),
                 Ok(ReleaseFetch::Fetched(fetched)) => {
                     if let Some(error) = fetched.incident() {
-                        let summary = copy::dependency_releases_failed(
-                            position,
-                            fetched.failures(),
-                            fetched.no_stable_release,
-                        );
+                        let (failed, unstable) = (fetched.failures(), fetched.no_stable_release);
+                        let summary = ::texts::Label::sentence(move || {
+                            copy::dependency_releases_failed(position, failed, unstable)
+                        });
                         view.report_operation_error(summary, &error, cx);
                     }
                     if let Some(error) = scan.absorb(*fetched) {
@@ -361,7 +360,9 @@ impl RepositoryView {
                     view.fetch_dependency_release_batch(generation, scan, cx);
                 }
                 Err(error) => {
-                    let summary = copy::dependency_release_batch_failed(position);
+                    let summary = ::texts::Label::sentence(move || {
+                        copy::dependency_release_batch_failed(position)
+                    });
                     view.report_operation_error(summary, &error, cx);
                     view.history_deps_mut().finish_releases(generation);
                     cx.notify();
@@ -601,7 +602,10 @@ impl RepositoryView {
                 view.history_deps_mut().explore_mut().finish_apply(applied);
                 match outcome {
                     Ok(_) => {
-                        view.announce(copy::dependency_bump_applied(&name, &from, &to), cx);
+                        let applied = ::texts::Label::sentence(move || {
+                            copy::dependency_bump_applied(&name, &from, &to)
+                        });
+                        view.announce(applied, cx);
                         view.load_dependency_inventory(cx);
                     }
                     Err(error) => {
@@ -752,7 +756,7 @@ impl RepositoryView {
                 let model = self.history_deps_mut();
                 model.close_menu();
                 if let Some(url) = model.package_url(key) {
-                    copy_to_clipboard(url, copy::COPIED_PACKAGE_URL.as_str(), cx);
+                    copy_to_clipboard(url, copy::COPIED_PACKAGE_URL, cx);
                 }
             }
             DependencyAction::SelectRow(key) => {

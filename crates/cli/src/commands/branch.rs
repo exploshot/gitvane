@@ -253,7 +253,7 @@ impl HygieneCleanupResult {
         for failure in &self.failures {
             let branch_state = match failure.branch_present {
                 Some(true) => copy::CLEANUP_PRESENT,
-                Some(false) => copy::CLEANUP_ABSENT,
+                Some(false) => copy::COMMON_ABSENT,
                 None => copy::CLEANUP_UNAVAILABLE,
             };
             let worktree_state = match (failure.worktree_registered, failure.worktree_exists) {
@@ -623,9 +623,9 @@ fn lease_blocker(
         Failure::Local(
             shared_errors::Error::RepositoryLeaseBusy { .. }
             | shared_errors::Error::RepositoryScopeBusy,
-        ) => Some(copy::HYGIENE_BLOCKER_LEASE.to_string()),
+        ) => Some(copy::COMMON_REPOSITORY_MUTATION_LEASE_HELD_BY_ANOTHER.to_string()),
         Failure::Local(shared_errors::Error::WorktreeLockedByAgent { .. }) => {
-            Some(copy::HYGIENE_BLOCKER_LOCKED.to_string())
+            Some(copy::COMMON_WORKTREE_LOCKED_BY_AN_AGENT.to_string())
         }
         _ => None,
     }

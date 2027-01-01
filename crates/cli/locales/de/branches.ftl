@@ -1,4 +1,3 @@
-branches-title = Branches
 branches-none = Keine Branches.
 branches-header-target = ZIEL
 branches-header-ahead = VORAUS
@@ -13,5 +12,5 @@ branch-created-checked-out = Branch { $name } erstellt und ausgecheckt
 branch-deleted = Branch { $name } gelöscht
 branch-renamed = Branch in { $name } umbenannt
 branch-upstream-set = Upstream für Branch { $name } gesetzt
-branch-up-to-date = Branch { $name } ist aktuell
+branch-up-to-date-line = Branch { $name } ist aktuell
 branch-fast-forwarded = Branch { $name } per Fast-Forward auf { $target } gebracht

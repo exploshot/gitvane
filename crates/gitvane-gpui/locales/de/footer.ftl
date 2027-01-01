@@ -1,4 +1,3 @@
-clean-tree = clean
 fetch-age-unavailable = Fetch-Zeitpunkt nicht verfügbar
 not-fetched-yet = Für das Repository wurde noch kein Fetch ausgeführt
 change-count = { $count ->

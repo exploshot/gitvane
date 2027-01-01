@@ -855,7 +855,7 @@ pub(super) fn pause_reason_label(reason: StackPauseReason) -> ::texts::Text {
     match reason {
         StackPauseReason::Conflict => copy::STACK_PAUSE_CONFLICT,
         StackPauseReason::JoinTreeDiverged => copy::STACK_PAUSE_JOIN,
-        StackPauseReason::Cancelled => copy::STACK_PAUSE_CANCELLED,
+        StackPauseReason::Cancelled => copy::COMMON_CANCELLED_2,
     }
 }
 
@@ -1842,7 +1842,7 @@ fn row_preview(preview: &StackPreview, stack: &Stack, branch: &str) -> StackRowP
     }));
     details.extend(node.conflicted_paths.iter().map(|path| sanitize(path)));
     if node.more_conflicted_paths > 0 {
-        details.push(copy::common_and_more_und_weitere(node.more_conflicted_paths));
+        details.push(copy::lfs_more_files(node.more_conflicted_paths));
     }
     let cell = match change {
         StackRowChange::Conflicts => copy::COMMON_CONFLICT.to_owned(),

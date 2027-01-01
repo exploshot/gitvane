@@ -971,7 +971,7 @@ pub fn rebase_panel(
     panel_frame(REBASE_PANEL_SELECTOR)
         .child(
             layout::inline(layout::NORMAL)
-                .child(section_title(copy::REBASE_TITLE))
+                .child(section_title(copy::COMMON_REBASE_PLAN))
                 .children((!replacing).then(|| muted_text(SharedString::from(draft.summary())))),
         )
         .child(

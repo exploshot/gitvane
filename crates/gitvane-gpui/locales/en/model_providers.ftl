@@ -134,7 +134,6 @@ model-sign-in-count = { $count ->
    *[other] { $count } sign-ins
 }
 run-account-paid-by-key = paid by key
-model-run-limit-line = at most { $limit } per run
 model-no-free-slot = No free slot
 model-free-slots = { $count ->
     [one] { $count } free slot

@@ -287,7 +287,7 @@ fn operations_text(title: &str, operations: &[StackOperation]) -> String {
         [
             copy::COMMON_OPERATION.as_str(),
             copy::STACK_HEADER_STACK.as_str(),
-            copy::COMMON_STATE.as_str(),
+            copy::COMMON_STATE_HEADER.as_str(),
         ],
         operations
             .iter()
@@ -354,8 +354,8 @@ pub async fn dropped(local: &Local, command: DroppedCommand) -> Result<Output, F
             let text = table(
                 &copy::STACK_DROPPED_TITLE,
                 [
-                    copy::COMMON_ID.as_str(),
-                    copy::COMMON_BRANCH.as_str(),
+                    copy::COMMON_ID_2.as_str(),
+                    copy::COMMON_BRANCH_HEADER.as_str(),
                     copy::STACK_HEADER_ENTITY.as_str(),
                 ],
                 rows,
@@ -398,7 +398,7 @@ pub async fn branches(local: &Local, stack_id: String) -> Result<Output, Failure
     let mut text = table(
         &copy::STACK_BRANCHES_TITLE,
         [
-            copy::COMMON_BRANCH.as_str(),
+            copy::COMMON_BRANCH_HEADER.as_str(),
             copy::BRANCHES_HEADER_AHEAD.as_str(),
             copy::BRANCHES_HEADER_BEHIND.as_str(),
         ],

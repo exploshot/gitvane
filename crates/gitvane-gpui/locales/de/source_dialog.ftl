@@ -47,7 +47,6 @@ remote-hidden-entries-hint = Dateien und Symlinks werden hier nicht angezeigt. G
 remote-directories-truncated = Es gibt mehr Unterordner, als angezeigt werden. Gib stattdessen den Pfad ein.
 file-list-truncated = Es werden nur die ersten Dateien aufgelistet
 remote-hosts-failed = Die Hosts aus der SSH-Konfiguration konnten nicht gelesen werden.
-remote-repository-badge = Repository
 remote-directory-failed = Der Remote-Ordner konnte nicht aufgelistet werden.
 job-listing-hosts = Hosts aus der SSH-Konfiguration werden gelesen
 job-listing-directory = Remote-Ordner wird aufgelistet

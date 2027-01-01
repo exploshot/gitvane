@@ -183,7 +183,7 @@ fn duration_text(seconds: Option<u64>) -> String {
 
 fn runs_text(page: &CiRunPage, number: u32) -> String {
     if page.runs.is_empty() {
-        return format!("{}\n", copy::CI_NO_RUNS);
+        return format!("{}\n", copy::CI_NO_RUNS_LINE);
     }
     let mut text = String::new();
     for run in &page.runs {
@@ -248,7 +248,7 @@ fn input_text(input: &CiInput) -> String {
         CiInputKind::Choice(choices) => copy::ci_input_choice(sanitize(&choices.join(", "))),
     };
     let required =
-        if input.required { format!(", {}", copy::CI_INPUT_REQUIRED) } else { String::new() };
+        if input.required { format!(", {}", copy::COMMON_REQUIRED) } else { String::new() };
     let default = match &input.default {
         Some(default) => format!(", {}", copy::ci_input_default(sanitize(default))),
         None => String::new(),
@@ -263,7 +263,7 @@ fn workflows_text(listed: &CiWorkflows) -> String {
         text.extend(workflow.inputs.iter().map(input_text));
     }
     if listed.workflows.is_empty() {
-        text.push_str(&format!("{}\n", copy::CI_NO_WORKFLOWS));
+        text.push_str(&format!("{}\n", copy::COMMON_NOTHING_CAN_BE_STARTED_ON_THIS));
     }
     for problem in &listed.problems {
         text.push_str(&format!("{}\n", sanitize(problem)));
@@ -293,7 +293,7 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
                 }
                 Output::new(SHOW_COMMAND, &detail, text)
             }
-            CiRunRead::Gone => Err(refused(&copy::CI_RUN_GONE)),
+            CiRunRead::Gone => Err(refused(&copy::CI_RUN_GONE_LINE)),
             CiRunRead::Unchanged => Err(refused(&copy::CI_UNCONDITIONAL)),
         },
         CiCommand::Log { job } => {

@@ -607,7 +607,7 @@ impl ContextItem {
 pub enum ContextEffect {
     Plan(OperationPlan),
     Switch(String),
-    Copy(String, &'static str),
+    Copy(String, ::texts::Text),
     OpenFile(usize),
     Rebase { upstream: String, head: String },
     SelectCommit(String),
@@ -1257,10 +1257,10 @@ fn effect_on_mainline(
             ContextEffect::Switch(branch.name.clone())
         }
         (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::CopyName) => {
-            ContextEffect::Copy(branch.name.clone(), copy::COPIED_BRANCH_NAME.as_str())
+            ContextEffect::Copy(branch.name.clone(), copy::COPIED_BRANCH_NAME)
         }
         (ContextTarget::Tag(name, _), C::CopyName) => {
-            ContextEffect::Copy(name.clone(), copy::COPIED_TAG_NAME.as_str())
+            ContextEffect::Copy(name.clone(), copy::COPIED_TAG_NAME)
         }
         (ContextTarget::Tag(name, Some(remote)), C::PushTag) => {
             ContextEffect::PushTag { tag: name.clone(), request: push_tag_request(name, remote) }
@@ -1283,14 +1283,14 @@ fn effect_on_mainline(
             ContextEffect::Issue(target.clone(), IssuesAction::GiveToAgent)
         }
         (ContextTarget::Issue(target), C::CopyKey) => {
-            ContextEffect::Copy(target.issue_id.clone(), copy::COPIED_ISSUE_KEY.as_str())
+            ContextEffect::Copy(target.issue_id.clone(), copy::COPIED_ISSUE_KEY)
         }
         (ContextTarget::File { path, .. }, C::CopyPath) => {
-            ContextEffect::Copy(path.clone(), copy::COPIED_PATH.as_str())
+            ContextEffect::Copy(path.clone(), copy::COPIED_PATH)
         }
         (ContextTarget::WorkingFile { chosen, .. }, C::CopyPath) => {
             let line = if chosen.all.len() > 1 { copy::COPIED_PATHS } else { copy::COPIED_PATH };
-            ContextEffect::Copy(chosen.all.join(PATH_LINES), line.as_str())
+            ContextEffect::Copy(chosen.all.join(PATH_LINES), line)
         }
         (
             ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
@@ -1344,7 +1344,7 @@ fn effect_on_mainline(
             ContextEffect::FetchRemote(name.clone())
         }
         (ContextTarget::RemoteName { url, .. }, C::CopyRemoteUrl) => {
-            ContextEffect::Copy(url.clone(), copy::COPIED_REMOTE_URL.as_str())
+            ContextEffect::Copy(url.clone(), copy::COPIED_REMOTE_URL)
         }
         (ContextTarget::RemoteName { .. }, C::EditRemote) => {
             ContextEffect::Management(ManagementAction::Open(ManagementTab::Remotes))
@@ -1353,7 +1353,7 @@ fn effect_on_mainline(
             ContextEffect::RemoveRemote(*index)
         }
         (ContextTarget::Folder { prefix, .. }, C::CopyFolderPrefix) => {
-            ContextEffect::Copy(prefix.clone(), copy::COPIED_FOLDER_PATH.as_str())
+            ContextEffect::Copy(prefix.clone(), copy::COPIED_FOLDER_PATH)
         }
         (ContextTarget::Folder { folders, .. }, C::ExpandAllFolders | C::CollapseAllFolders) => {
             ContextEffect::SetFolders {
@@ -1466,7 +1466,7 @@ fn effect_on_mainline(
         }
         (_, C::CopySha) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            ContextEffect::Copy(oid.to_owned(), copy::COPIED_COMMIT_ID.as_str())
+            ContextEffect::Copy(oid.to_owned(), copy::COPIED_COMMIT_ID)
         }
         (ContextTarget::Commit { sha, .. }, C::SelectCommit) => {
             ContextEffect::SelectCommit(sha.clone())

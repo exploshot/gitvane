@@ -467,7 +467,7 @@ impl AppUpdates {
             }
             UpdateAction::Open(address) => self.open_address(&address, cx),
             UpdateAction::CopyCommand(command) => {
-                copy_to_clipboard(command, copy::COPIED_COMMAND.as_str(), cx)
+                copy_to_clipboard(command, copy::COPIED_COMMAND, cx)
             }
             UpdateAction::SetUpCli => {
                 let set_up =

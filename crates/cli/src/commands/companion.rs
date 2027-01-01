@@ -274,8 +274,8 @@ async fn confirm_phone(host: &CompanionHost) -> Result<&'static str, Error> {
     };
     eprint!(
         "{}\n{}\n{} ",
-        copy::companion_fingerprint(&phone.fingerprint),
-        copy::companion_given_name(format!("{:?}", phone.name)),
+        copy::companion_fingerprint_line(&phone.fingerprint),
+        copy::companion_given_name_line(format!("{:?}", phone.name)),
         copy::ASK_PAIR
     );
     let asked = PairingStage::Confirm(phone.clone());

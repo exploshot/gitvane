@@ -193,7 +193,7 @@ fn agent_questions_toggle(panel: &MultiplanPanelView, on_toggle: ClickHandler) -
 fn content_hash(hash: &str) -> Div {
     let full = hash.to_owned();
     let copy_hash = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-        copy_to_clipboard(full.clone(), copy::COPIED_HASH.as_str(), cx);
+        copy_to_clipboard(full.clone(), copy::COPIED_HASH, cx);
     };
     let short: String = hash.chars().take(theme::CONTENT_HASH_LEN).collect();
     inline_row()

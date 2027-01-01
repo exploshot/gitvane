@@ -58,9 +58,7 @@ fn overflow_groups(
     ]
     .into_iter()
     .flatten()
-    .map(|(label, text, line)| {
-        (label.into(), PullRequestBarAction::Copy(text, line.as_str()), None)
-    });
+    .map(|(label, text, line)| (label.into(), PullRequestBarAction::Copy(text, line), None));
     let stack = (view.local_repository_open && row.is_open()).then_some((
         Caption::from(copy::PR_START_STACK),
         PullRequestBarAction::StartStack,

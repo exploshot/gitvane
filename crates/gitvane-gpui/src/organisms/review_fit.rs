@@ -77,7 +77,7 @@ fn line(props: &ReviewFitList<'_>, row: &FitRow) -> Line {
                             link.via.as_deref(),
                         ),
                         place(props.constellation, link.unit),
-                        copy::FIT_FOUND_IN_CODE,
+                        copy::COMMON_FOUND_IN_THE_CODE,
                     )
                 })
                 .into_iter()

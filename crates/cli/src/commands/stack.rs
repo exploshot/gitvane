@@ -1432,14 +1432,14 @@ async fn submit(
         StackSubmissionOutcome::Rejected { .. } => {
             return Err(Error::Provider {
                 provider: SUBMIT_COMMAND.to_owned(),
-                detail: copy::stack_submit_rejected(receipt.operation_id.as_str()),
+                detail: copy::stack_submit_rejected_line(receipt.operation_id.as_str()),
             }
             .into());
         }
         StackSubmissionOutcome::Uncertain { .. } => {
             return Err(Error::Provider {
                 provider: SUBMIT_COMMAND.to_owned(),
-                detail: copy::stack_submit_uncertain(receipt.operation_id.as_str()),
+                detail: copy::stack_submit_uncertain_line(receipt.operation_id.as_str()),
             }
             .into());
         }
@@ -1630,7 +1630,7 @@ async fn land_preview(
     }
     let mut text = views::stack::land_preview(&approval, stop.as_deref(), &confirmation_token);
     if remembered {
-        text.push_str(&format!("\n{}", copy::STACK_LAND_REMEMBERED));
+        text.push_str(&format!("\n{}", copy::STACK_LAND_REMEMBERED_LINE));
         let merged = approval.preview.requests_bottom_to_top.iter();
         let merged: Vec<String> = merged
             .filter(|request| request.state == ProviderRequestState::Merged)

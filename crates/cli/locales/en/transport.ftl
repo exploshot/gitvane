@@ -1,6 +1,5 @@
 transport-no-updates = No updates.
 transport-fetched = Fetched { $remote }
-transport-pushed = Pushed
 transport-header-local = LOCAL
 transport-header-old-remote-oid = OLD_REMOTE_OID
 transport-header-remote-oid = REMOTE_OID

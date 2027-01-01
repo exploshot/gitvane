@@ -53,7 +53,7 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
         })
         .collect();
     let headers = [
-        copy::COMMON_BRANCH.as_str(),
+        copy::COMMON_BRANCH_HEADER.as_str(),
         copy::COMMON_VERDICT.as_str(),
         copy::HYGIENE_HEADER_SINCE_FORK.as_str(),
         copy::COMMON_WORKTREE.as_str(),
@@ -64,7 +64,7 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
 
 pub fn containment(branches: &[BranchRemoteContainment]) -> String {
     if branches.is_empty() {
-        return format!("{}\n{}\n", copy::BRANCHES_TITLE, copy::BRANCHES_NONE);
+        return format!("{}\n{}\n", copy::COMMON_BRANCHES, copy::BRANCHES_NONE);
     }
     let rows = branches
         .iter()
@@ -93,29 +93,29 @@ pub fn containment(branches: &[BranchRemoteContainment]) -> String {
         })
         .collect();
     let headers = [
-        copy::COMMON_BRANCH.as_str(),
+        copy::COMMON_BRANCH_HEADER.as_str(),
         copy::COMMON_UPSTREAM.as_str(),
         copy::BRANCHES_HEADER_AHEAD.as_str(),
         copy::BRANCHES_HEADER_BEHIND.as_str(),
         copy::BRANCHES_HEADER_CONTAINED.as_str(),
     ];
-    render_table(&copy::BRANCHES_TITLE, headers, rows)
+    render_table(&copy::COMMON_BRANCHES, headers, rows)
 }
 
 pub fn render(branches: &[BranchRef]) -> String {
     if branches.is_empty() {
-        return format!("{}\n{}\n", copy::BRANCHES_TITLE, copy::BRANCHES_NONE);
+        return format!("{}\n{}\n", copy::COMMON_BRANCHES, copy::BRANCHES_NONE);
     }
     let rows = ordered_by_kind(branches).into_iter().map(row).collect();
     let headers = [
-        copy::COMMON_KIND.as_str(),
-        copy::COMMON_NAME.as_str(),
+        copy::COMMON_KIND_HEADER.as_str(),
+        copy::COMMON_NAME_HEADER.as_str(),
         copy::BRANCHES_HEADER_TARGET.as_str(),
         copy::COMMON_UPSTREAM.as_str(),
         copy::BRANCHES_HEADER_AHEAD.as_str(),
         copy::BRANCHES_HEADER_BEHIND.as_str(),
     ];
-    render_table(&copy::BRANCHES_TITLE, headers, rows)
+    render_table(&copy::COMMON_BRANCHES, headers, rows)
 }
 
 fn row(branch: &BranchRef) -> [String; 6] {
@@ -170,7 +170,7 @@ pub fn upstream_set(name: &str) -> String {
 pub fn fast_forwarded(outcome: &BranchFastForwardOutcome) -> String {
     let name = sanitize(&outcome.branch_name);
     let mut text = if outcome.up_to_date {
-        format!("{}\n", copy::branch_up_to_date(name))
+        format!("{}\n", copy::branch_up_to_date_line(name))
     } else {
         format!("{}\n", copy::branch_fast_forwarded(name, &outcome.target_oid))
     };

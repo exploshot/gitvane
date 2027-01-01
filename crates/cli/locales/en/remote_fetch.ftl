@@ -1,4 +1,3 @@
-remote-fetch-by-hand = Only by hand
 remote-fetch-allowed = Fetched automatically, as allowed
 remote-fetch-changed = Asks again: what it would run has changed
 remote-fetch-automatic = Fetched automatically

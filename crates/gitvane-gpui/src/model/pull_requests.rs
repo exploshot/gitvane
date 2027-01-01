@@ -452,7 +452,7 @@ pub enum PullRequestBarAction {
     TakeOffline,
     Defer,
     SetOverflow(bool),
-    Copy(String, &'static str),
+    Copy(String, ::texts::Text),
     Merge(ProviderMergeMethod),
     AdminMerge(ProviderMergeMethod),
     MergeShortcut,

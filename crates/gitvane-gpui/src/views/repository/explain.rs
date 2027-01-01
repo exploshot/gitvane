@@ -331,7 +331,7 @@ impl RepositoryView {
             return;
         };
         let text: String = answer.spans.iter().map(ExplainSpan::text).collect();
-        copy_to_clipboard(text, copy::COPIED_ANSWER.as_str(), cx);
+        copy_to_clipboard(text, copy::COPIED_ANSWER, cx);
     }
 
     fn ask_explain_again(&mut self, cx: &mut Context<Self>) {

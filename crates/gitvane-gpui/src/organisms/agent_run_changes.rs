@@ -65,7 +65,7 @@ pub fn agent_changed_files(
         AgentRunChanges::NotReadInTime => div().child(meta_text(copy::AGENT_CHANGES_NOT_READ)),
     };
     layout::column(layout::NORMAL)
-        .child(caps_title(copy::AGENT_CHANGES_TITLE))
+        .child(caps_title(copy::COMMON_CHANGED_FILES))
         .child(body)
         .children(open)
 }

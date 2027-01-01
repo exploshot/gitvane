@@ -6,16 +6,16 @@ const NO_BRANCH: &str = "-";
 
 pub fn render(listing: &StashListing) -> String {
     if listing.entries.is_empty() {
-        return format!("{}\n{}\n", copy::STASH_TITLE, copy::STASH_NONE);
+        return format!("{}\n{}\n", copy::COMMON_STASHES, copy::STASH_NONE);
     }
     let rows = listing.entries.iter().map(row).collect();
     let headers = [
         copy::COMMON_INDEX.as_str(),
-        copy::COMMON_BRANCH.as_str(),
+        copy::COMMON_BRANCH_HEADER.as_str(),
         copy::COMMON_MESSAGE.as_str(),
         "OID",
     ];
-    render_table(&copy::STASH_TITLE, headers, rows)
+    render_table(&copy::COMMON_STASHES, headers, rows)
 }
 
 fn row(entry: &StashEntry) -> [String; 4] {
@@ -44,7 +44,10 @@ pub fn applied(entries: &[StatusEntry]) -> String {
             ]
         })
         .collect();
-    let headers =
-        [copy::COMMON_INDEX.as_str(), copy::COMMON_WORKTREE.as_str(), copy::COMMON_PATH.as_str()];
+    let headers = [
+        copy::COMMON_INDEX.as_str(),
+        copy::COMMON_WORKTREE.as_str(),
+        copy::COMMON_PATH_HEADER.as_str(),
+    ];
     render_table(&copy::STASH_CHANGED_TITLE, headers, rows)
 }

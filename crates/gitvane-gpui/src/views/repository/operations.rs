@@ -799,8 +799,10 @@ impl RepositoryView {
         returned: &shared_types::SwitchReturnOutcome,
         cx: &mut Context<Self>,
     ) {
-        let line = copy::local_changes_detail(returned);
-        if returned.keeps_stash() {
+        let keeps_stash = returned.keeps_stash();
+        let returned = returned.clone();
+        let line = Label::sentence(move || copy::local_changes_detail(&returned));
+        if keeps_stash {
             self.warn(line, None, cx);
         } else {
             self.announce(line, cx);
@@ -944,7 +946,8 @@ impl RepositoryView {
                     }
                 }
                 Err(error) if gitvane_core::remote_routing::is_outcome_unknown(&error) => {
-                    view.warn(copy::outcome_unknown(job.as_str()), Some(error.to_string()), cx);
+                    let summary = Label::sentence(move || copy::outcome_unknown(job.as_str()));
+                    view.warn(summary, Some(error.to_string()), cx);
                 }
                 Err(error) => {
                     if retry_path == view.path {

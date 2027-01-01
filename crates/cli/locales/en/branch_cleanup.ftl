@@ -7,7 +7,6 @@ cleanup-skipped-branch = Skipped branch { $name }: skipped: { $reason }{ $detail
 cleanup-in-worktree = (worktree { $path })
 cleanup-failed-branch = Failed branch { $name }: branch { $state }; { $worktree }; cause: { $cause }
 cleanup-present = present
-cleanup-absent = absent
 cleanup-unavailable = unavailable
 cleanup-registered-present = registered and present
 cleanup-registered-absent = registered and absent

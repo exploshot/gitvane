@@ -241,6 +241,6 @@ pub fn side_body(
             stack_clean_up_action_id,
             on_action,
         ))
-        .child(caps_title(copy::STACK_RESTORE_POINTS_TITLE))
+        .child(caps_title(copy::COMMON_RESTORE_POINTS))
         .child(restore_section(sections, on_action))
 }

@@ -184,7 +184,7 @@ impl RepositoryView {
                 if !paths.is_empty() {
                     let line =
                         if selected.len() > 1 { copy::COPIED_PATHS } else { copy::COPIED_PATH };
-                    copy_to_clipboard(paths, line.as_str(), cx);
+                    copy_to_clipboard(paths, line, cx);
                 }
             }
             _ => return false,
@@ -406,12 +406,14 @@ impl RepositoryView {
                         view.announce_branches_above(before, cx);
                     }
                     Err(error) if is_outcome_unknown(&error) => {
-                        let line = if action.is_some() {
-                            copy::outcome_unknown(job.as_str())
-                        } else {
-                            view.refresh_working(cx);
-                            copy::outcome_unknown_files(job.as_str())
+                        let unknown = match action {
+                            Some(_) => copy::outcome_unknown,
+                            None => {
+                                view.refresh_working(cx);
+                                copy::outcome_unknown_files
+                            }
                         };
+                        let line = ::texts::Label::sentence(move || unknown(job.as_str()));
                         view.warn(line, Some(error.to_string()), cx);
                     }
                     Err(error) if is_user_cancelled(&error) => view.refresh_working(cx),

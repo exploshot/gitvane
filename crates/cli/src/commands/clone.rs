@@ -151,7 +151,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
 }
 
 fn started_text(job: &str, destination: &str) -> String {
-    format!("{}\n{}\n", copy::clone_job(job), copy::clone_destination(destination))
+    format!("{}\n{}\n", copy::clone_job(job), copy::clone_destination_line(destination))
 }
 
 pub async fn run_foreground_local(

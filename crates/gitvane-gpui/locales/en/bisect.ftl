@@ -100,6 +100,4 @@ bisect-revert-to-branch = Revert { $oid }? The new commit goes to { $branch }.
 bisect-revert-to-head = Revert { $oid }? The new commit goes to the detached HEAD.
 bisect-run-timeout = Time limit per run, in seconds (1 to { $maximum })
 bisect-run-tested-line = Tested: { $commit }
-bisect-run-steps-left-line = Steps left: { $steps }
-bisect-report-first-bad = First bad commit: { $commit }
 bisect-report-tested = Tested commits:

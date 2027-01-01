@@ -15,7 +15,7 @@ fn counter(prefix: &str, count: u32, color: u32) -> Div {
 
 fn working_tree(changes: usize) -> Div {
     match changes {
-        0 => div().text_color(rgb(theme::palette().success)).child(copy::CLEAN_TREE),
+        0 => div().text_color(rgb(theme::palette().success)).child(copy::COMMON_CLEAN_2),
         count => div().text_color(rgb(theme::palette().warning)).child(copy::change_count(count)),
     }
 }

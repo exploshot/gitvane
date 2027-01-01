@@ -56,7 +56,6 @@ preview-export-exists = Dieses Repository hat bereits eine Vorschau-Konfiguratio
 preview-export-rejected = Die Konfiguration der Vorschau ist ungültig.
 preview-configure = Konfiguration bearbeiten
 preview-configure-help = Wird in diesem Checkout in .gitvane/preview.yaml gespeichert. Gib die Änderungen frei, bevor du die Vorschau startest.
-preview-configure-removes-comments = Beim Speichern werden die Kommentare aus .gitvane/preview.yaml entfernt.
 preview-configure-read-failed = Die Konfiguration der Vorschau konnte nicht geöffnet werden
 preview-field-start = Startbefehl
 preview-field-install = Installationsbefehl

@@ -56,7 +56,7 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
             expect_read!(&result, Tags(tags), LIST_COMMAND);
             let listed = serde_json::json!({ "operation": "tags", "data": tags.names });
             let output = Output::new(LIST_COMMAND, &listed, views::tags(&tags.names))?;
-            Ok(output.with_warning(tags.more.then(|| copy::TAGS_NOT_ALL_SHOWN.to_owned())))
+            Ok(output.with_warning(tags.more.then(|| copy::TAGS_NOT_ALL_SHOWN_LINE.to_owned())))
         }
         TagCommand::Delete { name, remote_name, token } => {
             delete(target, name, remote_name, &token).await

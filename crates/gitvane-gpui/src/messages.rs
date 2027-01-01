@@ -1605,7 +1605,7 @@ impl MessageCentre {
             });
         match text {
             Some(text) => {
-                copy_to_clipboard(text.to_string(), copy::COPIED_MESSAGE.as_str(), cx);
+                copy_to_clipboard(text.to_string(), copy::COPIED_MESSAGE, cx);
                 self.dismiss_group(CLIPBOARD_GROUP, cx);
             }
             None => self.push_keyed(key, copy::COPY_UNAVAILABLE, None, cx),
@@ -1720,7 +1720,7 @@ impl Render for MessageCentre {
             .debug_selector(|| TOAST_HOST_ID.to_owned())
             .w(px(width))
             .when(!toasts.is_empty(), InteractiveElement::occlude)
-            .children(cx.try_global::<CopyNotice>().map(|notice| copy_notice(notice.line)))
+            .children(cx.try_global::<CopyNotice>().map(|notice| copy_notice(notice.line.as_str())))
             .child(
                 gpui_base::v_flex()
                     .gap(px(theme::SPACE_8_PX))

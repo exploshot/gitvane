@@ -134,7 +134,6 @@ model-sign-in-count = { $count ->
    *[other] { $count } Anmeldungen
 }
 run-account-paid-by-key = mit API-Key bezahlt
-model-run-limit-line = höchstens { $limit } pro Run
 model-no-free-slot = Kein freier Platz
 model-free-slots = { $count ->
     [one] { $count } freier Platz

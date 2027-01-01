@@ -187,7 +187,7 @@ fn manifest_section(
     }
     let more = (facts.hidden_manifests > 0).then(|| {
         pressable(
-            muted_text(copy::common_and_more_und_weitere(facts.hidden_manifests)),
+            muted_text(copy::lfs_more_files(facts.hidden_manifests)),
             DEPENDENCY_MANIFESTS_MORE_ID,
             action_press(on_action, DependencyAction::ShowManifests),
         )

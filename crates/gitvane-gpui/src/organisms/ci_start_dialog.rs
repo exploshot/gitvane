@@ -38,7 +38,7 @@ fn input_row(
 ) -> Div {
     let value = form.value(input);
     let label = if input.required {
-        format!("{} ({})", input.name, copy::CI_REQUIRED_MARK)
+        format!("{} ({})", input.name, copy::COMMON_REQUIRED)
     } else {
         input.name.clone()
     };
@@ -85,7 +85,9 @@ pub fn ci_start_dialog(
         )
     });
     let note = match &form.listed {
-        Some(listed) if listed.workflows.is_empty() => Some(copy::CI_NO_WORKFLOWS),
+        Some(listed) if listed.workflows.is_empty() => {
+            Some(copy::COMMON_NOTHING_CAN_BE_STARTED_ON_THIS)
+        }
         Some(_) if form.chosen.is_none() => Some(copy::CI_PICK_WORKFLOW),
         Some(_) | None => None,
     };

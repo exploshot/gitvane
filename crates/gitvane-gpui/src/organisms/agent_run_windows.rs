@@ -105,7 +105,7 @@ fn history_more(model: &AgentRunsModel, on_action: &Handler) -> Option<Div> {
     })
 }
 
-fn copy_value(selector: &'static str, value: String, line: &'static str) -> Stateful<Div> {
+fn copy_value(selector: &'static str, value: String, line: ::texts::Text) -> Stateful<Div> {
     copy_button(selector.into(), copy::COMMON_COPY.to_owned(), IconName::Copy, move |_, _, cx| {
         copy_to_clipboard(value.clone(), line, cx)
     })
@@ -118,21 +118,21 @@ fn detail_fact(
 ) -> Div {
     match label {
         fact if fact == copy::AGENT_RUN_FACT_ID.as_str() => {
-            let copied = copy_value(AGENT_RUN_COPY_ID, value.clone(), copy::COPIED_RUN_ID.as_str());
+            let copied = copy_value(AGENT_RUN_COPY_ID, value.clone(), copy::COPIED_RUN_ID);
             inspector_mono_field_row(label, value).child(copied)
         }
         copy::AGENT_RUN_FACT_REPOSITORY => {
             let path = model.selected_run().map(|run| model.repository_path(run));
             let name = div().id(AGENT_RUN_REPOSITORY_ID).min_w_0().truncate().child(value);
             let copied = path.clone().map(|path| {
-                copy_value(AGENT_RUN_COPY_REPOSITORY_ID, path, copy::COPIED_FOLDER_PATH.as_str())
+                copy_value(AGENT_RUN_COPY_REPOSITORY_ID, path, copy::COPIED_FOLDER_PATH)
             });
             labelled_row(label, name.when_some(path, |name, path| name.hint(path))).children(copied)
         }
         copy::AGENT_RUN_FACT_WORKTREE => {
-            let copied = model.worktree_path().map(|path| {
-                copy_value(AGENT_RUN_COPY_WORKTREE_ID, path, copy::COPIED_FOLDER_PATH.as_str())
-            });
+            let copied = model
+                .worktree_path()
+                .map(|path| copy_value(AGENT_RUN_COPY_WORKTREE_ID, path, copy::COPIED_FOLDER_PATH));
             let open = model.openable_worktree().map(|_| {
                 secondary_button(
                     AGENT_RUN_OPEN_WORKTREE_ID,

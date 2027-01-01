@@ -117,7 +117,9 @@ impl ConsequenceView {
             ConsequenceRead::Checking => {
                 Self { confirmable: false, ..Self::pending_line(copy::LOSS_CHECK_PENDING) }
             }
-            ConsequenceRead::Unchecked => Self::pending_line(copy::LOSS_CHECK_UNKNOWN),
+            ConsequenceRead::Unchecked => {
+                Self::pending_line(copy::COMMON_WHAT_WOULD_BE_LOST_COULD_NOT)
+            }
             ConsequenceRead::Ready(consequence) => Self {
                 prefer_revert: consequence.remote_rewrite.as_ref().is_some_and(|warning| {
                     warning.touches_default_branch == Some(true) && warning.published_commits > 0

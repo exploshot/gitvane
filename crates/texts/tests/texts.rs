@@ -230,15 +230,22 @@ fn messages(root: &str, language: &str) -> BTreeMap<String, String> {
 
 #[test]
 fn no_two_keys_carry_the_same_text_in_both_languages() {
+    let mut keys: BTreeMap<(String, Option<String>), Vec<String>> = BTreeMap::new();
+    let mut homes: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for root in LOCALE_ROOTS {
         let (english, german) = (messages(root, "en"), messages(root, "de"));
         assert!(!english.is_empty(), "{root}");
-        let mut keys: BTreeMap<(&String, Option<&String>), Vec<&String>> = BTreeMap::new();
-        for (key, text) in english.iter().filter(|(key, _)| !key.contains('.')) {
-            keys.entry((text, german.get(key))).or_default().push(key);
+        for key in english.keys() {
+            homes.entry(key.clone()).or_default().push(root);
         }
-        keys.retain(|_, same| same.len() > 1);
-        let same: Vec<_> = keys.into_values().collect();
-        assert!(same.is_empty(), "{root}: one key is enough for each of {same:?}");
+        for (key, text) in english.into_iter().filter(|(key, _)| !key.contains('.')) {
+            let translated = german.get(&key).cloned();
+            keys.entry((text, translated)).or_default().push(format!("{root}: {key}"));
+        }
     }
+    keys.retain(|_, same| same.len() > 1);
+    let same: Vec<_> = keys.into_values().collect();
+    assert!(same.is_empty(), "one key is enough for each of {same:?}");
+    homes.retain(|_, roots| roots.len() > 1);
+    assert!(homes.is_empty(), "a key belongs to one folder: {homes:?}");
 }

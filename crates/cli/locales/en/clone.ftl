@@ -1,3 +1,3 @@
 clone-job = Job { $job }
-clone-destination = Clone { $destination }
+clone-destination-line = Clone { $destination }
 clone-done = Cloned { $destination }

@@ -1,5 +1,5 @@
 use super::history_purge_paths_remainder;
-use super::{HISTORY_PURGE_FINALIZED, HISTORY_PURGE_MATCHED_PATHS};
+use super::{COMMON_MATCHED_PATHS, HISTORY_PURGE_FINALIZED};
 
 use shared_types::repository_insights::HistorySizeUnavailable;
 
@@ -52,8 +52,5 @@ pub fn history_purge_paths(
     if report.removed_path_count == 0 {
         return None;
     }
-    Some((
-        HISTORY_PURGE_MATCHED_PATHS.as_str(),
-        report.reported_paths(history_purge_paths_remainder),
-    ))
+    Some((COMMON_MATCHED_PATHS.as_str(), report.reported_paths(history_purge_paths_remainder)))
 }

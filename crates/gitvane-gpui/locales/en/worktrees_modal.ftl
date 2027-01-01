@@ -3,7 +3,6 @@ worktrees-prune-stale = Prune stale…
 worktrees-new = New worktree
 worktrees-empty = No worktrees match
 worktrees-loading = Reading worktrees
-worktrees-column-changes = Changes
 worktrees-key-hint = ↑↓ select, Enter opens, Shift+F10 shows the menu, Esc closes
 worktrees-reveal-remote = Remote worktrees cannot be revealed locally
 worktrees-create-from-placeholder = From (default HEAD)

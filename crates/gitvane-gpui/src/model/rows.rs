@@ -90,7 +90,7 @@ fn head_label(summary: &RepositorySummary) -> String {
         (_, true) => copy::DETACHED_HEAD.as_str().to_owned(),
         (Some(head), false) if summary.unborn => copy::unborn_branch_label(head),
         (Some(head), false) => head.clone(),
-        (None, false) => copy::HISTORY_EMPTY.to_owned(),
+        (None, false) => copy::COMMON_NO_COMMITS_YET.to_owned(),
     }
 }
 

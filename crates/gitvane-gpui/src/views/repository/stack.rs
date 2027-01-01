@@ -184,7 +184,7 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::CopyName(index) => match self.stack.branch_name(index) {
-                Ok(name) => copy_to_clipboard(name, copy::COPIED_BRANCH_NAME.as_str(), cx),
+                Ok(name) => copy_to_clipboard(name, copy::COPIED_BRANCH_NAME, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::OpenPlan => self.open_stack_plan(cx),
@@ -740,7 +740,9 @@ impl RepositoryView {
                         None => view.announce(copy::STACK_DONE, cx),
                     }
                     view.stack.forget_imports();
-                    view.announce(copy::stack_import_handoff(imported.record.snapshot.tool), cx);
+                    let tool = imported.record.snapshot.tool;
+                    let handoff = Label::sentence(move || copy::stack_import_handoff(tool));
+                    view.announce(handoff, cx);
                     view.stack.clear_preview();
                     view.reload(cx);
                 }

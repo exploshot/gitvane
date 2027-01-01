@@ -184,7 +184,7 @@ fn stash_actions_dispatch_save_apply_drop() {
     model.set_consequence(&check.subject, check.generation, failed);
     let answered = model.consequence_view();
     assert!(answered.confirmable && answered.reserves_space);
-    assert_eq!(answered.lines, [copy::LOSS_CHECK_UNKNOWN.as_str()]);
+    assert_eq!(answered.lines, [copy::COMMON_WHAT_WOULD_BE_LOST_COULD_NOT.as_str()]);
     assert!(model.confirmation(&stashes).is_some());
     assert!(matches!(
         model.confirm(&stashes).map(|plan| plan.operation),
@@ -730,7 +730,7 @@ fn purge_report_paths_escape_controls_and_bidi_and_count_unlisted_paths() {
     report.removed_paths = vec!["secret\n\t\r\u{1b}\u{202e}.env".to_owned()];
     report.removed_path_count = 3;
     let (heading, paths) = copy::history_purge_paths(&report).expect("matched paths");
-    assert_eq!(heading, copy::HISTORY_PURGE_MATCHED_PATHS.as_str());
+    assert_eq!(heading, copy::COMMON_MATCHED_PATHS.as_str());
     assert_eq!(paths, ["secret\\n\\t\\r\\u{1b}\\u{202e}.env", "and 2 more"]);
     report.removed_paths.clear();
     report.removed_path_count = 0;

@@ -548,7 +548,9 @@ impl RepositoryView {
             return true;
         }
         if let Some(error) = outcome.as_ref().err().filter(|error| is_outcome_unknown(error)) {
-            self.warn(copy::outcome_unknown(plan.kind.job().as_str()), Some(error.to_string()), cx);
+            let job = plan.kind.job();
+            let summary = Label::sentence(move || copy::outcome_unknown(job.as_str()));
+            self.warn(summary, Some(error.to_string()), cx);
             return true;
         }
         if outcome.as_ref().is_ok_and(|report| report.fetched)

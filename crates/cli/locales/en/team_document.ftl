@@ -1,4 +1,4 @@
-team-document-created = Created team document { $document }: { $id }
+team-document-created-line = Created team document { $document }: { $id }
 team-document-moved = Moved to this repository: { $documents }
 team-document-moved-contested = Moved, but another repository also saved them; sync them with --take-ownership: { $documents }
 team-document-rebind-unconfirmed = { $documents } document(s) and { $devices } trusted device(s) would move to { $repository }; pass --old-checkout-is-gone to confirm
@@ -7,4 +7,4 @@ team-document-unchanged = This repository already holds { $document }
 team-document-synced = Synced team document { $document } as peer { $peer }: { $updates } update(s) merged, { $records } record(s)
 team-document-peers-synced = Synced team document over iroh with { $synced } of { $peers } peer(s): { $document }
 team-document-refused = refused a peer request for { $document }: this repository does not hold it alone; sync it from here first, or pass --take-ownership to gv team-document sync-peer to share both repositories' reviews
-team-document-skipped = skipped team document refs: { $refs }
+team-document-skipped-line = skipped team document refs: { $refs }

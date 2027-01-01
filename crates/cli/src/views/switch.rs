@@ -19,9 +19,9 @@ pub fn render(outcome: &SwitchWithChangesOutcome) -> String {
 pub fn local_changes(outcome: &shared_types::SwitchReturnOutcome) -> String {
     let stash = sanitize(&outcome.stash_oid);
     let line = match outcome.status {
-        SwitchReturnStatus::Applied => copy::switch_return_applied(stash),
-        SwitchReturnStatus::AppliedEntryKept => copy::switch_return_entry_kept(stash),
-        SwitchReturnStatus::Kept => copy::switch_return_kept(stash),
+        SwitchReturnStatus::Applied => copy::switch_return_applied_line(stash),
+        SwitchReturnStatus::AppliedEntryKept => copy::switch_return_entry_kept_line(stash),
+        SwitchReturnStatus::Kept => copy::switch_return_kept_line(stash),
     };
     let mut text = format!("{line}\n");
     if let Some(detail) = &outcome.detail {

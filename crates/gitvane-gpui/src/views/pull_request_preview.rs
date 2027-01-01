@@ -902,8 +902,7 @@ impl PullRequestPreviewHost {
             return;
         };
         if let Err(error) = page.components.settle(document, outcome) {
-            let failure =
-                Some((copy::PREVIEW_COMPONENTS_FAILED.as_str(), vec![error.to_string()], None));
+            let failure = Some((copy::PREVIEW_COMPONENTS_FAILED, vec![error.to_string()], None));
             self.sync_preview_line(element_ids::PREVIEW_COMPONENTS_GROUP, side, failure, cx);
         }
         self.publish_preview_page(side, key, cx);
@@ -978,11 +977,9 @@ impl PullRequestPreviewHost {
                 None
             }
             WebViewEvent::Finished | WebViewEvent::Document | WebViewEvent::Link => return,
-            WebViewEvent::Failed => Some((copy::PREVIEW_PAGE_FAILED.as_str(), None)),
-            WebViewEvent::Refused | WebViewEvent::Left => {
-                Some((copy::PREVIEW_PAGE_REFUSED.as_str(), None))
-            }
-            WebViewEvent::Crashed => Some((copy::PREVIEW_PAGE_CRASHED.as_str(), None)),
+            WebViewEvent::Failed => Some((copy::PREVIEW_PAGE_FAILED, None)),
+            WebViewEvent::Refused | WebViewEvent::Left => Some((copy::PREVIEW_PAGE_REFUSED, None)),
+            WebViewEvent::Crashed => Some((copy::PREVIEW_PAGE_CRASHED, None)),
             WebViewEvent::Unavailable(reason) => {
                 let before_anything_ran = !page.started;
                 page.view = None;
@@ -990,21 +987,17 @@ impl PullRequestPreviewHost {
                 let opens_browser = before_anything_ran
                     && matches!(reason, WebViewUnavailable::Missing | WebViewUnavailable::Sandbox);
                 let line = match (reason, opens_browser) {
-                    (WebViewUnavailable::Platform, _) => copy::PREVIEW_PAGE_UNSUPPORTED.as_str(),
-                    (WebViewUnavailable::Outdated, _) => copy::PREVIEW_PAGE_OUTDATED.as_str(),
-                    (WebViewUnavailable::Policy, _) => copy::PREVIEW_PAGE_UNRESTRICTED.as_str(),
+                    (WebViewUnavailable::Platform, _) => copy::PREVIEW_PAGE_UNSUPPORTED,
+                    (WebViewUnavailable::Outdated, _) => copy::PREVIEW_PAGE_OUTDATED,
+                    (WebViewUnavailable::Policy, _) => copy::PREVIEW_PAGE_UNRESTRICTED,
                     (WebViewUnavailable::Missing, true) => {
-                        copy::PREVIEW_PAGE_BUILTIN_MISSING_OPENED_BROWSER.as_str()
+                        copy::PREVIEW_PAGE_BUILTIN_MISSING_OPENED_BROWSER
                     }
-                    (WebViewUnavailable::Missing, false) => {
-                        copy::PREVIEW_PAGE_BUILTIN_MISSING.as_str()
-                    }
+                    (WebViewUnavailable::Missing, false) => copy::PREVIEW_PAGE_BUILTIN_MISSING,
                     (WebViewUnavailable::Sandbox, true) => {
-                        copy::PREVIEW_PAGE_SANDBOX_REFUSED_OPENED_BROWSER.as_str()
+                        copy::PREVIEW_PAGE_SANDBOX_REFUSED_OPENED_BROWSER
                     }
-                    (WebViewUnavailable::Sandbox, false) => {
-                        copy::PREVIEW_PAGE_SANDBOX_REFUSED.as_str()
-                    }
+                    (WebViewUnavailable::Sandbox, false) => copy::PREVIEW_PAGE_SANDBOX_REFUSED,
                 };
                 if opens_browser {
                     self.open_preview_in_browser(side, cx);
@@ -1120,7 +1113,7 @@ impl PullRequestPreviewHost {
             .preview_side(PreviewSide::Head)
             .target(number)
             .cloned()
-            .ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING.as_str())
+            .ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)
             .and_then(|head| self.comparison.begin_pair(number, &head));
         match pinned {
             Ok((base, head, sequence)) => {
@@ -1162,13 +1155,13 @@ impl PullRequestPreviewHost {
         &mut self,
         group: &str,
         side: PreviewSide,
-        line: Option<(&'static str, Vec<String>, Option<ToastAction>)>,
+        line: Option<(::texts::Text, Vec<String>, Option<ToastAction>)>,
         cx: &mut Context<Self>,
     ) {
         let group = self.preview_line_group(group, side, cx.entity_id());
         self.messages.update(cx, |messages, cx| match line {
             Some((line, details, action)) => {
-                let code = std::iter::once(line)
+                let code = std::iter::once(line.as_str())
                     .chain(details.iter().map(String::as_str))
                     .collect::<Vec<_>>()
                     .join("\n");

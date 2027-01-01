@@ -728,7 +728,7 @@ async fn looked_up_issue(
 fn issue_line(issue: &TrackerIssuePreview) -> String {
     let state = match &issue.state {
         Some(state) => state.name.as_str(),
-        None => copy::ISSUE_STATE_UNAVAILABLE.as_str(),
+        None => copy::COMMON_STATE_UNAVAILABLE.as_str(),
     };
     format!("{}  {}  {}\n", issue.issue_id, state, issue.summary)
 }
@@ -1431,7 +1431,10 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                     format!("{}\n", crate::views::sanitize(&comment.body))
                 }
                 ProviderIssueCommentOutcome::Uncertain { detail } => {
-                    format!("{}\n", copy::issue_comment_uncertain(crate::views::sanitize(detail)))
+                    format!(
+                        "{}\n",
+                        copy::issue_comment_uncertain_line(crate::views::sanitize(detail))
+                    )
                 }
             };
             Output::new(ISSUE_PROVIDER_COMMENT_COMMAND, &outcome, text)

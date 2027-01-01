@@ -241,7 +241,7 @@ pub fn dependency_hovercard(
         .child(div().min_w_0().child(SharedString::from(view.name.clone())))
         .child(hovercard_note(view.ecosystem).flex_none());
     if pinned {
-        title = title.child(badge(copy::DEPENDENCY_PINNED, BadgeTone::Accent));
+        title = title.child(badge(copy::COMMON_PINNED, BadgeTone::Accent));
     }
     let pill = match &view.from {
         Some(_) => view.step.map(|(label, tone)| tinted_badge(label, tone)),

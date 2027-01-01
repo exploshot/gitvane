@@ -135,7 +135,7 @@ pub fn issue_headings(show_source: bool) -> Div {
             leading_columns()
                 .child(cell(theme::ICON_MD_PX))
                 .child(cell(theme::ICON_MD_PX))
-                .child(cell(theme::ISSUE_ID_WIDTH_PX).child(copy::ISSUES_COLUMN_ID))
+                .child(cell(theme::ISSUE_ID_WIDTH_PX).child(copy::COMMON_ID_2))
                 .child(title_cell(copy::COMMON_TITLE.as_str(), None))
                 .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(copy::COMMON_STATE))
                 .child(cell(theme::sized(theme::CONTROL_H_PX)).child(copy::ISSUES_POINTS_SHORT))
@@ -163,7 +163,7 @@ pub fn state_pill(issue: &TrackerIssuePreview) -> Div {
         Some(state) => {
             badge(SharedString::from(state.name.clone()), state_tone(issue.state_category))
         }
-        None => badge(copy::ISSUE_NO_STATE, BadgeTone::Neutral),
+        None => badge(copy::COMMON_STATE_UNAVAILABLE, BadgeTone::Neutral),
     }
 }
 

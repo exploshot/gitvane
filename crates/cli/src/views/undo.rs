@@ -9,9 +9,9 @@ pub fn render(listing: &UndoStepsListing) -> String {
     } else {
         let rows = listing.entries.iter().map(row).collect();
         let headers = [
-            copy::COMMON_ID.as_str(),
-            copy::COMMON_KIND.as_str(),
-            copy::COMMON_STATUS.as_str(),
+            copy::COMMON_ID_2.as_str(),
+            copy::COMMON_KIND_HEADER.as_str(),
+            copy::COMMON_STATUS_HEADER.as_str(),
             copy::UNDO_HEADER_CREATED.as_str(),
             copy::UNDO_HEADER_LABEL.as_str(),
             copy::UNDO_HEADER_EFFECT.as_str(),

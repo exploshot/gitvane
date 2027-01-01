@@ -268,7 +268,10 @@ pub async fn run_scoped(
         if !bridge.duplicate
             && let Some(error) = failure
         {
-            text = format!("{text}\t{}", field(&copy::agent_lookup_failed(error)));
+            text = format!(
+                "{text}\t{}",
+                field(&copy::common_saved_in_your_messages_only_agent(error))
+            );
         }
         return Output::new(BRIDGE_COMMAND, &bridge, text);
     }

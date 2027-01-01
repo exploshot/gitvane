@@ -53,7 +53,6 @@ toast-unavailable = Die Benachrichtigung ist nicht mehr verfügbar.
 copy-unavailable = Die Nachricht lässt sich nicht mehr kopieren.
 fetch-now = Jetzt fetchen
 fetch-automatically = Automatisch fetchen
-fetch-only-by-hand = Nur von Hand
 automatic-fetch-not-saved = Deine Auswahl für den automatischen Fetch wurde nicht gespeichert.
 automatic-fetch-not-read = Deine Auswahl für den automatischen Fetch konnte nicht gelesen werden.
 markdown-link-open-failed = Der Link konnte nicht geöffnet werden

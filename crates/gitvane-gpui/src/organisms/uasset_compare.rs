@@ -31,8 +31,8 @@ type NameList = fn(&UassetReady) -> Option<&[String]>;
 
 const LISTS: [(::texts::Text, NameList); 3] = [
     (copy::COMMON_DEPENDENCIES, |ready| Some(&ready.imported_packages)),
-    (copy::UASSET_IMPORTS, |ready| ready.imports.as_deref()),
-    (copy::UASSET_EXPORTS, |ready| ready.exports.as_deref()),
+    (copy::COMMON_IMPORTS, |ready| ready.imports.as_deref()),
+    (copy::COMMON_EXPORTS, |ready| ready.exports.as_deref()),
 ];
 
 fn names_of(ready: Option<&UassetReady>, list: NameList) -> Option<&[String]> {
@@ -125,7 +125,7 @@ impl RenderOnce for UassetCompare {
                 )
                 .into_any_element();
                 let no_thumbnail = (before_thumbnail.is_none() && after_thumbnail.is_none())
-                    .then(|| muted_text(copy::UASSET_NO_THUMBNAIL));
+                    .then(|| muted_text(copy::COMMON_NO_THUMBNAIL_IN_THIS_ASSET));
                 let class = changed_text(
                     before_ready.and_then(|ready| ready.asset_class.as_deref()),
                     after_ready.and_then(|ready| ready.asset_class.as_deref()),

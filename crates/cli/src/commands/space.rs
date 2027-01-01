@@ -605,7 +605,7 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
             if !offer_recovery(&service, space, save).await? {
                 return Err(invalid(CONFIRM_REFUSED));
             }
-            Output::line(RECOVERY_CODE_COMMAND, &true, &copy::SPACE_RECOVERY_CODE_SET)
+            Output::line(RECOVERY_CODE_COMMAND, &true, &copy::SPACE_RECOVERY_CODE_SET_LINE)
         }
         SpaceCommand::Recover { space, label, save } => {
             recover(&service, space, &label, save).await

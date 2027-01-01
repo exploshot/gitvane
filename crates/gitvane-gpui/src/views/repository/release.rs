@@ -30,7 +30,7 @@ impl RepositoryView {
             }
             ReleaseAction::Copy => {
                 if let Some(markdown) = self.release_markdown() {
-                    copy_to_clipboard(markdown, copy::COPIED_RELEASE_NOTES.as_str(), cx);
+                    copy_to_clipboard(markdown, copy::COPIED_RELEASE_NOTES, cx);
                 }
             }
         }

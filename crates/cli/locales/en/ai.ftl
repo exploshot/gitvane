@@ -1,4 +1,3 @@
-ai-paid-note = may cost money
 ai-local-note = goes to a service on this computer
 ai-unknown-cost-note = cost not known
 ai-key-unknown = not known

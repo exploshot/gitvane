@@ -89,7 +89,7 @@ impl OutboxList {
     ) -> Option<PullRequestSnapshotOperation> {
         let (asking, operation) = match intent {
             OutboxIntent::Copy(text) => {
-                copy_to_clipboard(text, copy::COPIED_TEXT.as_str(), cx);
+                copy_to_clipboard(text, copy::COPIED_TEXT, cx);
                 return None;
             }
             OutboxIntent::Run(operation) => (None, Some(operation)),

@@ -23,7 +23,7 @@ fn expiry_line(expiry: PolicyExpiry) -> (String, u32) {
     match expiry {
         PolicyExpiry::DaysLeft(days) => (copy::common_d_left(days), palette.text_muted),
         PolicyExpiry::Never => (copy::DEPENDENCY_POLICY_NEVER.to_owned(), palette.text_muted),
-        PolicyExpiry::Expired => (copy::DEPENDENCY_POLICY_EXPIRED.to_owned(), palette.warning),
+        PolicyExpiry::Expired => (copy::COMMON_EXPIRED.to_owned(), palette.warning),
     }
 }
 

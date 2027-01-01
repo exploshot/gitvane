@@ -56,7 +56,6 @@ preview-export-exists = This repository already has a preview configuration. Edi
 preview-export-rejected = The preview configuration is not valid.
 preview-configure = Edit configuration
 preview-configure-help = Saved in .gitvane/preview.yaml in this checkout. Approve the changes before you start the preview.
-preview-configure-removes-comments = Saving removes the comments from .gitvane/preview.yaml.
 preview-configure-read-failed = Could not open the preview configuration
 preview-field-start = Start command
 preview-field-install = Install command

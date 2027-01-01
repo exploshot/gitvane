@@ -21,7 +21,6 @@ constellation-linked = {$hunks ->
    *[other] {$hunks} linked hunks
 }
 review-mode-fit = How it fits together
-fit-found-in-code = found in the code
 fit-this-side = This side
 fit-loading = Reading how the changes fit together
 fit-no-changes = No changes to show

@@ -1,8 +1,8 @@
 companion-relay-not-offered = relay: the account server offers none
 companion-relay-unreachable = relay: the account server cannot be reached
 companion-serving = serving paired companions as { $fingerprint }
-companion-given-name = name given by the companion: { $name }
-companion-fingerprint = fingerprint { $fingerprint }
+companion-given-name-line = name given by the companion: { $name }
+companion-fingerprint-line = fingerprint { $fingerprint }
 companion-pair-confirmed = companion paired
 companion-pair-declined = companion rejected
 companion-pair-ended = the pairing code expired or the companion left

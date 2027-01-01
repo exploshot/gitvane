@@ -25,7 +25,6 @@ pr-add-to-train = Add to merge train
 pr-gitlab-train-warning = GitLab adds the merge request to the merge train, which merges it after its pipeline passes.
 pr-skip-train = Merge now, past the train
 pr-skip-train-squash = Squash and merge now, past the train
-pr-skip-train-warning = GitLab merges at once, without testing this change together with the changes on the merge train. The target branch may break.
 pr-gitlab-merge-warning = GitLab merges the merge request into its target branch.
 pr-gitlab-auto-warning = GitLab merges the merge request when the pipeline succeeds. This may happen immediately.
 pr-gitlab-cancel-warning = GitLab stops waiting for the pipeline and leaves the merge request open.

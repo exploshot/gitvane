@@ -1,7 +1,6 @@
-rebase-plan-title = Rebase-Plan
 rebase-available = Interaktiver Rebase ist möglich
 rebase-blocked = Interaktiver Rebase geht nicht: der Bereich enthält den Merge-Commit { $commit }
-rebase-paused = Angehalten bei Schritt { $step } ({ $commit })
+rebase-paused-line = Angehalten bei Schritt { $step } ({ $commit })
 rebase-applied = { $count } Schritt(e) angewendet; Head ist { $head }
 rebase-recoveries-title = Unterbrochene Rebases
 rebase-header-phase = PHASE

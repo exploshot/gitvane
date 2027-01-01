@@ -86,7 +86,7 @@ super::enum_metadata! {
     pub enum RunFilter {
         #[default]
         All => (copy::COMMON_ALL.as_str(),),
-        Running => (copy::FLOW_RUNS_FILTER_RUNNING.as_str(),),
+        Running => (copy::COMMON_RUNNING.as_str(),),
         Completed => (copy::COMMON_COMPLETED.as_str(),),
         Failed => (copy::COMMON_FAILED.as_str(),),
     }

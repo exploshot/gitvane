@@ -133,7 +133,7 @@ super::enum_metadata! {
         #[default]
         Updated => (copy::COMMON_UPDATED.as_str(),),
         Title => (copy::COMMON_TITLE.as_str(),),
-        Id => (copy::ISSUES_SORT_LABEL.as_str(),),
+        Id => (copy::COMMON_ID_3.as_str(),),
     }
     label: &'static str = 0;
 }

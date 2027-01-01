@@ -21,13 +21,13 @@ fn a_copy_confirms_itself_briefly_and_leaves_no_message(cx: &mut TestAppContext)
     let (messages, cx) = cx.add_window_view(|_, _| MessageCentre::new());
     let half = theme::COPY_NOTICE_DURATION / 2;
 
-    cx.update(|_, cx| copy_to_clipboard(FIRST_VALUE, copy::COPIED_CODE.as_str(), cx));
-    assert_eq!(shown_line(cx), Some(copy::COPIED_CODE.as_str()));
+    cx.update(|_, cx| copy_to_clipboard(FIRST_VALUE, copy::COPIED_CODE, cx));
+    assert_eq!(shown_line(cx), Some(copy::COPIED_CODE));
 
     cx.executor().advance_clock(half);
-    cx.update(|_, cx| copy_to_clipboard(SECOND_VALUE, copy::COPIED_LINK.as_str(), cx));
+    cx.update(|_, cx| copy_to_clipboard(SECOND_VALUE, copy::COPIED_LINK, cx));
     cx.executor().advance_clock(half);
-    assert_eq!(shown_line(cx), Some(copy::COPIED_LINK.as_str()));
+    assert_eq!(shown_line(cx), Some(copy::COPIED_LINK));
     let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some(SECOND_VALUE));
     assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));

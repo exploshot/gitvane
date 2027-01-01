@@ -1095,7 +1095,7 @@ async fn start_stack(
 ) -> Result<Output, Failure> {
     if pull_request.state != PrQueryState::Open {
         return Err(
-            Error::Validation { reason: copy::PR_START_STACK_UNAVAILABLE.to_owned() }.into()
+            Error::Validation { reason: copy::PR_START_STACK_UNAVAILABLE_LINE.to_owned() }.into()
         );
     }
     let seed = gitvane_core::stack_plan::PlanSeed::of_pull_request(

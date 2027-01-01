@@ -22,6 +22,7 @@ pub(crate) use value_enum;
 pub mod commands;
 pub mod copy {
     include!(concat!(env!("OUT_DIR"), "/texts.rs"));
+    pub use ::texts::copy::*;
 }
 pub mod data_dir;
 pub mod help;

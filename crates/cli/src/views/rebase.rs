@@ -18,7 +18,7 @@ pub fn plan(plan: &RebasePlan) -> String {
     let rows = plan.steps.iter().map(step_row).collect();
     let headers =
         [copy::COMMON_ACTION.as_str(), copy::COMMON_COMMIT.as_str(), copy::COMMON_MESSAGE.as_str()];
-    render_table(&copy::REBASE_PLAN_TITLE, headers, rows)
+    render_table(&copy::COMMON_REBASE_PLAN, headers, rows)
 }
 
 fn step_row(step: &RebaseStep) -> [String; 3] {
@@ -33,7 +33,7 @@ pub fn execution(execution: &RebaseExecution) -> String {
     match &execution.pause {
         Some(pause) => format!(
             "{}\n",
-            copy::rebase_paused(pause.next_step_index, sanitize(&pause.edit_commit_oid))
+            copy::rebase_paused_line(pause.next_step_index, sanitize(&pause.edit_commit_oid))
         ),
         None => format!(
             "{}\n",
@@ -72,7 +72,7 @@ fn recovery_row(entry: &RebaseRecoveryEntry) -> [String; 4] {
             sanitize(&recovery.detail),
         ],
         RebaseRecoveryEntry::Unavailable(unavailable) => [
-            copy::COMMON_UNAVAILABLE.to_owned(),
+            copy::COMMON_UNAVAILABLE_2.to_owned(),
             bool_label(false).to_owned(),
             bool_label(false).to_owned(),
             sanitize(&unavailable.detail),

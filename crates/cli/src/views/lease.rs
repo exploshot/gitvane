@@ -24,8 +24,8 @@ pub fn render(leases: &[RepositoryLeaseView]) -> String {
         copy::LEASE_HEADER_OWNER.as_str(),
         copy::LEASE_HEADER_TASK.as_str(),
         copy::LEASE_HEADER_FENCE.as_str(),
-        copy::COMMON_STATE.as_str(),
-        copy::COMMON_PATH.as_str(),
+        copy::COMMON_STATE_HEADER.as_str(),
+        copy::COMMON_PATH_HEADER.as_str(),
     ];
     render_table(&copy::LEASE_TITLE, headers, rows)
 }

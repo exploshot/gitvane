@@ -124,7 +124,7 @@ fn reach(endpoint: Option<&EndpointStatus>) -> (&'static str, &'static copy::Abo
     }
 }
 
-fn detail_row(label: &str, value: String, line: &'static str) -> ManagedRow {
+fn detail_row(label: &str, value: String, line: ::texts::Text) -> ManagedRow {
     let copied = action(copy::COMMON_COPY.as_str(), ManagedCommand::CopyText(value.clone(), line));
     row(
         format!("{ENDPOINT_ROW_ID}-{label}"),
@@ -138,7 +138,7 @@ fn detail_row(label: &str, value: String, line: &'static str) -> ManagedRow {
 fn fingerprint_detail_row(fingerprint: &str) -> ManagedRow {
     let copied = action(
         copy::COMMON_COPY.as_str(),
-        ManagedCommand::CopyText(fingerprint.to_owned(), copy::COPIED_FINGERPRINT.as_str()),
+        ManagedCommand::CopyText(fingerprint.to_owned(), copy::COPIED_FINGERPRINT),
     );
     row(
         format!("{ENDPOINT_ROW_ID}-{}", copy::COMPANION_FINGERPRINT),
@@ -162,10 +162,8 @@ fn relay_detail_row(relays: &[(String, bool)]) -> ManagedRow {
     }
     let shown = relays.iter().map(|(url, connected)| copy::companion_relay(url, *connected));
     let raw = relays.iter().map(|(url, _)| url.as_str()).collect::<Vec<_>>();
-    let copied = ManagedCommand::CopyText(
-        raw.join(copy::COMPANION_LIST_SEPARATOR),
-        copy::COPIED_RELAY.as_str(),
-    );
+    let copied =
+        ManagedCommand::CopyText(raw.join(copy::COMPANION_LIST_SEPARATOR), copy::COPIED_RELAY);
     row(
         id,
         copy::COMPANION_RELAY,
@@ -182,7 +180,7 @@ fn endpoint_details(endpoint: &EndpointStatus) -> Vec<ManagedRow> {
         detail_row(
             copy::COMPANION_ADDRESSES.as_str(),
             addresses.join(copy::COMPANION_LIST_SEPARATOR),
-            copy::COPIED_ADDRESSES.as_str(),
+            copy::COPIED_ADDRESSES,
         ),
         relay_detail_row(&endpoint.relays),
     ]

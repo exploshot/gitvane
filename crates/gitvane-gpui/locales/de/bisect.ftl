@@ -100,6 +100,4 @@ bisect-revert-to-branch = { $oid } revertieren? Der neue Commit kommt auf { $bra
 bisect-revert-to-head = { $oid } revertieren? Der neue Commit kommt auf den losgelösten HEAD.
 bisect-run-timeout = Zeitlimit je Lauf in Sekunden (1 bis { $maximum })
 bisect-run-tested-line = Getestet: { $commit }
-bisect-run-steps-left-line = Verbleibende Schritte: { $steps }
-bisect-report-first-bad = Erster fehlerhafter Commit: { $commit }
 bisect-report-tested = Getestete Commits:

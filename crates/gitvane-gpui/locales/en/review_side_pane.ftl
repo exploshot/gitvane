@@ -164,4 +164,3 @@ author-mannequin = Mannequin
 review-find-of-more = { $position } of { $total }+
 review-find-results-more = { $total }+ results
 full-size-title = Diagram
-review-agent-lookup-failed = Saved in your messages only; agent lookup failed: { $error }

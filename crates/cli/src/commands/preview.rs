@@ -713,7 +713,7 @@ fn unavailable<T: serde::Serialize>(
     Ok(Output::line(
         command,
         outcome,
-        &copy::preview_unavailable(
+        &copy::preview_unavailable_line(
             crate::reply::to_value(&reason)?
                 .as_str()
                 .ok_or_else(|| Error::Ipc { detail: INVALID_UNAVAILABLE_CAUSE.to_owned() })?,
@@ -803,7 +803,7 @@ async fn run_configuration_edit(
         Err(rejection) => PreviewConfigurationOutcome::Rejected(rejection),
         Ok(comments) => {
             if comments {
-                eprintln!("{}", copy::PREVIEW_REMOVES_COMMENTS);
+                eprintln!("{}", copy::COMMON_SAVING_REMOVES_THE_COMMENTS_FROM_GITVANE);
             }
             let outcome = service.edit_configuration(&path, identity.clone(), edit).await?;
             if let (PreviewConfigurationOutcome::Draft(_), Some(backend)) = (&outcome, backend) {
@@ -1428,7 +1428,7 @@ fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<
 
 fn value_state(state: PreviewValueState) -> texts::Text {
     match state {
-        PreviewValueState::Missing => copy::COMMON_MISSING,
+        PreviewValueState::Missing => copy::COMMON_MISSING_2,
         PreviewValueState::Created => copy::PREVIEW_VALUE_CREATED,
         PreviewValueState::Taken => copy::PREVIEW_VALUE_TAKEN,
     }
@@ -1439,14 +1439,14 @@ fn setup_text(setup: &PreviewSetup) -> String {
         Some(value) => value.clone(),
         None => NOT_SET.to_owned(),
     };
-    let mut lines = vec![copy::preview_setup_compose(shown(&setup.compose_file))];
+    let mut lines = vec![copy::preview_setup_compose_line(shown(&setup.compose_file))];
     lines.extend(
         setup
             .images
             .iter()
             .map(|image| copy::preview_setup_image(&image.image, shown(&image.dockerfile))),
     );
-    lines.push(copy::preview_setup_script(shown(&setup.start_script)));
+    lines.push(copy::preview_setup_script_line(shown(&setup.start_script)));
     lines.extend(
         setup
             .values
@@ -1589,7 +1589,7 @@ fn escaped_path(path: &str) -> String {
 
 fn unavailable_name(reason: PreviewMappingUnavailable) -> ::texts::Text {
     match reason {
-        PreviewMappingUnavailable::Repository => copy::PREVIEW_NAME_REPOSITORY,
+        PreviewMappingUnavailable::Repository => copy::COMMON_REPOSITORY_2,
         PreviewMappingUnavailable::Initialization => copy::PREVIEW_NAME_INITIALIZATION,
         PreviewMappingUnavailable::Worktree => copy::PREVIEW_NAME_WORKTREE,
         PreviewMappingUnavailable::StoppedPreview => copy::PREVIEW_NAME_PREVIEW,

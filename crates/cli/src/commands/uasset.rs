@@ -23,9 +23,9 @@ type Names = fn(&UassetPackageSummary) -> Option<&[String]>;
 
 fn lists() -> [(&'static str, texts::Text, Names); 3] {
     [
-        ("dependencies", copy::DEPENDENCY_LIST_TITLE, |summary| Some(&summary.imported_packages)),
-        ("imports", copy::UASSET_IMPORTS, |summary| summary.imports.as_deref()),
-        ("exports", copy::UASSET_EXPORTS, |summary| summary.exports.as_deref()),
+        ("dependencies", copy::COMMON_DEPENDENCIES, |summary| Some(&summary.imported_packages)),
+        ("imports", copy::COMMON_IMPORTS, |summary| summary.imports.as_deref()),
+        ("exports", copy::COMMON_EXPORTS, |summary| summary.exports.as_deref()),
     ]
 }
 
@@ -106,7 +106,7 @@ pub(crate) fn write_thumbnail(
     thumbnail: Option<&UassetThumbnail>,
 ) -> Result<(), Failure> {
     let Some(thumbnail) = thumbnail else {
-        let reason = copy::UASSET_NO_THUMBNAIL.to_string();
+        let reason = copy::COMMON_NO_THUMBNAIL_IN_THIS_ASSET.to_string();
         return Err(Error::Validation { reason }.into());
     };
     File::create_new(output).and_then(|mut file| file.write_all(&thumbnail.bytes)).map_err(
@@ -185,10 +185,12 @@ pub(crate) async fn compare(
 
 fn absence(reason: UassetAbsence) -> texts::Text {
     match reason {
-        UassetAbsence::Missing => copy::UASSET_FILE_MISSING,
-        UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE,
-        UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING,
-        UassetAbsence::Unreadable | UassetAbsence::ReadFailed => copy::UASSET_UNREADABLE,
+        UassetAbsence::Missing => copy::COMMON_THIS_FILE_IS_NO_LONGER_IN,
+        UassetAbsence::NotRegularFile => copy::COMMON_THIS_PATH_IS_NOT_A_REGULAR,
+        UassetAbsence::ObjectMissing => copy::COMMON_THE_STORED_CONTENTS_OF_THIS_FILE,
+        UassetAbsence::Unreadable | UassetAbsence::ReadFailed => {
+            copy::COMMON_THIS_FILE_CANNOT_BE_READ_ON
+        }
     }
 }
 
@@ -200,18 +202,18 @@ fn notice(read: &UassetSummaryRead) -> Option<String> {
             object_version,
             object_version_ue5,
         } => {
-            return Some(copy::uasset_unsupported_version(
+            return Some(copy::uasset_unsupported_version_line(
                 legacy_file_version,
                 object_version,
                 object_version_ue5,
             ));
         }
         UassetSummaryRead::Unavailable { reason } => absence(*reason),
-        UassetSummaryRead::NotAPackage => copy::UASSET_NOT_A_PACKAGE,
-        UassetSummaryRead::Unversioned => copy::UASSET_UNVERSIONED,
-        UassetSummaryRead::Cooked => copy::UASSET_COOKED,
-        UassetSummaryRead::Malformed => copy::UASSET_MALFORMED,
-        UassetSummaryRead::TooLarge { .. } => copy::UASSET_TOO_LARGE,
+        UassetSummaryRead::NotAPackage => copy::COMMON_NOT_AN_UNREAL_PACKAGE,
+        UassetSummaryRead::Unversioned => copy::COMMON_UNVERSIONED_PACKAGE_NOT_PREVIEWED,
+        UassetSummaryRead::Cooked => copy::COMMON_COOKED_PACKAGE_NOT_PREVIEWED,
+        UassetSummaryRead::Malformed => copy::COMMON_COULD_NOT_READ_THIS_UNREAL_PACKAGE,
+        UassetSummaryRead::TooLarge { .. } => copy::COMMON_UNREAL_ASSET_TOO_LARGE_TO_PREVIEW,
         UassetSummaryRead::LfsNotDownloaded { .. } => copy::UASSET_LFS_ABSENT,
         UassetSummaryRead::LfsDamaged { .. } => copy::UASSET_LFS_DAMAGED,
     };
@@ -224,7 +226,7 @@ fn field(before: Option<String>, after: Option<String>) -> String {
             format!("{} -> {}", sanitize(&before), sanitize(&after))
         }
         (_, Some(value)) | (Some(value), None) => sanitize(&value),
-        (None, None) => copy::COMMON_UNKNOWN.to_string(),
+        (None, None) => copy::COMMON_UNKNOWN_2.to_string(),
     }
 }
 
@@ -240,12 +242,12 @@ fn head(before: Option<&Side>, after: Option<&Side>) -> String {
     if ready(before).is_none() && ready(after).is_none() {
         return text;
     }
-    text.push_str(&format!("{}\n", copy::uasset_class(field(class(before), class(after)))));
+    text.push_str(&format!("{}\n", copy::uasset_class_line(field(class(before), class(after)))));
     text.push_str(&format!("{}\n", copy::uasset_engine(field(engine(before), engine(after)))));
     for side in [before, after].into_iter().flatten() {
         let line = match &side.thumbnail {
             Some(thumbnail) => copy::uasset_thumbnail(&thumbnail.mime_type, thumbnail.bytes),
-            None => copy::UASSET_NO_THUMBNAIL.to_string(),
+            None => copy::COMMON_NO_THUMBNAIL_IN_THIS_ASSET.to_string(),
         };
         text.push_str(&format!("{line}\n"));
     }
@@ -263,7 +265,7 @@ pub(crate) fn metadata_text(side: &Side) -> String {
                 text.push_str(&format!("{}\n", copy::uasset_list(label, names.len())));
                 names.iter().for_each(|name| text.push_str(&format!("  {}\n", sanitize(name))));
             }
-            None => text.push_str(&format!("{}\n", copy::uasset_not_listed(label))),
+            None => text.push_str(&format!("{}\n", copy::uasset_not_listed_line(label))),
         }
     }
     text
@@ -277,7 +279,7 @@ pub(crate) fn comparison_text(comparison: &Comparison) -> String {
     }
     for (list, label, _) in lists() {
         let Some(change) = comparison.changes.iter().find(|change| change.list == list) else {
-            text.push_str(&format!("{}\n", copy::uasset_not_listed(label)));
+            text.push_str(&format!("{}\n", copy::uasset_not_listed_line(label)));
             continue;
         };
         let heading = copy::uasset_changed(label, change.added.len(), change.removed.len());

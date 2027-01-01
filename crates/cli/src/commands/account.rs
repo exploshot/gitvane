@@ -492,12 +492,12 @@ fn gitvane_state_label(state: GitVaneConnectionState) -> ::texts::Text {
     match state {
         GitVaneConnectionState::Unconfigured => copy::ACCOUNT_GITVANE_UNCONFIGURED,
         GitVaneConnectionState::Disconnected => copy::ACCOUNT_GITVANE_DISCONNECTED,
-        GitVaneConnectionState::Pending => copy::ACCOUNT_GITVANE_PENDING,
+        GitVaneConnectionState::Pending => copy::ACCOUNT_GITVANE_PENDING_LINE,
         GitVaneConnectionState::Connected => copy::ACCOUNT_GITVANE_CONNECTED,
-        GitVaneConnectionState::Revoked => copy::ACCOUNT_GITVANE_REVOKED,
+        GitVaneConnectionState::Revoked => copy::ACCOUNT_GITVANE_REVOKED_LINE,
         GitVaneConnectionState::Denied => copy::COMMON_DENIED,
-        GitVaneConnectionState::Expired => copy::ACCOUNT_GITVANE_EXPIRED,
-        GitVaneConnectionState::Cancelled => copy::ACCOUNT_GITVANE_CANCELLED,
+        GitVaneConnectionState::Expired => copy::COMMON_EXPIRED,
+        GitVaneConnectionState::Cancelled => copy::COMMON_CANCELLED_2,
     }
 }
 
@@ -723,13 +723,13 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                     let automatic = match account.key_account_use {
                         KeyAccountUse::WhenNeeded => Some(copy::ACCOUNT_USE_WHEN_NEEDED),
                         KeyAccountUse::OnlyWhenChosen => Some(copy::ACCOUNT_USE_ONLY_CHOSEN),
-                        KeyAccountUse::First => Some(copy::ACCOUNT_USE_FIRST),
+                        KeyAccountUse::First => Some(copy::COMMON_API_KEY_FIRST),
                         KeyAccountUse::Unasked => None,
                     };
                     let automatic: String =
                         automatic.map(|label| format!("  {label}")).into_iter().collect();
                     let limit = match account.run_limit {
-                        Some(limit) => format!("  {}", copy::account_run_limit(limit)),
+                        Some(limit) => format!("  {}", copy::common_at_most_per_run(limit)),
                         None => String::new(),
                     };
                     let places = sign_in_places(account.on_this_computer, account.vm_sign_ins);
@@ -750,7 +750,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
         ModelAccountCommand::SignOut { account_id } => {
             let account = model_account_id(account_id)?;
             gitvane_core::vm_sign_in::sign_out(store, &root, &account).await?;
-            Output::line("account.model.sign_out", &account, &copy::ACCOUNT_SIGNED_OUT)
+            Output::line("account.model.sign_out", &account, &copy::COMMON_SIGNED_OUT)
         }
         ModelAccountCommand::DownloadAntigravity => {
             gitvane_core::antigravity::download(store, &data_dir::app_data_dir()?).await?;

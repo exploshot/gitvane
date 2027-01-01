@@ -31,7 +31,7 @@ pub fn list(
     paths: &PathDisplay,
 ) -> Result<String, Failure> {
     if conflicts.is_empty() {
-        let mut output = format!("{}\n{}\n", copy::CONFLICTS_TITLE, copy::CONFLICTS_NONE);
+        let mut output = format!("{}\n{}\n", copy::COMMON_MERGE_CONFLICTS, copy::CONFLICTS_NONE);
         render_structural_paths(&mut output, structurally_resolved_paths, paths)?;
         return Ok(output);
     }
@@ -41,8 +41,8 @@ pub fn list(
         .collect::<Result<Vec<_>, Failure>>()?;
     let rows =
         entries.iter().map(|(path, conflict)| [path.clone(), hunks_cell(conflict)]).collect();
-    let headers = [copy::COMMON_PATH.as_str(), copy::CONFLICTS_HEADER_HUNKS.as_str()];
-    let mut output = render_table(&copy::CONFLICTS_TITLE, headers, rows);
+    let headers = [copy::COMMON_PATH_HEADER.as_str(), copy::CONFLICTS_HEADER_HUNKS.as_str()];
+    let mut output = render_table(&copy::COMMON_MERGE_CONFLICTS, headers, rows);
     for (path, conflict) in entries {
         for (index, hunk) in conflict.hunks.iter().enumerate() {
             output.push_str(&format!(

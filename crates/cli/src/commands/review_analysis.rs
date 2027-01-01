@@ -79,7 +79,7 @@ fn fit_text(report: &FitReport<'_>, read: &HeadText<'_>) -> String {
                     place(link.unit, name),
                     link.kind.name(),
                     via.iter().map(String::as_str).collect::<String>(),
-                    copy::REVIEW_FIT_FOUND,
+                    copy::COMMON_FOUND_IN_THE_CODE,
                 ));
             }
             if part.more_links > 0 {

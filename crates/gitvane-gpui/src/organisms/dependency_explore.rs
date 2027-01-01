@@ -60,7 +60,7 @@ fn usage_group(group: &UsageGroupView, on_action: &ActionHandler<DependencyActio
         .children((group.hidden > 0).then(|| {
             text_action(
                 dependencies_part_id(DEPENDENCIES_PART_USAGE, group.title),
-                SharedString::from(copy::common_and_more_und_weitere(group.hidden)),
+                SharedString::from(copy::lfs_more_files(group.hidden)),
                 action_press(on_action, DependencyAction::ShowAllUsages),
             )
         }))
@@ -189,7 +189,7 @@ pub(super) fn dependency_usage_section(
         UsagesView::VersionUnclear => Some(section(
             copy::DEPENDENCY_USAGES_TITLE.as_str(),
             Vec::new(),
-            Some(copy::DEPENDENCY_USAGES_VERSION_UNCLEAR.as_str()),
+            Some(copy::COMMON_VERSION_NOT_CLEAR.as_str()),
         )),
         UsagesView::Found { groups, total, truncated, skipped, not_declared } => Some(section(
             &copy::dependency_usages_heading(*total),
@@ -200,11 +200,11 @@ pub(super) fn dependency_usage_section(
                     meta_text(copy::dependency_usages_truncated(MAX_USAGES)).into_any_element()
                 }))
                 .chain((*skipped > 0).then(|| {
-                    meta_text(copy::dependency_usages_skipped(*skipped)).into_any_element()
+                    meta_text(copy::common_files_not_read_too_large_or(*skipped)).into_any_element()
                 }))
                 .collect(),
             Some(if *not_declared {
-                copy::DEPENDENCY_USAGES_NOT_DECLARED.as_str()
+                copy::COMMON_YOUR_CODE_DOES_NOT_USE_THIS.as_str()
             } else {
                 copy::DEPENDENCY_USAGES_NONE.as_str()
             }),

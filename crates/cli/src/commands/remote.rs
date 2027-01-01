@@ -188,7 +188,7 @@ fn auto_fetch(
 
 fn auto_fetch_text(report: &AutoFetchReport) -> String {
     let state = match (&report.choice, &report.question) {
-        (Some(AutomaticFetchChoice::ByHand), _) => copy::REMOTE_FETCH_BY_HAND,
+        (Some(AutomaticFetchChoice::ByHand), _) => copy::COMMON_ONLY_BY_HAND,
         (Some(AutomaticFetchChoice::Allowed { digest }), Some(question))
             if *digest == question.digest =>
         {

@@ -557,10 +557,10 @@ pub fn image_preview(read: ImageBlobRead, drawing: bool, renderer: SvgRenderer) 
 
 pub(super) fn absence_line(reason: UassetAbsence) -> &'static str {
     match reason {
-        UassetAbsence::Missing => copy::UASSET_FILE_MISSING.as_str(),
-        UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE.as_str(),
-        UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING.as_str(),
-        UassetAbsence::Unreadable => copy::UASSET_UNREADABLE.as_str(),
+        UassetAbsence::Missing => copy::COMMON_THIS_FILE_IS_NO_LONGER_IN.as_str(),
+        UassetAbsence::NotRegularFile => copy::COMMON_THIS_PATH_IS_NOT_A_REGULAR.as_str(),
+        UassetAbsence::ObjectMissing => copy::COMMON_THE_STORED_CONTENTS_OF_THIS_FILE.as_str(),
+        UassetAbsence::Unreadable => copy::COMMON_THIS_FILE_CANNOT_BE_READ_ON.as_str(),
         UassetAbsence::ReadFailed => copy::UASSET_ABSENT.as_str(),
     }
 }
@@ -580,11 +580,13 @@ pub fn uasset_notice_line(notice: &UassetSummaryRead) -> SharedString {
             .into();
         }
         UassetSummaryRead::Unavailable { reason } => absence_line(*reason),
-        UassetSummaryRead::NotAPackage => copy::UASSET_NOT_A_PACKAGE.as_str(),
-        UassetSummaryRead::Unversioned => copy::UASSET_UNVERSIONED.as_str(),
-        UassetSummaryRead::Cooked => copy::UASSET_COOKED.as_str(),
-        UassetSummaryRead::Malformed => copy::UASSET_MALFORMED.as_str(),
-        UassetSummaryRead::TooLarge { .. } => copy::UASSET_TOO_LARGE.as_str(),
+        UassetSummaryRead::NotAPackage => copy::COMMON_NOT_AN_UNREAL_PACKAGE.as_str(),
+        UassetSummaryRead::Unversioned => copy::COMMON_UNVERSIONED_PACKAGE_NOT_PREVIEWED.as_str(),
+        UassetSummaryRead::Cooked => copy::COMMON_COOKED_PACKAGE_NOT_PREVIEWED.as_str(),
+        UassetSummaryRead::Malformed => copy::COMMON_COULD_NOT_READ_THIS_UNREAL_PACKAGE.as_str(),
+        UassetSummaryRead::TooLarge { .. } => {
+            copy::COMMON_UNREAL_ASSET_TOO_LARGE_TO_PREVIEW.as_str()
+        }
         UassetSummaryRead::LfsNotDownloaded { .. } => copy::IMAGE_LFS_NOT_DOWNLOADED.as_str(),
         UassetSummaryRead::LfsDamaged { .. } => copy::IMAGE_LFS_DAMAGED.as_str(),
         UassetSummaryRead::Ready { .. } => copy::UASSET_ABSENT.as_str(),

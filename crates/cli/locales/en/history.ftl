@@ -5,7 +5,6 @@ history-dropped = commits dropped: { $count }
 history-blobs-removed = blobs removed: { $count }
 history-blobs-redacted = blobs redacted: { $count }
 history-signatures = signatures dropped: { $count }
-history-matched = Matched paths
 history-affected = Affected refs
 history-restored = Restored refs
 history-header-backup = BACKUP

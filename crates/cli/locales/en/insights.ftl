@@ -17,6 +17,5 @@ insights-messages-unavailable = Commit-message guidance unavailable.
 insights-messages-indexing = Indexing: commit-message guidance unavailable.
 insights-messages-no-history = No history: commit-message guidance unavailable.
 insights-messages = Sampled { $commits } commits; { $percent }% conventional; subject limit { $limit }; type { $kind }; scope { $scope }
-insights-size-title = Largest history blobs
 insights-size-unavailable = History size audit is unavailable.
 insights-size-estimate = Estimated recoverable bytes for listed unique blobs: { $bytes }

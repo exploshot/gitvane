@@ -180,7 +180,7 @@ impl RepositoryView {
             ManagementAction::CloseInspection => self.management.close_inspection(),
             ManagementAction::CopyOid(field) => {
                 if let Some(oid) = self.management.inspector_copy(field) {
-                    copy_to_clipboard(oid, copy::COPIED_COMMIT_ID.as_str(), cx);
+                    copy_to_clipboard(oid, copy::COPIED_COMMIT_ID, cx);
                 }
             }
             ManagementAction::PullSubtree(index) => {
@@ -280,7 +280,7 @@ impl RepositoryView {
 
     fn copy_subtree_oid(&mut self, index: usize, last_sync: bool, cx: &mut Context<Self>) {
         match self.management.subtree_oid(index, last_sync) {
-            Ok(oid) => copy_to_clipboard(oid, copy::COPIED_COMMIT_ID.as_str(), cx),
+            Ok(oid) => copy_to_clipboard(oid, copy::COPIED_COMMIT_ID, cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
     }
@@ -549,7 +549,9 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_REBINDING_TEAM_DOCUMENT, moving, cx, |view, outcome, cx| {
             match outcome {
                 Ok(moved) => {
-                    let line = copy::team_documents_rebound(&moved.documents, &moved.contested);
+                    let line = Label::sentence(move || {
+                        copy::team_documents_rebound(&moved.documents, &moved.contested)
+                    });
                     view.announce(line, cx);
                     view.management.clear_drafts();
                 }

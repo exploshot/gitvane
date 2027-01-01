@@ -25,7 +25,7 @@ pub fn multiplan_estimate(minutes: i64) -> String {
 
 pub fn multiplan_card_key(key: &str, rank: Option<usize>, changed: bool) -> String {
     let rank = rank.map(super::multiplan_next_rank);
-    let changed = changed.then(|| super::MULTIPLAN_CARD_CHANGED.as_str().to_owned());
+    let changed = changed.then(|| super::COMMON_CHANGED_2.as_str().to_owned());
     [Some(key.to_owned()), rank, changed]
         .into_iter()
         .flatten()

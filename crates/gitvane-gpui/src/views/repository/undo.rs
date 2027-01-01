@@ -53,7 +53,10 @@ impl RepositoryView {
                 let request = undo_request(&step);
                 self.request_undo(step, request, redo, cx);
             }
-            Err(reason) => self.warn(copy::undo_rejection(&reason), None, cx),
+            Err(reason) => {
+                let line = ::texts::Label::sentence(move || copy::undo_rejection(&reason));
+                self.warn(line, None, cx);
+            }
         }
     }
 
@@ -190,7 +193,7 @@ impl RepositoryView {
                         push_severity(
                             &view.messages,
                             severity,
-                            copy::undo_result(&outcome, redo),
+                            ::texts::Label::sentence(move || copy::undo_result(&outcome, redo)),
                             None,
                             Some(action),
                             cx,
@@ -205,7 +208,8 @@ impl RepositoryView {
                         view.load_undo_steps(cx);
                     }
                     Err(Error::Undo { reason }) => {
-                        view.warn(copy::undo_rejection(&reason), None, cx);
+                        let line = ::texts::Label::sentence(move || copy::undo_rejection(&reason));
+                        view.warn(line, None, cx);
                         view.load_undo_steps(cx);
                     }
                     Err(error) => {

@@ -99,7 +99,6 @@ account-preference-subscription-first-detail = Über den Key wird nur abgerechne
 account-preference-subscription-only-detail = Am Limit wartet ein Run oder endet und nennt den Grund. Der Key wird nur genutzt, wenn du ihn wählst.
 account-preference-key-first-detail = Am Ausgabenlimit des Keys endet der Run und nennt den Grund. Er wechselt nicht zum Abo.
 account-preference-subscription-only-label = Nur Abo
-account-preference-key-first-label = Zuerst API-Key
 account-preference-allow-label = Agents dürfen es nutzen
 account-preference-deny-label = Nur wenn ich es für einen Run wähle
 account-preference-no-total-limit = Außerhalb von Flows gibt es keine Obergrenze über mehrere Runs. Flow-Runs haben ihre eigene. Das Limit pro Run änderst du unter Modellanbieter.

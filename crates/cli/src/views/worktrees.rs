@@ -6,15 +6,15 @@ use workspace_runtime::worktree_overview::WorktreeOverview;
 const NO_STATUS: &str = "-";
 
 fn none() -> String {
-    format!("{}\n{}\n", copy::WORKTREES_TITLE, copy::WORKTREES_NONE)
+    format!("{}\n{}\n", copy::COMMON_WORKTREES, copy::WORKTREES_NONE)
 }
 
 fn headers() -> [&'static str; 4] {
     [
-        copy::COMMON_BRANCH.as_str(),
-        copy::COMMON_HEAD.as_str(),
-        copy::COMMON_STATUS.as_str(),
-        copy::COMMON_PATH.as_str(),
+        copy::COMMON_BRANCH_HEADER.as_str(),
+        copy::COMMON_HEAD_2.as_str(),
+        copy::COMMON_STATUS_HEADER.as_str(),
+        copy::COMMON_PATH_HEADER.as_str(),
     ]
 }
 
@@ -23,7 +23,7 @@ pub fn render(worktrees: &[Worktree]) -> String {
         return none();
     }
     let rows = worktrees.iter().map(row).collect();
-    render_table(&copy::WORKTREES_TITLE, headers(), rows)
+    render_table(&copy::COMMON_WORKTREES, headers(), rows)
 }
 
 pub fn overview(entries: &[WorktreeOverview]) -> String {
@@ -39,7 +39,7 @@ pub fn overview(entries: &[WorktreeOverview]) -> String {
             };
             let dirty = match entry.dirty {
                 Some(true) => copy::WORKTREES_DIRTY.as_str(),
-                Some(false) => copy::WORKTREES_CLEAN.as_str(),
+                Some(false) => copy::COMMON_CLEAN_2.as_str(),
                 None => NO_STATUS,
             };
             let divergence = match (entry.ahead, entry.behind) {
@@ -54,17 +54,17 @@ pub fn overview(entries: &[WorktreeOverview]) -> String {
         })
         .collect();
     let headers = [
-        copy::COMMON_BRANCH.as_str(),
-        copy::COMMON_STATE.as_str(),
+        copy::COMMON_BRANCH_HEADER.as_str(),
+        copy::COMMON_STATE_HEADER.as_str(),
         copy::COMMON_UPSTREAM.as_str(),
         copy::WORKTREES_HEADER_AGENT.as_str(),
-        copy::COMMON_PATH.as_str(),
+        copy::COMMON_PATH_HEADER.as_str(),
     ];
-    render_table(&copy::WORKTREES_TITLE, headers, rows)
+    render_table(&copy::COMMON_WORKTREES, headers, rows)
 }
 
 pub fn render_state(state: &WorktreeState) -> String {
-    render_table(&copy::WORKTREES_TITLE, headers(), vec![row(&state.worktree)])
+    render_table(&copy::COMMON_WORKTREES, headers(), vec![row(&state.worktree)])
 }
 
 pub fn recovery(outcomes: &[MergeCleanupRecoveryOutcome]) -> String {

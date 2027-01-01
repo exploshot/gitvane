@@ -21,7 +21,7 @@ const UNKNOWN_TREE_NODE: &str = "dependency tree names a node it does not hold";
 
 fn headers() -> [&'static str; 4] {
     [
-        copy::COMMON_NAME.as_str(),
+        copy::COMMON_NAME_HEADER.as_str(),
         copy::DEPENDENCY_HEADER_VERSION.as_str(),
         copy::DEPENDENCY_HEADER_ECOSYSTEM.as_str(),
         copy::DEPENDENCY_HEADER_FILE.as_str(),
@@ -92,7 +92,7 @@ pub fn list(
             row(&identity.name, Some(version), identity.ecosystem, file)
         })
         .collect();
-    let mut text = render_table(&copy::DEPENDENCY_LIST_TITLE, headers(), rows);
+    let mut text = render_table(&copy::COMMON_DEPENDENCIES, headers(), rows);
     text.push_str(&totals(shown.iter().map(|(identity, ..)| identity.ecosystem)));
     text.push_str(&skipped_line(skipped));
     if truncated {
@@ -129,9 +129,9 @@ pub fn comparison(comparison: &DependencyComparison, skipped: &[DependencyNotice
         rows,
     );
     for (label, advisories) in [
-        (copy::DEPENDENCY_INTRODUCED, &comparison.introduced),
-        (copy::DEPENDENCY_FIXED, &comparison.fixed),
-        (copy::DEPENDENCY_UNCHANGED, &comparison.unchanged),
+        (copy::COMMON_INTRODUCED_ADVISORIES, &comparison.introduced),
+        (copy::COMMON_FIXED_ADVISORIES, &comparison.fixed),
+        (copy::COMMON_UNCHANGED_ADVISORIES, &comparison.unchanged),
     ] {
         text.push_str(&named_line(&label, advisories.iter().map(|it| it.primary.clone())));
     }
@@ -147,7 +147,7 @@ fn license_change(change: Option<LicenseChange>) -> &'static str {
     match change {
         None => copy::DEPENDENCY_LICENSE_NEW.as_str(),
         Some(LicenseChange::Unchanged) => copy::DEPENDENCY_LICENSE_UNCHANGED.as_str(),
-        Some(LicenseChange::Changed) => copy::DEPENDENCY_LICENSE_CHANGED.as_str(),
+        Some(LicenseChange::Changed) => copy::COMMON_CHANGED_2.as_str(),
         Some(LicenseChange::Stricter) => copy::DEPENDENCY_LICENSE_STRICTER.as_str(),
         Some(LicenseChange::UnknownSide) => copy::DEPENDENCY_LICENSE_UNKNOWN_SIDE.as_str(),
     }
@@ -273,7 +273,7 @@ pub fn tree(view: &DependencyTreeView) -> Result<String, Error> {
         );
         let indent = TREE_INDENT.repeat(depth);
         if std::mem::replace(visited, true) {
-            let name = format!("{indent}{name} {}", copy::DEPENDENCY_SHOWN_ABOVE);
+            let name = format!("{indent}{name} {}", copy::DEPENDENCY_SHOWN_ABOVE_LINE);
             rows.push([name, version, ecosystem, file]);
             continue;
         }
@@ -322,7 +322,7 @@ pub fn why<'a>(
             }
         }
     }
-    let mut text = render_table(&copy::DEPENDENCY_WHY_TITLE, headers(), rows);
+    let mut text = render_table(&copy::DEPENDENCY_WHY_TITLE_LINE, headers(), rows);
     text.extend(required);
     text.push_str(&totals(ecosystems));
     text
@@ -345,7 +345,7 @@ pub fn locations(identity: &DependencyIdentity, locations: &DependencyLocations)
     let [name, version, ecosystem, file] = headers();
     render_table(
         &copy::DEPENDENCY_LOCATE_TITLE,
-        [copy::COMMON_SOURCE.as_str(), name, version, ecosystem, file],
+        [copy::COMMON_SOURCE_HEADER.as_str(), name, version, ecosystem, file],
         rows,
     )
 }
@@ -372,24 +372,27 @@ pub fn usages(report: &DependencyUsageReport) -> String {
         })
         .collect();
     let mut text = render_table(
-        &copy::DEPENDENCY_USAGES_TITLE,
+        &copy::DEPENDENCY_USAGES_TITLE_LINE,
         [
             copy::DEPENDENCY_HEADER_LOCATION.as_str(),
-            copy::COMMON_KIND.as_str(),
-            copy::COMMON_SOURCE.as_str(),
+            copy::COMMON_KIND_HEADER.as_str(),
+            copy::COMMON_SOURCE_HEADER.as_str(),
         ],
         rows,
     );
     if report.version_unclear {
-        text.push_str(&format!("{}\n", copy::DEPENDENCY_USAGES_VERSION_UNCLEAR.as_str()));
+        text.push_str(&format!("{}\n", copy::COMMON_VERSION_NOT_CLEAR.as_str()));
     } else {
         text.push_str(&format!("{}: {}\n", copy::DEPENDENCY_TOTAL, report.usages.len()));
     }
     if report.not_declared {
-        text.push_str(&format!("{}\n", copy::DEPENDENCY_USAGES_NOT_DECLARED));
+        text.push_str(&format!("{}\n", copy::COMMON_YOUR_CODE_DOES_NOT_USE_THIS));
     }
     if report.skipped_files > 0 {
-        text.push_str(&format!("{}\n", copy::dependency_usages_skipped(report.skipped_files)));
+        text.push_str(&format!(
+            "{}\n",
+            copy::common_files_not_read_too_large_or(report.skipped_files)
+        ));
     }
     if report.truncated {
         text.push_str(&format!("{}\n", copy::DEPENDENCY_LIST_CUT));

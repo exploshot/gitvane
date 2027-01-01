@@ -484,11 +484,11 @@ fn remote_warning(preview: &shared_types::OperationConsequence) -> Result<Option
 pub(crate) async fn loss_text(target: &Target, operation: DestructiveOperation) -> String {
     let preview = match target.read(ReadOperation::DestructivePreview { operation }).await {
         Ok(result) => result.into_preview_destructive_operation(),
-        Err(_) => return copy::GIT_WARNINGS_LOSS_UNCHECKED.to_string(),
+        Err(_) => return copy::COMMON_WHAT_WOULD_BE_LOST_COULD_NOT.to_string(),
     };
     match preview {
         Ok(preview) => views::sanitize(&texts::consequence::losses(&preview).join(" ")),
-        Err(_) => copy::GIT_WARNINGS_LOSS_UNCHECKED.to_string(),
+        Err(_) => copy::COMMON_WHAT_WOULD_BE_LOST_COULD_NOT.to_string(),
     }
 }
 

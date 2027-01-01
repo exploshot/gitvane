@@ -1,4 +1,3 @@
-agent-changes-title = Geänderte Dateien
 agent-changes-open = Änderungen öffnen
 agent-changes-none = Keine Dateien geändert.
 agent-changes-not-committed = Nicht committet

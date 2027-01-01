@@ -105,7 +105,7 @@ type FailureLine = fn(u64, String) -> String;
 fn sync_text(report: &SnapshotSyncReport) -> String {
     let synced = report.synced.iter().map(manifest_text);
     let lines: [(FailureLine, &[_]); 4] = [
-        (|number, reason| copy::pr_sync_failed(number, reason), &report.failed),
+        (|number, reason| copy::pr_sync_failed_line(number, reason), &report.failed),
         (|number, reason| copy::pr_budget_failed(number, reason), &report.budget_failed),
         (|number, reason| copy::pr_mirror_failed(number, reason), &report.mirror_failed),
         (|number, reason| copy::pr_fell_back(number, reason), &report.fallback),

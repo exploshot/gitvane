@@ -1,1 +1,1 @@
-blame-before-history = älter als der Verlauf hier
+blame-before-history-line = älter als der Verlauf hier

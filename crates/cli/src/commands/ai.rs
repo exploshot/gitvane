@@ -273,7 +273,7 @@ fn test_text(report: &AiHelpTestReport) -> String {
     let note = if report.local {
         copy::AI_LOCAL_NOTE
     } else if report.paid {
-        copy::AI_PAID_NOTE
+        copy::COMMON_MAY_COST_MONEY
     } else {
         copy::AI_UNKNOWN_COST_NOTE
     };

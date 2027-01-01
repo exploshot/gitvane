@@ -67,7 +67,6 @@ filter-search-placeholder = author: since: until: path:
 filter-all-branches = All branches
 filter-needs-prefix = Start with author:, since:, until: or path:
 find-close = Clear find
-history-empty = No commits yet
 history-search-loaded-only = Searches the loaded history. Commits outside this history are not included.
 worktree-path-unavailable = The worktree is no longer listed
 submodule-path-unavailable = The submodule is no longer listed

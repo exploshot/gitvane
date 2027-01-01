@@ -230,7 +230,6 @@ multiplan-open-questions = { $count ->
    *[other] { $count } offene Fragen
 }
 multiplan-next-rank = als Nächstes { $rank }
-multiplan-card-changed = geändert
 multiplan-content-hash-copy = Inhalts-Prüfsumme kopieren
 multiplan-typing-line = { $count ->
     [one] { $names } tippt

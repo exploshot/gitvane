@@ -3,7 +3,6 @@ worktrees-prune-stale = Veraltete entfernen…
 worktrees-new = Neuer Worktree
 worktrees-empty = Kein Worktree passt
 worktrees-loading = Worktrees werden gelesen
-worktrees-column-changes = Änderungen
 worktrees-key-hint = ↑↓ auswählen, Enter öffnet, Umschalt+F10 zeigt das Menü, Esc schließt
 worktrees-reveal-remote = Remote-Worktrees lassen sich nicht auf diesem Computer zeigen
 worktrees-create-from-placeholder = Ausgehend von (sonst HEAD)

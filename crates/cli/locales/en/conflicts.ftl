@@ -1,4 +1,3 @@
-conflicts-title = Merge conflicts
 conflicts-header-hunks = HUNKS
 conflicts-none = No conflicts.
 conflicts-structural-title = Structurally resolved

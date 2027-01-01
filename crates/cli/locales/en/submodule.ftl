@@ -1,8 +1,7 @@
-submodule-title = Submodules
 submodule-header-presence = PRESENCE
 submodule-none = No submodules.
 submodule-incomplete = Submodule listing unavailable or incomplete.
-submodule-truncated = Listing truncated.
+submodule-truncated-line = Listing truncated.
 submodule-issues = Metadata issues: { $count }
 submodule-checkout = Checkout: { $state }
 submodule-initialized = Initialized submodule { $path }

@@ -1,8 +1,8 @@
 use super::{
-    COMMON_DEFER, COMMON_SKIP, DEPENDENCY_NO_ADVISORIES, DEPENDENCY_POLICY_ACCEPT_RISK,
-    DEPENDENCY_POLICY_HINT_READY, DEPENDENCY_POLICY_KIND_STAY, DEPENDENCY_POLICY_KIND_WAIVER,
-    DEPENDENCY_RANGE_FIXED, DEPENDENCY_RANGE_LAST_AFFECTED, DEPENDENCY_RANGE_LIMIT,
-    DEPENDENCY_UNKNOWN,
+    COMMON_DEFER, COMMON_SKIP, COMMON_UNKNOWN_2, DEPENDENCY_NO_ADVISORIES,
+    DEPENDENCY_POLICY_ACCEPT_RISK, DEPENDENCY_POLICY_HINT_READY, DEPENDENCY_POLICY_KIND_STAY,
+    DEPENDENCY_POLICY_KIND_WAIVER, DEPENDENCY_RANGE_FIXED, DEPENDENCY_RANGE_LAST_AFFECTED,
+    DEPENDENCY_RANGE_LIMIT,
 };
 
 use crate::symbols::{ARROW, DOT_SEPARATOR};
@@ -59,7 +59,7 @@ pub fn dependency_named_line(
     names: impl IntoIterator<Item = impl AsRef<str>>,
 ) -> String {
     let joined: Vec<String> = names.into_iter().map(|name| name.as_ref().to_owned()).collect();
-    let value = if joined.is_empty() { DEPENDENCY_UNKNOWN.to_owned() } else { joined.join(", ") };
+    let value = if joined.is_empty() { COMMON_UNKNOWN_2.to_owned() } else { joined.join(", ") };
     format!("{label}: {value}")
 }
 

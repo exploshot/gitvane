@@ -60,7 +60,6 @@ code-meaning-list-failed = The models of the service could not be read
 code-meaning-failed = Search by meaning could not be switched
 code-meaning-on = On: {$model}
 ai-help-silent = { $address }: nothing is running there.
-ai-help-test-paid-note = may cost money
 ai-help-test-local-note = local
 ai-help-test-unnamed = { $model }, { $elapsed } ms, unnamed
 ai-help-problem-address = Address not allowed

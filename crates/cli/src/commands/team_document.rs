@@ -119,7 +119,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let created = workspace_runtime::team_identity::create_graph_document(
                 &store, &vault, &admission, &document,
             )?;
-            let text = copy::team_document_created(&document, &created.id);
+            let text = copy::team_document_created_line(&document, &created.id);
             Ok(Output::new(CREATE_COMMAND, &created, text)?)
         }
         TeamDocumentCommand::Rebind { document, old_checkout_is_gone } => {
@@ -270,7 +270,7 @@ fn skipped_warning(
         return warning;
     }
     let entries = skipped.iter().map(skipped_entry_text).collect::<Vec<_>>();
-    let skipped = copy::team_document_skipped(entries.join(SKIPPED_SEPARATOR));
+    let skipped = copy::team_document_skipped_line(entries.join(SKIPPED_SEPARATOR));
     Some(match warning {
         Some(existing) => format!("{existing}\n{skipped}"),
         None => skipped,

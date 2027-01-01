@@ -207,7 +207,7 @@ pub async fn blame(target: &Target, path: &str, revision: Option<&str>) -> Resul
         .iter()
         .map(|line| {
             let author = if line.before_history {
-                copy::BLAME_BEFORE_HISTORY.as_str()
+                copy::BLAME_BEFORE_HISTORY_LINE.as_str()
             } else {
                 &line.author
             };

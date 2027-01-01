@@ -47,7 +47,6 @@ remote-hidden-entries-hint = Files and symlinks are not shown here — type the 
 remote-directories-truncated = More subdirectories than shown. Type the path instead.
 file-list-truncated = Only the first files are listed
 remote-hosts-failed = Could not read the SSH config hosts.
-remote-repository-badge = repository
 remote-directory-failed = Could not list the remote directory.
 job-listing-hosts = Reading SSH config hosts
 job-listing-directory = Listing remote directory

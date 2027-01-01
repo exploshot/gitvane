@@ -1,4 +1,3 @@
-agent-changes-title = Changed files
 agent-changes-open = Open changes
 agent-changes-none = No files changed.
 agent-changes-not-committed = Not committed

@@ -217,7 +217,7 @@ impl HeadChip {
 
     pub fn status(&self) -> String {
         match self.changes {
-            None | Some(0) if self.unborn => copy::HISTORY_EMPTY.to_owned(),
+            None | Some(0) if self.unborn => copy::COMMON_NO_COMMITS_YET.to_owned(),
             None => symbols::SIDEBAR_COUNT_UNKNOWN.to_owned(),
             Some(0) => copy::COMMON_CLEAN.to_owned(),
             Some(count) => copy::change_count(count),

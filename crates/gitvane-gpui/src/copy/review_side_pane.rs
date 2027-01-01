@@ -220,5 +220,5 @@ pub fn full_size_zoom(percent: f32) -> String {
 }
 
 pub fn review_agent_bridge_lookup_failed(error: &shared_errors::Error) -> String {
-    super::review_agent_lookup_failed(error)
+    super::common_saved_in_your_messages_only_agent(error)
 }

@@ -1,9 +1,9 @@
 review-draft-saved = Review-Entwurf gespeichert
 review-submitted = Review abgeschickt
-review-unconfirmed = Ob das Review abgeschickt wurde, ist nicht bestätigt; gleiche den Entwurf ab oder verwirf ihn
+review-unconfirmed-line = Ob das Review abgeschickt wurde, ist nicht bestätigt; gleiche den Entwurf ab oder verwirf ihn
 review-created = Lokales Review erstellt
 review-comment-saved = Kommentar im lokalen Review gespeichert
-review-runs-unreadable = nicht lesbare Läufe übersprungen
+review-runs-unreadable-line = nicht lesbare Läufe übersprungen
 review-runs-unavailable = Agent-Läufe nicht verfügbar
 review-draft-invalid = Die Daten für den Review-Entwurf sind ungültig
 review-draft-input-required = Für den Review-Entwurf fehlt --payload oder ein Unterbefehl
@@ -20,7 +20,6 @@ review-files-count = { $count ->
     [one] { $count } Datei
    *[other] { $count } Dateien
  }
-review-fit-found = im Code gefunden
 review-fit-without-head = Für die genauen Zeilen muss der Head-Commit im Repository des aktuellen Ordners vorhanden sein
 review-fit-unconnected = nichts gefunden, das damit zusammenhängt
 review-fit-unused = nichts gefunden, das es verwendet

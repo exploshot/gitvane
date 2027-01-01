@@ -114,7 +114,7 @@ fn hosts_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
 
 fn directory_label(entry: &RemoteDirectoryEntry) -> String {
     if entry.is_git_repository {
-        format!("{} ({})", entry.name, copy::REMOTE_REPOSITORY_BADGE)
+        format!("{} ({})", entry.name, copy::COMMON_REPOSITORY_2)
     } else {
         entry.name.clone()
     }

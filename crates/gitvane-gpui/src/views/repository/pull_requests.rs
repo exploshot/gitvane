@@ -1020,7 +1020,8 @@ impl RepositoryView {
                 let Some(view) = this.upgrade() else { return };
                 view.update(cx, |view, cx| match event {
                     SyncProgress::PageDegraded { page_size } => {
-                        let line = copy::sync_page_smaller(page_size);
+                        let line =
+                            ::texts::Label::sentence(move || copy::sync_page_smaller(page_size));
                         view.messages.update(cx, |messages, cx| messages.push_warning(line, cx));
                     }
                     SyncProgress::PageIngested => view.refresh_synced_rows(cx),

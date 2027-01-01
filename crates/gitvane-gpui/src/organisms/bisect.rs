@@ -590,7 +590,7 @@ fn bisect_run_progress_body(model: &BisectRunModel) -> Div {
         .child(muted_text(SharedString::from(copy::bisect_run_tested_line(progress.tested))))
         .child(div().h(px(theme::sized(theme::LOG_ROW_PX))).flex_shrink_0().children(
             progress.steps_left.map(|steps_left| {
-                muted_text(SharedString::from(copy::bisect_run_steps_left_line(steps_left)))
+                muted_text(SharedString::from(copy::common_steps_left(steps_left)))
             }),
         ))
         .child(bisect_run_output(model))

@@ -1901,16 +1901,12 @@ impl ReviewView {
             }
             ReviewAction::CopyOid => {
                 if let Some(request) = self.model.request() {
-                    copy_to_clipboard(
-                        request.head_oid.clone(),
-                        copy::COPIED_COMMIT_ID.as_str(),
-                        cx,
-                    );
+                    copy_to_clipboard(request.head_oid.clone(), copy::COPIED_COMMIT_ID, cx);
                 }
             }
             ReviewAction::CopyLink => {
                 if let Some(request) = self.model.request() {
-                    copy_to_clipboard(request.web_url.clone(), copy::COPIED_LINK.as_str(), cx);
+                    copy_to_clipboard(request.web_url.clone(), copy::COPIED_LINK, cx);
                 }
             }
             ReviewAction::LinkRepository => cx.emit(ReviewEvent::OpenRepository),

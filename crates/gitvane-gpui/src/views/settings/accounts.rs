@@ -228,7 +228,7 @@ impl SettingsView {
                 if let Some(progress) = &self.accounts.sign_in
                     && let Some(code) = &progress.status.user_code
                 {
-                    copy_to_clipboard(code.clone(), copy::COPIED_CODE.as_str(), cx);
+                    copy_to_clipboard(code.clone(), copy::COPIED_CODE, cx);
                 }
             }
             AccountAction::ConnectGitVane => self.begin_gitvane(cx),
@@ -243,7 +243,7 @@ impl SettingsView {
             ),
             AccountAction::CopyGitVaneCode => {
                 if let Some(enrollment) = self.gitvane_enrollment() {
-                    copy_to_clipboard(enrollment.user_code.clone(), copy::COPIED_CODE.as_str(), cx);
+                    copy_to_clipboard(enrollment.user_code.clone(), copy::COPIED_CODE, cx);
                 }
             }
             AccountAction::SetMenu(menu) => self.accounts.form.menu = menu,

@@ -65,7 +65,8 @@ pub(crate) fn push_restored<C: AppContext>(
         push_note(messages, copy::RESTORE_DISCARD_FAILED, None, cx);
         return false;
     };
-    let summary = copy::discard_restore_summary(&restored);
+    let outcome = restored.clone();
+    let summary = ::texts::Label::sentence(move || copy::discard_restore_summary(&outcome));
     let lines: Vec<String> =
         restored.conflicted_paths.iter().map(copy::discard_conflict_line).collect();
     messages.update(cx, |messages, cx| {

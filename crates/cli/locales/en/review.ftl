@@ -1,9 +1,9 @@
 review-draft-saved = review draft saved
 review-submitted = review submission completed
-review-unconfirmed = review submission is unconfirmed; reconcile or discard the draft
+review-unconfirmed-line = review submission is unconfirmed; reconcile or discard the draft
 review-created = local review created
 review-comment-saved = local review comment saved
-review-runs-unreadable = unreadable runs skipped
+review-runs-unreadable-line = unreadable runs skipped
 review-runs-unavailable = agent runs not available
 review-draft-invalid = review draft payload is invalid
 review-draft-input-required = review draft requires --payload or a lifecycle command
@@ -20,7 +20,6 @@ review-files-count = { $count ->
     [one] { $count } files
    *[other] { $count } files
  }
-review-fit-found = found in the code
 review-fit-without-head = The exact lines need the head commit in the repository of the current folder
 review-fit-unconnected = nothing found that connects it
 review-fit-unused = nothing found that uses it

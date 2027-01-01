@@ -77,7 +77,7 @@ pub fn run_account_name(account: &AccountProfile, unavailable: Option<&'static s
 }
 
 pub fn model_run_limit(limit: RunSpendingLimit) -> String {
-    super::model_run_limit_line(limit)
+    super::common_at_most_per_run(limit)
 }
 
 pub fn model_cooling(time: &str, estimated: bool) -> String {

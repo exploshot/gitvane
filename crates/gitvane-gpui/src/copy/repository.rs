@@ -1,4 +1,4 @@
-use super::{COMMON_CLEAN, HISTORY_EMPTY};
+use super::{COMMON_CLEAN, COMMON_NO_COMMITS_YET};
 
 use super::DETACHED_HEAD;
 use crate::symbols::DETAIL_SEPARATOR;
@@ -46,7 +46,7 @@ pub fn find_counter(position: Option<usize>, total: usize) -> String {
 }
 
 pub fn unborn_branch_label(branch: &str) -> String {
-    format!("{branch} ({HISTORY_EMPTY})")
+    format!("{branch} ({COMMON_NO_COMMITS_YET})")
 }
 
 pub fn compare_subject(old: &str, new: &str, path: Option<&str>) -> String {

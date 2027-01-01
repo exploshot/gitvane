@@ -10,6 +10,3 @@ repo-settings-online = online
 repo-settings-offline = offline
 repo-settings-enabled = an
 repo-settings-disabled = aus
-repo-server-rights = Das Programm läuft auf diesem Computer mit deinen Rechten und startet außerhalb des Repositorys.
-repo-server-address = Agent-Runs senden Daten an diese Adresse.
-repo-server-tools = Agents dürfen alle seine Tools ohne Rückfrage nutzen.

@@ -1,4 +1,4 @@
-team-document-created = Team-Dokument { $document } angelegt: { $id }
+team-document-created-line = Team-Dokument { $document } angelegt: { $id }
 team-document-moved = In dieses Repository verschoben: { $documents }
 team-document-moved-contested = Verschoben, aber auch ein anderes Repository hat sie gespeichert; synchronisiere sie mit --take-ownership: { $documents }
 team-document-rebind-unconfirmed = Dokumente: { $documents }, vertraute Geräte: { $devices } würden nach { $repository } verschoben; gib --old-checkout-is-gone an, um zu bestätigen
@@ -7,4 +7,4 @@ team-document-unchanged = Dieses Repository hält { $document } bereits
 team-document-synced = Team-Dokument { $document } als Peer { $peer } synchronisiert, gemergte Updates: { $updates }, Einträge: { $records }
 team-document-peers-synced = Team-Dokument über iroh mit { $synced } von { $peers } Peers synchronisiert: { $document }
 team-document-refused = Anfrage eines Peers für { $document } abgelehnt: dieses Repository hält es nicht allein; synchronisiere es zuerst von hier, oder gib bei gv team-document sync-peer --take-ownership an, um die Reviews beider Repositories zu teilen
-team-document-skipped = Übersprungene Refs von Team-Dokumenten: { $refs }
+team-document-skipped-line = Übersprungene Refs von Team-Dokumenten: { $refs }

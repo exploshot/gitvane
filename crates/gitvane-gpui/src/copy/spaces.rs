@@ -136,9 +136,10 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
             .field(label_field()),
         SpaceStep::Remove { removal, label, own, .. } => {
             let (title, consequence) = match (removal, own) {
-                (Removal::MemberOf(_), _) => {
-                    (SPACE_REMOVE_MEMBER.as_str(), super::SPACE_REMOVES_MEMBER.as_str())
-                }
+                (Removal::MemberOf(_), _) => (
+                    SPACE_REMOVE_MEMBER.as_str(),
+                    super::COMMON_EVERY_DEVICE_OF_THIS_MEMBER_IS.as_str(),
+                ),
                 (Removal::Device(_), true) => {
                     (SPACE_REMOVE_DEVICE.as_str(), super::SPACE_REMOVES_OWN_DEVICE.as_str())
                 }
@@ -156,9 +157,10 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
                 SpaceDeletion::Membership => {
                     (super::SPACE_LEAVE_TITLE.as_str(), super::SPACE_LEAVES.as_str())
                 }
-                SpaceDeletion::LocalCopy => {
-                    (super::SPACE_DELETE_COPY_TITLE.as_str(), super::SPACE_DELETES_COPY.as_str())
-                }
+                SpaceDeletion::LocalCopy => (
+                    super::SPACE_DELETE_COPY_TITLE.as_str(),
+                    super::COMMON_YOUR_ACCOUNT_HAS_NO_SUCH_SPACE.as_str(),
+                ),
             };
             step(title, title)
                 .text(super::space_delete_text(consequence))
@@ -270,16 +272,16 @@ pub fn space_moves_from(space: SpaceId) -> String {
     super::space_moves_from_text(space_name(space))
 }
 
-pub fn space_line(space: SpaceId, line: &str) -> String {
-    format!("{}: {line}", space_name(space))
+pub fn space_line(space: SpaceId, line: ::texts::Text) -> ::texts::Label {
+    ::texts::Label::sentence(move || format!("{}: {line}", space_name(space)))
 }
 
 pub fn space_code_unsure(error: &Error) -> String {
     format!("{SPACE_RECOVERY_USED} {}", super::space_code_unsure_text(error))
 }
 
-pub fn space_removal_open(label: &str) -> String {
-    super::space_removal_open_text(label, SPACE_ATTENTION)
+pub fn space_removal_open(label: String) -> ::texts::Label {
+    ::texts::Label::sentence(move || super::space_removal_open_text(&label, SPACE_ATTENTION))
 }
 
 pub fn space_outcome_lines(
@@ -309,7 +311,7 @@ pub fn space_outcome_lines(
 pub fn space_pull_lines(pulled: &PullOutcome) -> Vec<String> {
     let mut lines = Vec::new();
     if pulled.rewound {
-        lines.push(super::SPACE_RELAY_REWOUND.as_str().to_owned());
+        lines.push(super::COMMON_THE_RELAY_LOST_ENTRIES_THEY_WERE.as_str().to_owned());
     }
     if pulled.unsaved_entries > 0 {
         lines.push(super::space_unsaved_entries(pulled.unsaved_entries));
@@ -332,8 +334,11 @@ pub fn space_change_line(change: &RecordChange) -> String {
         true => super::SPACE_CHANGED_BY_RECOVERY.as_str().to_owned(),
         false => super::space_changed_by(change.signer.fingerprint()),
     }];
-    parts
-        .extend(change.recovery_changed.then(|| super::SPACE_RECOVERY_CHANGED.as_str().to_owned()));
+    parts.extend(
+        change
+            .recovery_changed
+            .then(|| super::COMMON_THE_RECOVERY_CODE_WAS_CHANGED.as_str().to_owned()),
+    );
     parts.extend(change.removed.iter().map(|device| super::space_change_removed(&device.label)));
     parts.join(", ")
 }

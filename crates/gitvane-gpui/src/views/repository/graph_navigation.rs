@@ -574,7 +574,9 @@ impl RepositoryView {
                         view.reveal_oid_hit(&pattern, cx);
                         if unread > 0 {
                             view.report_missing_files(
-                                copy::code_search_unsearched(unread),
+                                ::texts::Label::sentence(move || {
+                                    copy::code_search_unsearched(unread)
+                                }),
                                 MissingContents::History {
                                     revision: HEAD_REVISION.to_owned(),
                                     path: None,

@@ -266,7 +266,7 @@ fn column_header() -> Div {
             (Some(theme::WORKTREES_NAME_WIDTH_PX), Some(copy::COMMON_NAME)),
             (None, Some(copy::COMMON_PATH)),
             (Some(theme::WORKTREES_BRANCH_WIDTH_PX), Some(copy::COMMON_BRANCH)),
-            (Some(theme::WORKTREES_CHANGES_WIDTH_PX), Some(copy::WORKTREES_COLUMN_CHANGES)),
+            (Some(theme::WORKTREES_CHANGES_WIDTH_PX), Some(copy::COMMON_CHANGES)),
             (Some(theme::WORKTREE_OVERLAP_MARK_WIDTH_PX), None),
         ],
     )

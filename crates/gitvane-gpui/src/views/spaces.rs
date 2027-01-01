@@ -202,7 +202,7 @@ impl SpacesView {
     fn report(
         &self,
         severity: MessageSeverity,
-        summary: String,
+        summary: ::texts::Label,
         detail: String,
         (label, action): Offer,
         cx: &mut Context<Self>,
@@ -393,13 +393,13 @@ impl SpacesView {
             self.report(MessageSeverity::Error, copy::space_line(space, line), detail, offer, cx);
         }
         if let Some((space, detail)) = next.done {
-            let summary = copy::space_line(space, copy::SPACE_VERSION_TAKEN.as_str());
+            let summary = copy::space_line(space, copy::SPACE_VERSION_TAKEN);
             let offer =
                 (copy::SPACE_OPEN_PAGE.as_str(), SpaceAction::OpenSettings(ManagedPage::TeamSpace));
             self.report(MessageSeverity::Info, summary, detail, offer, cx);
         }
         if let Some(space) = next.unshared_notes {
-            let summary = copy::space_line(space, copy::SPACE_ATTENTION.as_str());
+            let summary = copy::space_line(space, copy::SPACE_ATTENTION);
             let offer =
                 (copy::SPACE_OPEN_PAGE.as_str(), SpaceAction::OpenSettings(ManagedPage::TeamSpace));
             let detail = copy::SPACE_NOTES_ELSEWHERE.to_owned();
@@ -475,7 +475,7 @@ impl SpacesView {
     fn report_outcome(
         &self,
         space: SpaceId,
-        summary: String,
+        summary: ::texts::Label,
         outcome: &AdminOutcome,
         cx: &mut Context<Self>,
     ) {
@@ -539,12 +539,12 @@ impl SpacesView {
         let (summary, detail, offer) = match reason {
             Some(RelaySpaceError::Busy) => return SpaceState::Busy,
             Some(RelaySpaceError::DeviceRemoved) => (
-                copy::space_line(space, copy::SPACE_DEVICE_REMOVED.as_str()),
+                copy::space_line(space, copy::SPACE_DEVICE_REMOVED),
                 copy::SPACE_DEVICE_REMOVED_STEP.to_owned(),
                 (copy::SPACE_OPEN_PAGE.as_str(), SpaceAction::OpenSettings(ManagedPage::TeamSpace)),
             ),
             Some(RelaySpaceError::Relay(RelayRefusal::Forbidden)) => (
-                copy::space_line(space, copy::SPACE_ACCOUNT_REFUSED.as_str()),
+                copy::space_line(space, copy::SPACE_ACCOUNT_REFUSED),
                 copy::SPACE_ACCOUNT_REFUSED_STEP.to_owned(),
                 (
                     copy::SPACE_OPEN_ACCOUNTS.as_str(),
@@ -552,12 +552,12 @@ impl SpacesView {
                 ),
             ),
             Some(RelaySpaceError::OwnerMakesRoom) => (
-                copy::space_line(space, copy::SPACE_FULL.as_str()),
+                copy::space_line(space, copy::SPACE_FULL),
                 copy::SPACE_FULL_STEP.to_owned(),
                 (copy::COMMON_TRY_AGAIN.as_str(), SpaceAction::Sync(space)),
             ),
             _ => (
-                copy::space_line(space, copy::SPACE_SYNC_FAILED.as_str()),
+                copy::space_line(space, copy::SPACE_SYNC_FAILED),
                 error.to_string(),
                 (copy::COMMON_TRY_AGAIN.as_str(), SpaceAction::Sync(space)),
             ),
@@ -586,37 +586,29 @@ impl SpacesView {
         }
         let mut lines =
             copy::space_outcome_lines(&outcome, |device| self.model.device_name(device));
-        lines.extend(unread.iter().map(copy::space_unread_line));
+        lines.extend(unread.iter().map(copy::common_a_programme_could_not_be_sent));
         lines.extend(oversized.iter().map(copy::space_oversized_line));
         lines.extend(copy::space_pull_lines(&pulled));
         let mut news = vec![(
-            copy::space_line(space, copy::SPACE_ATTENTION.as_str()),
+            copy::space_line(space, copy::SPACE_ATTENTION),
             lines,
             Self::outcome_offer(space, &outcome),
         )];
         if let Some(last) = notices.changes.last() {
             let lines = notices.changes.iter().map(copy::space_change_line).collect();
             let seen = (copy::SPACE_MARK_SEEN.as_str(), SpaceAction::MarkSeen(space, last.record));
-            news.push((copy::space_line(space, copy::SPACE_LIST_CHANGED.as_str()), lines, seen));
+            news.push((copy::space_line(space, copy::SPACE_LIST_CHANGED), lines, seen));
         }
         if notices.replace_recovery_code {
             let lines = vec![copy::SPACE_RECOVERY_USED.to_owned()];
             let replace = (copy::SPACE_NEW_RECOVERY.as_str(), SpaceAction::NewRecoveryCode(space));
-            news.push((
-                copy::space_line(space, copy::SPACE_RECOVERY_PENDING.as_str()),
-                lines,
-                replace,
-            ));
+            news.push((copy::space_line(space, copy::SPACE_RECOVERY_PENDING), lines, replace));
         }
         if notices.share_programmes {
             let lines = vec![copy::SPACE_PROGRAMMES_QUESTION.to_owned()];
             let share =
                 (copy::SPACE_SHARE_PROGRAMMES.as_str(), SpaceAction::AnswerProgrammes(space, true));
-            news.push((
-                copy::space_line(space, copy::SPACE_PROGRAMMES_HELD.as_str()),
-                lines,
-                share,
-            ));
+            news.push((copy::space_line(space, copy::SPACE_PROGRAMMES_HELD), lines, share));
         }
         let details = |lines: &[String]| lines.join(symbols::DETAIL_SEPARATOR);
         let told = news.iter().map(|(_, lines, _)| details(lines)).collect();

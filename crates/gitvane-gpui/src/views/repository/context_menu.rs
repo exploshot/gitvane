@@ -364,7 +364,7 @@ impl RepositoryView {
             cx,
             |view, outcome, cx| match outcome {
                 Ok(patch) => {
-                    copy_to_clipboard(patch, copy::COPIED_PATCH.as_str(), cx);
+                    copy_to_clipboard(patch, copy::COPIED_PATCH, cx);
                 }
                 Err(error) => view.report_operation_error(copy::PATCH_CREATE_FAILED, &error, cx),
             },
@@ -464,7 +464,8 @@ impl RepositoryView {
         let ContextTarget::RemoteTag { remote, tag, .. } = &target else {
             return;
         };
-        let message = copy::tag_still_at_remote(tag, remote);
+        let (tag, kept) = (tag.to_owned(), remote.to_owned());
+        let message = ::texts::Label::sentence(move || copy::tag_still_at_remote(&tag, &kept));
         let view = cx.weak_entity();
         let ask = ToastAction::new(copy::TAG_DELETE_AT_REMOTE, move |_, cx| {
             if let Some(view) = view.upgrade() {
@@ -529,12 +530,12 @@ impl RepositoryView {
                 };
                 let lines = push_warning_lines(&outcome.warnings);
                 view.messages.update(cx, |messages, cx| {
-                    messages.push_lines(
-                        severity,
-                        copy::remote_branch_deleted(&outcome.remote_name, &outcome.branch_name),
-                        &lines,
-                        cx,
-                    )
+                    let (remote, branch) =
+                        (outcome.remote_name.clone(), outcome.branch_name.clone());
+                    let summary = ::texts::Label::sentence(move || {
+                        copy::remote_branch_deleted(&remote, &branch)
+                    });
+                    messages.push_lines(severity, summary, &lines, cx)
                 });
             },
             cx,
@@ -870,7 +871,8 @@ impl RepositoryView {
                 };
                 let lines = push_warning_lines(&outcome.warnings);
                 view.messages.update(cx, |messages, cx| {
-                    messages.push_lines(severity, copy::tag_pushed(&tag), &lines, cx)
+                    let summary = ::texts::Label::sentence(move || copy::tag_pushed(&tag));
+                    messages.push_lines(severity, summary, &lines, cx)
                 });
             },
             cx,

@@ -20,9 +20,9 @@ const NO_COMMIT: &str = "-";
 pub fn list(listing: &SubmoduleListing, checked_out: &BTreeMap<String, String>) -> String {
     let mut output = if listing.entries.is_empty() {
         if listing.truncation.is_some() || !listing.issues.is_empty() {
-            format!("{}\n{}\n", copy::SUBMODULE_TITLE, copy::SUBMODULE_INCOMPLETE)
+            format!("{}\n{}\n", copy::COMMON_SUBMODULES, copy::SUBMODULE_INCOMPLETE)
         } else {
-            format!("{}\n{}\n", copy::SUBMODULE_TITLE, copy::SUBMODULE_NONE)
+            format!("{}\n{}\n", copy::COMMON_SUBMODULES, copy::SUBMODULE_NONE)
         }
     } else {
         let rows = listing
@@ -30,10 +30,10 @@ pub fn list(listing: &SubmoduleListing, checked_out: &BTreeMap<String, String>) 
             .iter()
             .map(|entry| row(entry, checked_out.get(&entry.path).map(String::as_str)))
             .collect();
-        render_table(&copy::SUBMODULE_TITLE, headers(), rows)
+        render_table(&copy::COMMON_SUBMODULES, headers(), rows)
     };
     if listing.truncation.is_some() {
-        output.push_str(&format!("{}\n", copy::SUBMODULE_TRUNCATED));
+        output.push_str(&format!("{}\n", copy::SUBMODULE_TRUNCATED_LINE));
     }
     if !listing.issues.is_empty() {
         output.push_str(&format!("{}\n", copy::submodule_issues(listing.issues.len())));
@@ -44,7 +44,7 @@ pub fn list(listing: &SubmoduleListing, checked_out: &BTreeMap<String, String>) 
 pub fn inspect(inspection: &SubmoduleInspection) -> String {
     let commit = inspection.checkout.head_oid();
     let rows = vec![row(&inspection.entry, commit)];
-    let mut output = render_table(&copy::SUBMODULE_TITLE, headers(), rows);
+    let mut output = render_table(&copy::COMMON_SUBMODULES, headers(), rows);
     let checkout = match &inspection.checkout {
         SubmoduleCheckout::Missing => MISSING,
         SubmoduleCheckout::NotARepository => NOT_REPOSITORY,
@@ -58,8 +58,8 @@ pub fn inspect(inspection: &SubmoduleInspection) -> String {
 
 fn headers() -> [&'static str; 4] {
     [
-        copy::COMMON_PATH.as_str(),
-        copy::COMMON_REMOTE.as_str(),
+        copy::COMMON_PATH_HEADER.as_str(),
+        copy::COMMON_REMOTE_HEADER.as_str(),
         copy::SUBMODULE_HEADER_PRESENCE.as_str(),
         copy::COMMON_COMMIT.as_str(),
     ]

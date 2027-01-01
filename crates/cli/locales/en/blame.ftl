@@ -1,1 +1,1 @@
-blame-before-history = older than the history here
+blame-before-history-line = older than the history here

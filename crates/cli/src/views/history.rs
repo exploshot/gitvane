@@ -23,7 +23,7 @@ pub fn report(report: &PurgeReport, dry_run: bool) -> String {
     ];
     let mut text: String = summary.iter().map(|line| format!("{line}\n")).collect();
     if report.removed_path_count > 0 {
-        text.push_str(&format!("{}\n", copy::HISTORY_MATCHED));
+        text.push_str(&format!("{}\n", copy::COMMON_MATCHED_PATHS));
         for path in report.reported_paths(copy::common_and_more) {
             text.push_str(&format!("{path}\n"));
         }

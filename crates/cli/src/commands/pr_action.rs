@@ -260,7 +260,7 @@ async fn past_merge_train(
     let options =
         merge_options_on_provider(service, repository, request.number, &request.expected_head)
             .await?;
-    Ok(options.past_train.then(|| copy::PR_PAST_TRAIN.to_owned()))
+    Ok(options.past_train.then(|| copy::COMMON_GITLAB_MERGES_AT_ONCE_WITHOUT_TESTING.to_owned()))
 }
 
 struct CliCheckoutHost<'a> {

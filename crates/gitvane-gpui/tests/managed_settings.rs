@@ -245,7 +245,7 @@ fn no_secret_value_is_reachable_from_managed_rows_or_the_settings_file() {
     let account_rows = git_account_rows(&seeded);
     assert_eq!(account_rows.len(), seeded_count);
     let rows: Vec<ManagedRow> = account_rows.into_iter().chain(about_identity_rows()).collect();
-    let allowed = [copy::TOKEN_PERSONAL.as_str(), copy::UNAVAILABLE_ACCOUNT.as_str()];
+    let allowed = [copy::TOKEN_PERSONAL.as_str(), copy::COMMON_UNAVAILABLE_2.as_str()];
     let row_offenders: Vec<&str> = rows
         .iter()
         .filter(|row| {

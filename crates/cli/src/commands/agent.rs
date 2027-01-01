@@ -1197,7 +1197,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
                     texts::words(&row.kind),
                     copy::agent_stats_runs(row.run_count),
                     copy::agent_stats_completed(row.completed_count),
-                    copy::agent_stats_failed(row.failed_count),
+                    copy::common_failed_2(row.failed_count),
                     copy::agent_stats_cancelled(row.cancelled_count),
                     format!("{} ms", row.total_duration_ms),
                     copy::agent_stats_input_tokens(reported_tokens(row.input_tokens)),
@@ -1215,7 +1215,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
             .collect::<Vec<_>>()
             .join("\n"),
         RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {
-            copy::COMMON_REPOSITORY_UNAVAILABLE.to_owned()
+            copy::COMMON_REPOSITORY_UNAVAILABLE_LINE.to_owned()
         }
     };
     bounded_output(STATS_COMMAND, stats, text)
@@ -1287,7 +1287,7 @@ fn changes_output(changes: &AgentRunChanges) -> Result<Output, Failure> {
                 text.push_str(&format!(" {}", copy::AGENT_CHANGES_CUT));
             }
             if changes.commits_cut {
-                text.push_str(&format!(" {}", copy::AGENT_CHANGES_COMMITS_CUT));
+                text.push_str(&format!(" {}", copy::AGENT_CHANGES_COMMITS_CUT_LINE));
             }
             match changes.uncommitted {
                 Some(true) => text.push_str(&format!(", {}", copy::AGENT_CHANGES_UNCOMMITTED)),
@@ -1299,7 +1299,7 @@ fn changes_output(changes: &AgentRunChanges) -> Result<Output, Failure> {
             }
             for file in &changes.files {
                 let lines = if file.binary {
-                    copy::AGENT_CHANGES_BINARY.to_owned()
+                    copy::AI_LEFT_OUT_BINARY.to_owned()
                 } else {
                     format!("+{} -{}", count(file.added), count(file.removed))
                 };
@@ -1310,7 +1310,7 @@ fn changes_output(changes: &AgentRunChanges) -> Result<Output, Failure> {
         AgentRunChanges::NoLongerAvailable { reason } => {
             copy::agent_changes_gone(texts::words(&reason))
         }
-        AgentRunChanges::NotReadInTime => copy::AGENT_CHANGES_NOT_READ.to_owned(),
+        AgentRunChanges::NotReadInTime => copy::AGENT_CHANGES_NOT_READ_LINE.to_owned(),
     };
     bounded_output(CHANGES_COMMAND, changes, text)
 }

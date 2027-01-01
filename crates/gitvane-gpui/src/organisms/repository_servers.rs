@@ -168,15 +168,18 @@ pub(super) fn server_confirm(
     let on = server.state == SwitchState::On;
     let label = if on { copy::COMMON_SWITCH_OFF } else { copy::COMMON_SWITCH_ON };
     let shown = server.launch.as_ref().map(|launch| {
-        let warning =
-            if launch.is_address() { copy::SERVER_ADDRESS_WARNING } else { copy::SERVER_WARNING };
+        let warning = if launch.is_address() {
+            copy::COMMON_AGENT_DATA_WARNING
+        } else {
+            copy::COMMON_SERVER_WARNING
+        };
         let variables = (!launch.variables.is_empty())
             .then(|| muted_text(copy::server_variables_line(launch.variables.join(" "))));
         layout::column(layout::NORMAL)
             .child(mono_text(launch.shown(), theme::palette().text))
             .children(variables)
             .child(div().child(warning))
-            .child(div().child(copy::SERVER_TOOLS_WARNING))
+            .child(div().child(copy::COMMON_SERVER_TOOLS_WARNING))
     });
     modal(SERVER_CONFIRM_SELECTOR, focus)
         .title(copy::SERVER_CONFIRM_TITLE)

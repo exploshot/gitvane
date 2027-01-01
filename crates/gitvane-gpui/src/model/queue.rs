@@ -77,7 +77,7 @@ impl QueueKind {
             Self::PathMissing => copy::QUEUE_LABEL_MISSING,
             Self::ReviewRequested => copy::COMMON_REVIEW_REQUESTED,
             Self::ChecksFailing => copy::QUEUE_LABEL_CHECKS,
-            Self::MergeConflicts => copy::QUEUE_LABEL_CONFLICTS,
+            Self::MergeConflicts => copy::COMMON_MERGE_CONFLICTS,
             Self::AgentFinished => copy::QUEUE_LABEL_AGENT,
             Self::BehindRemote => copy::QUEUE_LABEL_BEHIND,
         }

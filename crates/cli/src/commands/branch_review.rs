@@ -117,14 +117,17 @@ fn snapshot_text(snapshot: &BranchReviewSnapshot) -> String {
     if snapshot.reanchored_threads > 0 {
         text.push_str(&format!(
             "{}\n",
-            copy::branch_review_reanchored(snapshot.reanchored_threads)
+            copy::branch_review_reanchored_line(snapshot.reanchored_threads)
         ));
     }
     if snapshot.outdated_threads > 0 {
-        text.push_str(&format!("{}\n", copy::branch_review_outdated(snapshot.outdated_threads)));
+        text.push_str(&format!(
+            "{}\n",
+            copy::branch_review_outdated_line(snapshot.outdated_threads)
+        ));
     }
     if snapshot.stale_threads > 0 {
-        text.push_str(&format!("{}\n", copy::branch_review_stale(snapshot.stale_threads)));
+        text.push_str(&format!("{}\n", copy::branch_review_stale_line(snapshot.stale_threads)));
     }
     text
 }

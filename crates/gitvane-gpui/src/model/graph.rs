@@ -125,7 +125,7 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum GraphStatus {
         Loading => (None,),
-        Empty => (Some(copy::HISTORY_EMPTY.as_str()),),
+        Empty => (Some(copy::COMMON_NO_COMMITS_YET.as_str()),),
         Complete => (None,),
         Limited => (None,),
         Failed => (None,),

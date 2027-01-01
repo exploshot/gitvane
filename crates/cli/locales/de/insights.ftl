@@ -17,6 +17,5 @@ insights-messages-unavailable = Hinweise zur Commit-Nachricht sind nicht verfüg
 insights-messages-indexing = Indexierung läuft: Hinweise zur Commit-Nachricht sind noch nicht verfügbar.
 insights-messages-no-history = Kein Verlauf: Hinweise zur Commit-Nachricht sind nicht verfügbar.
 insights-messages = { $commits } Commits ausgewertet; { $percent }% Conventional; Grenze für den Betreff { $limit }; Typ { $kind }; Scope { $scope }
-insights-size-title = Größte Blobs im Verlauf
 insights-size-unavailable = Die Prüfung der Verlaufsgröße ist nicht verfügbar.
 insights-size-estimate = Geschätzt freizumachende Bytes für die aufgelisteten Blobs: { $bytes }

@@ -151,7 +151,9 @@ impl SecretSaveView {
         }
         self.messages.update(cx, |messages, cx| match error {
             Error::PasswordManager { reason } => {
-                messages.push(copy::secret_save_refused(summary.as_str(), *reason), None, cx);
+                let reason = *reason;
+                let refused = move || copy::secret_save_refused(summary.as_str(), reason);
+                messages.push(::texts::Label::sentence(refused), None, cx);
             }
             error => messages.push_error(summary, error, cx),
         });

@@ -525,7 +525,7 @@ async fn preflight(
         }
         if report.spending.agents > 0 {
             text.push('\t');
-            text.push_str(&copy::flow_spending_limit(
+            text.push_str(&copy::common_spending_limit_of_this_flow_for(
                 report.spending.limits(),
                 report.spending.agents,
             ));
@@ -777,7 +777,13 @@ async fn run_execution(
             let spending =
                 FlowSpending::of(&definition, &store.load_configured_account_registry()?)?;
             if spending.agents > 0 {
-                eprintln!("{}", copy::flow_spending_limit(spending.limits(), spending.agents));
+                eprintln!(
+                    "{}",
+                    copy::common_spending_limit_of_this_flow_for(
+                        spending.limits(),
+                        spending.agents
+                    )
+                );
             }
             let execution = FlowService::new(store, runner).start(id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)
@@ -1020,7 +1026,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
         }
         FlowCommand::Archive(FlowIdArgs { id }) => {
             let summary = sql.set_flow_archived(id, true).await?;
-            Output::line(FLOW_ARCHIVE, &summary, &copy::flow_archived(&summary.id))
+            Output::line(FLOW_ARCHIVE, &summary, &copy::flow_archived_line(&summary.id))
         }
         FlowCommand::Restore(FlowIdArgs { id }) => {
             let summary = sql.set_flow_archived(id, false).await?;

@@ -136,7 +136,7 @@ const TEAM_DOCUMENT_FIELDS: &[ManagementField] = &[
 const SUBTREE_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_PREFIX, ::texts::Caption::Plain(symbols::SUBTREE_PREFIX_PLACEHOLDER)),
     field(copy::COMMON_REPOSITORY, ::texts::Caption::Plain(symbols::REMOTE_URL_PLACEHOLDER)),
-    field(copy::FIELD_REF, ::texts::Caption::Key(copy::SUBTREE_REF_PLACEHOLDER)),
+    field(copy::FIELD_REF, ::texts::Caption::Key(copy::COMMON_HEAD_2)),
 ];
 const HEALTH_FIELDS: &[ManagementField] =
     &[field(copy::FIELD_STALE_DAYS, ::texts::Caption::Key(copy::HEALTH_DAYS_PLACEHOLDER))];
@@ -2179,9 +2179,11 @@ pub fn branch_busy_blocker(error: &Error) -> Option<String> {
     match error {
         Error::WorktreeOccupiedByAgent { .. } => Some(error.to_string()),
         Error::RepositoryLeaseBusy { .. } | Error::RepositoryScopeBusy => {
-            Some(copy::HEALTH_BLOCKER_LEASE.to_owned())
+            Some(copy::COMMON_REPOSITORY_MUTATION_LEASE_HELD_BY_ANOTHER.to_owned())
         }
-        Error::WorktreeLockedByAgent { .. } => Some(copy::HEALTH_BLOCKER_LOCKED.to_owned()),
+        Error::WorktreeLockedByAgent { .. } => {
+            Some(copy::COMMON_WORKTREE_LOCKED_BY_AN_AGENT.to_owned())
+        }
         _ => None,
     }
 }
@@ -2242,7 +2244,7 @@ fn remote_row(
             detail = copy::remote_fetched_by_hand(&detail);
             copy::FETCH_AUTOMATICALLY.as_str()
         } else {
-            copy::FETCH_ONLY_BY_HAND.as_str()
+            copy::COMMON_ONLY_BY_HAND.as_str()
         };
         actions.push((ManagementAction::ToggleFetchByHand(index), toggle));
     }
@@ -2366,7 +2368,7 @@ fn pin_lines(head: &SubmodulePin, index: &SubmoduleIndexPin) -> Vec<String> {
         (SubmodulePin::Pinned { oid: head_oid }, SubmoduleIndexPin::Staged { oid })
             if head_oid == oid =>
         {
-            vec![field_line(copy::PIN_PINNED.as_str(), &head_value)]
+            vec![field_line(copy::COMMON_PINNED.as_str(), &head_value)]
         }
         (_, SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink) => {
             vec![field_line(copy::COMMON_HEAD_PIN.as_str(), &head_value)]

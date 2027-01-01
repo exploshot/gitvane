@@ -259,7 +259,7 @@ pub enum PullRequestBarEffect {
     OpenReview(ReviewTarget),
     OpenInBrowser(ReviewTarget),
     StartStack(PlanSeed),
-    Copy(String, &'static str),
+    Copy(String, ::texts::Text),
     Run(PullRequestCommand),
     SearchReviewers(String),
     CountDrafts(u64, Box<ReviewCommand>),
@@ -652,7 +652,7 @@ impl PullRequestBarState {
                 }
                 let confirm = view.admin_label(method);
                 let (title, warning) = if view.provider == Some(ProviderKind::GitLab) {
-                    (confirm, copy::PR_SKIP_TRAIN_WARNING.as_str())
+                    (confirm, copy::COMMON_GITLAB_MERGES_AT_ONCE_WITHOUT_TESTING.as_str())
                 } else {
                     (
                         copy::PR_CONFIRM_ADMIN_MERGE_TITLE.as_str(),

@@ -37,7 +37,7 @@ fn line(text: impl std::fmt::Display) -> String {
 }
 
 fn empty_listing(text: ::texts::Text) -> String {
-    format!("{}\n{text}\n", copy::SPACE_TITLE)
+    format!("{}\n{text}\n", copy::COMMON_SPACES)
 }
 
 fn loss_warning() -> &'static str {
@@ -50,7 +50,7 @@ fn fingerprint(device: &str) -> Result<String> {
 
 pub fn spaces(spaces: &[SpaceSummary]) -> String {
     if spaces.is_empty() {
-        return empty_listing(copy::SPACE_NONE);
+        return empty_listing(copy::SPACE_NONE_LINE);
     }
     let rows = spaces
         .iter()
@@ -69,7 +69,7 @@ pub fn spaces(spaces: &[SpaceSummary]) -> String {
         copy::SPACE_HEADER_REPOSITORIES.as_str(),
         copy::SPACE_HEADER_PENDING.as_str(),
     ];
-    render_table(&copy::SPACE_TITLE, headers, rows)
+    render_table(&copy::COMMON_SPACES, headers, rows)
 }
 
 pub fn account_spaces(spaces: &[RelaySpace]) -> String {
@@ -81,7 +81,7 @@ pub fn account_spaces(spaces: &[RelaySpace]) -> String {
         .map(|space| [space.id.to_hex(), relay_role_word(space.role).to_owned()])
         .collect();
     let headers = [copy::SPACE_HEADER_SPACE.as_str(), copy::SPACE_HEADER_ROLE.as_str()];
-    render_table(&copy::SPACE_TITLE, headers, rows)
+    render_table(&copy::COMMON_SPACES, headers, rows)
 }
 
 pub fn members(status: &SpaceStatus) -> Result<String> {
@@ -112,7 +112,7 @@ pub fn members(status: &SpaceStatus) -> Result<String> {
 pub fn listing(listing: &MemberListing) -> Result<String> {
     let mut text = members(&listing.status)?;
     for (device, account) in &listing.accounts {
-        text.push_str(&line(copy::space_relay_says(
+        text.push_str(&line(copy::space_relay_says_line(
             fingerprint(device)?,
             account.provider.escape_default(),
             account.subject.escape_default(),
@@ -136,9 +136,9 @@ pub fn listing(listing: &MemberListing) -> Result<String> {
 }
 
 pub fn version_taken(taken: &TakenVersion) -> String {
-    let mut text = line(copy::space_version_taken(&taken.document, taken.copy.display()));
+    let mut text = line(copy::space_version_taken_line(&taken.document, taken.copy.display()));
     for device in &taken.refused {
-        text.push_str(&line(copy::space_still_refused(device.fingerprint())));
+        text.push_str(&line(copy::space_still_refused_line(device.fingerprint())));
     }
     if taken.dropped > 0 {
         text.push_str(&line(copy::space_dropped_entries(taken.dropped)));
@@ -185,7 +185,7 @@ pub fn delete_question(space: SpaceId, deletion: SpaceDeletion) -> String {
     let consequence = match deletion {
         SpaceDeletion::Everywhere => copy::SPACE_DELETE_EVERYWHERE,
         SpaceDeletion::Membership => copy::SPACE_DELETE_MEMBERSHIP,
-        SpaceDeletion::LocalCopy => copy::SPACE_DELETE_LOCAL,
+        SpaceDeletion::LocalCopy => copy::COMMON_YOUR_ACCOUNT_HAS_NO_SUCH_SPACE,
     };
     format!(
         "{}\n{consequence}\n{}\n",
@@ -235,7 +235,7 @@ pub fn join_question(status: &SpaceStatus, inviter: DeviceId) -> Result<String> 
         members(status)?,
         copy::space_admitted_by(inviter.to_hex()),
         copy::space_fingerprint(inviter.fingerprint()),
-        copy::SPACE_COMPARE_INVITER
+        copy::SPACE_COMPARE_INVITER_LINE
     ))
 }
 
@@ -244,7 +244,11 @@ pub fn recovery_question(status: &SpaceStatus) -> Result<String> {
 }
 
 pub fn removal_question(label: &str, device: DeviceId, member: bool) -> String {
-    let consequence = if member { copy::SPACE_REMOVES_MEMBER } else { copy::SPACE_REMOVES_DEVICE };
+    let consequence = if member {
+        copy::COMMON_EVERY_DEVICE_OF_THIS_MEMBER_IS
+    } else {
+        copy::SPACE_REMOVES_DEVICE
+    };
     format!(
         "{}\n{}\n{consequence}\n{}\n",
         copy::space_device_label(sanitize(label)),
@@ -255,7 +259,7 @@ pub fn removal_question(label: &str, device: DeviceId, member: bool) -> String {
 
 pub fn removed(outcome: &AdminOutcome, member: bool, space: SpaceId) -> String {
     let mut text =
-        line(if member { copy::SPACE_REMOVED_MEMBER } else { copy::SPACE_REMOVED_DEVICE });
+        line(if member { copy::SPACE_REMOVED_MEMBER_LINE } else { copy::SPACE_REMOVED_DEVICE });
     match (&outcome.access_pending, &outcome.access_refused) {
         (Some(error), _) => text.push_str(&pending_cut(&error.to_string(), space)),
         (None, Some(_)) if !member => text.push_str(&line(copy::SPACE_STILL_SIGNED_IN)),
@@ -318,8 +322,11 @@ pub fn linked_elsewhere(space: &str) -> String {
 }
 
 pub fn linked(outcome: &LinkOutcome) -> String {
-    let notes =
-        if outcome.notes_elsewhere { line(copy::SPACE_NOTES_ELSEWHERE) } else { String::new() };
+    let notes = if outcome.notes_elsewhere {
+        line(copy::SPACE_NOTES_ELSEWHERE_LINE)
+    } else {
+        String::new()
+    };
     format!("{}\n{notes}", copy::space_linked(outcome.documents))
 }
 
@@ -336,7 +343,7 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
     let mut text = line(copy::space_published_received(outcome.published, pulled.merged));
     text.push_str(&held(&outcome.held));
     for error in &outcome.unread {
-        text.push_str(&line(copy::space_programme_unsent(sanitize(error))));
+        text.push_str(&line(copy::common_a_programme_could_not_be_sent(sanitize(error))));
     }
     for title in &outcome.oversized {
         text.push_str(&line(copy::space_programme_oversized(sanitize(title))));
@@ -352,7 +359,7 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
         text.push_str(&line(copy::space_unsaved(pulled.unsaved_entries)));
     }
     if pulled.rewound {
-        text.push_str(&line(copy::SPACE_REWOUND));
+        text.push_str(&line(copy::COMMON_THE_RELAY_LOST_ENTRIES_THEY_WERE));
     }
     let overdue = pulled.overdue_records + pulled.overdue_gaps;
     if overdue > 0 {
@@ -375,7 +382,7 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
         text.push_str(&change_text(change)?);
     }
     if notices.share_programmes {
-        text.push_str(&line(copy::space_share_programmes(space.to_hex())));
+        text.push_str(&line(copy::space_share_programmes_line(space.to_hex())));
     }
     if notices.replace_recovery_code {
         let command = recovery_command(&space.to_hex());
@@ -390,13 +397,15 @@ fn change_text(change: &RecordChange) -> Result<String> {
     } else {
         change.signer.fingerprint()
     };
-    let mut text = line(copy::space_list_changed(signer));
+    let mut text = line(copy::space_list_changed_line(signer));
     if change.recovery_changed {
-        text.push_str(&format!("  {}\n", copy::SPACE_RECOVERY_CHANGED));
+        text.push_str(&format!("  {}\n", copy::COMMON_THE_RECOVERY_CODE_WAS_CHANGED));
     }
     for device in &change.removed {
-        let removed =
-            copy::space_change_removed(sanitize(&device.label), fingerprint(&device.device_id)?);
+        let removed = copy::space_change_removed_line(
+            sanitize(&device.label),
+            fingerprint(&device.device_id)?,
+        );
         text.push_str(&format!("  {removed}\n"));
     }
     Ok(text)

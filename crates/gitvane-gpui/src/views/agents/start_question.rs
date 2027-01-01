@@ -55,7 +55,7 @@ const ACCOUNT_PREFERENCE_BOTH_OPTIONS: [AgentAccessOption; 3] = [
     },
     AgentAccessOption {
         id: ACCOUNT_PREFERENCE_KEY_FIRST_ID,
-        label: copy::ACCOUNT_PREFERENCE_KEY_FIRST_LABEL,
+        label: copy::COMMON_API_KEY_FIRST,
         detail: ::texts::Caption::Key(copy::ACCOUNT_PREFERENCE_KEY_FIRST_DETAIL),
         answer: StartAnswer::Account(KeyAccountUse::First),
     },

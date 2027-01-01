@@ -113,7 +113,7 @@ pub enum ManagedCommand {
     SignOutModel(String),
     DownloadAntigravity,
     SetModelMenu(Option<String>),
-    CopyText(String, &'static str),
+    CopyText(String, ::texts::Text),
     ActivateLayer(String),
     RemoveLayer(String),
     BuildLayer { name: String, packages: Vec<String>, flake_ref: Option<String> },
@@ -469,7 +469,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
     let unavailable = accounts.unavailable.iter().map(|entry| {
         row(
             &entry.connection_id,
-            copy::unavailable_account(&entry.connection_id),
+            copy::common_unavailable_2(&entry.connection_id),
             unavailable_detail(entry),
             vec![action(
                 copy::COMMON_DISCONNECT,
@@ -621,10 +621,7 @@ fn missing_tool(
     let label = copy::model_install_action(copy::tool_name(tool));
     (
         copy::MODEL_CLI_MISSING.to_owned(),
-        vec![action(
-            label,
-            ManagedCommand::CopyText(install.to_owned(), copy::COPIED_COMMAND.as_str()),
-        )],
+        vec![action(label, ManagedCommand::CopyText(install.to_owned(), copy::COPIED_COMMAND))],
     )
 }
 
@@ -657,7 +654,7 @@ fn copy_login_action(account: &ModelProviderAccount) -> Option<ManagedAction> {
     let command = account.login_command.as_ref()?;
     Some(action(
         copy::MODEL_ACTION_COPY_LOGIN,
-        ManagedCommand::CopyText(command.clone(), copy::COPIED_COMMAND.as_str()),
+        ManagedCommand::CopyText(command.clone(), copy::COPIED_COMMAND),
     ))
 }
 
@@ -991,7 +988,7 @@ fn account_row(
     if subscription {
         let in_halves = [
             copy::MODEL_SIGNED_IN.as_str(),
-            copy::MODEL_SIGNED_OUT.as_str(),
+            copy::COMMON_SIGNED_OUT.as_str(),
             copy::COMMON_READY.as_str(),
         ];
         facts.extend(Some(status).filter(|status| !in_halves.contains(&status.as_str())));
@@ -1151,7 +1148,7 @@ fn availability_label(account: &ModelProviderAccount) -> ::texts::Text {
         ModelProviderAvailability::ExperimentalOff => copy::COMMON_OFF,
         ModelProviderAvailability::Ready => copy::COMMON_READY,
         ModelProviderAvailability::SignedIn => copy::MODEL_SIGNED_IN,
-        ModelProviderAvailability::SignedOut => copy::MODEL_SIGNED_OUT,
+        ModelProviderAvailability::SignedOut => copy::COMMON_SIGNED_OUT,
         ModelProviderAvailability::Unreachable => copy::MODEL_UNREACHABLE,
         ModelProviderAvailability::Unavailable => copy::COMMON_UNAVAILABLE,
         ModelProviderAvailability::Checking => copy::COMMON_CHECKING,
@@ -1335,7 +1332,7 @@ pub fn cli_gate(
     let label = match (installed, guest) {
         (Some(true), _) => None,
         (Some(false), true) => Some(copy::AGENT_CLI_GUEST_MISSING),
-        (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
+        (Some(false), false) => Some(copy::COMMON_MISSING_2),
         (None, _) => Some(copy::COMMON_NOT_CHECKED_NICHT_GEPRUEFT),
     };
     CliGate { enabled: installed != Some(false), status: label.map(|text| text.as_str()) }

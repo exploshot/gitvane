@@ -1207,10 +1207,12 @@ impl RepositoryView {
         let origin = self.path.clone();
         let line = match &branch {
             Some(branch) => {
-                let repository = copy::hide_home(&origin.display().to_string());
-                copy::issue_branch_created(branch, &repository)
+                let (branch, origin) = (branch.clone(), origin.display().to_string());
+                ::texts::Label::sentence(move || {
+                    copy::issue_branch_created(&branch, &copy::hide_home(&origin))
+                })
             }
-            None => copy::ISSUE_BRANCH_CREATED.to_owned(),
+            None => copy::ISSUE_BRANCH_CREATED.into(),
         };
         let switch = branch.map(|branch| {
             ToastAction::new(copy::ISSUE_BRANCH_SWITCH, move |_, cx| {

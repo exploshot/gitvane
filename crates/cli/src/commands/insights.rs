@@ -647,7 +647,7 @@ fn output(outcome: &HistorySizeOutcome) -> Result<Output, Failure> {
     let text = match outcome {
         HistorySizeOutcome::Unavailable { .. } => line(copy::INSIGHTS_SIZE_UNAVAILABLE),
         HistorySizeOutcome::Ready(report) => {
-            let mut text = line(copy::INSIGHTS_SIZE_TITLE);
+            let mut text = line(copy::COMMON_LARGEST_HISTORY_BLOBS);
             for blob in &report.blobs {
                 text.push_str(&format!(
                     "{}\t{}\t{}\t{}\t{}\n",

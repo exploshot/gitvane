@@ -78,9 +78,12 @@ pub fn render(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, 
     }
     let rows =
         status.entries.iter().map(|entry| row(entry, paths)).collect::<Result<Vec<_>, _>>()?;
-    let headers =
-        [copy::COMMON_INDEX.as_str(), copy::COMMON_WORKTREE.as_str(), copy::COMMON_PATH.as_str()];
-    output.push_str(&render_table(&copy::STATUS_TITLE, headers, rows));
+    let headers = [
+        copy::COMMON_INDEX.as_str(),
+        copy::COMMON_WORKTREE.as_str(),
+        copy::COMMON_PATH_HEADER.as_str(),
+    ];
+    output.push_str(&render_table(&copy::COMMON_CHANGES, headers, rows));
     Ok(output)
 }
 
@@ -99,7 +102,7 @@ fn head(status: &RepositoryStatus) -> String {
         (_, Some(sha), true) => copy::status_detached(sanitize(sha)),
         (Some(branch), Some(sha), false) => copy::status_on_branch(sanitize(branch), sanitize(sha)),
         (Some(branch), None, _) => copy::status_unborn_branch(sanitize(branch)),
-        (None, _, _) => copy::STATUS_UNBORN.to_owned(),
+        (None, _, _) => copy::COMMON_NO_COMMITS_YET.to_owned(),
     }
 }
 

@@ -33,7 +33,9 @@ impl FetchRemote {
             Error::AutomaticFetchAsks { question, .. } => self.ask(question, cx),
             Error::AutomaticFetchRefused { reason: AutomaticFetchRefusal::OnlyByHand, .. } => {}
             Error::AutomaticFetchRefused { .. } => self.messages.update(cx, |messages, cx| {
-                let summary = copy::automatic_fetch_refused(repository, &self.remote);
+                let (repository, remote) = (repository.to_owned(), self.remote.clone());
+                let summary =
+                    Label::sentence(move || copy::automatic_fetch_refused(&repository, &remote));
                 let detail = Some(error.to_string());
                 messages.push_severity(MessageSeverity::Info, summary, detail, None, cx)
             }),
@@ -71,7 +73,7 @@ impl FetchRemote {
         let allowed = AutomaticFetchChoice::Allowed { digest: question.digest.clone() };
         let answers = self
             .answer(copy::FETCH_AUTOMATICALLY, allowed)
-            .beside(self.answer(copy::FETCH_ONLY_BY_HAND, AutomaticFetchChoice::ByHand));
+            .beside(self.answer(copy::COMMON_ONLY_BY_HAND, AutomaticFetchChoice::ByHand));
         let (repository, remote) = (self.repository.clone(), self.remote.clone());
         let summary = Label::sentence(move || copy::automatic_fetch_question(&repository, &remote));
         let asked = question.clone();

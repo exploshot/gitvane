@@ -36,7 +36,7 @@ pub fn labelled(label: impl std::fmt::Display, value: impl std::fmt::Display) ->
 }
 
 pub fn unavailable_account(connection_id: &str) -> String {
-    format!("{connection_id} ({})", super::UNAVAILABLE_ACCOUNT)
+    format!("{connection_id} ({})", super::COMMON_UNAVAILABLE_2)
 }
 
 pub fn model_disabled_running(running: usize) -> String {

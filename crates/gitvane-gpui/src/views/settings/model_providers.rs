@@ -400,7 +400,8 @@ impl SettingsView {
         {
             self.messages.update(cx, |messages, cx| {
                 let severity = MessageSeverity::Info;
-                messages.push_severity(severity, copy::sign_in_done(tool), None, None, cx)
+                let done = ::texts::Label::sentence(move || copy::sign_in_done(tool));
+                messages.push_severity(severity, done, None, None, cx)
             });
         }
         self.finish_model_job(job, end.outcome, cx);

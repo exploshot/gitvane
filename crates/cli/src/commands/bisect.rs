@@ -111,7 +111,7 @@ pub async fn run(command: BisectCommand, target: &Target, mcp: bool) -> Result<O
                     .into_preview_bisect()?;
                 let steps = match plan.steps {
                     Some(steps) => steps.to_string(),
-                    None => copy::COMMON_UNKNOWN.to_owned(),
+                    None => copy::COMMON_UNKNOWN_2.to_owned(),
                 };
                 let text = format!(
                     "{}\n{}\n{}\n{}\n",
@@ -263,7 +263,7 @@ fn render(state: &BisectState) -> String {
         text.push_str(&format!("{}\n", copy::bisect_test(short_sha(&sanitize(current)))));
     }
     if let Some(steps) = state.steps_left {
-        text.push_str(&format!("{}\n", copy::bisect_steps(steps)));
+        text.push_str(&format!("{}\n", copy::common_steps_left(steps)));
     }
     for mark in &state.marks {
         text.push_str(&format!(
@@ -277,7 +277,7 @@ fn render(state: &BisectState) -> String {
         BisectPhase::NeedsGood => copy::BISECT_NEEDS_GOOD.to_owned(),
         BisectPhase::NeedsBad => copy::BISECT_NEEDS_BAD.to_owned(),
         BisectPhase::OffCommit => copy::BISECT_OFF_COMMIT.to_owned(),
-        BisectPhase::Found { commit } => copy::bisect_found(commit),
+        BisectPhase::Found { commit } => copy::common_first_bad_commit(commit),
         BisectPhase::Ambiguous => copy::BISECT_AMBIGUOUS.to_owned(),
         BisectPhase::FixedSince { merge_base } => copy::bisect_base_bad(merge_base),
         BisectPhase::Leftover => copy::BISECT_LEFTOVER.to_owned(),
@@ -330,7 +330,7 @@ async fn stop(
         .await?
         .into_stop_bisect()?;
     let mut text =
-        format!("{}\n{}\n", copy::bisect_stopped(sanitize(path)), copy::BISECT_STOP_NOTICE);
+        format!("{}\n{}\n", copy::bisect_stopped_line(sanitize(path)), copy::BISECT_STOP_NOTICE);
     if !unsaved.is_empty() {
         text.push_str(&format!("{}\n", copy::BISECT_SAVED));
     }

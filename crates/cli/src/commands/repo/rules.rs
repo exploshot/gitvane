@@ -331,12 +331,12 @@ pub fn run_servers(command: ServersCommand, target: &Target) -> Result<Output, F
             let shown_digest = Some(server.digest.ok_or_else(unknown)?);
             let variables = launch.variables.join(" ");
             let warning = if launch.is_address() {
-                copy::REPO_SERVER_ADDRESS
+                copy::COMMON_AGENT_DATA_WARNING
             } else {
-                copy::REPO_SERVER_RIGHTS
+                copy::COMMON_SERVER_WARNING
             };
             let shown = launch.shown();
-            let tools = copy::REPO_SERVER_TOOLS;
+            let tools = copy::COMMON_SERVER_TOOLS_WARNING;
             confirmed(&format!("{shown}\n{variables}\n{warning}\n{tools}"))?;
             (SERVERS_ON, Some(InstructionsChange::SwitchServer { name, shown_digest }))
         }

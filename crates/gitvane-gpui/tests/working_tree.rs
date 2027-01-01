@@ -559,7 +559,7 @@ fn a_branch_without_commits_keeps_its_name_and_says_so_beside_it() {
         unborn: true,
     };
     assert_eq!(chip.name, "master");
-    assert_eq!(chip.status(), copy::HISTORY_EMPTY.as_str());
+    assert_eq!(chip.status(), copy::COMMON_NO_COMMITS_YET.as_str());
     assert_eq!(chip.label(), copy::unborn_branch_label("master"));
 }
 

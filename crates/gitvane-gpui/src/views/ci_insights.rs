@@ -90,7 +90,7 @@ pub fn copy_log_to_clipboard(log: Option<&CheckLog>, cx: &mut App) -> Result<()>
         reason: copy::REVIEW_CHECK_LOG_COPY_UNAVAILABLE.to_owned(),
     })?;
     let line = if log.truncated() { copy::COPIED_LOG_FETCHED_PART } else { copy::COPIED_LOG };
-    copy_to_clipboard(log.copyable_text()?, line.as_str(), cx);
+    copy_to_clipboard(log.copyable_text()?, line, cx);
     Ok(())
 }
 

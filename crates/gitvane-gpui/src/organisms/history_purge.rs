@@ -102,7 +102,7 @@ fn size_report(
         return muted_row(copy::HISTORY_PURGE_SIZE_AUDIT_EMPTY);
     }
     layout::column(layout::COMPACT)
-        .child(section_title(copy::HISTORY_PURGE_SIZE_AUDIT_TITLE))
+        .child(section_title(copy::COMMON_LARGEST_HISTORY_BLOBS))
         .child(muted_text(copy::history_purge_size_estimate(report.estimated_reclaimable_bytes)))
         .children(report.blobs.iter().enumerate().map(|(index, blob)| {
             let location = if blob.at_head {

@@ -49,6 +49,19 @@ pub(crate) fn require_no_link<'a>(
     paths.into_iter().try_for_each(|path| held(root, path, &mut folders).map(drop))
 }
 
+pub(crate) fn require_free<'a>(
+    root: &Path,
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Result<()> {
+    let mut folders = Folders::new();
+    paths.into_iter().try_for_each(|path| {
+        if held(root, path, &mut folders)?.iter().any(|(_, kind)| !kind.is_dir()) {
+            return Err(refused(LoreRefusal::LocalChangeInTheWay, path.display().to_string()));
+        }
+        Ok(())
+    })
+}
+
 pub(crate) fn require_files(root: &Path, paths: &[PathBuf]) -> Result<()> {
     let mut folders = Folders::new();
     paths.iter().try_for_each(|path| {

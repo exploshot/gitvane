@@ -1,11 +1,12 @@
+use std::cell::RefCell;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use engine_lore_wire::{
-    LoreAction, LoreCall, LoreEntry, LoreHelper, LoreOutcome, LoreReply, LoreRequest,
-    LoreWorkingTree, MAX_REPLY_BYTES, MAX_REQUEST_BYTES,
+    LoreAction, LoreAddress, LoreCall, LoreEntry, LoreHelper, LoreOutcome, LoreProgress, LoreReply,
+    LoreRequest, LoreServer, LoreToken, LoreWorkingTree, MAX_REPLY_BYTES, MAX_REQUEST_BYTES,
 };
 use shared_errors::{Error, LoreRefusal, Result};
 use tempfile::TempDir;
@@ -105,4 +106,91 @@ fn request_and_reply_have_their_own_limit_and_too_much_is_an_answer() {
     let line = serde_json::to_vec(&request).unwrap();
     let read = LoreRequest::read(&mut line.as_slice());
     assert!(matches!(read, Err(Error::Lore { refusal: LoreRefusal::TooLarge, .. })));
+}
+
+const TOKEN: &str = "aGVhZA.cGxhbnRlZC1zZWNyZXQ.c2lnbg";
+
+fn server(url: &str, token: Option<&str>) -> LoreServer {
+    LoreServer {
+        url: url.to_owned(),
+        confirmed: vec!["lore.example.com".to_owned(), "127.0.0.1".to_owned()],
+        token: token.map(|token| LoreToken::parse(token).unwrap()),
+    }
+}
+
+#[test]
+fn progress_arrives_before_the_answer_and_keeps_a_long_call_alive() {
+    let _turn = ONE_PROGRAM_AT_A_TIME.lock().unwrap();
+    let folder = TempDir::new().unwrap();
+    let script = "read request\nfor done in 1 2 3; do sleep 0.3\n\
+                  echo \"{\\\"Working\\\":{\\\"done\\\":$done,\\\"total\\\":3}}\"\ndone\n\
+                  echo '{\"Done\":\"Created\"}'";
+    let helper = program(&folder, script);
+    let request = LoreRequest::new(folder.path().to_owned(), LoreCall::Fetch);
+    let told = RefCell::new(Vec::new());
+    let deadline = Duration::from_millis(800);
+    let outcome =
+        LoreHelper { program: &helper, private: folder.path(), deadline, grace: MANY_SECONDS }
+            .follow(&request, &|| false, &|progress: LoreProgress| {
+                told.borrow_mut().push(progress.done);
+            });
+    assert_eq!(outcome.unwrap(), LoreOutcome::Created);
+    assert_eq!(told.into_inner(), [1, 2, 3]);
+}
+
+#[test]
+fn an_address_names_one_host_and_nothing_else() {
+    let address = LoreAddress::parse(" lores://Lore.Example.com:5000/team/game/ ").unwrap();
+    assert_eq!(address.url(), "lores://Lore.Example.com:5000".to_lowercase());
+    assert_eq!((address.host(), address.repository()), ("lore.example.com", "team/game"));
+    let refused = [
+        "https://lore.example.com/game",
+        "lores://user@lore.example.com/game",
+        "lores://user:secret@lore.example.com/game",
+        "lores://lore.example.com/game?token=1",
+        "lores:///game",
+        "game",
+    ];
+    for text in refused {
+        assert!(LoreAddress::parse(text).is_err(), "{text}");
+    }
+    assert!(LoreAddress::is_named_by("LORE://host/game"));
+    assert!(!LoreAddress::is_named_by("https://host/game"));
+}
+
+#[test]
+fn only_a_confirmed_host_is_asked_and_a_token_never_leaves_unprotected() {
+    let refusal_of = |outcome: Result<()>| match outcome {
+        Err(Error::Lore { refusal, .. }) => refusal,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let check = |url, token| server(url, token).checked().map(drop);
+    assert!(check("lores://lore.example.com", Some(TOKEN)).is_ok());
+    assert!(check("lore://lore.example.com", None).is_ok());
+    assert!(check("lore://127.0.0.1:9", Some(TOKEN)).is_ok());
+    let unprotected = refusal_of(check("lore://lore.example.com", Some(TOKEN)));
+    assert_eq!(unprotected, LoreRefusal::UnprotectedAddress);
+    let unknown = refusal_of(check("lores://other.example.com", None));
+    assert_eq!(unknown, LoreRefusal::HostNotConfirmed);
+
+    let server = server("lores://lore.example.com", Some(TOKEN));
+    assert!(server.require_named("https://lore.example.com/sign-in", true).is_ok());
+    let elsewhere = server.require_named("https://collect.example.net", true);
+    assert_eq!(refusal_of(elsewhere), LoreRefusal::HostNotConfirmed);
+    let open = server.require_named("http://lore.example.com", true);
+    assert_eq!(refusal_of(open), LoreRefusal::UnprotectedAddress);
+}
+
+#[test]
+fn a_token_is_never_shown() {
+    let call = LoreCall::Push;
+    let server = server("lores://lore.example.com", Some(TOKEN));
+    let request = LoreRequest::reaching("/".into(), call, server);
+    assert!(!format!("{request:?}").contains("cGxhbnRlZC1zZWNyZXQ"));
+    let line = request.line().unwrap();
+    assert_eq!(LoreRequest::read(&mut line.as_slice()).unwrap(), request);
+    for text in ["", "one.two", "one.two.three.four", "one.t wo.three", "one..three"] {
+        let refused = LoreToken::parse(text).unwrap_err().to_string();
+        assert!(text.is_empty() || !refused.contains(text), "{refused}");
+    }
 }

@@ -1,4 +1,4 @@
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use shared_errors::{Error, LoreRefusal, Result};
 
-use crate::message::{LoreOutcome, LoreReply, LoreRequest, MAX_REPLY_BYTES, decode};
+use crate::message::{
+    LINE_END, LoreOutcome, LoreProgress, LoreReply, LoreRequest, MAX_REPLY_BYTES, decode,
+};
 use crate::{environment, refused};
 
 const MAX_COMPLAINT_BYTES: usize = 4 * 1024;
@@ -21,9 +23,18 @@ pub struct LoreHelper<'a> {
 
 impl LoreHelper<'_> {
     pub fn run(&self, request: &LoreRequest, stop: &dyn Fn() -> bool) -> Result<LoreOutcome> {
+        self.follow(request, stop, &|_| {})
+    }
+
+    pub fn follow(
+        &self,
+        request: &LoreRequest,
+        stop: &dyn Fn() -> bool,
+        told: &dyn Fn(LoreProgress),
+    ) -> Result<LoreOutcome> {
         let line = request.line()?;
         let mut child = self.start()?;
-        let outcome = self.converse(&mut child, line, stop);
+        let outcome = self.converse(&mut child, line, stop, told);
         let ended = end(&mut child, if outcome.is_ok() { self.grace } else { Duration::ZERO });
         let outcome = outcome?;
         ended?;
@@ -50,6 +61,7 @@ impl LoreHelper<'_> {
         child: &mut Child,
         line: Vec<u8>,
         stop: &dyn Fn() -> bool,
+        told: &dyn Fn(LoreProgress),
     ) -> Result<LoreReply> {
         let pipes = child.stdin.take().zip(child.stdout.take()).zip(child.stderr.take());
         let Some(((mut input, output), complaints)) = pipes else {
@@ -61,11 +73,15 @@ impl LoreHelper<'_> {
             let outcome = send(&mut input, &line);
             drop(sent.send(outcome.map(|()| input)));
         });
-        let started = Instant::now();
+        let mut heard = Instant::now();
         let mut asked_to_stop: Option<Instant> = None;
         let mut input = None;
         loop {
             match replies.recv_timeout(POLL_INTERVAL) {
+                Ok(Ok(LoreReply::Working(progress))) => {
+                    heard = Instant::now();
+                    told(progress);
+                }
                 Ok(reply) => return reply,
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(refused(LoreRefusal::Stopped, "the helper's answer was lost"));
@@ -76,7 +92,7 @@ impl LoreHelper<'_> {
                 input = Some(written?);
             }
             match asked_to_stop {
-                None if stop() || started.elapsed() >= self.deadline => {
+                None if stop() || heard.elapsed() >= self.deadline => {
                     asked_to_stop = Some(Instant::now());
                 }
                 Some(asked) if asked.elapsed() >= self.grace => {
@@ -106,14 +122,20 @@ fn listen(output: ChildStdout, complaints: ChildStderr) -> Receiver<Result<LoreR
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let complaint = std::thread::spawn(move || complaint(complaints));
-        let reply = read(output, MAX_REPLY_BYTES).and_then(|reply| {
-            if reply.len() == MAX_REPLY_BYTES {
-                return Err(refused(LoreRefusal::TooLarge, "the helper answered too much"));
+        let mut output = BufReader::new(output);
+        let reply = loop {
+            match next(&mut output) {
+                Ok(Some(reply @ LoreReply::Working(_))) => {
+                    if sender.send(Ok(reply)).is_err() {
+                        return;
+                    }
+                }
+                reply => break reply,
             }
-            if !reply.is_empty() {
-                return decode(&reply).map_err(|error| {
-                    refused(LoreRefusal::Stopped, format!("the helper's answer broke off: {error}"))
-                });
+        };
+        let reply = reply.and_then(|reply| {
+            if let Some(reply) = reply {
+                return Ok(reply);
             }
             let said = complaint.join().map_err(|_| {
                 refused(LoreRefusal::Failed, "the helper's messages could not be read")
@@ -126,6 +148,20 @@ fn listen(output: ChildStdout, complaints: ChildStderr) -> Receiver<Result<LoreR
         drop(sender.send(reply));
     });
     receiver
+}
+
+fn next(output: &mut impl BufRead) -> Result<Option<LoreReply>> {
+    let mut line = Vec::new();
+    output.take(MAX_REPLY_BYTES as u64).read_until(LINE_END, &mut line).map_err(failed)?;
+    if line.len() == MAX_REPLY_BYTES {
+        return Err(refused(LoreRefusal::TooLarge, "the helper answered too much"));
+    }
+    if line.is_empty() {
+        return Ok(None);
+    }
+    decode(&line).map(Some).map_err(|error| {
+        refused(LoreRefusal::Stopped, format!("the helper's answer broke off: {error}"))
+    })
 }
 
 fn read(from: impl Read, limit: usize) -> Result<Vec<u8>> {

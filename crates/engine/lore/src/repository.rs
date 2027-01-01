@@ -9,6 +9,7 @@ use crate::store::{Hash, Id, Store};
 const CONTROL_DIRECTORIES: [&str; 2] = [".lore", ".urc"];
 const CONFIG_FILE: &str = "config.toml";
 const IDENTITY_KEY: &str = "identity";
+const SERVER_KEY: &str = "remote_url";
 const STORE_DIRECTORIES: [&str; 2] = ["immutable", "mutable"];
 const SHARED_STORE_TABLES: [&str; 2] = ["shared_store_to_use", "global_store_to_use"];
 const SHARED_STORE_SWITCHES: [&str; 2] = ["use_shared_store", "use_global_store"];
@@ -31,11 +32,19 @@ fn id(path: &Path) -> Result<Option<Id>, Error> {
 }
 
 pub fn configured_author(root: &Path) -> Result<Option<String>, Error> {
+    configured(root, IDENTITY_KEY)
+}
+
+pub fn configured_server(root: &Path) -> Result<Option<String>, Error> {
+    configured(root, SERVER_KEY)
+}
+
+fn configured(root: &Path, key: &str) -> Result<Option<String>, Error> {
     let path = control_directory(root)?.join(CONFIG_FILE);
     let Some(config) = read::file(&path, MAX_CONFIG_BYTES)? else { return Ok(None) };
     let table = parsed(&config)?;
-    let identity = table.get(IDENTITY_KEY).and_then(toml::Value::as_str).map(str::trim);
-    Ok(identity.filter(|identity| !identity.is_empty()).map(str::to_owned))
+    let value = table.get(key).and_then(toml::Value::as_str).map(str::trim);
+    Ok(value.filter(|value| !value.is_empty()).map(str::to_owned))
 }
 
 fn control_directory(root: &Path) -> Result<PathBuf, Error> {

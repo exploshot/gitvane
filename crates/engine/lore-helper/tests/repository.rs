@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
+use std::net::{TcpListener, UdpSocket};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -8,7 +10,8 @@ use engine_lore::{
     file_changes, file_contents, history,
 };
 use engine_lore_wire::{
-    LoreAction, LoreCall, LoreHelper, LoreOutcome, LoreRequest, LoreWorkingTree, environment,
+    LoreAction, LoreCall, LoreHelper, LoreOutcome, LoreRequest, LoreServer, LoreToken,
+    LoreWorkingTree, environment,
 };
 use lore::interface::{LoreArray, LoreGlobalArgs, LoreString};
 use shared_errors::{Error, LoreRefusal, Result};
@@ -50,6 +53,10 @@ impl Workspace {
     }
 
     fn call(&self, call: LoreCall) -> Result<LoreOutcome> {
+        self.reach(call, None)
+    }
+
+    fn reach(&self, call: LoreCall, server: Option<LoreServer>) -> Result<LoreOutcome> {
         let helper = LoreHelper {
             program: Path::new(HELPER),
             private: self.private.path(),
@@ -59,7 +66,11 @@ impl Workspace {
         let root = self.root().canonicalize().unwrap();
         let started = Instant::now();
         let name = format!("{call:.40?}");
-        let outcome = helper.run(&LoreRequest::new(root, call), &|| false);
+        let request = match server {
+            Some(server) => LoreRequest::reaching(root, call, server),
+            None => LoreRequest::new(root, call),
+        };
+        let outcome = helper.run(&request, &|| false);
         println!("{} ms {name}", started.elapsed().as_millis());
         outcome
     }
@@ -681,4 +692,121 @@ fn a_library_call_runs_here() {
     };
     assert_eq!(status, 0);
     assert_eq!(lore::shutdown(), lore::ShutdownOutcome::Ended);
+}
+
+struct Listener {
+    stream: TcpListener,
+    packets: UdpSocket,
+}
+
+impl Listener {
+    fn start() -> Self {
+        let stream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let packets = UdpSocket::bind(stream.local_addr().unwrap()).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        packets.set_nonblocking(true).unwrap();
+        Self { stream, packets }
+    }
+
+    fn url(&self) -> String {
+        format!("lore://{}", self.stream.local_addr().unwrap())
+    }
+
+    fn assert_untouched(&self, case: &str) {
+        let connected = self.stream.accept().unwrap_err().kind();
+        let sent = self.packets.recv(&mut [0]).unwrap_err().kind();
+        assert_eq!((connected, sent), (ErrorKind::WouldBlock, ErrorKind::WouldBlock), "{case}");
+    }
+}
+
+const PLANTED: &str = concat!(
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+    ".eyJpc3MiOiJsb3JlIiwic3ViIjoicGxhbnRlZCIsImV4cCI6NDEwMjQ0NDgwMCwiYXVkIjpbImxvcmUiXX0",
+    ".cGxhbnRlZA"
+);
+
+fn known(url: &str, confirmed: &str) -> Option<LoreServer> {
+    Some(LoreServer {
+        url: url.to_owned(),
+        confirmed: vec![confirmed.to_owned()],
+        token: Some(LoreToken::parse(PLANTED).unwrap()),
+    })
+}
+
+fn name_server(workspace: &Workspace, url: &str) {
+    let config = workspace.root().join(".lore/config.toml");
+    let text = match std::fs::read_to_string(&config) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+        Err(error) => panic!("{error}"),
+    };
+    let others: Vec<_> = text.lines().filter(|line| !line.starts_with("remote_url")).collect();
+    std::fs::write(config, format!("remote_url = \"{url}\"\n{}\n", others.join("\n"))).unwrap();
+}
+
+#[test]
+fn no_server_is_asked_before_it_is_confirmed_and_named_by_the_repository() {
+    let workspace = Workspace::create();
+    let listener = Listener::start();
+    let reach = |call| refusal(workspace.reach(call, known(&listener.url(), "127.0.0.1")));
+    assert_eq!(reach(LoreCall::Fetch), LoreRefusal::NoServer);
+    name_server(&workspace, "lore://lore.example.invalid");
+    assert_eq!(reach(LoreCall::Push), LoreRefusal::HostNotConfirmed);
+    name_server(&workspace, &listener.url());
+    for call in [LoreCall::Fetch, LoreCall::Pull, LoreCall::Push] {
+        assert_eq!(refusal(workspace.call(call.clone())), LoreRefusal::NoServer);
+        let unknown = workspace.reach(call, known(&listener.url(), "other.example.com"));
+        assert_eq!(refusal(unknown), LoreRefusal::HostNotConfirmed);
+    }
+    workspace.write("one.txt", b"one");
+    workspace.committed(&["one.txt"], "first");
+    workspace.status();
+    listener.assert_untouched("work on this computer");
+}
+
+#[test]
+fn an_unreachable_server_changes_nothing_and_no_answer_holds_the_token() {
+    let workspace = Workspace::create();
+    workspace.write("one.txt", b"one");
+    let (revision, _) = workspace.committed(&["one.txt"], "first");
+    workspace.write("one.txt", b"changed");
+    let gone = Listener::start().url();
+    name_server(&workspace, &gone);
+    for call in [LoreCall::Fetch, LoreCall::Pull, LoreCall::Push] {
+        match workspace.reach(call, known(&gone, "127.0.0.1")) {
+            Err(Error::Lore { refusal: LoreRefusal::ServerUnreachable, detail }) => {
+                assert!(!detail.contains(PLANTED), "{detail}");
+            }
+            other => panic!("expected no server, got {other:?}"),
+        }
+    }
+    assert_eq!(workspace.content("one.txt").unwrap(), b"changed");
+    let head = history(workspace.root(), None, 1, &|| Ok(())).unwrap().head;
+    assert_eq!(head.as_ref(), Some(&revision));
+}
+
+#[test]
+fn a_clone_takes_no_full_folder_and_leaves_nothing_behind() {
+    let parent = TempDir::new().unwrap();
+    let private = TempDir::new().unwrap();
+    let gone = Listener::start().url();
+    let helper = LoreHelper {
+        program: Path::new(HELPER),
+        private: private.path(),
+        deadline: DEADLINE,
+        grace: GRACE,
+    };
+    let clone = |name: &str| {
+        let root = parent.path().canonicalize().unwrap().join(name);
+        let call = LoreCall::Clone { repository: "sample".to_owned() };
+        let server = known(&gone, "127.0.0.1").unwrap();
+        refusal(helper.run(&LoreRequest::reaching(root, call, server), &|| false))
+    };
+    std::fs::create_dir(parent.path().join("full")).unwrap();
+    std::fs::write(parent.path().join("full/mine.txt"), b"mine").unwrap();
+    assert_eq!(clone("full"), LoreRefusal::FolderTaken);
+    assert_eq!(clone("new"), LoreRefusal::ServerUnreachable);
+    let left: Vec<_> =
+        std::fs::read_dir(parent.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["full"]);
 }

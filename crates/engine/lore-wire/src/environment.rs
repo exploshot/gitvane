@@ -7,6 +7,7 @@ use crate::refused;
 
 const USE_SERVICE: &str = "LORE_USE_SERVICE";
 const NO_SERVICE: &str = "0";
+const SIGN_IN_STORE: (&str, &str) = ("LORE_AUTH_STORE", "fallback");
 const SERVICE_SOCKET: (&str, &str) = ("LORE_SERVICE_SOCKET", "gitvane-none");
 const PRIVATE_FOLDERS: [(&str, &str); 4] =
     [("LORE_AUTH_PATH", "auth"), ("LORE_GLOBAL_PATH", "global"), ("HOME", "home"), ("TMPDIR", "")];
@@ -16,7 +17,14 @@ pub fn environment(private: &Path) -> Vec<(&'static str, OsString)> {
         .into_iter()
         .map(|(name, folder)| (name, private.join(folder).into_os_string()));
     let (socket, unused) = SERVICE_SOCKET;
-    folders.chain([(USE_SERVICE, NO_SERVICE.into()), (socket, unused.into())]).collect()
+    let (store, in_files) = SIGN_IN_STORE;
+    folders
+        .chain([
+            (USE_SERVICE, NO_SERVICE.into()),
+            (socket, unused.into()),
+            (store, in_files.into()),
+        ])
+        .collect()
 }
 
 pub fn require_environment() -> Result<()> {

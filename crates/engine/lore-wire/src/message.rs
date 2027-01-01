@@ -5,21 +5,23 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, LoreRefusal, Result};
 
-use crate::refused;
+use crate::{LoreServer, refused};
 
 pub const HELPER_PROGRAM: &str = "gitvane-lore";
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
 const REQUEST_TOO_LARGE: &str = "the request names too much at once";
 const REPLY_TOO_LARGE: &str = "the answer holds too much at once";
-const PROTOCOL_VERSION: u16 = 1;
-const LINE_END: u8 = b'\n';
+const PROTOCOL_VERSION: u16 = 2;
+const NOT_AN_ANSWER: &str = "the helper stopped while it was working";
+pub(crate) const LINE_END: u8 = b'\n';
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoreRequest {
     version: u16,
     pub root: PathBuf,
     pub call: LoreCall,
+    pub server: Option<LoreServer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +32,24 @@ pub enum LoreCall {
     Unstage { paths: Vec<PathBuf> },
     Discard { paths: Vec<PathBuf> },
     Commit { message: String, author: String },
+    Fetch,
+    Pull,
+    Push,
+    Clone { repository: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoreProgress {
+    pub done: u64,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoreExchange {
+    pub branch: String,
+    pub before: String,
+    pub revision: String,
+    pub number: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,17 +83,23 @@ pub enum LoreOutcome {
     Status(LoreWorkingTree),
     Changed,
     Committed { revision: String, number: u64 },
+    Exchanged(LoreExchange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LoreReply {
+    Working(LoreProgress),
     Done(LoreOutcome),
     Refused { refusal: LoreRefusal, detail: String },
 }
 
 impl LoreRequest {
     pub fn new(root: PathBuf, call: LoreCall) -> Self {
-        Self { version: PROTOCOL_VERSION, root, call }
+        Self { version: PROTOCOL_VERSION, root, call, server: None }
+    }
+
+    pub fn reaching(root: PathBuf, call: LoreCall, server: LoreServer) -> Self {
+        Self { server: Some(server), ..Self::new(root, call) }
     }
 
     pub fn accept(self) -> Result<Self> {
@@ -122,6 +148,7 @@ impl LoreReply {
         match self {
             Self::Done(outcome) => Ok(outcome),
             Self::Refused { refusal, detail } => Err(refused(refusal, detail)),
+            Self::Working(_) => Err(refused(LoreRefusal::Stopped, NOT_AN_ANSWER)),
         }
     }
 }

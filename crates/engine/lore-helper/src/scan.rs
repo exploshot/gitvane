@@ -1,7 +1,8 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lore::interface::{LoreEventCallback, LoreGlobalArgs};
+use lore_base::error::LoreErrorCode;
 use lore_base::runtime::LORE_CONTEXT;
 use lore_revision::event::LoreErrorDetail;
 use lore_revision::interface::ExecutionContext;
@@ -14,6 +15,7 @@ use lore_revision::runtime::execution_context;
 
 use crate::calls::BUSY;
 
+const REFUSED_TOKEN: i32 = LoreErrorCode::NotAuthenticated as i32;
 const MARKED_CHANGES: StatusOptions = StatusOptions {
     staged: true,
     scan: false,
@@ -30,10 +32,29 @@ pub(crate) async fn scanned(
     callback: LoreEventCallback,
     scan: bool,
 ) -> i32 {
+    looked(root, globals, callback, StatusOptions { scan, ..MARKED_CHANGES }).await
+}
+
+pub(crate) async fn located(mut globals: LoreGlobalArgs, callback: LoreEventCallback) -> i32 {
+    let root = PathBuf::from(globals.repository_path());
+    if let Err(error) = globals.validate() {
+        eprintln!("{error}");
+        return REFUSED_TOKEN;
+    }
+    let options = StatusOptions { staged: false, revision_only: true, ..MARKED_CHANGES };
+    looked(&root, globals, callback, options).await
+}
+
+async fn looked(
+    root: &Path,
+    globals: LoreGlobalArgs,
+    callback: LoreEventCallback,
+    options: StatusOptions,
+) -> i32 {
     let execution = ExecutionContext::new_client(globals, EventDispatcher::new(callback));
     LORE_CONTEXT
         .scope(Arc::new(execution), async move {
-            let detail = match opened_for_reading(root, scan).await {
+            let detail = match opened_for_reading(root, options).await {
                 Ok(()) => LoreErrorDetail::default(),
                 Err(detail) => detail,
             };
@@ -42,7 +63,7 @@ pub(crate) async fn scanned(
         .await
 }
 
-async fn opened_for_reading(root: &Path, scan: bool) -> Result<(), LoreErrorDetail> {
+async fn opened_for_reading(root: &Path, options: StatusOptions) -> Result<(), LoreErrorDetail> {
     let prepared = prepare_open(root, RepositoryAccess::ReadOnly, None)
         .await
         .map_err(|error| LoreErrorDetail::from_error(&error))?;
@@ -56,7 +77,7 @@ async fn opened_for_reading(root: &Path, scan: bool) -> Result<(), LoreErrorDeta
     let repository =
         prepared.finish().await.map_err(|error| LoreErrorDetail::from_error(&error))?;
     drop(hold);
-    status_boxed(repository, None, StatusOptions { scan, ..MARKED_CHANGES })
+    status_boxed(repository, None, options)
         .await
         .map_err(|error| LoreErrorDetail::from_error(&error))
 }

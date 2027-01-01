@@ -618,6 +618,7 @@ dependencies = [
  "lore",
  "lore-base",
  "lore-revision",
+ "lore-transport",
  "shared-errors",
  "tempfile",
  "toml 0.8.23",
@@ -630,6 +631,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shared-errors",
+ "url",
 ]
 
 [[package]]

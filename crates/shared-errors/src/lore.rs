@@ -20,6 +20,16 @@ pub enum LoreRefusal {
     HistoryMoved,
     CommitUnsettled,
     OutcomeUnknown,
+    NoServer,
+    HostNotConfirmed,
+    NotSignedIn,
+    NotAllowed,
+    ServerUnreachable,
+    UnprotectedAddress,
+    Diverged,
+    LocalChangeInTheWay,
+    StagedInTheWay,
+    FolderTaken,
 }
 
 impl std::fmt::Display for LoreRefusal {
@@ -61,6 +71,16 @@ impl std::fmt::Display for LoreRefusal {
             Self::OutcomeUnknown => {
                 "the work was cut short and it is not known what it changed, so look at the repository"
             }
+            Self::NoServer => "this Lore repository names no server",
+            Self::HostNotConfirmed => "GitVane has not talked to this server before, so confirm it first",
+            Self::NotSignedIn => "this Lore server wants a valid sign-in",
+            Self::NotAllowed => "this Lore server does not allow that with your sign-in",
+            Self::ServerUnreachable => "the Lore server could not be reached",
+            Self::UnprotectedAddress => "this address does not protect the connection, so GitVane sends no sign-in over it",
+            Self::Diverged => "both this computer and the server have new revisions; GitVane cannot join them yet",
+            Self::LocalChangeInTheWay => "the server changed a file that you changed here too, so nothing was pulled; commit or discard it first",
+            Self::StagedInTheWay => "something is staged, so nothing was pulled; commit or unstage it first",
+            Self::FolderTaken => "the folder for the clone already holds something",
         })
     }
 }

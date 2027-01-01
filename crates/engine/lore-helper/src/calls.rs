@@ -11,12 +11,13 @@ use lore_base::error::LoreErrorCode;
 use lore_revision::repository::{ImmutableStoreHold, try_hold_immutable_store};
 use shared_errors::{Error, LoreRefusal, Result};
 
+use crate::exchange::{Position, tell};
 use crate::format::{control_directory, require_known};
 use crate::paths::{named, require_files, require_no_link, require_taken};
 use crate::scan::scanned;
 
-const ON: u8 = 1;
-const OFF: u8 = 0;
+pub(crate) const ON: u8 = 1;
+pub(crate) const OFF: u8 = 0;
 const DISCARD_GROUP: usize = 32;
 const CASE_CHANGE_IS_AN_ERROR: u32 = 0;
 const NO_TOKEN: u32 = 0;
@@ -25,13 +26,14 @@ const STOPPED: i32 = LoreErrorCode::Cancelled as i32;
 const NOTHING_STAGED: i32 = LoreErrorCode::NothingStaged as i32;
 const SUCCESS: i32 = LoreErrorCode::None as i32;
 
-enum Seen {
+pub(crate) enum Seen {
     Committed { revision: String, number: u64 },
-    At { branch: String },
+    At(Position),
     Changed(LoreEntry),
     Complained(String),
     LeftOut(String),
     Reset { path: String, moved_from: Option<String> },
+    Written { path: String, is_new: bool },
 }
 
 pub struct Session {
@@ -72,12 +74,13 @@ impl Session {
         let mut tree = LoreWorkingTree { branch: None, entries: Vec::new() };
         for seen in seen {
             match seen {
-                Seen::At { branch } => tree.branch = Some(branch),
+                Seen::At(position) => tree.branch = Some(position.into_branch()),
                 Seen::Changed(entry) => tree.entries.push(entry),
                 Seen::Committed { .. }
                 | Seen::Complained(_)
                 | Seen::LeftOut(_)
-                | Seen::Reset { .. } => {}
+                | Seen::Reset { .. }
+                | Seen::Written { .. } => {}
             }
         }
         Ok(LoreOutcome::Status(tree))
@@ -191,7 +194,7 @@ impl Session {
         Ok(LoreOutcome::Changed)
     }
 
-    fn run<Call: Future<Output = i32>>(
+    pub(crate) fn run<Call: Future<Output = i32>>(
         &self,
         root: &Path,
         identity: String,
@@ -200,11 +203,11 @@ impl Session {
         lore::runtime().block_on(self.called(root, identity, call))
     }
 
-    fn write(
+    pub(crate) fn write<Outcome>(
         &self,
         root: &Path,
-        work: impl AsyncFnOnce() -> Result<Vec<Seen>>,
-    ) -> Result<Vec<Seen>> {
+        work: impl AsyncFnOnce() -> Result<Outcome>,
+    ) -> Result<Outcome> {
         let control = control_directory(root)?;
         lore::runtime().block_on(async {
             let hold = try_hold_immutable_store(&control).await;
@@ -218,13 +221,13 @@ impl Session {
                 }
             }
             require_known(root)?;
-            let seen = work().await;
+            let outcome = work().await;
             drop(hold);
-            seen
+            outcome
         })
     }
 
-    async fn called<Call: Future<Output = i32>>(
+    pub(crate) async fn called<Call: Future<Output = i32>>(
         &self,
         root: &Path,
         identity: String,
@@ -233,6 +236,7 @@ impl Session {
         self.settled(root).await?;
         let (sender, seen) = mpsc::channel();
         let callback: LoreEventCallback = Some(Box::new(move |event: &LoreEvent| {
+            tell(event);
             if let Some(event) = noted(event) {
                 drop(sender.send(event));
             }
@@ -252,7 +256,7 @@ impl Session {
         Err(failed(status, &said.join("; ")))
     }
 
-    async fn settled(&self, root: &Path) -> Result<()> {
+    pub(crate) async fn settled(&self, root: &Path) -> Result<()> {
         let globals = self.globals(root, String::new());
         let args = lore::repository::LoreRepositoryFlushArgs {};
         match lore::repository::flush(globals, args, None).await {
@@ -261,7 +265,7 @@ impl Session {
         }
     }
 
-    fn globals(&self, root: &Path, identity: String) -> LoreGlobalArgs {
+    pub(crate) fn globals(&self, root: &Path, identity: String) -> LoreGlobalArgs {
         LoreGlobalArgs {
             repository_path: root.into(),
             working_directory: root.into(),
@@ -277,12 +281,26 @@ impl Session {
     }
 }
 
-fn failed(status: i32, said: &str) -> Error {
+pub(crate) fn failed(status: i32, said: &str) -> Error {
     let refusal = match status {
         BUSY => LoreRefusal::InUse,
         STOPPED => LoreRefusal::Stopped,
         NOTHING_STAGED => LoreRefusal::NothingStaged,
-        _ => LoreRefusal::Failed,
+        status => match LoreErrorCode::from_ffi_code(status) {
+            LoreErrorCode::NotAuthenticated | LoreErrorCode::TokenNotFound => {
+                LoreRefusal::NotSignedIn
+            }
+            LoreErrorCode::NotAuthorized => LoreRefusal::NotAllowed,
+            LoreErrorCode::Disconnected
+            | LoreErrorCode::NotConnected
+            | LoreErrorCode::ServiceUnavailable
+            | LoreErrorCode::Maintenance
+            | LoreErrorCode::SlowDown => LoreRefusal::ServerUnreachable,
+            LoreErrorCode::NoRemote => LoreRefusal::NoServer,
+            LoreErrorCode::BranchAdvanced | LoreErrorCode::Divergent => LoreRefusal::Diverged,
+            LoreErrorCode::LocalModifications => LoreRefusal::LocalChangeInTheWay,
+            _ => LoreRefusal::Failed,
+        },
     };
     refused(refusal, format!("Lore status {status}: {said}"))
 }
@@ -304,9 +322,7 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
             revision: commit.revision.to_string(),
             number: commit.revision_number,
         }),
-        LoreEvent::RepositoryStatusRevision(at) => {
-            Some(Seen::At { branch: at.branch_name.to_string() })
-        }
+        LoreEvent::RepositoryStatusRevision(at) => Some(Seen::At(Position::of(at))),
         LoreEvent::RepositoryStatusFile(file) => Some(Seen::Changed(LoreEntry {
             path: file.path.to_string(),
             moved_from: (!file.from_path.is_empty()).then(|| file.from_path.to_string()),
@@ -325,6 +341,13 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
             path: file.path.to_string(),
             moved_from: (!file.from_path.is_empty()).then(|| file.from_path.to_string()),
         }),
+        LoreEvent::RevisionSyncFile(file) => Some(Seen::Written {
+            path: file.path.to_string(),
+            is_new: matches!(
+                file.action,
+                LoreFileAction::Add | LoreFileAction::Copy | LoreFileAction::Move
+            ),
+        }),
         LoreEvent::PathIgnore(ignored) => Some(Seen::LeftOut(ignored.path.to_string())),
         LoreEvent::Complete(complete) if complete.status != SUCCESS => {
             Some(Seen::Complained(complete.error.message.to_string()))
@@ -333,7 +356,7 @@ fn noted(event: &LoreEvent) -> Option<Seen> {
     }
 }
 
-fn only_looking(globals: LoreGlobalArgs) -> LoreGlobalArgs {
+pub(crate) fn only_looking(globals: LoreGlobalArgs) -> LoreGlobalArgs {
     LoreGlobalArgs { dry_run: ON, local: ON, ..globals }
 }
 

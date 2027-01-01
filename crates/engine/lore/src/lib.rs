@@ -14,7 +14,7 @@ use shared_errors::{Error, LoreRefusal};
 pub use crate::position::{LorePosition, LoreWork};
 use crate::read::{Budget, absent, too_large, unreadable};
 use crate::repository::Repository;
-pub use crate::repository::configured_author;
+pub use crate::repository::{configured_author, configured_server};
 use crate::revision::{FileNode, Files, State, index};
 use crate::store::{Hash, Id};
 pub use crate::working::{LoreStagedFile, compare_staged};

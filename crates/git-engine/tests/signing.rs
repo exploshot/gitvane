@@ -174,9 +174,9 @@ fn run_with_home(child: &str, home: &Path) {
 
 fn unborn_identity_repository() -> (tempfile::TempDir, String) {
     let directory = tempfile::tempdir().expect("repository directory");
-    Repository::init(directory.path()).expect("repository");
+    let repository = Repository::init(directory.path()).expect("repository");
     std::fs::write(directory.path().join(FILE), "first\n").expect("file");
-    let mut index = Repository::open(directory.path()).expect("open").index().expect("index");
+    let mut index = repository.index().expect("index");
     index.add_path(Path::new(FILE)).expect("stage");
     index.write().expect("index write");
     let path = directory.path().to_str().expect("path").to_owned();

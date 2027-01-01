@@ -22,7 +22,7 @@ pub(super) fn commit_moment() -> CommitMoment {
 
 impl RepositoryView {
     pub(crate) fn load_identity(&mut self, cx: &mut Context<Self>) {
-        if self.coalesced(LoadKind::Identity) {
+        if self.kind().history_only() || self.coalesced(LoadKind::Identity) {
             return;
         }
         let loading = self.runtime.commit_identity(self.path.clone());

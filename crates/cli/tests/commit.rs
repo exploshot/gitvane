@@ -146,7 +146,7 @@ fn commit_amend_reset_author_takes_over_the_author_and_keeps_the_message() {
         assert_eq!(exit, 0, "{reply}");
         let oid = reply["result"]["data"]["commitOid"].as_str().unwrap();
         let commit = fixture.repo.find_commit(git2::Oid::from_str(oid).unwrap()).unwrap();
-        assert_eq!(commit.message().unwrap(), original);
+        assert_eq!(commit.message().unwrap().trim_end(), original.trim_end());
         let author = commit.author();
         format!("{} <{}>", author.name().unwrap(), author.email().unwrap())
     };

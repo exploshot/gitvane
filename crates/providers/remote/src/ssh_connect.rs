@@ -1,5 +1,6 @@
 use crate::remote_consent::DaemonDeploymentConsent;
 use crate::ssh_connect_trace::ConnectTrace;
+use crate::ssh_staging::combine;
 use crate::ssh_tail::loss_tail;
 use crate::{
     Cancellation, OwnedRemoteDaemon, RejectedDaemonArtifact, RemoteClient, SshHostCapabilities,
@@ -484,7 +485,4 @@ fn merge(primary: Result<()>, next: Result<()>) -> Result<()> {
         (Err(primary), Ok(())) => Err(primary),
         (Err(primary), Err(cleanup)) => Err(combine(primary, cleanup)),
     }
-}
-fn combine(primary: Error, cleanup: Error) -> Error {
-    Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(cleanup) }
 }

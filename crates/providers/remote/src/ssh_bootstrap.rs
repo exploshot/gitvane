@@ -1,5 +1,5 @@
 use crate::connection::CancelOnDrop;
-use crate::ssh_staging::Input;
+use crate::ssh_staging::{Input, combine};
 use crate::{
     AuthSecret, Cancellation, SshDaemonLauncher, SshLauncherExit, SshStderrTail, StagedDaemon,
 };
@@ -232,7 +232,4 @@ fn uncertain(operation: &'static str) -> Error {
         operation,
         source: std::io::Error::other("the runtime directory was not removed from the host"),
     }
-}
-fn combine(primary: Error, cleanup: Error) -> Error {
-    Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(cleanup) }
 }

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::GrantedRepository;
@@ -81,6 +81,12 @@ struct InvalidationChannel {
 
 const MAX_REVOKED_GRANTS: usize = 1024;
 
+impl InvalidationChannel {
+    fn state(&self) -> Result<MutexGuard<'_, InvalidationState>> {
+        self.state.lock().map_err(|_| transport("invalidation sink state unavailable"))
+    }
+}
+
 #[derive(Default)]
 struct InvalidationState {
     queue: VecDeque<PendingInvalidation>,
@@ -94,33 +100,21 @@ struct InvalidationState {
 
 impl InvalidationReceiver {
     pub(crate) fn discontinuity_pending(&self) -> Result<bool> {
-        self.channel
-            .state
-            .lock()
-            .map(|state| state.resync_pending || state.closed)
-            .map_err(|_| transport("invalidation sink state unavailable"))
+        self.channel.state().map(|state| state.resync_pending || state.closed)
     }
 
     pub(crate) fn drain_revoked(
         &self,
         probe: Option<&RemoteGrantId>,
     ) -> Result<(Vec<RemoteGrantId>, bool)> {
-        self.channel
-            .state
-            .lock()
-            .map(|mut state| {
-                let probed = probe.is_some_and(|grant_id| state.revoked.contains(grant_id));
-                (std::mem::take(&mut state.newly_revoked), probed)
-            })
-            .map_err(|_| transport("invalidation sink state unavailable"))
+        self.channel.state().map(|mut state| {
+            let probed = probe.is_some_and(|grant_id| state.revoked.contains(grant_id));
+            (std::mem::take(&mut state.newly_revoked), probed)
+        })
     }
 
     pub(crate) fn grant_revoked(&self, grant_id: &RemoteGrantId) -> Result<bool> {
-        self.channel
-            .state
-            .lock()
-            .map(|state| state.revoked.contains(grant_id))
-            .map_err(|_| transport("invalidation sink state unavailable"))
+        self.channel.state().map(|state| state.revoked.contains(grant_id))
     }
 
     pub fn rearm(
@@ -128,11 +122,7 @@ impl InvalidationReceiver {
         welcome: &ServerWelcome,
         repositories: &[GrantedRepository],
     ) -> Result<Vec<RepositoryInvalidation>> {
-        let mut state = self
-            .channel
-            .state
-            .lock()
-            .map_err(|_| transport("invalidation sink state unavailable"))?;
+        let mut state = self.channel.state()?;
         if state.closed || !state.resync_pending {
             return Err(transport("invalidation stream is not recoverable"));
         }
@@ -187,11 +177,7 @@ impl InvalidationReceiver {
             tokio::pin!(notified);
             notified.as_mut().enable();
             {
-                let mut state = self
-                    .channel
-                    .state
-                    .lock()
-                    .map_err(|_| transport("invalidation sink state unavailable"))?;
+                let mut state = self.channel.state()?;
                 if state.closed {
                     return Ok(None);
                 }
@@ -235,11 +221,7 @@ pub fn invalidation_channel() -> (InvalidationSink, InvalidationReceiver) {
 impl InvalidationSink {
     pub fn publish(&self, event: PendingInvalidation) -> Result<()> {
         (event.checkpoint)()?;
-        let mut state = self
-            .channel
-            .state
-            .lock()
-            .map_err(|_| transport("invalidation sink state unavailable"))?;
+        let mut state = self.channel.state()?;
         if state.closed {
             return Err(transport("invalidation stream closed"));
         }
@@ -317,11 +299,7 @@ impl InvalidationSink {
         kind: InvalidationKind,
         keep_watch_stopped: bool,
     ) -> Result<()> {
-        let mut state = self
-            .channel
-            .state
-            .lock()
-            .map_err(|_| transport("invalidation sink state unavailable"))?;
+        let mut state = self.channel.state()?;
         if state.closed {
             return Ok(());
         }
@@ -343,30 +321,22 @@ impl InvalidationSink {
     }
 
     pub fn forget_grant(&self, grant_id: &RemoteGrantId) -> Result<()> {
-        self.channel
-            .state
-            .lock()
-            .map(|mut state| {
-                state.latest.remove(grant_id);
-                if state.revoked.insert(grant_id.clone()) {
-                    state.revoked_order.push_back(grant_id.clone());
-                    if state.revoked_order.len() > MAX_REVOKED_GRANTS
-                        && let Some(oldest) = state.revoked_order.pop_front()
-                    {
-                        state.revoked.remove(&oldest);
-                    }
+        self.channel.state().map(|mut state| {
+            state.latest.remove(grant_id);
+            if state.revoked.insert(grant_id.clone()) {
+                state.revoked_order.push_back(grant_id.clone());
+                if state.revoked_order.len() > MAX_REVOKED_GRANTS
+                    && let Some(oldest) = state.revoked_order.pop_front()
+                {
+                    state.revoked.remove(&oldest);
                 }
-                state.newly_revoked.push(grant_id.clone());
-            })
-            .map_err(|_| transport("invalidation sink state unavailable"))
+            }
+            state.newly_revoked.push(grant_id.clone());
+        })
     }
 
     pub fn discontinue(&self) -> Result<()> {
-        let mut state = self
-            .channel
-            .state
-            .lock()
-            .map_err(|_| transport("invalidation sink state unavailable"))?;
+        let mut state = self.channel.state()?;
         if !state.closed {
             state.resync_pending = true;
             self.channel.discontinuity.request();
@@ -376,11 +346,7 @@ impl InvalidationSink {
     }
 
     pub fn close(&self) -> Result<()> {
-        let mut state = self
-            .channel
-            .state
-            .lock()
-            .map_err(|_| transport("invalidation sink state unavailable"))?;
+        let mut state = self.channel.state()?;
         state.closed = true;
         state.queue.clear();
         self.channel.discontinuity.request();
@@ -389,11 +355,7 @@ impl InvalidationSink {
     }
 
     pub fn closure_requested(&self) -> Result<bool> {
-        self.channel
-            .state
-            .lock()
-            .map(|state| state.closed)
-            .map_err(|_| transport("invalidation sink state unavailable"))
+        self.channel.state().map(|state| state.closed)
     }
 }
 
@@ -482,6 +444,12 @@ struct ClientInvalidationChannel {
     ready: Notify,
 }
 
+impl ClientInvalidationChannel {
+    fn state(&self) -> Result<MutexGuard<'_, ClientInvalidationState>> {
+        self.state.lock().map_err(|_| transport("client invalidation state unavailable"))
+    }
+}
+
 #[derive(Default)]
 struct ClientInvalidationState {
     queue: VecDeque<RepositoryInvalidation>,
@@ -510,11 +478,7 @@ impl ClientInvalidationState {
 
 impl ClientInvalidations {
     pub fn take_pending(&mut self) -> Result<Vec<RepositoryInvalidation>> {
-        let mut state = self
-            .channel
-            .state
-            .lock()
-            .map_err(|_| transport("client invalidation state unavailable"))?;
+        let mut state = self.channel.state()?;
         if state.closed {
             return Err(Error::RemotePeerClosed);
         }
@@ -531,11 +495,7 @@ impl ClientInvalidations {
             tokio::pin!(notified);
             notified.as_mut().enable();
             {
-                let mut state = self
-                    .channel
-                    .state
-                    .lock()
-                    .map_err(|_| transport("client invalidation state unavailable"))?;
+                let mut state = self.channel.state()?;
                 if state.closed {
                     return Err(Error::RemotePeerClosed);
                 }
@@ -567,11 +527,7 @@ pub(crate) struct ClientInvalidationQueue {
 
 impl ClientInvalidationQueue {
     pub fn publish(&self, mut event: RepositoryInvalidation) -> Result<()> {
-        let mut state = self
-            .channel
-            .state
-            .lock()
-            .map_err(|_| transport("client invalidation state unavailable"))?;
+        let mut state = self.channel.state()?;
         if state.closed {
             return Err(Error::RemotePeerClosed);
         }

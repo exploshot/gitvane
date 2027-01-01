@@ -1,6 +1,7 @@
 use crate::Cancellation;
 use crate::ssh_invocation::{add_hardened_arguments, add_pinned_host, add_port};
 use crate::ssh_spawn::spawn_with_retry;
+use crate::ssh_staging::{combine, invalid, io};
 use crate::ssh_tail::SshStderrTail;
 use shared_errors::{
     AppArmorCause, RESOURCE_DIRECTORY_ENV, RemoteConnectError as Error, RemoteConnectPhase as Phase,
@@ -507,9 +508,7 @@ async fn read_output(
 }
 fn append(failure: &mut Option<Error>, next: Error) {
     *failure = Some(match failure.take() {
-        Some(primary) => {
-            Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(next) }
-        }
+        Some(primary) => combine(primary, next),
         None => next,
     });
 }
@@ -626,10 +625,4 @@ fn safe_path(path: &Path, field: &'static str) -> Result<()> {
         return Err(invalid(field));
     }
     Ok(())
-}
-fn invalid(field: &'static str) -> Error {
-    Error::InvalidIntent { field }
-}
-fn io(phase: Phase, operation: &'static str, source: std::io::Error) -> Error {
-    Error::Io { phase, operation, source }
 }

@@ -959,16 +959,16 @@ fn path(value: &str) -> Result<()> {
     }
     Ok(())
 }
-fn invalid(field: &'static str) -> Error {
+pub(crate) fn invalid(field: &'static str) -> Error {
     Error::InvalidIntent { field }
 }
-fn io(phase: Phase, operation: &'static str, source: std::io::Error) -> Error {
+pub(crate) fn io(phase: Phase, operation: &'static str, source: std::io::Error) -> Error {
     Error::Io { phase, operation, source }
 }
 fn uncertain(operation: &'static str) -> Error {
     io(Phase::Shutdown, operation, std::io::Error::other("remote staging cleanup is unconfirmed"))
 }
-fn combine(primary: Error, cleanup: Error) -> Error {
+pub(crate) fn combine(primary: Error, cleanup: Error) -> Error {
     Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(cleanup) }
 }
 

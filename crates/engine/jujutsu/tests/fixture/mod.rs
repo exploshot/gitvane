@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use jj_lib::backend::{MillisSinceEpoch, Signature, Timestamp};
 use jj_lib::commit::Commit;
 use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
 use jj_lib::git;
@@ -16,12 +17,15 @@ use jj_lib::workspace::Workspace;
 use pollster::block_on;
 
 const AUTHOR: &str = "user.name = \"Ada\"\nuser.email = \"ada@example.com\"";
+const FIRST_COMMIT_MILLIS: i64 = 1_700_000_000_000;
+const MINUTE_MILLIS: i64 = 60_000;
 const MAX_NEW_FILE_BYTES: u64 = 1024 * 1024;
 
 pub struct Fixture {
     directory: tempfile::TempDir,
     workspace: Workspace,
     repo: Arc<ReadonlyRepo>,
+    last_commit: MillisSinceEpoch,
 }
 
 impl Fixture {
@@ -46,7 +50,16 @@ impl Fixture {
             block_on(Workspace::init_internal_git(&settings, &root, name, Default::default()))
         }
         .unwrap();
-        Self { directory, workspace, repo }
+        Self { directory, workspace, repo, last_commit: MillisSinceEpoch(FIRST_COMMIT_MILLIS) }
+    }
+
+    fn next_committer(&mut self) -> Signature {
+        self.last_commit.0 += MINUTE_MILLIS;
+        Signature {
+            name: "Ada".to_owned(),
+            email: "ada@example.com".to_owned(),
+            timestamp: Timestamp { timestamp: self.last_commit, tz_offset: 0 },
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -58,6 +71,7 @@ impl Fixture {
     }
 
     pub fn commit(&mut self, description: &str) -> Commit {
+        let committer = self.next_committer();
         block_on(async {
             let name = self.workspace.workspace_name().to_owned();
             let current = self.repo.view().get_wc_commit_id(&name).unwrap();
@@ -81,6 +95,7 @@ impl Fixture {
                 .repo_mut()
                 .new_commit(parents, tree)
                 .set_description(description)
+                .set_committer(committer)
                 .write()
                 .await
                 .unwrap();
@@ -98,12 +113,19 @@ impl Fixture {
     }
 
     pub fn commit_on(&mut self, parents: &[&Commit], tree_of: &[&Commit]) -> Commit {
+        let committer = self.next_committer();
         block_on(async {
             let trees = tree_of.iter().map(|commit| (*commit).clone()).collect::<Vec<_>>();
             let tree = merge_commit_trees(self.repo.as_ref(), &trees).await.unwrap();
             let parents = parents.iter().map(|commit| commit.id().clone()).collect();
             let mut change = self.repo.start_transaction();
-            let commit = change.repo_mut().new_commit(parents, tree).write().await.unwrap();
+            let commit = change
+                .repo_mut()
+                .new_commit(parents, tree)
+                .set_committer(committer)
+                .write()
+                .await
+                .unwrap();
             self.repo = change.commit("put a commit on others").await.unwrap();
             commit
         })

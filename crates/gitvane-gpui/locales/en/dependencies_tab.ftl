@@ -133,7 +133,6 @@ dependency-config-tool-yarn = Yarn
 dependency-config-tool-dependabot = Dependabot
 dependency-config-tool-waivers = Advisory waivers
 dependency-column-package = Package
-dependency-column-ecosystem = Ecosystem
 dependency-column-manifest = Manifest
 dependency-column-current = Current
 dependency-column-wanted = Wanted

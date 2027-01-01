@@ -1527,7 +1527,6 @@ const _: () = assert!(
 );
 pub const AGENT_RUN_CLOCK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 pub const AGENT_RUN_CHANGE_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
-pub const DEPENDENCY_COLUMN_ECOSYSTEM_PX: f32 = 76.0;
 pub const DEPENDENCY_COLUMN_MANIFEST_PX: f32 = 220.0;
 pub const DEPENDENCY_COLUMN_VERSION_PX: f32 = 72.0;
 pub const DEPENDENCY_COLUMN_UPDATE_PX: f32 = 72.0;

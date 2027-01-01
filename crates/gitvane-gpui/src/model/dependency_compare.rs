@@ -101,8 +101,6 @@ impl ClassifiedDelta {
         let (left, right) = (&self.delta, &other.delta);
         match column {
             DependencyColumn::Package => left.identity.name.cmp(&right.identity.name),
-            DependencyColumn::Ecosystem => ecosystem_tag(left.identity.ecosystem)
-                .cmp(ecosystem_tag(right.identity.ecosystem).as_str()),
             DependencyColumn::Manifest => {
                 left.identity.manifest_path.cmp(&right.identity.manifest_path)
             }

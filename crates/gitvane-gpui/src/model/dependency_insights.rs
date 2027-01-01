@@ -178,7 +178,6 @@ fn stepped_index(current: Option<usize>, step: DependencyStep, len: usize) -> us
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependencyColumn {
     Package,
-    Ecosystem,
     Manifest,
     Current,
     Wanted,
@@ -198,8 +197,6 @@ impl DependencyColumn {
         let (left, right) = (a.1, b.1);
         match self {
             Self::Package => a.0.identity.name.cmp(&b.0.identity.name),
-            Self::Ecosystem => ecosystem_tag(a.0.identity.ecosystem)
-                .cmp(ecosystem_tag(b.0.identity.ecosystem).as_str()),
             Self::Manifest => a.0.manifest.cmp(&b.0.manifest),
             Self::Current => compare_versions(&a.0.resolved_version, &b.0.resolved_version),
             Self::Wanted => compare_optional_versions(left.wanted(), right.wanted()),

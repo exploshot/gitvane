@@ -58,9 +58,8 @@ const INVENTORY_COLUMNS: [DependencyColumn; 9] = [
     DependencyColumn::Status,
 ];
 
-const DELTA_COLUMNS: [DependencyColumn; 7] = [
+const DELTA_COLUMNS: [DependencyColumn; 6] = [
     DependencyColumn::Package,
-    DependencyColumn::Ecosystem,
     DependencyColumn::Manifest,
     DependencyColumn::Update,
     DependencyColumn::Current,
@@ -71,7 +70,6 @@ const DELTA_COLUMNS: [DependencyColumn; 7] = [
 fn inventory_spec(column: DependencyColumn) -> ColumnSpec {
     let label = match column {
         DependencyColumn::Package => copy::DEPENDENCY_COLUMN_PACKAGE,
-        DependencyColumn::Ecosystem => copy::DEPENDENCY_COLUMN_ECOSYSTEM,
         DependencyColumn::Manifest => copy::DEPENDENCY_COLUMN_MANIFEST,
         DependencyColumn::Current => copy::DEPENDENCY_COLUMN_CURRENT,
         DependencyColumn::Wanted => copy::DEPENDENCY_COLUMN_WANTED,
@@ -83,7 +81,6 @@ fn inventory_spec(column: DependencyColumn) -> ColumnSpec {
     };
     let width = match column {
         DependencyColumn::Package => None,
-        DependencyColumn::Ecosystem => Some(theme::DEPENDENCY_COLUMN_ECOSYSTEM_PX),
         DependencyColumn::Manifest => Some(theme::DEPENDENCY_COLUMN_MANIFEST_PX),
         DependencyColumn::Current | DependencyColumn::Wanted | DependencyColumn::Latest => {
             Some(theme::DEPENDENCY_COLUMN_VERSION_PX)
@@ -185,12 +182,16 @@ fn fixed_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
     }))
 }
 
+fn ecosystem_chip(ecosystem: &'static str, tone: BadgeTone) -> Option<impl IntoElement> {
+    (ecosystem != ecosystem_tag(Ecosystem::CratesIo).as_str())
+        .then(|| outline_chip(ecosystem, tone, ChipSize::Compact))
+}
+
 fn package_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
     let palette = theme::palette();
     let dot =
         if row.direct { ring_dot(palette.blue, true) } else { ring_dot(palette.text_faint, false) };
-    let tag = (row.ecosystem != ecosystem_tag(Ecosystem::CratesIo).as_str())
-        .then(|| outline_chip(row.ecosystem, row.ecosystem_tone, ChipSize::Compact));
+    let tag = ecosystem_chip(row.ecosystem, row.ecosystem_tone);
     frame
         .flex()
         .items_start()
@@ -258,7 +259,6 @@ fn cell(
     let frame = column_frame(spec);
     match spec.column {
         DependencyColumn::Package => package_cell(frame, row),
-        DependencyColumn::Ecosystem => frame,
         DependencyColumn::Manifest => match &row.places {
             Some(places) => frame.child(places_list(row, places, on_action)),
             None => {
@@ -627,11 +627,6 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
                 |licence| muted_text(SharedString::from(licence)).text_color(rgb(palette.warning)),
             ))
         }
-        DependencyColumn::Ecosystem => frame.child(div().flex().child(outline_chip(
-            row.ecosystem,
-            row.ecosystem_tone,
-            ChipSize::Compact,
-        ))),
         DependencyColumn::Manifest => {
             frame.child(meta_text(SharedString::from(row.manifest.clone())))
         }

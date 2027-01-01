@@ -146,6 +146,7 @@ impl RunServices {
             settlement_notify: Arc::new(Notify::new()),
             queue_lifetime: Arc::new(()),
             command_run_ids: None,
+            waiting: Arc::default(),
             launch: Arc::new(Mutex::new(launch)),
             reload_launch_from_store: false,
             backend: Arc::new(watch::channel(backend).0),

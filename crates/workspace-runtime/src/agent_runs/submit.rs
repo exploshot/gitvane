@@ -210,6 +210,7 @@ impl RunServices {
         if let Some(ids) = &self.command_run_ids {
             ids.lock().map_err(|_| persistence())?.insert(run.run_id);
         }
+        self.hold_waiting(run.run_id).await?;
         self.queue_notify.notify_one();
         Ok(run)
     }
@@ -617,15 +618,20 @@ impl RunServices {
         let worktree_path = agent_worktree_path(&repository_path, run_id)?;
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
         gate.admit_worktree(Arc::clone(&admission))?;
-        let permit = Arc::new(
-            gate.acquire_run_lease(
-                Arc::clone(&admission),
-                &owner,
-                &record.task_ref,
-                &worktree_path,
-            )
-            .map_err(map_lease_conflict)?,
-        );
+        let permit = match self.take_waiting(run_id)? {
+            Some(mut permit) => {
+                if let Err(error) = permit.retake_checkout_coordination() {
+                    self.keep_waiting(run_id, permit)?;
+                    return Err(map_lease_conflict(map_lease_error(&admission, error)));
+                }
+                permit
+            }
+            None => gate
+                .acquire_run_lease(Arc::clone(&admission), &owner, &record.task_ref, &worktree_path)
+                .map_err(map_lease_conflict)?,
+        };
+        let owner = permit.grant().record().holder().owner().to_owned();
+        let permit = Arc::new(permit);
         let cancel = CloneCancelHandle::new();
         Ok(RunClaim::Granted(RunGrant { permit, admission, repository_path, owner, cancel }))
     }

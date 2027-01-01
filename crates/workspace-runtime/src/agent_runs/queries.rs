@@ -1316,6 +1316,7 @@ impl RunServices {
             }
         }
         self.start_queue_worker();
+        self.hold_waiting(run_id).await?;
         self.queue_notify.notify_one();
         Ok(resumed)
     }

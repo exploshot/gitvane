@@ -434,6 +434,13 @@ impl RepositoryLocalLeasePermit {
         Ok(())
     }
 
+    pub(crate) fn retake_checkout_coordination(&mut self) -> LeaseResult<()> {
+        if self.coordination_guard.is_none() {
+            self.coordination_guard = Some(coordinate_checkout(&self.backend, true)?);
+        }
+        Ok(())
+    }
+
     fn close_record(&mut self) -> LeaseResult<()> {
         hold_within(&self.control, CONTROL_ATTEMPTS, || pending(&self.grant))?;
         if lock_rotated(&self.control, &self.instance, self.lock_id)? {

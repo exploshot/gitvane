@@ -1,5 +1,5 @@
-use super::flow_local_tasks::{apply_transition, seed_queued_run};
-use super::run_guards::{guest_runner, stored};
+use super::flow_local_tasks::{apply_transition, seed_queued_run, seed_queued_run_with_input};
+use super::run_guards::{guest_runner, hold_run_lease_as, stored};
 use super::*;
 use agents::microvm::backend::{
     ACCOUNT_DISK_BYTES, BackendDriver, BackendHandle, GuestExitFuture, GuestLayerDisk,
@@ -20,6 +20,7 @@ use agents::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{MicroVmSessionId, Result};
+use shared_types::AgentCli;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
@@ -33,6 +34,7 @@ use std::time::Duration;
 use store::account_disk::{AccountDisk, FIRST_SIGN_IN};
 use store::{AccountRegistryMutation, MicroVmRecord};
 use workspace_runtime::agent_run_accounts::model_family;
+use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 
 pub(super) const PINNED_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
 const OTHER_ACCOUNT: &str = "00000000-0000-0000-0000-000000000002";
@@ -567,6 +569,55 @@ async fn the_sign_in_of_an_ended_run_is_free_for_the_next_run() {
 
     assert!(!host.0.lock().expect("host calls").is_empty(), "{submitted:?}");
     assert_ne!(stored(&fixture, run_id).await.run.state, RunState::Queued);
+}
+
+#[tokio::test]
+async fn a_run_left_queued_by_a_closed_app_starts_when_the_next_app_lists_it() {
+    let (fixture, services, _host) = guest_fixture().await;
+    let path = fixture.path.to_str().expect("path UTF-8");
+    let input = Some(pinned_request(&fixture).input);
+    let queued =
+        seed_queued_run_with_input(&fixture, path, RunKind::LocalTask, "left task", input).await;
+    hold_as_waiting(&fixture, queued.run.run_id).release().expect("closed first app");
+    let restarted = services.with_owned_command_runs();
+
+    restarted.overview(None).await.expect("listed runs");
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while stored(&fixture, queued.run.run_id).await.run.state == RunState::Queued {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the queued run is dispatched");
+}
+
+fn hold_as_waiting(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLeasePermit {
+    let owner = format!("agent-queued-{run_id}");
+    hold_run_lease_as(&fixture.scope, &fixture.path, run_id, &owner)
+}
+
+#[tokio::test]
+async fn a_waiting_run_ends_only_after_the_app_that_holds_it_is_gone() {
+    let (fixture, services, _host) = guest_fixture().await;
+    let path = fixture.path.to_str().expect("path UTF-8");
+    let input = pinned_request(&fixture).input.with_selected_cli(AgentCli::Antigravity);
+    let queued =
+        seed_queued_run_with_input(&fixture, path, RunKind::LocalTask, "waiting task", Some(input))
+            .await;
+    let run_id = queued.run.run_id;
+    let second = services.with_owned_command_runs();
+
+    second.overview(None).await.expect("never held");
+    assert_eq!(stored(&fixture, run_id).await.run, queued.run);
+
+    let first = hold_as_waiting(&fixture, run_id);
+    second.overview(None).await.expect("held by a living app");
+    assert_eq!(stored(&fixture, run_id).await.run, queued.run);
+
+    first.release().expect("closed first app");
+    second.overview(None).await.expect("left by a closed app");
+    assert_eq!(stored(&fixture, run_id).await.run.failure, Some(RunFailure::AppClosed));
 }
 
 #[tokio::test]

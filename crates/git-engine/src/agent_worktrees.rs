@@ -130,7 +130,7 @@ pub fn recover_agent_worktree_microvm_gitdir(
     read_marker(&repo, &identity, run_id)?;
     root.check(run_id)?;
     root.check_run(run_id)?;
-    if started {
+    let settled = if started {
         recover_abandoned_guest_setup_merges(path)?;
         let installed = recovery_artifact_present(
             &path.join(crate::agent_snapshot::MICROVM_WORKTREE_GIT_DIRECTORY),
@@ -147,6 +147,13 @@ pub fn recover_agent_worktree_microvm_gitdir(
         }
     } else {
         crate::agent_snapshot::discard_unstarted_microvm_worktree_gitdir(path)
+    };
+    settled?;
+    match fs::remove_file(path.join(crate::agent_snapshot::MICROVM_MOUNT_NONCE_FILE)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(stage_error(path, &error.to_string()))
+        }
+        _ => Ok(()),
     }
 }
 

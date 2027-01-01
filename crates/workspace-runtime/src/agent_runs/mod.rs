@@ -122,6 +122,8 @@ mod reconcile;
 mod submit;
 mod terminal;
 mod vm_terminal;
+mod waiting;
+use waiting::{WaitingClaim, is_waiting};
 
 pub use agents::microvm::session::{
     VmShell, VmShellEvent, VmShellInput, VmShellOutput, VmShellSize,
@@ -495,6 +497,7 @@ pub struct RunServices {
     settlement_notify: Arc<Notify>,
     queue_lifetime: Arc<()>,
     command_run_ids: Option<Arc<Mutex<HashSet<AgentRunId>>>>,
+    waiting: Arc<Mutex<waiting::WaitingRuns>>,
     launch: Arc<Mutex<RunLaunchConfig>>,
     reload_launch_from_store: bool,
     backend: Arc<watch::Sender<IsolationBackend>>,

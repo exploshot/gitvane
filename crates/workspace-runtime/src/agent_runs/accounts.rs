@@ -161,6 +161,7 @@ impl RunServices {
             ) {
                 continue;
             }
+            self.take_waiting(run_id)?;
             match self.run_folder_holder(&record) {
                 Ok(Some(_)) => {}
                 Ok(None) => pool.cancel(run_id)?,

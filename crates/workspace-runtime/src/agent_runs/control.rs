@@ -96,6 +96,22 @@ impl RunServices {
         &self,
         record: &AgentRunRecord,
     ) -> Result<Option<RepositoryLeaseControlRecord>> {
+        let Some((admission, backend)) = self.run_folder_backend(record)? else { return Ok(None) };
+        backend.live_record().map_err(|error| map_lease_error(&admission, error))
+    }
+
+    pub(super) fn last_run_folder_lease(
+        &self,
+        record: &AgentRunRecord,
+    ) -> Result<Option<RepositoryLeaseControlRecord>> {
+        let Some((admission, backend)) = self.run_folder_backend(record)? else { return Ok(None) };
+        backend.current_record().map_err(|error| map_lease_error(&admission, error))
+    }
+
+    fn run_folder_backend(
+        &self,
+        record: &AgentRunRecord,
+    ) -> Result<Option<(Arc<RepositoryAdmission>, RepositoryLocalLeaseBackend)>> {
         let common = Path::new(&record.run.repository_id);
         let (scope, path) = match self.scope.admitted_worktree_for_common_directory(common) {
             Ok(path) => (Arc::clone(&self.scope), path),
@@ -123,7 +139,7 @@ impl RunServices {
             Arc::clone(&admission),
             &worktree_path,
         )?;
-        backend.live_record().map_err(|error| map_lease_error(&admission, error))
+        Ok(Some((admission, backend)))
     }
 
     pub async fn owner_lost(&self, run_id: AgentRunId) -> Result<bool> {
@@ -252,16 +268,7 @@ impl RunServices {
                 .await
                 .insert(cancelled.run_id, PendingRecoveryProof { runner, proof });
         }
-        if cancelled.worktree_id.is_some() && cancelled.disposition == WorktreeDisposition::Active {
-            let current = self.store.get_agent_run(cancelled.run_id).await?;
-            cancelled = self
-                .terminal_transition(
-                    &current,
-                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                )
-                .await?;
-            cancelled = self.remove_ended_review_worktree(cancelled).await?;
-        }
+        cancelled = self.retain_active_worktree(cancelled).await?;
         self.release_ended_account(cancelled.run_id);
         self.queue_notify.notify_one();
         Ok(cancelled)
@@ -476,6 +483,19 @@ impl RunServices {
             }
             return Ok(result.run);
         }
+        if matches!(action, Control::Cancel)
+            && record.run.state == RunState::WaitingForAccount
+            && self.waiting_elsewhere(&record)?
+        {
+            let cancelled =
+                transition_record_async(self.store.as_ref(), &record, RunTransition::Cancelled)
+                    .await?;
+            if let Some(pool) = self.current_account_pool()? {
+                pool.cancel(run_id)?;
+            }
+            return Ok(cancelled);
+        }
+        self.take_waiting(run_id)?;
         self.admit_record(&record)?;
         let path = self
             .scope

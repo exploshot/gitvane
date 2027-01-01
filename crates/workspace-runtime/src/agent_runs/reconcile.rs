@@ -48,6 +48,10 @@ impl RunServices {
                     live_agents.insert(record.run.run_id);
                     continue;
                 }
+                if is_waiting(record.run.state) && self.waiting_elsewhere(&record)? {
+                    live_agents.insert(record.run.run_id);
+                    continue;
+                }
                 if scope == ReconcileScope::Blocked && record.run.state != RunState::RecoveryBlocked
                 {
                     continue;
@@ -301,6 +305,7 @@ impl RunServices {
                         RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
                     )
                     .await?;
+                    discard_guest_leftovers(&current);
                     report.settled = report.settled.checked_add(1).ok_or_else(persistence)?;
                 }
                 if matches!(settled.state, RunState::Failed | RunState::Cancelled)
@@ -449,6 +454,7 @@ impl RunServices {
         &self,
         submitted_run: Option<AgentRunId>,
     ) -> Result<(bool, bool)> {
+        self.release_settled_waiting().await?;
         let mut cursor = None;
         let mut pending = false;
         let mut blocked = false;
@@ -460,6 +466,12 @@ impl RunServices {
                     continue;
                 }
                 if !self.in_reconciliation_scope(&record) {
+                    continue;
+                }
+                if record.run.state == RunState::WaitingForAccount
+                    && !self.proceeds_with_waiting(&record).await?
+                {
+                    pending = true;
                     continue;
                 }
                 if record.run.state == RunState::RecoveryBlocked {
@@ -516,6 +528,10 @@ impl RunServices {
         let mut in_flight_admissions = HashSet::new();
         for record in queued {
             if !self.permits_run(record.run.run_id)? || !self.in_reconciliation_scope(&record) {
+                continue;
+            }
+            if !self.proceeds_with_waiting(&record).await? {
+                pending = true;
                 continue;
             }
             if submitted_run != Some(record.run.run_id)
@@ -598,6 +614,7 @@ impl RunServices {
             let run_id = record.run.run_id;
             let dispatched =
                 Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions)).await;
+            self.hold_waiting(run_id).await?;
             let mut held_too_long = false;
             let in_flight_here = self.live.lock().await.contains_key(&run_id);
             match &dispatched {
@@ -700,6 +717,7 @@ impl RunServices {
             RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
         )
         .await?;
+        discard_guest_leftovers(&current);
         self.remove_ended_review_worktree(retained).await
     }
 
@@ -834,4 +852,18 @@ fn queued_failure(error: &Error) -> Option<RunFailure> {
         } => RunFailure::Validation { reason: error.to_string() },
         _ => RunFailure::Validation { reason: error.validation_reason()?.to_owned() },
     })
+}
+
+fn discard_guest_leftovers(record: &AgentRunRecord) {
+    if record.run.worktree_id.is_none() {
+        return;
+    }
+    let discarded = recorded_worktree_identity(record)
+        .and_then(|identity| serde_json::to_string(&identity).map_err(|_| persistence()))
+        .and_then(|identity| {
+            git_engine::recover_agent_worktree_microvm_gitdir(&identity, record.run.run_id, false)
+        });
+    if let Err(error) = discarded {
+        tracing::warn!(%error, "guest files of an ended run stay in its worktree");
+    }
 }

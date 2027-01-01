@@ -357,6 +357,7 @@ impl MutationAdmission for LeaseMutationAdmission {
     }
 }
 const NO_CLEANUP_RECOVERY_SLOT: &str = "mutation result cannot carry retained lease files";
+pub(crate) const QUEUED_RUN_OWNER_PREFIX: &str = "agent-queued-";
 const RUN_LOCK_FILE_PREFIX: &str = "gitvane-lease-run-";
 const RUN_LOCK_FILE_SUFFIX: &str = ".lock";
 
@@ -668,8 +669,10 @@ impl LeaseMutationAdmission {
                 Arc::clone(admission),
                 candidate,
             )?;
-            let occupant =
-                backend.live_record_with_barrier(barrier).map_err(lease_error(admission))?;
+            let occupant = backend
+                .live_record_with_barrier(barrier)
+                .map_err(lease_error(admission))?
+                .filter(|record| !record.holder().owner().starts_with(QUEUED_RUN_OWNER_PREFIX));
             if let Some(record) = occupant {
                 return Err(occupied_by(&record));
             }

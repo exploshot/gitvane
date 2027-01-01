@@ -135,7 +135,7 @@ fn hold_run_lease(
     hold_run_lease_as(scope, path, run_id, OWNER)
 }
 
-fn hold_run_lease_as(
+pub(super) fn hold_run_lease_as(
     scope: &Arc<RepositoryScope>,
     path: &std::path::Path,
     run_id: AgentRunId,
@@ -530,7 +530,12 @@ async fn a_run_left_preparing_by_a_closed_app_is_ended_when_the_next_app_lists_i
     let queued = queued_run(&fixture).await;
     let run_id = queued.run.run_id;
     let lease = released_lease(&fixture, run_id);
-    seed_worktree(&fixture, repository_path(&fixture), &queued, &lease).await;
+    let ActiveWorktreeRun { checkout, .. } =
+        seed_worktree(&fixture, repository_path(&fixture), &queued, &lease).await;
+    let staged = checkout.join(".gitvane-microvm-stage-left");
+    let nonce = checkout.join(git_engine::MICROVM_MOUNT_NONCE_FILE);
+    std::fs::create_dir(&staged).expect("staged directory");
+    std::fs::write(&nonce, b"nonce").expect("mount nonce");
     let unreadable = queued_run(&fixture).await;
     let lease = released_lease(&fixture, unreadable.run.run_id);
     let unreadable =
@@ -544,6 +549,8 @@ async fn a_run_left_preparing_by_a_closed_app_is_ended_when_the_next_app_lists_i
     assert_eq!(overview.runs.len(), 2);
     assert_eq!(stored(&fixture, unreadable.run.run_id).await.run, unreadable.run);
     assert_ended(&fixture, run_id, RunFailure::AppClosed).await;
+    assert!(!staged.exists() && !nonce.exists());
+    assert!(checkout.join(CLEANUP_DIRTY_FILE).exists());
 }
 
 #[tokio::test]

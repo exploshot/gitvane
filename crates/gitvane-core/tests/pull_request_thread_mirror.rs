@@ -1,5 +1,6 @@
 use crate::record_seed::SeedStore;
 
+use crate::provider_profiles;
 use crate::provider_service_support;
 
 use std::collections::VecDeque;
@@ -128,7 +129,7 @@ async fn a_rejected_thread_mirror_retains_comments_without_a_validator() {
     let directory = tempfile::tempdir().unwrap();
     let transport =
         Arc::new(ScriptedTransport { replies: Mutex::new(VecDeque::from([discussions_reply()])) });
-    let profile = provider_service_support::token_profile(
+    let profile = provider_profiles::token_profile(
         ProviderKind::GitLab,
         format!("gitlab|https://gitlab.com:443/api/v4|{ACCOUNT_ID}"),
         ACCOUNT_ID,
@@ -186,7 +187,7 @@ async fn a_finished_job_leaves_only_its_newest_status_in_the_snapshot() {
         ("/check-runs", reply(&json!({"total_count": 0, "check_runs": []}))),
         ("/statuses", reply(&statuses)),
     ]));
-    let profile = provider_service_support::github_profile(
+    let profile = provider_profiles::github_profile(
         format!("github|{GITHUB_API_ORIGIN}|{ACCOUNT_ID}"),
         ACCOUNT_ID,
         LOGIN,

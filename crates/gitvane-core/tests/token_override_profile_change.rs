@@ -1,4 +1,4 @@
-use crate::provider_service_support;
+use crate::provider_profiles;
 use providers::transport::SpendCaller;
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ const CONNECTION_ID: &str = "github|https://api.github.com:443|1634";
 async fn token_override_refuses_profile_changed_to_oauth_before_restoration() {
     let directory = tempfile::tempdir().expect("data directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
-    let mut profile = provider_service_support::github_profile(CONNECTION_ID, "1634", "reviewer");
+    let mut profile = provider_profiles::github_profile(CONNECTION_ID, "1634", "reviewer");
     store::put_provider_profile(&sql, &profile).expect("personal token profile");
     let service =
         ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::ManualRefresh)

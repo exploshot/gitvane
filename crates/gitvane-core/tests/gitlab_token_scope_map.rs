@@ -1,4 +1,4 @@
-use crate::provider_service_support;
+use crate::provider_profiles;
 use crate::record_seed::SeedStore;
 
 use std::sync::Arc;
@@ -33,7 +33,7 @@ const REASSIGNED_REMOTE_ID: &str = "43";
 const MAINTAINER_ACCESS_LEVEL: u64 = 40;
 
 fn profile() -> ProviderProfile {
-    provider_service_support::token_profile(
+    provider_profiles::token_profile(
         ProviderKind::GitLab,
         CONNECTION_ID,
         "4242",

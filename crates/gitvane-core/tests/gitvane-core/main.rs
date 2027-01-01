@@ -122,6 +122,8 @@ mod preview_images;
 mod provider_credential_restore;
 #[path = "../provider_patch.rs"]
 mod provider_patch;
+#[path = "../provider_profiles.rs"]
+mod provider_profiles;
 #[path = "../provider_restore.rs"]
 mod provider_restore;
 #[path = "../provider_review_consistency.rs"]

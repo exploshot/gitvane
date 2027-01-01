@@ -93,7 +93,7 @@ fn a_sound_keeps_its_player_until_the_file_or_its_version_goes(cx: &mut TestAppC
     model.apply(generation, Ok(vec![recording(1)]));
     let decks = model.sound_decks();
     let key = media_row_key(None, Some(&"a.wav".to_owned()));
-    let mut open = || cx.update(|cx| decks.open(&key, cx).entity_id());
+    let open = || cx.update(|cx| decks.open(&key, cx).entity_id());
 
     let first = open();
     let other = crate::diff_support::file("b.rs", Vec::new());

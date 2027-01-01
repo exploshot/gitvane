@@ -1,4 +1,4 @@
-use crate::provider_service_support;
+use crate::provider_profiles;
 use std::sync::Arc;
 
 use gitvane_core::provider_accounts::session_dependencies;
@@ -29,7 +29,7 @@ impl ApiCredentialStore for FailingCredentialStore {
 }
 
 fn profile() -> ProviderProfile {
-    provider_service_support::github_profile(
+    provider_profiles::github_profile(
         format!("github|{API_ORIGIN}|{ACCOUNT_ID}"),
         ACCOUNT_ID,
         "reviewer",

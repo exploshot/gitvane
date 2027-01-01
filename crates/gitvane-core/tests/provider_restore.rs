@@ -1,4 +1,4 @@
-use crate::provider_service_support;
+use crate::provider_profiles;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -60,8 +60,7 @@ async fn restore_once_rearms_when_cancelled_mid_restore() {
         release: Mutex::new(release_rx),
     });
     let service = Arc::new(
-        provider_service_support::deferred_service(&database, credentials)
-            .expect("provider service"),
+        provider_profiles::deferred_service(&database, credentials).expect("provider service"),
     );
 
     let pending = tokio::spawn({

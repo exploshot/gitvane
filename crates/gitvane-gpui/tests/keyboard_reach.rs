@@ -97,7 +97,11 @@ fn dictated_text_replaces_the_selection_in_one_undo_step(cx: &mut TestAppContext
     window.dispatch_action(Undo);
     assert_eq!(read(window), "aonetwob");
 
-    input.update(window, |state, cx| state.set_readonly(true, cx));
-    dictate(window, "refused");
+    window.update(|window, cx| {
+        input.update(cx, |state, cx| {
+            state.set_readonly(true, cx);
+            state.replace_selected_text("refused", window, cx);
+        });
+    });
     assert_eq!(read(window), "aonetwob");
 }

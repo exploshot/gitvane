@@ -1303,6 +1303,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "config.get",
         "config.set",
         "config.unset",
+        "ai.code-search",
+        "space.code-index",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {

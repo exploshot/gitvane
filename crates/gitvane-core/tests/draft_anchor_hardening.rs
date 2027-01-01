@@ -1,4 +1,4 @@
-use crate::provider_service_support;
+use crate::provider_profiles;
 use crate::record_seed::SeedStore;
 use test_support::commit_blob_tree;
 
@@ -94,7 +94,7 @@ impl Clock for SavingClock {
 
 fn profile(web_origin: &str) -> ProviderProfile {
     let api_origin = format!("{web_origin}/api/v4");
-    let mut profile = provider_service_support::token_profile(
+    let mut profile = provider_profiles::token_profile(
         ProviderKind::GitLab,
         format!("gitlab|{api_origin}|{ACCOUNT_NUMBER}"),
         ACCOUNT_NUMBER,

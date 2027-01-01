@@ -1,5 +1,5 @@
 use crate::credential_cause_grouping::eager_service;
-use crate::provider_service_support;
+use crate::provider_profiles;
 use crate::record_seed::SeedStore;
 
 use std::sync::Arc;
@@ -119,7 +119,7 @@ impl HttpTransport for AccountTransport {
 }
 
 fn profile() -> ProviderProfile {
-    provider_service_support::github_profile(CONNECTION_ID, ACCOUNT_ID, "reviewer")
+    provider_profiles::github_profile(CONNECTION_ID, ACCOUNT_ID, "reviewer")
 }
 
 #[tokio::test]
@@ -134,8 +134,7 @@ async fn connect_during_keychain_approval_survives_restore() {
     let credentials =
         Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
     let service = Arc::new(
-        provider_service_support::deferred_service(&sql, credentials)
-            .expect("deferred provider service"),
+        provider_profiles::deferred_service(&sql, credentials).expect("deferred provider service"),
     );
     let restoring = {
         let service = Arc::clone(&service);
@@ -400,8 +399,8 @@ async fn a_restore_dropped_half_way_is_no_keychain_wait() {
     let (release_tx, release_rx) = mpsc::channel();
     let credentials =
         Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
-    let service = provider_service_support::deferred_service(&sql, credentials)
-        .expect("deferred provider service");
+    let service =
+        provider_profiles::deferred_service(&sql, credentials).expect("deferred provider service");
 
     let dropped = tokio::time::timeout(SETTLE, service.restore()).await;
     release_tx.send(()).expect("release credential access");

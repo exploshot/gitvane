@@ -1,4 +1,4 @@
-use crate::provider_service_support;
+use crate::provider_profiles;
 use providers::transport::SpendCaller;
 use std::sync::Arc;
 
@@ -32,7 +32,7 @@ impl ApiCredentialStore for FailingCredentials {
 }
 
 fn profile(number: usize) -> ProviderProfile {
-    provider_service_support::github_profile(
+    provider_profiles::github_profile(
         format!("github|https://api.github.com:443|{number}"),
         &number.to_string(),
         &format!("reviewer-{number}"),

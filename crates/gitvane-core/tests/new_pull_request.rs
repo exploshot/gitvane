@@ -1,4 +1,4 @@
-use crate::provider_service_support;
+use crate::provider_profiles;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -109,7 +109,7 @@ fn a_branch_that_was_never_pushed_is_said_to_need_a_push() {
 fn linked_account() -> LinkedAccount {
     let web_origin = "https://github.com:443".to_owned();
     LinkedAccount {
-        profile: provider_service_support::github_profile(
+        profile: provider_profiles::github_profile(
             "github|https://api.github.com:443|1",
             "1",
             "author",

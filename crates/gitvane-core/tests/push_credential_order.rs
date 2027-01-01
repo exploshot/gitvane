@@ -1,4 +1,4 @@
-use crate::provider_service_support;
+use crate::provider_profiles;
 use crate::repository_issues_page::{repository_issue_node, repository_issues_page};
 
 use std::sync::Arc;
@@ -46,7 +46,7 @@ const LOCK_WAIT: Duration = Duration::from_millis(100);
 const LOCK_READY_WAIT: Duration = Duration::from_secs(1);
 
 fn profile(oauth: bool) -> ProviderProfile {
-    let mut profile = provider_service_support::github_profile(CONNECTION_ID, "1538", "reviewer");
+    let mut profile = provider_profiles::github_profile(CONNECTION_ID, "1538", "reviewer");
     profile.token_kind =
         if oauth { ProviderTokenKind::OAuth } else { ProviderTokenKind::PersonalAccess };
     profile.oauth = oauth.then(|| ProviderOAuthGrantRecord {

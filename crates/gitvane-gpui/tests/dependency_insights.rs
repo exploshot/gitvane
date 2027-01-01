@@ -35,8 +35,8 @@ use shared_types::{
     DeclaredConstraint, DependencyComparison, DependencyDelta, DependencyIdentity,
     DependencyInsight, DependencyInsightStatus, DependencyInventory, DependencyInventoryDiff,
     DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyRelation,
-    DependencyRequirement, DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource,
-    PolicyKind, ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
+    DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource, PolicyKind,
+    ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
 };
 use shared_types::{LicenseConcern, PackageLicenseConcern};
 

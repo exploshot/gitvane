@@ -1,3 +1,4 @@
+use crate::provider_profiles;
 use crate::provider_service_support;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -33,7 +34,7 @@ fn answered(status: StatusCode, value: Value) -> TransportResult {
 }
 
 fn profile() -> ProviderProfile {
-    provider_service_support::github_profile(CONNECTION, "1", "starter")
+    provider_profiles::github_profile(CONNECTION, "1", "starter")
 }
 
 #[tokio::test]

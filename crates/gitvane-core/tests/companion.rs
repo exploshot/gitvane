@@ -1,4 +1,4 @@
-use crate::provider_service_support;
+use crate::provider_profiles;
 use crate::record_seed::SeedStore;
 
 use std::collections::BTreeSet;
@@ -798,11 +798,8 @@ impl OAuthCredentialStore for ReadOnlySignIn {
 }
 
 fn read_only_profile() -> ProviderProfile {
-    let mut profile = provider_service_support::github_profile(
-        "github|https://api.github.com:443|1",
-        "1",
-        "viewer",
-    );
+    let mut profile =
+        provider_profiles::github_profile("github|https://api.github.com:443|1", "1", "viewer");
     profile.token_kind = ProviderTokenKind::OAuth;
     profile.oauth = Some(ProviderOAuthGrantRecord {
         grant: ProviderOAuthGrant::DeviceCode,

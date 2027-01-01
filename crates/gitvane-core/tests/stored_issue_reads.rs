@@ -1,3 +1,4 @@
+use crate::provider_profiles;
 use crate::provider_service_support;
 use crate::record_seed::SeedStore;
 
@@ -58,7 +59,7 @@ impl HttpTransport for SignInExpired {
 }
 
 fn profile() -> ProviderProfile {
-    provider_service_support::github_profile(CONNECTION, "1", "reader")
+    provider_profiles::github_profile(CONNECTION, "1", "reader")
 }
 
 fn repository() -> ProviderRepository {

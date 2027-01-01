@@ -1,5 +1,6 @@
 use crate::record_seed::SeedStore;
 
+use crate::provider_profiles;
 use crate::provider_service_support;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -58,7 +59,7 @@ impl HttpTransport for MissingRepositoryHttp {
 }
 
 fn github_profile() -> ProviderProfile {
-    provider_service_support::github_profile(CONNECTION_ID, REMOTE_ACCOUNT_ID, "fixture")
+    provider_profiles::github_profile(CONNECTION_ID, REMOTE_ACCOUNT_ID, "fixture")
 }
 
 async fn connected_service(

@@ -30,6 +30,7 @@ fn read(commit: &str) -> DependencyInventoryRead {
             nodes: vec![DependencyNode {
                 identity: identity("serde"),
                 resolved_version: "1.0.0".to_owned(),
+                requires: Vec::new(),
                 relation: DependencyRelation::Transitive {
                     depth: 2,
                     parents: vec![identity("root")],

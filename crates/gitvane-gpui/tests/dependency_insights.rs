@@ -279,6 +279,7 @@ fn clear_inventory() -> MatchedInventory {
                 nodes: vec![DependencyNode {
                     identity: identity.clone(),
                     resolved_version: "2.0.0".to_owned(),
+                    requires: Vec::new(),
                     relation: DependencyRelation::Direct,
                     manifest: MANIFEST.to_owned(),
                     lockfile: Some("Cargo.lock".to_owned()),
@@ -567,6 +568,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     let root_node = DependencyNode {
         identity: root.clone(),
         resolved_version: "2.0.0".to_owned(),
+        requires: Vec::new(),
         relation: DependencyRelation::Direct,
         manifest: MANIFEST.to_owned(),
         lockfile: Some("Cargo.lock".to_owned()),
@@ -576,6 +578,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     let child_node = DependencyNode {
         identity: child.clone(),
         resolved_version: "1.4.2".to_owned(),
+        requires: Vec::new(),
         relation: DependencyRelation::Transitive { depth: 1, parents: vec![root.clone()] },
         manifest: MANIFEST.to_owned(),
         lockfile: Some("Cargo.lock".to_owned()),
@@ -796,6 +799,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
     let node = |identity: &DependencyIdentity| DependencyNode {
         identity: identity.clone(),
         resolved_version: "2.0.0".to_owned(),
+        requires: Vec::new(),
         relation: DependencyRelation::Direct,
         manifest: identity.manifest_path.clone(),
         lockfile: None,
@@ -1015,6 +1019,7 @@ fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
         .map(|(index, node)| DependencyNode {
             identity: node.identity.clone(),
             resolved_version: node.version.clone(),
+            requires: Vec::new(),
             relation: if tree.roots.contains(&(index as u32)) {
                 DependencyRelation::Direct
             } else {
@@ -1159,7 +1164,7 @@ fn inventory_tree_shared_nodes_are_terminal_references() {
     assert_eq!(first, total - 1);
     assert_eq!(lines.len(), 1);
     let mut tree = (*model.shared_forest_tree(MANIFEST).expect("shared tree")).clone();
-    tree.nodes[2].children.push(0);
+    tree.nodes[2].children.push(99);
     let mut invalid = scoped();
     let load = invalid.begin_inventory();
     invalid.apply_inventory(load.generation, forest_inventory(&tree));
@@ -1761,6 +1766,7 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
     let node = |identity: &DependencyIdentity| DependencyNode {
         identity: identity.clone(),
         resolved_version: "2.0.0".to_owned(),
+        requires: Vec::new(),
         relation: DependencyRelation::Direct,
         manifest: identity.manifest_path.clone(),
         lockfile: None,

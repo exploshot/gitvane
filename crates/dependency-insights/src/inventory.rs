@@ -63,6 +63,35 @@ impl LockGraphs {
         Ok(())
     }
 
+    fn require(&self, nodes: &mut [DependencyNode]) {
+        let mut locked: BTreeMap<_, Vec<(&LockGraph, &LockNode)>> = BTreeMap::new();
+        for (lockfile, graph) in &self.graphs {
+            for node in graph.values() {
+                let key =
+                    (lockfile.as_str(), node.name.as_str(), node.source, node.version.as_str());
+                locked.entry(key).or_default().push((graph, node));
+            }
+        }
+        for node in nodes {
+            let Some(lockfile) = node.lockfile.as_deref() else { continue };
+            let key = (lockfile, node.locked_name(), node.identity.source, &*node.resolved_version);
+            let requires: BTreeSet<DependencyRequirement> = locked
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .flat_map(|(graph, found)| {
+                    found.dependencies.iter().filter_map(|id| graph.get(&**id))
+                })
+                .map(|found| DependencyRequirement {
+                    name: found.name.clone(),
+                    source: found.source,
+                    version: found.version.clone(),
+                })
+                .collect();
+            node.requires = requires.into_iter().collect();
+        }
+    }
+
     pub(crate) fn mark_private(
         &mut self,
         rows: &[DependencyInsight],
@@ -160,6 +189,7 @@ pub fn inventory_with_direct(
                 .cloned();
         }
     }
+    graphs.require(&mut nodes);
     let inventory = DependencyInventory {
         revision_oid: revision_oid.to_owned(),
         ecosystems: ecosystems.to_vec(),
@@ -183,6 +213,7 @@ fn listed_node(row: &DependencyInsight) -> Option<DependencyNode> {
         identity: identity.clone(),
         resolved_version: version.to_owned(),
         relation: DependencyRelation::Direct,
+        requires: Vec::new(),
         manifest: identity.manifest_path.clone(),
         lockfile,
         span: None,
@@ -393,10 +424,7 @@ fn walk<'g>(
     let mut queue: VecDeque<Pending<'g>> = VecDeque::new();
     for row in group {
         let Some(resolved) = &row.resolved else { continue };
-        let name = match &row.identity.alias_of {
-            Some(target) => target.as_str(),
-            None => row.identity.name.as_str(),
-        };
+        let name = row.identity.locked_name();
         let candidates = packages.get(&(name, resolved.version.as_str())).into_iter().flatten();
         let mut sourced =
             candidates.filter(|(_, node)| node.source == row.identity.source).peekable();
@@ -473,6 +501,7 @@ fn walk<'g>(
                 depth: found.depth,
                 parents: found.parents.into_iter().map(|(_, parent)| parent).collect(),
             },
+            requires: Vec::new(),
             identity: found.identity,
         })
         .collect()

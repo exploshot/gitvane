@@ -70,8 +70,8 @@ pub(super) struct TreeInvalid;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BranchTotals {
-    problems: usize,
-    members: usize,
+    pub(super) problems: usize,
+    pub(super) members: usize,
 }
 
 const FAMILY_STEP: usize = usize::MAX;
@@ -595,43 +595,18 @@ fn branch_totals(
     roots: &[usize],
     resolved: &[NodeState],
 ) -> Result<BranchTotals, TreeInvalid> {
-    let mut members = BranchMembers::default();
+    let mut members = std::collections::HashSet::new();
+    let mut problems = 0;
     let mut pending = roots.to_vec();
     while let Some(index) = pending.pop() {
-        if members.nodes.contains(&index) {
+        if !members.insert(index) {
             continue;
         }
-        members.insert(index, tree, resolved)?;
-        pending.extend(
-            tree.nodes.get(index).ok_or(TreeInvalid)?.children.iter().map(|&child| child as usize),
-        );
+        let node = tree.nodes.get(index).ok_or(TreeInvalid)?;
+        problems += usize::from(resolved.get(index).ok_or(TreeInvalid)?.troubled);
+        pending.extend(node.children.iter().map(|&child| child as usize));
     }
-    Ok(members.totals())
-}
-
-#[derive(Clone, Default)]
-pub(super) struct BranchMembers {
-    pub(super) nodes: std::collections::HashSet<usize>,
-    problems: usize,
-}
-
-impl BranchMembers {
-    pub(super) fn insert(
-        &mut self,
-        index: usize,
-        tree: &DependencyTreeView,
-        resolved: &[NodeState],
-    ) -> Result<(), TreeInvalid> {
-        if self.nodes.insert(index) {
-            tree.nodes.get(index).ok_or(TreeInvalid)?;
-            self.problems += usize::from(resolved.get(index).ok_or(TreeInvalid)?.troubled);
-        }
-        Ok(())
-    }
-
-    pub(super) fn totals(&self) -> BranchTotals {
-        BranchTotals { problems: self.problems, members: self.nodes.len() }
-    }
+    Ok(BranchTotals { problems, members: members.len() })
 }
 
 impl TreeRowView {

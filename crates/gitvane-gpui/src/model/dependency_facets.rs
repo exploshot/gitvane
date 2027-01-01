@@ -451,8 +451,9 @@ impl FacetFilter<'_> {
         FacetSelection { selected: self.selected, manifests: self.manifests, groups: FACET_GROUPS }
     }
 
-    pub fn passes(&self, node: &DependencyNode, facts: &NodeFacts) -> bool {
-        self.selection().passes(&facts.subject(0, node, self.query), None)
+    pub fn passes(&self, node: &DependencyNode, facts: &NodeFacts, manifest: &str) -> bool {
+        let subject = FacetSubject { manifest, ..facts.subject(0, node, self.query) };
+        self.selection().passes(&subject, None)
     }
 
     pub(super) fn groups(

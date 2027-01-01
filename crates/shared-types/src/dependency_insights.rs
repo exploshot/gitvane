@@ -5,7 +5,7 @@ use crate::package_versions::{
 };
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
-pub const DEPENDENCY_RESOLVER_VERSION: u32 = 6;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 7;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 9;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
@@ -698,16 +698,34 @@ pub enum DependencyRelation {
     Transitive { depth: u32, parents: Vec<DependencyIdentity> },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyRequirement {
+    pub name: String,
+    pub source: PackageSource,
+    pub version: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyNode {
     pub identity: DependencyIdentity,
     pub resolved_version: String,
     pub relation: DependencyRelation,
+    pub requires: Vec<DependencyRequirement>,
     pub manifest: String,
     pub lockfile: Option<String>,
     pub span: Option<SourceSpan>,
     pub license: Option<String>,
+}
+
+impl DependencyNode {
+    pub fn locked_name(&self) -> &str {
+        match &self.identity.alias_of {
+            Some(target) => target,
+            None => &self.identity.name,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

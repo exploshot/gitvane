@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::dependency_explore::{
-    BranchMembers, Fold, NodeState, TreeInvalid, TreeRowView, child_guides, family_split,
+    BranchTotals, Fold, NodeState, TreeInvalid, TreeRowView, child_guides, family_split,
     problems_within,
 };
 use std::collections::HashSet;
@@ -118,7 +118,9 @@ impl ForestState {
         for (manifest, entry) in &self.trees {
             let projection = &entry.projection;
             if let Some(position) = projection.keys.get(selected) {
-                first = first.or(Some(offset + position));
+                let own = *manifest == selected.manifest_path;
+                first =
+                    if own { Some(offset + position) } else { first.or(Some(offset + position)) };
             }
             if let Some((current_manifest, path)) = &self.cursor
                 && manifest == current_manifest
@@ -425,7 +427,12 @@ impl DependencyInsightsModel {
             lines,
             total,
             first: range.start,
-            shown: forest.trees.values().map(|tree| tree.projection.keys.len()).sum(),
+            shown: forest
+                .trees
+                .values()
+                .flat_map(|tree| tree.projection.keys.keys())
+                .collect::<HashSet<_>>()
+                .len(),
         }
     }
 
@@ -534,12 +541,18 @@ impl DependencyInsightsModel {
         if clean && self.only_problems() == Some(true) {
             self.toggle_only_problems();
         }
-        let target = self.inventory.forest.trees.iter().find_map(|(manifest, entry)| {
-            let tree = entry.tree.as_ref().or(entry.projection.prepared.as_ref())?;
-            let identity = &self.inventory.data()?.nodes.get(key)?.identity;
-            let index = tree.tree.nodes.iter().position(|node| node.identity == *identity)?;
-            Some((manifest.clone(), tree.identity_path(&tree.rows.get(index)?.path)?))
-        });
+        let own = self
+            .inventory
+            .data()
+            .and_then(|data| data.nodes.get(key))
+            .and_then(|node| self.inventory.forest.trees.get_key_value(&node.manifest));
+        let target =
+            own.into_iter().chain(&self.inventory.forest.trees).find_map(|(manifest, entry)| {
+                let tree = entry.tree.as_ref().or(entry.projection.prepared.as_ref())?;
+                let identity = &self.inventory.data()?.nodes.get(key)?.identity;
+                let index = tree.tree.nodes.iter().position(|node| node.identity == *identity)?;
+                Some((manifest.clone(), tree.identity_path(&tree.rows.get(index)?.path)?))
+            });
         if let Some((manifest, path)) = target {
             self.reveal_forest_path(manifest, path, true);
         }
@@ -608,6 +621,7 @@ pub struct PreparedTree {
     facts: Arc<Vec<NodeFacts>>,
     keys: Vec<usize>,
     resolved: Vec<NodeState>,
+    order: Vec<usize>,
     rows: Vec<TreeRowView>,
 }
 
@@ -637,53 +651,27 @@ impl PreparedTree {
                 facts.node_state(node, &shown.version).map_err(|_| invalid())
             })
             .collect::<Result<Vec<_>>>()?;
-        let mut uses = vec![0; tree.nodes.len()];
-        for (index, node) in tree.nodes.iter().enumerate() {
-            for &child in &node.children {
-                if child as usize <= index {
-                    return Err(invalid());
-                }
-                *uses.get_mut(child as usize).ok_or_else(invalid)? += 1;
-            }
+        let mut edges = tree.nodes.iter().flat_map(|node| &node.children);
+        if edges.any(|&child| child as usize >= tree.nodes.len()) {
+            return Err(invalid());
         }
-        let mut descendants = vec![BranchMembers::default(); tree.nodes.len()];
-        let mut rows: Vec<TreeRowView> = Vec::with_capacity(tree.nodes.len());
-        for index in (0..tree.nodes.len()).rev() {
-            let children = &tree.nodes[index].children;
-            let mut members =
-                match children.iter().max_by_key(|&&child| descendants[child as usize].nodes.len())
-                {
-                    Some(&child) if uses[child as usize] == 1 => {
-                        std::mem::take(&mut descendants[child as usize])
-                    }
-                    Some(&child) => descendants[child as usize].clone(),
-                    None => BranchMembers::default(),
-                };
-            for &child in children {
-                let child = child as usize;
-                for &member in &descendants[child].nodes {
-                    members.insert(member, &tree, &resolved).map_err(|TreeInvalid| invalid())?;
-                }
-                uses[child] -= 1;
-                if uses[child] == 0 {
-                    descendants[child] = BranchMembers::default();
-                }
-            }
-            members.insert(index, &tree, &resolved).map_err(|TreeInvalid| invalid())?;
-            rows.push(TreeRowView::new(
-                &tree.nodes[index],
-                resolved[index].clone(),
-                members.totals(),
-            ));
-            descendants[index] = members;
+        let order = postorder(&tree);
+        let mut rows: Vec<TreeRowView> = tree
+            .nodes
+            .iter()
+            .zip(&resolved)
+            .zip(branches(&tree, &order, &resolved))
+            .map(|((node, state), branch)| TreeRowView::new(node, state.clone(), branch))
+            .collect();
+        for &root in &tree.roots {
+            let index = root as usize;
+            rows.get_mut(index).ok_or_else(invalid)?.path = vec![index];
         }
-        drop(descendants);
-        rows.reverse();
         let mut stack: Vec<_> = tree.roots.iter().rev().map(|&root| vec![root as usize]).collect();
         while let Some(path) = stack.pop() {
             let index = *path.last().ok_or_else(invalid)?;
             let row = rows.get_mut(index).ok_or_else(invalid)?;
-            if !row.path.is_empty() {
+            if !row.path.is_empty() && row.path != path {
                 continue;
             }
             row.path = path.clone();
@@ -696,8 +684,65 @@ impl PreparedTree {
             );
         }
         let (nodes, facts) = (Arc::clone(nodes), Arc::clone(facts));
-        Ok(Self { tree, nodes, facts, keys, resolved, rows })
+        Ok(Self { tree, nodes, facts, keys, resolved, order, rows })
     }
+}
+
+fn postorder(tree: &DependencyTreeView) -> Vec<usize> {
+    let mut seen = vec![false; tree.nodes.len()];
+    let mut order = Vec::with_capacity(tree.nodes.len());
+    let mut stack: Vec<_> = (0..tree.nodes.len()).rev().map(|index| (index, false)).collect();
+    while let Some((index, walked)) = stack.pop() {
+        if walked {
+            order.push(index);
+        } else if !std::mem::replace(&mut seen[index], true) {
+            stack.push((index, true));
+            stack.extend(tree.nodes[index].children.iter().map(|&child| (child as usize, false)));
+        }
+    }
+    order
+}
+
+fn until_stable(order: &[usize], mut grow: impl FnMut(usize) -> bool) {
+    while order.iter().fold(false, |grown, &index| grow(index) | grown) {}
+}
+
+fn branches(
+    tree: &DependencyTreeView,
+    order: &[usize],
+    resolved: &[NodeState],
+) -> Vec<BranchTotals> {
+    let words = tree.nodes.len().div_ceil(u64::BITS as usize);
+    let bit = |index: usize| (index / u64::BITS as usize, 1_u64 << (index % u64::BITS as usize));
+    let mut troubled = vec![0; words];
+    for (index, _) in resolved.iter().enumerate().filter(|(_, state)| state.troubled) {
+        let (word, mask) = bit(index);
+        troubled[word] |= mask;
+    }
+    let mut reached = vec![vec![0_u64; words]; tree.nodes.len()];
+    for (index, own) in reached.iter_mut().enumerate() {
+        let (word, mask) = bit(index);
+        own[word] |= mask;
+    }
+    until_stable(order, |index| {
+        let mut own = std::mem::take(&mut reached[index]);
+        let mut grown = false;
+        for &child in &tree.nodes[index].children {
+            for (word, other) in own.iter_mut().zip(&reached[child as usize]) {
+                grown |= *other & !*word != 0;
+                *word |= other;
+            }
+        }
+        reached[index] = own;
+        grown
+    });
+    reached
+        .iter()
+        .map(|own| BranchTotals {
+            problems: own.iter().zip(&troubled).map(|(a, b)| (a & b).count_ones() as usize).sum(),
+            members: own.iter().map(|word| word.count_ones() as usize).sum(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Default, Clone)]
@@ -745,15 +790,22 @@ fn project_manifest(
     }
     if let Some(filter) = &filter {
         let retained = Arc::make_mut(&mut retained);
-        for index in (0..tree.nodes.len()).rev() {
+        for (index, &key) in prepared.keys.iter().enumerate() {
             if cancelled.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            let key = prepared.keys[index];
-            retained[index] = filter
-                .passes(nodes.get(key).ok_or_else(invalid)?, facts.get(key).ok_or_else(invalid)?)
-                || tree.nodes[index].children.iter().any(|&child| retained[child as usize]);
+            retained[index] = filter.passes(
+                nodes.get(key).ok_or_else(invalid)?,
+                facts.get(key).ok_or_else(invalid)?,
+                &tree.manifest,
+            );
         }
+        until_stable(&prepared.order, |index| {
+            let grown = !retained[index]
+                && tree.nodes[index].children.iter().any(|&child| retained[child as usize]);
+            retained[index] |= grown;
+            grown
+        });
     }
     let mut projection = ForestProjection {
         filtered,

@@ -16,13 +16,6 @@ pub type Documents = BTreeMap<String, Vec<u8>>;
 
 type NodeKey<'a> = (&'a str, PackageSource, &'a str);
 
-fn depth(node: &DependencyNode) -> u32 {
-    match &node.relation {
-        DependencyRelation::Direct => 0,
-        DependencyRelation::Transitive { depth, .. } => *depth,
-    }
-}
-
 fn node_key(node: &DependencyNode) -> NodeKey<'_> {
     (node.identity.name.as_str(), node.identity.source, node.resolved_version.as_str())
 }
@@ -47,51 +40,105 @@ fn invalid_licence(node: &DependencyNode) -> Error {
     }
 }
 
+type LockKey<'a> = (Option<&'a str>, &'a str, PackageSource, &'a str);
+
+struct Member<'a> {
+    node: &'a DependencyNode,
+    depth: u32,
+    children: Vec<usize>,
+}
+
+fn lock_key(node: &DependencyNode) -> LockKey<'_> {
+    (
+        node.lockfile.as_deref(),
+        node.locked_name(),
+        node.identity.source,
+        node.resolved_version.as_str(),
+    )
+}
+
+fn reach<'a>(
+    inventory: &'a DependencyInventory,
+    manifest: &str,
+) -> Result<(Vec<Member<'a>>, bool)> {
+    let own = |node: &&DependencyNode| node.manifest == manifest;
+    let mut roots: Vec<&DependencyNode> = inventory
+        .nodes
+        .iter()
+        .filter(own)
+        .filter(|node| node.relation == DependencyRelation::Direct)
+        .collect();
+    if roots.is_empty() {
+        return Err(manifest_missing(manifest));
+    }
+    roots.sort_by_key(|node| (&node.identity.name, &node.resolved_version));
+    let mut locked: BTreeMap<LockKey<'a>, &'a DependencyNode> = BTreeMap::new();
+    let others = inventory.nodes.iter().filter(|node| !own(node));
+    for node in inventory.nodes.iter().filter(own).chain(others) {
+        locked.entry(lock_key(node)).or_insert(node);
+    }
+    let mut truncated = inventory.truncated || roots.len() > MAX_TREE_NODES;
+    roots.truncate(MAX_TREE_NODES);
+    let mut slots: BTreeMap<LockKey<'a>, usize> = BTreeMap::new();
+    for (position, node) in roots.iter().enumerate() {
+        slots.entry(lock_key(node)).or_insert(position);
+    }
+    let mut members: Vec<Member<'a>> =
+        roots.into_iter().map(|node| Member { node, depth: 0, children: Vec::new() }).collect();
+    let mut next = 0;
+    while let Some(&Member { node, depth, .. }) = members.get(next) {
+        let mut children = Vec::with_capacity(node.requires.len());
+        for required in &node.requires {
+            let key = (
+                node.lockfile.as_deref(),
+                required.name.as_str(),
+                required.source,
+                required.version.as_str(),
+            );
+            let position = match (slots.get(&key), locked.get(&key)) {
+                (Some(&position), _) => position,
+                (None, Some(_)) if members.len() >= MAX_TREE_NODES => {
+                    truncated = true;
+                    continue;
+                }
+                (None, Some(&found)) => {
+                    slots.insert(key, members.len());
+                    members.push(Member { node: found, depth: depth + 1, children: Vec::new() });
+                    members.len() - 1
+                }
+                (None, None) => continue,
+            };
+            if position != next {
+                children.push(position);
+            }
+        }
+        members[next].children = children;
+        next += 1;
+    }
+    Ok((members, truncated))
+}
+
 pub fn dependency_tree(
     inventory: &DependencyInventory,
     manifest: &str,
     lockfiles: &Documents,
 ) -> Result<DependencyTreeView> {
-    let mut members: Vec<&DependencyNode> =
-        inventory.nodes.iter().filter(|node| node.manifest == manifest).collect();
-    if !members.iter().any(|node| depth(node) == 0) {
-        return Err(manifest_missing(manifest));
-    }
-    members.sort_by(|left, right| {
-        (depth(left), &left.identity.name, &left.resolved_version).cmp(&(
-            depth(right),
-            &right.identity.name,
-            &right.resolved_version,
-        ))
+    let (members, truncated) = reach(inventory, manifest)?;
+    let mut order: Vec<usize> = (0..members.len()).collect();
+    order.sort_by_key(|&position| {
+        let member = &members[position];
+        (member.depth, &member.node.identity.name, &member.node.resolved_version)
     });
-    let truncated = inventory.truncated || members.len() > MAX_TREE_NODES;
-    members.truncate(MAX_TREE_NODES);
-    let mut index: BTreeMap<NodeKey<'_>, Vec<u32>> = BTreeMap::new();
-    for (position, node) in members.iter().enumerate() {
-        index
-            .entry(node_key(node))
-            .or_default()
-            .push(u32::try_from(position).map_err(|_| manifest_missing(manifest))?);
-    }
-    let mut children: Vec<Vec<u32>> = vec![Vec::new(); members.len()];
-    for (position, node) in members.iter().enumerate() {
-        let DependencyRelation::Transitive { depth: child_depth, parents } = &node.relation else {
-            continue;
-        };
-        let child = u32::try_from(position).map_err(|_| manifest_missing(manifest))?;
-        for parent in parents.iter().filter_map(parent_key) {
-            for slot in index.get(&parent).into_iter().flatten() {
-                let parent_node = members[*slot as usize];
-                let parent_slot = &mut children[*slot as usize];
-                if depth(parent_node) < *child_depth && !parent_slot.contains(&child) {
-                    parent_slot.push(child);
-                }
-            }
-        }
+    let mut ranks = vec![0; members.len()];
+    for (rank, &position) in order.iter().enumerate() {
+        ranks[position] = u32::try_from(rank).map_err(|_| manifest_missing(manifest))?;
     }
     let licences = lockfile_licenses(lockfiles)?;
     let mut nodes = Vec::with_capacity(members.len());
-    for (node, children) in members.iter().zip(children) {
+    for &position in &order {
+        let Member { node, depth, children } = &members[position];
+        let mut children: Vec<u32> = children.iter().map(|&child| ranks[child]).collect();
+        children.sort_unstable();
         let license = node.license.clone().or_else(|| {
             node.lockfile
                 .as_deref()
@@ -110,7 +157,7 @@ pub fn dependency_tree(
         nodes.push(DependencyTreeNode {
             identity: node.identity.clone(),
             version: node.resolved_version.clone(),
-            depth: depth(node),
+            depth: *depth,
             children,
             status: DependencyInsightStatus::Unknown,
             advisory_count: 0,

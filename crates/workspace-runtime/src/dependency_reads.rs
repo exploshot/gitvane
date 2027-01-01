@@ -447,8 +447,7 @@ pub fn read_tree(
             tracing::warn!(?notice, "local licenses unavailable");
         }
     }
-    let mut inventory = read.inventory;
-    inventory.nodes.retain(|node| node.manifest == manifest);
+    let inventory = read.inventory;
     let lockfiles = index.documents(
         path,
         &entry,

@@ -263,3 +263,40 @@ fn cargo_tree_uses_local_workspace_licenses_without_assigning_them_to_registry_p
         tree.nodes.iter().find(|node| node.identity.name == "serde").expect("registry package");
     assert_eq!(registry.license, None);
 }
+
+#[test]
+fn tree_keeps_every_edge_of_a_diamond_with_a_cycle() {
+    let manifest = "[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n\
+                    [dependencies]\na = \"1\"\nb = \"1\"\n";
+    let package = |name: &str, dependencies: &str| {
+        format!(
+            "[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nsource = \"{REGISTRY}\"\n\
+             dependencies = [{dependencies}]\n\n"
+        )
+    };
+    let lock = format!(
+        "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"1.0.0\"\n\
+         dependencies = [\"a\", \"b\"]\n\n{}{}{}{}",
+        package("a", "\"c\""),
+        package("b", "\"d\""),
+        package("c", "\"d\""),
+        package("d", "\"a\", \"c\""),
+    );
+    let documents = BTreeMap::from([
+        (MANIFEST_PATH.to_owned(), manifest.as_bytes().to_vec()),
+        (LOCK_PATH.to_owned(), lock.into_bytes()),
+    ]);
+    let inventory =
+        inventory_with_direct(documents, &[Ecosystem::CratesIo], OID).expect("inventory").inventory;
+    let view = dependency_tree(&inventory, MANIFEST_PATH, &Documents::new()).expect("tree");
+    let name = |position: u32| view.nodes[position as usize].identity.name.as_str();
+    let edges: Vec<_> = view
+        .nodes
+        .iter()
+        .flat_map(|node| {
+            node.children.iter().map(|&child| (node.identity.name.as_str(), name(child)))
+        })
+        .collect();
+    assert_eq!(view.nodes.len(), 4);
+    assert_eq!(edges, [("a", "c"), ("b", "d"), ("c", "d"), ("d", "a"), ("d", "c")]);
+}

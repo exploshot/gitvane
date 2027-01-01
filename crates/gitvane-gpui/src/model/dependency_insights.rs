@@ -2755,7 +2755,7 @@ impl DependencyInsightsModel {
             .iter()
             .zip(data.facts.iter())
             .enumerate()
-            .filter(|(_, (node, facts))| filter.passes(node, facts))
+            .filter(|(_, (node, facts))| filter.passes(node, facts, &node.manifest))
             .map(|(key, (node, facts))| (key, node, facts))
             .collect();
         let grouped = !state.flat;
@@ -2822,7 +2822,7 @@ impl DependencyInsightsModel {
             .nodes
             .get(key)
             .zip(data.facts.get(key))
-            .is_some_and(|(node, facts)| filter.passes(node, facts));
+            .is_some_and(|(node, facts)| filter.passes(node, facts, &node.manifest));
         if !shown {
             self.clear_filters();
         }

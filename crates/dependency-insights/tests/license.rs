@@ -54,6 +54,7 @@ fn inventory(packages: &[(&str, &str, &str)]) -> DependencyInventory {
             .map(|(name, version, license)| DependencyNode {
                 identity: identity(name),
                 resolved_version: (*version).to_owned(),
+                requires: Vec::new(),
                 relation: DependencyRelation::Direct,
                 manifest: MANIFEST.to_owned(),
                 lockfile: None,

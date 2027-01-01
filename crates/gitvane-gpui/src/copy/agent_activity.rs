@@ -1,4 +1,6 @@
-use crate::model::times::SECONDS_PER_MINUTE;
+use std::time::Duration;
+
+use crate::model::times::{SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 
 pub fn agent_activity_prepared(machine: bool, time: Option<String>) -> String {
     let prepared = if machine {
@@ -24,6 +26,9 @@ pub fn agent_activity_message(sender: &str, body: &str) -> String {
 }
 
 pub fn agent_activity_offset(seconds: i64) -> String {
+    if seconds >= SECONDS_PER_HOUR {
+        return super::elapsed_label(Duration::from_secs(seconds.unsigned_abs()));
+    }
     format!("{}:{:02}", seconds / SECONDS_PER_MINUTE, seconds % SECONDS_PER_MINUTE)
 }
 

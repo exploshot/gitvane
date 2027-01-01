@@ -416,7 +416,7 @@ pub fn agent_usage_body(model: &AgentRunsModel) -> AnyElement {
     };
     scrolled(
         layout::column(px(theme::SPACE_16_PX))
-            .child(meta_text(usage.summary))
+            .child(meta_text(usage.summary).truncate())
             .child(stats_table(KIND_HEADERS, &usage.kinds)),
     )
 }

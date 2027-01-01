@@ -14,3 +14,4 @@ quit-drain-failed = GitVane konnte beim Beenden nicht alles abschließen
 quit-deactivate-failed = Das Dashboard wurde nicht vollständig beendet
 force-quit = Sofort beenden
 job-bytes = { $done } von { $total }
+elapsed-hours = { $hours } Std. { $minutes } Min.

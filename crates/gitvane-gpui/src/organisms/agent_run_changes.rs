@@ -5,7 +5,9 @@ use shared_types::agent_run_changes::{AgentRunChangeSet, AgentRunChanges};
 
 use crate::atoms::{ActionHandler, ButtonKind, action_click, button, caps_title, meta_text, press};
 use crate::copy;
-use crate::element_ids::{AGENT_CHANGES_OPEN_ID, agent_changed_file_id};
+use crate::element_ids::{
+    AGENT_CHANGES_OPEN_ID, AGENT_CHANGES_READ_AGAIN_ID, agent_changed_file_id,
+};
 use crate::model::{AgentRunAction, changed_file_entry, changes_unavailable_label};
 use crate::molecules::changed_file_row;
 use crate::theme;
@@ -62,7 +64,14 @@ pub fn agent_changed_files(
         AgentRunChanges::NoLongerAvailable { reason } => {
             div().child(meta_text(changes_unavailable_label(*reason)))
         }
-        AgentRunChanges::NotReadInTime => div().child(meta_text(copy::AGENT_CHANGES_NOT_READ)),
+        AgentRunChanges::NotReadInTime => layout::column(layout::COMPACT)
+            .child(meta_text(copy::AGENT_CHANGES_NOT_READ))
+            .child(div().child(button(
+                ButtonKind::Secondary,
+                AGENT_CHANGES_READ_AGAIN_ID,
+                copy::AGENT_CHANGES_READ_AGAIN,
+                press(action_click(on_action, AgentRunAction::ReadChangesAgain)),
+            ))),
     };
     layout::column(layout::NORMAL)
         .child(caps_title(copy::COMMON_CHANGED_FILES))

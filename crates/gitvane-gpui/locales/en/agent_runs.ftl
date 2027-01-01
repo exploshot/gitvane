@@ -228,6 +228,8 @@ agent-runs-token-count = { $count ->
     [one] { $count } token
    *[other] { $count } tokens
 }
+agent-runs-tokens-grouped = { $tokens } tokens
+agent-runs-tokens-millions = { $amount }M tokens
 agent-mark-open = Click to open the run
 agent-mark-written-line = Written by { $program } in the run '{ $run }'
 agent-mark-changed-line = Started by an agent, changed afterwards

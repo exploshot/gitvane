@@ -1305,6 +1305,11 @@ impl AgentsView {
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
             AgentRunAction::LoadMoreHistory => self.load_history(cx),
             AgentRunAction::OpenChanges => self.open_changes(cx),
+            AgentRunAction::ReadChangesAgain => {
+                if let Some(run_id) = self.selected_run_id() {
+                    self.load_changes(run_id, cx);
+                }
+            }
             AgentRunAction::OpenWorktree => {
                 if let Some(path) = self.runs.openable_worktree() {
                     self.runs.close_window();

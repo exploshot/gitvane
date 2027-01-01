@@ -81,6 +81,7 @@ use state::{
 
 pub(crate) use state::{
     admin_worktree_access_denied, linked_worktree_access_denied, worktree_state,
+    worktree_state_without_status,
 };
 
 use std::collections::{BTreeSet, HashMap, HashSet};

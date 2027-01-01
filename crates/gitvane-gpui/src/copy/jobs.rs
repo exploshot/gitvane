@@ -23,7 +23,10 @@ pub fn elapsed_label(elapsed: Duration) -> String {
     let seconds_per_minute = SECONDS_PER_MINUTE.cast_unsigned();
     match seconds / seconds_per_minute {
         0 => format!("{seconds}s"),
-        minutes => format!("{minutes}m {:02}s", seconds % seconds_per_minute),
+        minutes if minutes < seconds_per_minute => {
+            format!("{minutes}m {:02}s", seconds % seconds_per_minute)
+        }
+        minutes => super::elapsed_hours(minutes / seconds_per_minute, minutes % seconds_per_minute),
     }
 }
 

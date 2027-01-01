@@ -1,5 +1,6 @@
 use crate::symbols;
 use std::collections::HashMap;
+use std::time::Duration;
 
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::flow::{
@@ -207,11 +208,7 @@ pub fn run_started_label(created_at_ms: i64, now_seconds: i64) -> String {
 }
 
 pub(super) fn elapsed_label(seconds: i64) -> String {
-    if seconds >= SECONDS_PER_MINUTE {
-        format!("{}{}", seconds / SECONDS_PER_MINUTE, copy::FLOW_RUN_DURATION_MINUTES)
-    } else {
-        format!("{seconds}{}", copy::COMMON_S)
-    }
+    copy::elapsed_label(Duration::from_secs(seconds.max(0).unsigned_abs()))
 }
 
 pub fn run_duration_label(execution: &FlowExecution, now_seconds: i64) -> String {

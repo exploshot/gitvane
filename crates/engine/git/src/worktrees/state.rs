@@ -413,6 +413,13 @@ pub(crate) fn worktree_state(
     worktree_state_with(repo, worktree, get_repository_status)
 }
 
+pub(crate) fn worktree_state_without_status(
+    repo: &Repository,
+    worktree: &GitWorktree,
+) -> Result<WorktreeState, Error> {
+    worktree_state_with(repo, worktree, |_| Ok(unavailable_status()))
+}
+
 pub(super) fn removal_state(
     repo: &Repository,
     worktree: &GitWorktree,

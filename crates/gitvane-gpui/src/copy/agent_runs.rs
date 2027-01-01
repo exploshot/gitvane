@@ -4,8 +4,21 @@ use crate::model::RunAccount;
 use crate::symbols::DOT_SEPARATOR;
 use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
+const GROUPED_FROM: u64 = 1_000;
+const MILLION: u64 = 1_000_000;
+
 pub fn agent_runs_tokens(tokens: u64) -> String {
-    super::agent_runs_token_count(tokens)
+    if tokens < GROUPED_FROM {
+        return super::agent_runs_token_count(tokens);
+    }
+    super::agent_runs_tokens_grouped(super::group_thousands(tokens))
+}
+
+pub fn agent_runs_tokens_short(tokens: u64) -> String {
+    if tokens < MILLION {
+        return agent_runs_tokens(tokens);
+    }
+    super::agent_runs_tokens_millions(super::decimal(tokens as f64 / MILLION as f64, 1))
 }
 
 pub fn agent_runs_cost_usd(micros: u64) -> String {
@@ -13,7 +26,8 @@ pub fn agent_runs_cost_usd(micros: u64) -> String {
     const MICROS_PER_CENT: u64 = 10_000;
     let dollars = micros / MICROS_PER_DOLLAR;
     let cents = (micros % MICROS_PER_DOLLAR) / MICROS_PER_CENT;
-    format!("${dollars}.{cents:02}")
+    let separator = super::FORMAT_DECIMAL_SEPARATOR.as_str();
+    format!("${dollars}{separator}{cents:02}")
 }
 
 pub fn agent_run_event(title: &str, state: &str) -> String {

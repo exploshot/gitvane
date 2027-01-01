@@ -366,6 +366,10 @@ fn built_in_tool_refused(cause: &AgentRunOutputInvalidCause) -> bool {
     )
 }
 
+pub(super) fn stop_unseen(run: &AgentRun) -> bool {
+    matches!(run.failure, Some(RunFailure::AppClosed | RunFailure::AppClosedLeftoversEnded))
+}
+
 pub fn failure_line(failure: &RunFailure) -> String {
     let label = match failure {
         RunFailure::Admission => copy::AGENT_RUN_FAILURE_ADMISSION,
@@ -630,6 +634,7 @@ pub enum AgentRunAction {
     LoadMoreHistory,
     OpenWorktree,
     OpenChanges,
+    ReadChangesAgain,
     OpenTerminal,
     WatchOutput,
     TakeOver,
@@ -1690,13 +1695,7 @@ impl AgentRunsModel {
     }
 
     pub fn note_rerun(&mut self, run_id: AgentRunId, earlier: AgentRunId) {
-        let closed = self.runs.iter().any(|run| {
-            run.run_id == earlier
-                && matches!(
-                    run.failure,
-                    Some(RunFailure::AppClosed | RunFailure::AppClosedLeftoversEnded)
-                )
-        });
+        let closed = self.runs.iter().any(|run| run.run_id == earlier && stop_unseen(run));
         if closed {
             self.earlier_runs.insert(run_id, earlier);
         }
@@ -2121,7 +2120,7 @@ impl AgentRunsModel {
     }
 
     pub fn duration_label(&self, now_seconds: i64) -> Option<String> {
-        let run = self.selected_run()?;
+        let run = self.selected_run().filter(|run| !stop_unseen(run))?;
         let end = match RunGroup::of(run.state) {
             RunGroup::Finished | RunGroup::NeedsYou => run.updated_at_ms / MILLIS_PER_SECOND,
             RunGroup::Active | RunGroup::Queued => now_seconds,

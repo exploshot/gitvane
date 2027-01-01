@@ -12,7 +12,7 @@ pub fn agent_usage_summary(
 ) -> String {
     let runs = Some(super::agent_usage_run_count(runs));
     let failed = (failed > 0).then(|| super::common_failed_2(failed));
-    [runs, tokens.map(super::agent_runs_tokens), cost, failed]
+    [runs, tokens.map(super::agent_runs_tokens_short), cost, failed]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()

@@ -9,6 +9,7 @@ agent-changes-worktree-gone = The copy of the run no longer exists.
 agent-changes-worktree-changed = The copy of the run was changed by something else.
 agent-changes-start-unknown = Where the run started is not known.
 agent-changes-not-read = The changes could not be read in time.
+agent-changes-read-again = Read again
 agent-changes-cannot-open = These changes cannot be opened.
 agent-changes-started-from = Started from
 agent-output-latest = Latest output

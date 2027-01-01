@@ -13,7 +13,7 @@ use crate::agent_snapshot::{
     MICROVM_MOUNT_NONCE_FILE, MICROVM_WORKTREE_GIT_DIRECTORY, STAGE_PENDING_PREFIX,
     is_staged_for_agent,
 };
-use crate::agent_worktrees::{AgentWorktreeIdentity, inspect_agent_worktree};
+use crate::agent_worktrees::{AgentWorktreeIdentity, verify_agent_worktree};
 use crate::diff::{tree_diff, workdir_diff_over};
 use crate::diff_stats::changed_files;
 use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
@@ -56,8 +56,8 @@ pub fn agent_worktree_changes(
             });
         }
     }
-    match inspect_agent_worktree(repo_path, identity) {
-        Ok(_) => {}
+    match verify_agent_worktree(repo_path, identity) {
+        Ok(()) => {}
         Err(error @ (Error::Git { .. } | Error::Repo { .. } | Error::WorkingFile { .. })) => {
             return Err(error);
         }

@@ -30,6 +30,7 @@ use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
     REMOVAL_STAGING_DIRECTORY, add_detached_agent_worktree, prune_agent_worktree_registration,
     remove_named_worktree, with_rollback, worktree_removal_status, worktree_state,
+    worktree_state_without_status,
 };
 
 const WORKTREE_NAME_PREFIX: &str = "gitvane-agent-";
@@ -688,6 +689,27 @@ pub fn inspect_agent_worktree_pinned(
     repo_path: &str,
     identity: &AgentWorktreeIdentity,
 ) -> Result<(AgentWorktreeInspection, File), Error> {
+    pinned_inspection(repo_path, identity, Contents::Read)
+}
+
+pub(crate) fn verify_agent_worktree(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+) -> Result<(), Error> {
+    pinned_inspection(repo_path, identity, Contents::Skipped).map(|_| ())
+}
+
+#[derive(Clone, Copy)]
+enum Contents {
+    Read,
+    Skipped,
+}
+
+fn pinned_inspection(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+    contents: Contents,
+) -> Result<(AgentWorktreeInspection, File), Error> {
     validate_repo_path(repo_path)?;
     let run_id = identity_run_id(identity)?;
     let repo = open_repository(repo_path)?;
@@ -725,7 +747,10 @@ pub fn inspect_agent_worktree_pinned(
     }
     read_marker(&repo, identity, run_id)?;
     let path_text = path.to_str().ok_or_else(invalid_request)?;
-    let state = worktree_state(&repo, &worktree)?;
+    let state = match contents {
+        Contents::Read => worktree_state(&repo, &worktree)?,
+        Contents::Skipped => worktree_state_without_status(&repo, &worktree)?,
+    };
     if state.worktree.prunable || state.worktree.unavailable_reason.is_some() {
         return Err(changed(run_id));
     }
@@ -744,8 +769,13 @@ pub fn inspect_agent_worktree_pinned(
     {
         return Err(changed(run_id));
     }
-    let ignored = worktree_ignored_path_count(&linked, false)?;
-    let dirty = !state.status.entries.is_empty() || ignored > 0;
+    let dirty = match contents {
+        Contents::Read => {
+            let ignored = worktree_ignored_path_count(&linked, false)?;
+            !state.status.entries.is_empty() || ignored > 0
+        }
+        Contents::Skipped => false,
+    };
     root.check(run_id)?;
     #[cfg(unix)]
     root.check_run_pin(run_id, &run_handle)?;

@@ -21,29 +21,30 @@ pub(super) struct FetchRemote {
     pub(super) path: PathBuf,
     pub(super) common: PathBuf,
     pub(super) remote: String,
+    pub(super) repository: String,
     pub(super) view: WeakEntity<RepositoryView>,
 }
 
 impl FetchRemote {
     pub(super) fn failed(self, error: &Error, cx: &mut App) {
-        let repository = copy::home_relative(&self.path);
+        let repository = &self.repository;
         match error {
             Error::AutomaticFetchAsks { question, .. } => self.ask(question, cx),
             Error::AutomaticFetchRefused { reason: AutomaticFetchRefusal::OnlyByHand, .. } => {}
             Error::AutomaticFetchRefused { .. } => self.messages.update(cx, |messages, cx| {
-                let summary = copy::automatic_fetch_refused(&repository, &self.remote);
+                let summary = copy::automatic_fetch_refused(repository, &self.remote);
                 let detail = Some(error.to_string());
                 messages.push_severity(MessageSeverity::Info, summary, detail, None, cx)
             }),
             _ => {
-                let (reason, hand_fetch_helps) = automatic_fetch_pause(error);
+                let pause = automatic_fetch_pause(error);
                 let summary = copy::automatic_fetch_paused(
-                    &repository,
+                    repository,
                     &self.remote,
-                    reason,
-                    hand_fetch_helps,
+                    pause.reason,
+                    pause.next_step,
                 );
-                let retry = hand_fetch_helps.then(|| self.fetch_now());
+                let retry = pause.hand_fetch_helps.then(|| self.fetch_now());
                 let detail = Some(error.to_string());
                 self.messages.update(cx, |messages, cx| {
                     let severity = MessageSeverity::Error;
@@ -70,7 +71,7 @@ impl FetchRemote {
         let answers = self
             .answer(copy::FETCH_AUTOMATICALLY.as_str(), allowed)
             .beside(self.answer(copy::FETCH_ONLY_BY_HAND.as_str(), AutomaticFetchChoice::ByHand));
-        let summary = copy::automatic_fetch_question(copy::home_relative(&self.path), &self.remote);
+        let summary = copy::automatic_fetch_question(&self.repository, &self.remote);
         let detail = copy::automatic_fetch_question_detail(question);
         let key = automatic_fetch_key(&self.common, &self.remote);
         self.messages.update(cx, |messages, cx| messages.ask(key, summary, detail, answers, cx));
@@ -118,6 +119,7 @@ impl RepositoryView {
             path: self.path.clone(),
             common: common.to_path_buf(),
             remote: remote.to_owned(),
+            repository: self.repository_label.to_string(),
         }
     }
 

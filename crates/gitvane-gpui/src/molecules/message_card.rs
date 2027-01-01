@@ -33,6 +33,7 @@ pub fn message_card(props: MessageCardProps) -> Div {
                     layout::flexible()
                         .font_weight(props.headline_weight)
                         .line_clamp(theme::MESSAGE_HEADLINE_MAX_LINES)
+                        .text_ellipsis()
                         .child(props.headline),
                 )
                 .children(props.header_extra)

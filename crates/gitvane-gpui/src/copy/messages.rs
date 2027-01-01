@@ -5,14 +5,9 @@ pub fn automatic_fetch_paused(
     repository: &str,
     remote: &str,
     reason: Option<&str>,
-    hand_fetch_helps: bool,
+    next_step: ::texts::Text,
 ) -> String {
     let reason = reason.map(|reason| format!(": {reason}")).into_iter().collect::<String>();
-    let next_step = if hand_fetch_helps {
-        super::MESSAGES_FETCH_BY_HAND
-    } else {
-        super::MESSAGES_CHECK_HOST_KEY
-    };
     super::messages_fetch_paused(repository, remote, reason, next_step)
 }
 

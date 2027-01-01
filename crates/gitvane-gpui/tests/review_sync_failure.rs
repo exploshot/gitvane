@@ -229,6 +229,17 @@ fn a_reason_is_its_own_text_and_foreign_text_stays_in_the_details() {
 }
 
 #[test]
+fn data_of_a_newer_version_is_named_instead_of_the_store_text() {
+    let mismatch = Error::Migration { version_found: 32, version_expected: 31 };
+    let error = Error::Store {
+        operation: "lease",
+        table: "lease_ledger".to_owned(),
+        detail: mismatch.to_string(),
+    };
+    assert_eq!(failure_note(&error), copy::REASON_NEWER_VERSION.as_str());
+}
+
+#[test]
 fn a_refused_guest_image_says_why_in_the_message_itself() {
     let denied = Error::GuestImageAccessDenied { accounts: "octocat".to_owned() };
     assert_eq!(failure_note(&denied), copy::GUEST_IMAGE_REFUSED.as_str());

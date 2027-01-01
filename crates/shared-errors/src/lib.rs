@@ -285,12 +285,15 @@ fn hook_output_display(stderr: &str) -> String {
     if stderr.is_empty() { String::new() } else { format!(": {stderr}") }
 }
 
+const NEWER_WRITER_GUIDANCE: &str =
+    "; if a newer GitVane or gv wrote this data, update this one before trying again";
+
+pub fn says_newer_writer(message: &str) -> bool {
+    message.ends_with(NEWER_WRITER_GUIDANCE)
+}
+
 fn schema_update_guidance(found: &u32, expected: &u32) -> &'static str {
-    if found > expected {
-        "; if a newer GitVane or gv wrote this data, update this one before trying again"
-    } else {
-        ""
-    }
+    if found > expected { NEWER_WRITER_GUIDANCE } else { "" }
 }
 
 pub(crate) fn held_by_other_version(holders: &str) -> String {

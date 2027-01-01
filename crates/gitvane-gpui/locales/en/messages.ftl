@@ -2,6 +2,7 @@ messages-title = Messages
 messages-empty = No messages
 toast-details = Technical details
 reason-in-details = GitVane could not do this. The technical details say why.
+reason-newer-version = A newer GitVane has opened this repository. Update this one to continue.
 open-sign-on-page = Open sign-on page
 open-work-folder-setting = Open setting
 guest-image-refused = GitHub's package store refused to hand out GitVane's guest image; try again later.

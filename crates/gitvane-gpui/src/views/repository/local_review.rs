@@ -1,3 +1,4 @@
+use crate::messages::plain_failure;
 use crate::messages::{MessageSeverity, push_severity};
 use crate::model::RepositoryKind;
 use crate::views::bind;
@@ -64,7 +65,7 @@ impl RepositoryView {
             None => copy::FETCH_AGE_UNAVAILABLE.to_owned(),
         };
         branch.fetch_hint = match data.fetch_status.failure() {
-            Some(error) => error.to_string(),
+            Some(error) => plain_failure(error.to_string()),
             None => match status
                 .and_then(|status| status.fetched_at)
                 .and_then(|at| at.checked_mul(MILLIS_PER_SECOND))
@@ -90,7 +91,7 @@ impl RepositoryView {
         branch.fetch_failed = state.is_some_and(|state| state.failures > 0);
         if let Some(error) = state.and_then(|state| state.last_error.as_deref()) {
             branch.fetch_hint.push('\n');
-            branch.fetch_hint.push_str(error);
+            branch.fetch_hint.push_str(&plain_failure(error.to_owned()));
         }
         Some(branch)
     }

@@ -18,7 +18,7 @@ use providers::feedback::FEEDBACK_PROVIDER;
 use shared_errors::{
     AgentRunError, AiHelpRefusal, CredentialStoreUnavailableReason, Error, GuestFetchFailure,
     InvalidRequestSite, MicroVmRefusal, PUSH_REJECTED_CODE, PreviewSourceUnavailableReason,
-    SSH_HOST_KEY_OPERATION, StderrTail,
+    SSH_HOST_KEY_OPERATION, StderrTail, says_newer_writer,
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
@@ -201,8 +201,16 @@ pub fn guest_image_refused(error: &Error) -> bool {
     )
 }
 
+pub fn plain_failure(message: String) -> String {
+    match says_newer_writer(&message) {
+        true => copy::REASON_NEWER_VERSION.to_owned(),
+        false => message,
+    }
+}
+
 pub fn failure_note(error: &Error) -> String {
     match root_cause(error) {
+        newer if says_newer_writer(&newer.to_string()) => copy::REASON_NEWER_VERSION.to_owned(),
         Error::GuestImageAccessDenied { .. }
         | Error::MicroVmRefused {
             reason:
@@ -297,6 +305,7 @@ fn root_cause(error: &Error) -> &Error {
 
 fn next_step_reason(error: &Error) -> Option<::texts::Text> {
     match error {
+        newer if says_newer_writer(&newer.to_string()) => Some(copy::REASON_NEWER_VERSION),
         Error::Git { operation, .. } if *operation == SSH_HOST_KEY_OPERATION => {
             Some(copy::REASON_HOST_KEY)
         }
@@ -307,13 +316,29 @@ fn next_step_reason(error: &Error) -> Option<::texts::Text> {
     }
 }
 
-pub(crate) fn automatic_fetch_pause(error: &Error) -> (Option<&'static str>, bool) {
+pub(crate) struct FetchPause {
+    pub reason: Option<&'static str>,
+    pub next_step: ::texts::Text,
+    pub hand_fetch_helps: bool,
+}
+
+pub(crate) fn automatic_fetch_pause(error: &Error) -> FetchPause {
+    let by_hand = |reason| FetchPause {
+        reason,
+        next_step: copy::MESSAGES_FETCH_BY_HAND,
+        hand_fetch_helps: true,
+    };
+    let only = |next_step| FetchPause { reason: None, next_step, hand_fetch_helps: false };
     match root_cause(error) {
-        Error::RemoteTransport { reason } => (Some(*reason), true),
+        newer if says_newer_writer(&newer.to_string()) => only(copy::REASON_NEWER_VERSION),
+        Error::RemoteTransport { reason } => by_hand(Some(*reason)),
         cause @ Error::Git { operation, .. } if *operation == SSH_HOST_KEY_OPERATION => {
-            (next_step_reason(cause).map(|text| text.as_str()), false)
+            FetchPause {
+                reason: next_step_reason(cause).map(|text| text.as_str()),
+                ..only(copy::MESSAGES_CHECK_HOST_KEY)
+            }
         }
-        cause => (next_step_reason(cause).map(|text| text.as_str()), true),
+        cause => by_hand(next_step_reason(cause).map(|text| text.as_str())),
     }
 }
 

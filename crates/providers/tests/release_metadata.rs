@@ -1,6 +1,9 @@
 use std::sync::Mutex;
 
-use providers::release::{GoEnv, ReleaseFuture, ReleaseRequest, ReleaseTransport, lookup_release};
+use providers::release::{
+    GoEnv, ReleaseFuture, ReleaseRequest, ReleaseTransport, lookup_installed_license,
+    lookup_release,
+};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
     DependencyIdentity, DependencyInsightSettings, Ecosystem, ReleaseAvailability,
@@ -724,4 +727,74 @@ async fn pypi_takes_the_licence_field_when_there_is_no_expression() {
         observed += 1;
     }
     assert_eq!(observed, 13);
+}
+
+#[tokio::test]
+async fn the_installed_version_licence_is_read_from_its_own_document() {
+    let python = serde_json::to_vec(&serde_json::json!({
+        "info": {"name": "demo", "version": "1.2.0", "license": "Apache-2.0"}
+    }))
+    .expect("payload");
+    let child = b"<project><parent><groupId>org.example</groupId>\
+        <artifactId>parent</artifactId><version>7</version></parent>\
+        <artifactId>demo</artifactId></project>";
+    let parent = b"<project><artifactId>parent</artifactId>\
+        <licenses><license><name>MIT</name></license></licenses></project>";
+    let hostile = b"<!DOCTYPE project [<!ENTITY a SYSTEM \"file:///etc/passwd\">]>\
+        <project><artifactId>demo</artifactId></project>";
+    let cases: [(Ecosystem, &str, Vec<&[u8]>, Option<&str>, &[&str]); 2] = [
+        (
+            Ecosystem::PyPi,
+            "demo",
+            vec![python.as_slice()],
+            Some("Apache-2.0"),
+            &["/pypi/demo/1.2.0/json"],
+        ),
+        (
+            Ecosystem::Maven,
+            "org.example:demo",
+            vec![child.as_slice(), parent.as_slice()],
+            Some("MIT"),
+            &[
+                "/maven2/org/example/demo/1.2.0/demo-1.2.0.pom",
+                "/maven2/org/example/parent/7/parent-7.pom",
+            ],
+        ),
+    ];
+    let identity = |ecosystem, name: &str| DependencyIdentity {
+        ecosystem,
+        name: name.to_owned(),
+        ..release_fixture(Ecosystem::Npm).0
+    };
+    let mut observed = 0;
+    for (ecosystem, name, documents, expected, paths) in cases {
+        let http = FakeHttp::response(StatusCode::OK, documents[0], HeaderMap::new(), None);
+        for document in &documents[1..] {
+            let next = FakeHttp::response(StatusCode::OK, document, HeaderMap::new(), None);
+            let queued = next.response.lock().expect("response").pop_front().expect("one");
+            http.response.lock().expect("response").push_back(queued);
+        }
+        let value = lookup_installed_license(
+            &online_settings(),
+            &identity(ecosystem, name),
+            "1.2.0",
+            &RegistryReleaseTransport::new(http.clone()),
+        )
+        .await
+        .expect("licence");
+        assert_eq!(value.license.as_deref(), expected);
+        let requests = http.requests.lock().expect("requests");
+        assert_eq!(requests.iter().map(|(url, _)| url.path()).collect::<Vec<_>>(), paths);
+        observed += 1;
+    }
+    assert_eq!(observed, 2);
+    let http = FakeHttp::response(StatusCode::OK, hostile, HeaderMap::new(), None);
+    let refused = lookup_installed_license(
+        &online_settings(),
+        &identity(Ecosystem::Maven, "org.example:demo"),
+        "1.2.0",
+        &RegistryReleaseTransport::new(http),
+    )
+    .await;
+    assert!(refused.is_err());
 }

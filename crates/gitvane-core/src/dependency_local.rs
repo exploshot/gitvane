@@ -19,10 +19,12 @@ use dependency_insights::revision;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use git_engine::RevisionBlobSource;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
-use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
 use shared_types::dependency_insights::{
     CONAN_LOCK, GO_WORK_FILE, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, VCPKG_CONFIGURATION,
     known_version, notice_blocks,
+};
+use shared_types::dependency_insights::{
+    INSTALLED_LICENSE_CACHE_KEY, RELEASE_CACHE_MAX_AGE_SECONDS,
 };
 use shared_types::{
     AdvisoryFreshness, AdvisoryIdentifier, AdvisoryProvenance, ConstraintKind,
@@ -927,28 +929,167 @@ fn fill_cached_licenses(
             let ecosystem = node.identity.ecosystem;
             let timed = (ecosystem == Ecosystem::Npm)
                 .then_some(shared_types::dependency_insights::NPM_RELEASE_TIMES_CACHE_KEY);
-            let listed = declared.get(&(&node.identity, node.resolved_version.as_str()));
-            for raw in listed.into_iter().flatten() {
-                for kind in [Some(ecosystem.name()), timed].into_iter().flatten() {
-                    match store::get_registry_release_cache(
-                        releases,
-                        &[kind, &node.identity.name, raw, &node.resolved_version],
-                        now,
-                        RELEASE_CACHE_MAX_AGE_SECONDS,
-                    ) {
-                        Ok(cached) => {
-                            let held = cached.and_then(|releases| releases.license);
-                            node.license = node.license.take().or(held);
-                        }
-                        Err(error) => {
-                            unread.get_or_insert(error);
-                        }
+            let (name, version) = (node.identity.name.as_str(), node.resolved_version.as_str());
+            let listed = declared.get(&(&node.identity, version));
+            let rows = listed.into_iter().flatten().flat_map(|raw| {
+                let kinds = [Some(ecosystem.name()), timed].into_iter().flatten();
+                kinds.map(move |kind| [kind, name, *raw, version])
+            });
+            for key in rows.chain([installed_license_key(&node.identity, version)]) {
+                let age = RELEASE_CACHE_MAX_AGE_SECONDS;
+                match store::get_registry_release_cache(releases, &key, now, age) {
+                    Ok(cached) => {
+                        let held = cached.and_then(|releases| releases.license);
+                        node.license = node.license.take().or(held);
+                    }
+                    Err(error) => {
+                        unread.get_or_insert(error);
                     }
                 }
             }
         }
     }
     Ok(unread)
+}
+
+fn installed_license_key<'a>(identity: &'a DependencyIdentity, version: &'a str) -> ReleaseKey<'a> {
+    [INSTALLED_LICENSE_CACHE_KEY, identity.ecosystem.name(), &identity.name, version]
+}
+
+fn names_installed_license(
+    settings: &DependencyInsightSettings,
+    identity: &DependencyIdentity,
+) -> bool {
+    online_scan_available(settings)
+        && matches!(identity.ecosystem, Ecosystem::PyPi | Ecosystem::Maven)
+        && identity.source == PackageSource::Registry
+        && identity.has_release_source()
+        && settings.enabled_ecosystems.contains(&identity.ecosystem)
+}
+
+async fn lookup_license(
+    settings: &DependencyInsightSettings,
+    identity: &DependencyIdentity,
+    version: &str,
+    cache: Option<&Engine>,
+    registry: &dyn providers::release::ReleaseTransport,
+) -> Result<Option<String>> {
+    if !names_installed_license(settings, identity) {
+        return Ok(None);
+    }
+    let now = u64::try_from(now_millis()? / 1000).map_err(|error| invalid(&error.to_string()))?;
+    let key = installed_license_key(identity, version);
+    if let Some(cache) = cache {
+        let age = RELEASE_CACHE_MAX_AGE_SECONDS;
+        if let Some(held) = store::get_registry_release_cache(&cache.snapshot()?, &key, now, age)? {
+            return Ok(held.license);
+        }
+    }
+    let found =
+        providers::release::lookup_installed_license(settings, identity, version, registry).await?;
+    if let Some(cache) = cache {
+        store::put_registry_release_cache(cache, &key, now, &found)?;
+    }
+    Ok(found.license)
+}
+
+fn changed_licenses(
+    settings: &DependencyInsightSettings,
+    base: &DependencyInventory,
+    head: &DependencyInventory,
+) -> HashSet<(DependencyIdentity, String)> {
+    fn held(node: &DependencyNode) -> (Ecosystem, &str, &str) {
+        (node.identity.ecosystem, &node.identity.name, &node.resolved_version)
+    }
+    let before: HashSet<_> = base.nodes.iter().map(held).collect();
+    let after: HashSet<_> = head.nodes.iter().map(held).collect();
+    let named: HashSet<_> = after.iter().map(|(ecosystem, name, _)| (*ecosystem, *name)).collect();
+    let added = head.nodes.iter().filter(|node| !before.contains(&held(node)));
+    let replaced = base.nodes.iter().filter(|node| {
+        !after.contains(&held(node))
+            && named.contains(&(node.identity.ecosystem, node.identity.name.as_str()))
+    });
+    added
+        .chain(replaced)
+        .filter(|node| node.license.is_none() && names_installed_license(settings, &node.identity))
+        .map(|node| (node.identity.clone(), node.resolved_version.clone()))
+        .take(MAX_ONLINE_SCAN_ROWS)
+        .collect()
+}
+
+async fn settle_license<'a>(
+    settings: &'a DependencyInsightSettings,
+    identity: DependencyIdentity,
+    version: String,
+    cache: &'a Engine,
+    registry: &'a dyn providers::release::ReleaseTransport,
+) -> (DependencyIdentity, String, Result<Option<String>>) {
+    let found = lookup_license(settings, &identity, &version, Some(cache), registry).await;
+    (identity, version, found)
+}
+
+async fn fill_changed_licenses(
+    settings: &DependencyInsightSettings,
+    cache: &Engine,
+    registry: &dyn providers::release::ReleaseTransport,
+    base: &mut DependencyInventory,
+    head: &mut DependencyInventory,
+) -> Option<Error> {
+    let mut queued = changed_licenses(settings, base, head).into_iter();
+    let mut running = FuturesUnordered::new();
+    let mut failure = None;
+    loop {
+        while running.len() < RELEASE_LOOKUP_CONCURRENCY {
+            let Some((identity, version)) = queued.next() else {
+                break;
+            };
+            running.push(settle_license(settings, identity, version, cache, registry));
+        }
+        let Some((identity, version, found)) = running.next().await else {
+            break;
+        };
+        match found {
+            Ok(license) => {
+                for node in base.nodes.iter_mut().chain(&mut head.nodes) {
+                    if node.identity == identity && node.resolved_version == version {
+                        node.license.clone_from(&license);
+                    }
+                }
+            }
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    failure
+}
+
+pub struct InstalledLicense {
+    pub license: String,
+    pub concern: Option<LicenseConcern>,
+}
+
+pub async fn installed_license<R, F>(
+    read: &R,
+    state: &Arc<store::SqlStore>,
+    cache: Option<&Engine>,
+    head: &str,
+    identity: &DependencyIdentity,
+    version: &str,
+    registry: &dyn providers::release::ReleaseTransport,
+) -> Result<Option<InstalledLicense>>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let settings = settings_blocking(state).await?;
+    let Some(license) = lookup_license(&settings, identity, version, cache, registry).await? else {
+        return Ok(None);
+    };
+    let documents = license_documents(read, head, is_license_source).await?;
+    let packages = std::iter::once((identity, version, Some(license.as_str())));
+    let concern = package_concerns(packages, &documents).0.pop().map(|known| known.concern);
+    Ok(Some(InstalledLicense { license, concern }))
 }
 
 async fn license_documents<R, F>(
@@ -1152,6 +1293,7 @@ pub async fn compare_inventories<R, F>(
     cache: Option<Arc<Engine>>,
     base: String,
     head: String,
+    registry: &dyn providers::release::ReleaseTransport,
 ) -> Result<DependencyCompareOutcome>
 where
     R: Fn(ReadOperation) -> F,
@@ -1173,6 +1315,7 @@ where
             withhold_unread(&mut base.direct, |row| &row.identity, &head.direct, &head.notices);
             let nodes = &mut base.inventory.nodes;
             withhold_unread(nodes, |node| &node.identity, &head.direct, &head.notices);
+            let mut unread = None;
             if let Some(cache) = cache.filter(|_| online_scan_available(&settings)) {
                 let sides = [
                     (&mut base.inventory, base.direct.as_slice()),
@@ -1181,6 +1324,8 @@ where
                 if let Some(error) = fill_cached_licenses(&cache.snapshot()?, sides)? {
                     tracing::warn!(%error, "cached licences skipped");
                 }
+                let (before, after) = (&mut base.inventory, &mut head.inventory);
+                unread = fill_changed_licenses(&settings, &cache, registry, before, after).await;
             }
             let incomplete = base.incomplete.or(head.incomplete);
             let mut diff = diff_inventories(
@@ -1189,6 +1334,7 @@ where
                 incomplete,
             )?;
             judge_licenses(read, &base.inventory, &head.inventory, &mut diff).await;
+            diff.licenses_unread = diff.licenses_unread.or(unread.map(|error| error.to_string()));
             Ok(DependencyCompareOutcome::Ready(Box::new(diff)))
         }
         (DependencyInventoryOutcome::Unavailable { reason }, _)

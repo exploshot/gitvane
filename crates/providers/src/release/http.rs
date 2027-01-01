@@ -25,6 +25,7 @@ const MAVEN_ORIGIN: &str = "https://repo.maven.apache.org";
 const GO_ESCAPE: char = '!';
 const GZIP_ENCODING: &str = "gzip";
 const MAX_REGISTRATION_PAGES: usize = 64;
+const MAX_POM_PARENTS: usize = 3;
 pub const RELEASE_USER_AGENT: &str =
     "GitVane/0.1 (desktop dependency release metadata; opt-in scan)";
 pub const MAX_RELEASE_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -113,25 +114,54 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
     async fn fetch(&self, request: &ReleaseRequest) -> Result<shared_types::ReleaseAvailability> {
         let ecosystem = request.ecosystem();
         let url = request_url(request)?;
-        let mut headers = HeaderMap::new();
-        headers.insert(USER_AGENT, HeaderValue::from_static(RELEASE_USER_AGENT));
-        headers.insert(
-            ACCEPT,
-            HeaderValue::from_static(match ecosystem {
-                Ecosystem::CratesIo
-                | Ecosystem::Go
-                | Ecosystem::Conan
-                | Ecosystem::Vcpkg
-                | Ecosystem::Other => TEXT_ACCEPT,
-                Ecosystem::Npm if request.include_release_times => JSON_ACCEPT,
-                Ecosystem::Npm => NPM_ACCEPT,
-                Ecosystem::NuGet | Ecosystem::PyPi => JSON_ACCEPT,
-                Ecosystem::Maven => XML_ACCEPT,
-            }),
-        );
+        let headers = request_headers(request);
         let bytes = self.document(ecosystem, url, headers.clone()).await?;
         let pages = self.follow_ups(request, &bytes, &headers).await?;
         super::payload::parse(request, &bytes, &pages)
+    }
+
+    async fn installed_license(
+        &self,
+        request: &ReleaseRequest,
+        version: &str,
+    ) -> Result<shared_types::ReleaseAvailability> {
+        let license = match request.ecosystem() {
+            Ecosystem::PyPi => {
+                let package = Ecosystem::PyPi.package_key(request.package().as_str());
+                let url = registry_url(request, &format!("/pypi/{package}/{version}/json"))?;
+                let bytes = self.document(Ecosystem::PyPi, url, request_headers(request)).await?;
+                super::payload::python_release_license(request, &bytes)?
+            }
+            Ecosystem::Maven => self.pom_license(request, version).await?,
+            Ecosystem::CratesIo
+            | Ecosystem::Npm
+            | Ecosystem::NuGet
+            | Ecosystem::Go
+            | Ecosystem::Conan
+            | Ecosystem::Vcpkg
+            | Ecosystem::Other => None,
+        };
+        Ok(shared_types::ReleaseAvailability { license, ..Default::default() })
+    }
+
+    async fn pom_license(&self, request: &ReleaseRequest, version: &str) -> Result<Option<String>> {
+        let mut coordinates = request.package().as_str().to_owned();
+        let mut version = version.to_owned();
+        for _ in 0..=MAX_POM_PARENTS {
+            let (group, artifact) = maven_coordinates(&coordinates)
+                .ok_or_else(|| failed(Ecosystem::Maven, NO_PACKAGE_PATH))?;
+            let folder = format!("/maven2/{}/{artifact}/{version}", group.replace('.', "/"));
+            let url = registry_url(request, &format!("{folder}/{artifact}-{version}.pom"))?;
+            let bytes = self.document(Ecosystem::Maven, url, request_headers(request)).await?;
+            match super::payload::pom(&bytes, artifact)? {
+                super::payload::Pom::Licensed(license) => return Ok(license),
+                super::payload::Pom::Inherits { coordinates: parent, version: parent_version } => {
+                    coordinates = parent;
+                    version = parent_version;
+                }
+            }
+        }
+        Ok(None)
     }
 
     async fn follow_ups(
@@ -206,6 +236,26 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
     }
 }
 
+fn request_headers(request: &ReleaseRequest) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(USER_AGENT, HeaderValue::from_static(RELEASE_USER_AGENT));
+    headers.insert(
+        ACCEPT,
+        HeaderValue::from_static(match request.ecosystem() {
+            Ecosystem::CratesIo
+            | Ecosystem::Go
+            | Ecosystem::Conan
+            | Ecosystem::Vcpkg
+            | Ecosystem::Other => TEXT_ACCEPT,
+            Ecosystem::Npm if request.include_release_times => JSON_ACCEPT,
+            Ecosystem::Npm => NPM_ACCEPT,
+            Ecosystem::NuGet | Ecosystem::PyPi => JSON_ACCEPT,
+            Ecosystem::Maven => XML_ACCEPT,
+        }),
+    );
+    headers
+}
+
 fn inflate(ecosystem: Ecosystem, bytes: &[u8]) -> Result<Vec<u8>> {
     let mut inflated = Vec::new();
     GzDecoder::new(bytes)
@@ -226,7 +276,10 @@ impl<H: ReleaseHttp> ReleaseTransport for RegistryReleaseTransport<H> {
         Box::pin(async move {
             let ecosystem = request.ecosystem();
             tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS), async {
-                let result = self.fetch(&request).await;
+                let result = match &request.license_of {
+                    Some(version) => self.installed_license(&request, version).await,
+                    None => self.fetch(&request).await,
+                };
                 if ecosystem == Ecosystem::Npm
                     && request.include_release_times
                     && result.as_ref().is_err_and(super::payload::over_limit)

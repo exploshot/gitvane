@@ -445,6 +445,30 @@ impl RepositoryView {
                 },
             );
         }
+        if let Some((generation, version)) = self.history_deps_mut().licence_wanted() {
+            let head = selection.head.clone();
+            let identity = selection.identity.clone();
+            let reading =
+                self.runtime.dependency_licence(self.path.clone(), head, identity, version);
+            self.spawn_single_flight(
+                LoadKind::DependencyLicence,
+                copy::JOB_LOADING_DEPENDENCY_LICENCE,
+                reading,
+                cx,
+                move |view, outcome, cx| {
+                    view.settle_dependency_load(
+                        outcome,
+                        copy::DEPENDENCY_DETAIL_FAILED,
+                        move |model, found| {
+                            model.apply_licence(generation, found);
+                            None
+                        },
+                        move |model| model.selection_current(generation),
+                        cx,
+                    )
+                },
+            );
+        }
         let origin_generation = selection.origin_generation;
         let finding =
             self.runtime.dependency_origin(self.path.clone(), selection.head, selection.identity);

@@ -42,6 +42,7 @@ blake3 = { workspace = true }
 regex = { workspace = true }
 openssl = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
+roxmltree = { workspace = true }
 graphql_client = { workspace = true }
 futures-util = { workspace = true }
 flate2 = { workspace = true }

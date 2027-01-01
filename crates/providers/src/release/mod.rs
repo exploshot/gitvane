@@ -29,6 +29,7 @@ pub struct ReleaseRequest {
     constraint: ReleaseConstraint,
     installed: Option<PackageVersion>,
     include_release_times: bool,
+    license_of: Option<String>,
 }
 
 impl ReleaseRequest {
@@ -68,6 +69,7 @@ impl ReleaseRequest {
             ecosystem: identity.ecosystem,
             package: TransmittablePackageName::try_from_identity(identity)?,
             include_release_times: false,
+            license_of: None,
         })
     }
 
@@ -114,6 +116,22 @@ pub async fn lookup_release(
     if request.installed.is_none() {
         return Ok(ReleaseAvailability::default());
     }
+    transport.lookup(request).await
+}
+
+pub async fn lookup_installed_license(
+    settings: &DependencyInsightSettings,
+    identity: &DependencyIdentity,
+    version: &str,
+    transport: &dyn ReleaseTransport,
+) -> Result<ReleaseAvailability> {
+    let mut request = ReleaseRequest::authorized(settings, identity, "", Some(version))?;
+    if !matches!(identity.ecosystem, Ecosystem::PyPi | Ecosystem::Maven)
+        || !payload::plain_segment(version)
+    {
+        return Ok(ReleaseAvailability::default());
+    }
+    request.license_of = Some(version.to_owned());
     transport.lookup(request).await
 }
 

@@ -8145,6 +8145,7 @@ dependencies = [
  "percent-encoding",
  "regex",
  "reqwest",
+ "roxmltree 0.21.2",
  "rustix",
  "security-framework 3.7.0",
  "semver",

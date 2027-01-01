@@ -15,8 +15,8 @@ use gitvane_core::dependency_config;
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
-    LoadedRows, MatchedInventory, ReleaseFetch, ReleaseStatus, is_dependency_source,
-    summarize_file,
+    InstalledLicense, LoadedRows, MatchedInventory, ReleaseFetch, ReleaseStatus,
+    is_dependency_source, summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{
@@ -3426,7 +3426,12 @@ impl DependencyInsightsModel {
             manifests.truncate(MANIFEST_PREVIEW_COUNT);
         }
         let held = facts.license(node);
-        let label = licence_label(held, facts.licence.as_ref());
+        let label = match (held, node.identity.ecosystem) {
+            (None, Ecosystem::Go | Ecosystem::Conan) => {
+                Some(copy::DEPENDENCY_LICENCE_NOT_NAMED.to_string())
+            }
+            _ => licence_label(held, facts.licence.as_ref()),
+        };
         Some(PackageFactsView {
             license: held
                 .filter(|_| label.is_none())
@@ -3565,6 +3570,29 @@ impl DependencyInsightsModel {
             OriginLoad::Found(origin) => Some(&origin.commit_oid),
             _ => None,
         }
+    }
+
+    pub fn selection_current(&self, generation: u64) -> bool {
+        self.inventory.selected.as_ref().is_some_and(|s| s.generation == generation)
+    }
+
+    pub fn licence_wanted(&self) -> Option<(u64, String)> {
+        let generation = self.inventory.selected.as_ref()?.generation;
+        let (node, facts) = self.selected_node()?;
+        (facts.license(node).is_none()
+            && matches!(node.identity.ecosystem, Ecosystem::PyPi | Ecosystem::Maven))
+        .then(|| (generation, node.resolved_version.clone()))
+    }
+
+    pub fn apply_licence(&mut self, generation: u64, found: Option<InstalledLicense>) {
+        let selected = self.inventory.selected.as_ref().filter(|s| s.generation == generation);
+        let Some((key, found)) = selected.map(|selected| selected.key).zip(found) else { return };
+        let InventoryLoad::Ready(data) = &mut self.inventory.load else { return };
+        if let Some(facts) = Arc::make_mut(&mut data.facts).get_mut(key) {
+            facts.fetched_license = Some(found.license);
+            facts.licence = found.concern;
+        }
+        data.refresh_risk();
     }
 
     pub fn selection_view(&self) -> Option<DependencyDetailView> {

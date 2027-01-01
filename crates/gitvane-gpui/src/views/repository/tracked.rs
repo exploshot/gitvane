@@ -37,6 +37,7 @@ pub(super) enum LoadKind {
     HistoryCheck,
     DependencyDetail,
     DependencyOrigin,
+    DependencyLicence,
     DependencyExplore(ExploreKind),
     PeriodDependencies,
     AiHelpOff,
@@ -182,6 +183,7 @@ impl RepositoryView {
             | LoadKind::HistoryCheck
             | LoadKind::DependencyDetail
             | LoadKind::DependencyOrigin
+            | LoadKind::DependencyLicence
             | LoadKind::DependencyExplore(_)
             | LoadKind::PeriodDependencies
             | LoadKind::AiHelpOff => {}

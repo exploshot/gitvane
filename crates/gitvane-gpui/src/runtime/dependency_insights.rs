@@ -235,7 +235,27 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move {
             let source = source?;
             let read = |operation| session.load(path.clone(), operation);
-            compare_inventories(&read, &source.store, &source.directory, cache, base, head).await
+            let (store, directory) = (&source.store, &source.directory);
+            let registry = RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?);
+            compare_inventories(&read, store, directory, cache, base, head, &registry).await
+        })
+    }
+
+    pub fn dependency_licence(
+        &self,
+        path: PathBuf,
+        head: String,
+        identity: DependencyIdentity,
+        version: String,
+    ) -> RuntimeFuture<Option<InstalledLicense>> {
+        let source = self.dependency_source();
+        let cache = self.cache_engine();
+        self.on_session_read(move |session| async move {
+            let read = |operation| session.load(path.clone(), operation);
+            let registry = RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?);
+            let store = source?.store;
+            let cache = cache.as_deref();
+            installed_license(&read, &store, cache, &head, &identity, &version, &registry).await
         })
     }
 

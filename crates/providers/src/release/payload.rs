@@ -16,6 +16,8 @@ pub const MAX_RELEASE_JSON_DEPTH: usize = 32;
 pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
 const FUTURE_RELEASE_TOLERANCE_SECONDS: i64 = 3_600;
 const MAX_RELEASE_RECORDS: usize = 20_000;
+const MAX_POM_BYTES: usize = 1024 * 1024;
+const MAX_POM_NODES: u32 = 100_000;
 const INVALID_NUGET_METADATA: &str = "invalid NuGet metadata";
 const INVALID_PYPI_METADATA: &str = "invalid PyPI metadata";
 const PYPI_NO_LICENSE: &str = "UNKNOWN";
@@ -123,6 +125,11 @@ struct CatalogEntry {
 struct PythonProject {
     info: PythonInfo,
     releases: BTreeMap<String, Vec<PythonFile>>,
+}
+
+#[derive(Deserialize)]
+struct PythonRelease {
+    info: PythonInfo,
 }
 
 #[derive(Deserialize)]
@@ -382,13 +389,9 @@ pub(super) fn parse(
             {
                 return Err(invalid(ecosystem, POPULATION_MISMATCH));
             }
-            let written = project.info.license.as_ref().and_then(serde_json::Value::as_str);
-            let written = written
-                .filter(|text| *text != PYPI_NO_LICENSE && license_within_cap(text))
-                .map(str::to_owned);
-            let classified = || classified_license(project.info.classifiers.as_deref()?);
-            if let Some(license) = project.info.license_expression.or(written).or_else(classified)
-                && let Some(version) = ecosystem.version(&project.info.version)
+            let version = ecosystem.version(&project.info.version);
+            if let Some(license) = python_license(project.info)
+                && let Some(version) = version
             {
                 licenses.insert(version, license);
             }
@@ -464,6 +467,84 @@ pub(super) fn parse(
         }
         None => Ok(ReleaseAvailability { state: ReleaseState::Known, ..Default::default() }),
     }
+}
+
+fn python_license(info: PythonInfo) -> Option<String> {
+    let written = info.license.as_ref().and_then(serde_json::Value::as_str);
+    let written = written
+        .filter(|text| *text != PYPI_NO_LICENSE && license_within_cap(text))
+        .map(str::to_owned);
+    let classified = || classified_license(info.classifiers.as_deref()?);
+    info.license_expression.or(written).or_else(classified)
+}
+
+pub(super) fn python_release_license(
+    request: &ReleaseRequest,
+    bytes: &[u8],
+) -> Result<Option<String>> {
+    let ecosystem = Ecosystem::PyPi;
+    let release: PythonRelease = bounded(ecosystem, bytes, INVALID_PYPI_METADATA)?;
+    if ecosystem.package_key(&release.info.name)
+        != ecosystem.package_key(request.package().as_str())
+        || ecosystem.version(&release.info.version) != request.installed
+    {
+        return Err(invalid(ecosystem, POPULATION_MISMATCH));
+    }
+    Ok(python_license(release.info).filter(|license| license_within_cap(license)))
+}
+
+pub(super) enum Pom {
+    Licensed(Option<String>),
+    Inherits { coordinates: String, version: String },
+}
+
+pub(super) fn pom(bytes: &[u8], artifact: &str) -> Result<Pom> {
+    let mismatch = || invalid(Ecosystem::Maven, INVALID_MAVEN_METADATA);
+    if bytes.len() > MAX_POM_BYTES {
+        return Err(mismatch());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| mismatch())?;
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: MAX_POM_NODES,
+        ..roxmltree::ParsingOptions::default()
+    };
+    let document = roxmltree::Document::parse_with_options(text.trim_start(), options)
+        .map_err(|_| mismatch())?;
+    let project = document.root_element();
+    if child_text(project, "artifactId") != Some(artifact) {
+        return Err(mismatch());
+    }
+    if let Some(licenses) = child(project, "licenses") {
+        let mut named = licenses.children().filter(|node| node.tag_name().name() == "license");
+        let only = named.next().filter(|_| named.next().is_none());
+        let name = only.and_then(|license| child_text(license, "name"));
+        return Ok(Pom::Licensed(name.filter(|name| license_within_cap(name)).map(str::to_owned)));
+    }
+    let Some(parent) = child(project, "parent") else { return Ok(Pom::Licensed(None)) };
+    let part = |tag| child_text(parent, tag).ok_or_else(mismatch);
+    let coordinates = format!("{}:{}", part("groupId")?, part("artifactId")?);
+    let version = part("version")?;
+    if maven_coordinates(&coordinates).is_none() || !plain_segment(version) {
+        return Err(mismatch());
+    }
+    Ok(Pom::Inherits { coordinates, version: version.to_owned() })
+}
+
+fn child<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    tag: &str,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    node.children().find(|child| child.is_element() && child.tag_name().name() == tag)
+}
+
+fn child_text<'a>(node: roxmltree::Node<'a, '_>, tag: &str) -> Option<&'a str> {
+    child(node, tag)?.text().map(str::trim)
+}
+
+pub(super) fn plain_segment(value: &str) -> bool {
+    !value.starts_with('.')
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-+!".contains(&byte))
 }
 
 fn classified_license(classifiers: &[String]) -> Option<String> {

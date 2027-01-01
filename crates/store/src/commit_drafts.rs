@@ -30,10 +30,10 @@ pub fn get_commit_draft(store: &SqlStore, worktree_path: &str) -> Result<Option<
     let Some(stash) = store.durable().get(&COMMIT_DRAFTS, &stash_key)? else {
         return Ok(commit);
     };
-    let mut draft = match commit {
-        Some(draft) => draft,
-        None => CommitDraft::default(),
-    };
+    let mut draft = CommitDraft::default();
+    if let Some(commit) = commit {
+        draft = commit;
+    }
     draft.stash_message = stash.value.summary;
     Ok(Some(draft))
 }

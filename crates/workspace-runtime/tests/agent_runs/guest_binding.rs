@@ -17,8 +17,8 @@ use agents::microvm::session::{
 };
 use agents::microvm::share::WorktreeShare;
 use agents::{
-    AccountPool, AccountPreference, ModelAccount, PoolAdmission, PoolPackage, RunTransition,
-    SystemAccountPoolClock,
+    AccountPool, AccountPreference, ModelAccount, PoolAdmission, PoolPackage,
+    RepositoryLeasePermit, RunTransition, SystemAccountPoolClock,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{MicroVmSessionId, Result};

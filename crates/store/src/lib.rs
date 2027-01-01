@@ -54,7 +54,9 @@ mod registry_release_cache;
 pub use branch_health_cache::{
     CachedBranch, get_branch_classification_cache, put_branch_classification_cache,
 };
-pub use registry_release_cache::{get_registry_release_cache, put_registry_release_cache};
+pub use registry_release_cache::{
+    get_registry_release_cache, put_registry_release_cache, read_saved_releases,
+};
 mod bounded_record_codec;
 mod cache_compaction;
 mod cache_engine;

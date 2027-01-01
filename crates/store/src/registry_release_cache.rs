@@ -1,59 +1,72 @@
-use redb::TableHandle;
 use serde::{Deserialize, Serialize};
-use shared_errors::Error;
+use shared_errors::Result;
 use shared_types::ReleaseAvailability;
+use std::path::Path;
 
-use crate::StoreHandle;
-use crate::cache_retention::{REGISTRY_RELEASE_CACHE_KIND, commit_entry, digest_key, read_entry};
-use crate::error::store_err;
-use crate::schema::REGISTRY_RELEASE_CACHE_TABLE;
+use crate::cache_engine::{RebuildableEngine, cache_engine_path, with_existing_engine};
+use crate::engine::{Engine, REGISTRY_RELEASES, RecordKey, Snapshot};
 
-const CACHE_SCOPE: &[u8] = b"registry_release_cache";
-const CACHE_FORMAT_VERSION: u32 = 4;
+const RELEASE_BUDGET: usize = 5000;
+const EVICTION_STEP: usize = RELEASE_BUDGET / 10;
 
 #[derive(Serialize, Deserialize)]
-struct CachedReleases {
+pub(crate) struct CachedReleases {
     fetched_at_unix: u64,
     releases: ReleaseAvailability,
 }
 
-fn cache_key(parts: &[&str]) -> Vec<u8> {
-    digest_key(CACHE_FORMAT_VERSION, parts)
+fn record(key_parts: &[&str]) -> RecordKey {
+    key_parts.iter().fold(RecordKey::new(), |key, part| key.text(part))
+}
+
+pub fn read_saved_releases<T>(
+    app_data_dir: &Path,
+    read: impl FnOnce(&Snapshot) -> Result<T>,
+) -> Result<Option<T>> {
+    if !cache_engine_path(app_data_dir).is_file() {
+        return Ok(None);
+    }
+    with_existing_engine(app_data_dir, RebuildableEngine::Cache, |engine| read(&engine.snapshot()?))
+        .map(Some)
 }
 
 pub fn get_registry_release_cache(
-    database: &StoreHandle,
+    snapshot: &Snapshot,
     key_parts: &[&str],
     now_unix: u64,
     max_age_seconds: u64,
-) -> Result<Option<ReleaseAvailability>, Error> {
-    let table_name = REGISTRY_RELEASE_CACHE_TABLE.name();
-    let cached =
-        read_entry(database, REGISTRY_RELEASE_CACHE_TABLE, &cache_key(key_parts), |value| {
-            serde_json::from_slice::<CachedReleases>(value).map_err(store_err("decode", table_name))
-        })?;
-    Ok(cached
+) -> Result<Option<ReleaseAvailability>> {
+    Ok(snapshot
+        .get(&REGISTRY_RELEASES, &record(key_parts))?
+        .map(|found| found.value)
         .filter(|cached| now_unix.saturating_sub(cached.fetched_at_unix) <= max_age_seconds)
         .map(|cached| cached.releases))
 }
 
 pub fn put_registry_release_cache(
-    database: &StoreHandle,
+    engine: &Engine,
     key_parts: &[&str],
     now_unix: u64,
     releases: &ReleaseAvailability,
-) -> Result<(), Error> {
-    let value = serde_json::to_vec(&CachedReleases {
-        fetched_at_unix: now_unix,
-        releases: releases.clone(),
+) -> Result<()> {
+    let written = record(key_parts);
+    let held = CachedReleases { fetched_at_unix: now_unix, releases: releases.clone() };
+    engine.update(|snapshot, writes| {
+        writes.put(&REGISTRY_RELEASES, &written, &held)?;
+        let mut others = snapshot.keys_in_prefix(&REGISTRY_RELEASES, &RecordKey::new())?;
+        others.retain(|key| key != &written);
+        if others.len() < RELEASE_BUDGET {
+            return Ok(());
+        }
+        let mut ranked = Vec::with_capacity(others.len());
+        for key in others {
+            let saved = snapshot.get(&REGISTRY_RELEASES, &key)?;
+            ranked.push((saved.map(|found| found.value.fetched_at_unix), key));
+        }
+        ranked.sort_by_key(|(saved, _)| *saved);
+        for (_, key) in ranked.into_iter().take(EVICTION_STEP) {
+            writes.delete(&REGISTRY_RELEASES, &key)?;
+        }
+        Ok(())
     })
-    .map_err(store_err("encode", REGISTRY_RELEASE_CACHE_TABLE.name()))?;
-    commit_entry(
-        database,
-        REGISTRY_RELEASE_CACHE_TABLE,
-        REGISTRY_RELEASE_CACHE_KIND,
-        CACHE_SCOPE,
-        &cache_key(key_parts),
-        &value,
-    )
 }

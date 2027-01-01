@@ -36,6 +36,7 @@ use shared_types::{
     LicenseConcern, PackageLicenseConcern, PackageSource, ReleaseAvailability, ReleaseState,
     ResolutionState, ResolvedVersion, WorkingFileRead, WorkingFileUnavailable,
 };
+use store::engine::{Engine, Snapshot};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
     UNREADABLE_DEPENDENCY_DOCUMENT, fetch_dependency_inventory, fetch_dependency_tree,
@@ -905,40 +906,43 @@ where
 }
 
 fn fill_cached_licenses(
-    cache: &store::StoreHandle,
-    inventory: &mut DependencyInventory,
-    direct: &[DependencyInsight],
+    releases: &Snapshot,
+    sides: [(&mut DependencyInventory, &[DependencyInsight]); 2],
 ) -> Result<Option<Error>> {
     let mut unread = None;
     let now = u64::try_from(now_millis()? / 1000).map_err(|error| invalid(&error.to_string()))?;
-    let transitive = transitive_rows(&inventory.nodes)?;
-    let unlicensed = inventory
-        .nodes
-        .iter_mut()
-        .filter(|node| node.license.is_none() && node.identity.source == PackageSource::Registry);
-    for node in unlicensed {
-        let listed = direct.iter().chain(&transitive).filter(|row| {
-            let version = row.resolved.as_ref().map(|resolved| &resolved.version);
-            row.identity == node.identity && version == Some(&node.resolved_version)
+    for (inventory, direct) in sides {
+        let transitive = transitive_rows(&inventory.nodes)?;
+        let mut declared: HashMap<(&DependencyIdentity, &str), Vec<&str>> = HashMap::new();
+        for row in direct.iter().chain(&transitive) {
+            if let Some(resolved) = &row.resolved {
+                let listed = declared.entry((&row.identity, resolved.version.as_str()));
+                listed.or_default().push(&row.declared.raw);
+            }
+        }
+        let unlicensed = inventory.nodes.iter_mut().filter(|node| {
+            node.license.is_none() && node.identity.source == PackageSource::Registry
         });
-        let ecosystem = node.identity.ecosystem;
-        let timed = (ecosystem == Ecosystem::Npm)
-            .then_some(shared_types::dependency_insights::NPM_RELEASE_TIMES_CACHE_KEY);
-        for row in listed {
-            for kind in [Some(ecosystem.name()), timed].into_iter().flatten() {
-                let key = [kind, &node.identity.name, &row.declared.raw, &node.resolved_version];
-                match store::get_registry_release_cache(
-                    cache,
-                    &key,
-                    now,
-                    RELEASE_CACHE_MAX_AGE_SECONDS,
-                ) {
-                    Ok(cached) => {
-                        let held = cached.and_then(|releases| releases.license);
-                        node.license = node.license.take().or(held);
-                    }
-                    Err(error) => {
-                        unread.get_or_insert(error);
+        for node in unlicensed {
+            let ecosystem = node.identity.ecosystem;
+            let timed = (ecosystem == Ecosystem::Npm)
+                .then_some(shared_types::dependency_insights::NPM_RELEASE_TIMES_CACHE_KEY);
+            let listed = declared.get(&(&node.identity, node.resolved_version.as_str()));
+            for raw in listed.into_iter().flatten() {
+                for kind in [Some(ecosystem.name()), timed].into_iter().flatten() {
+                    match store::get_registry_release_cache(
+                        releases,
+                        &[kind, &node.identity.name, raw, &node.resolved_version],
+                        now,
+                        RELEASE_CACHE_MAX_AGE_SECONDS,
+                    ) {
+                        Ok(cached) => {
+                            let held = cached.and_then(|releases| releases.license);
+                            node.license = node.license.take().or(held);
+                        }
+                        Err(error) => {
+                            unread.get_or_insert(error);
+                        }
                     }
                 }
             }
@@ -1145,7 +1149,7 @@ pub async fn compare_inventories<R, F>(
     read: &R,
     state: &Arc<store::SqlStore>,
     directory: &Path,
-    cache: Option<Arc<store::StoreHandle>>,
+    cache: Option<Arc<Engine>>,
     base: String,
     head: String,
 ) -> Result<DependencyCompareOutcome>
@@ -1170,9 +1174,11 @@ where
             let nodes = &mut base.inventory.nodes;
             withhold_unread(nodes, |node| &node.identity, &head.direct, &head.notices);
             if let Some(cache) = cache.filter(|_| online_scan_available(&settings)) {
-                let before = fill_cached_licenses(&cache, &mut base.inventory, &base.direct)?;
-                let after = fill_cached_licenses(&cache, &mut head.inventory, &head.direct)?;
-                if let Some(error) = before.or(after) {
+                let sides = [
+                    (&mut base.inventory, base.direct.as_slice()),
+                    (&mut head.inventory, head.direct.as_slice()),
+                ];
+                if let Some(error) = fill_cached_licenses(&cache.snapshot()?, sides)? {
                     tracing::warn!(%error, "cached licences skipped");
                 }
             }
@@ -1339,12 +1345,26 @@ where
     };
     let nodes = &mut base_inventory.nodes;
     withhold_unread(nodes, |node| &node.identity, &routed.head, &routed.notices);
+    let mut unread = None;
+    if online_scan_available(settings) {
+        let sides = [
+            (&mut base_inventory, routed.base.as_slice()),
+            (&mut routed.inventory, routed.head.as_slice()),
+        ];
+        let filled =
+            store::read_saved_releases(directory, |releases| fill_cached_licenses(releases, sides));
+        unread = match filled {
+            Ok(unread) => unread.flatten(),
+            Err(error) => Some(error),
+        };
+    }
     let mut diff = diff_inventories(
         (&base_inventory, &routed.base),
         (&routed.inventory, &routed.head),
         routed.incomplete,
     )?;
     judge_licenses(read, &base_inventory, &routed.inventory, &mut diff).await;
+    diff.licenses_unread = diff.licenses_unread.or(unread.map(|error| error.to_string()));
     routed.notices.retain(|notice| notice.skipped_file().is_some());
     Ok((diff, routed.notices))
 }
@@ -1681,7 +1701,7 @@ async fn settle_release<'a>(
 pub async fn fetch_release_rows<F, Fut, C, E>(
     inventory: &[DependencyInsight],
     policies: &DependencyPolicyState,
-    cache: &store::StoreHandle,
+    cache: Option<&Engine>,
     lookup: ReleaseLookup<'_>,
     load_settings: F,
     checkpoint: C,
@@ -1740,20 +1760,25 @@ where
     };
     let mut settled: BTreeMap<ReleaseKey<'_>, Result<ReleaseAvailability>> = BTreeMap::new();
     let mut missing: BTreeMap<ReleaseKey<'_>, &DependencyInsight> = BTreeMap::new();
-    for &(row, resolved) in &candidates {
-        checkpoint()?;
-        let key = release_key(row, resolved, policies);
-        if settled.contains_key(&key) || missing.contains_key(&key) {
-            continue;
-        }
-        let cached =
-            store::get_registry_release_cache(cache, &key, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
-        match cached {
-            Some(availability) => {
-                settled.insert(key, Ok(availability));
+    {
+        let held = cache.map(Engine::snapshot).transpose()?;
+        for &(row, resolved) in &candidates {
+            checkpoint()?;
+            let key = release_key(row, resolved, policies);
+            if settled.contains_key(&key) || missing.contains_key(&key) {
+                continue;
             }
-            None => {
-                missing.insert(key, row);
+            let cached = held.as_ref().map(|releases| {
+                let age = RELEASE_CACHE_MAX_AGE_SECONDS;
+                store::get_registry_release_cache(releases, &key, now, age)
+            });
+            match cached.transpose()?.flatten() {
+                Some(availability) => {
+                    settled.insert(key, Ok(availability));
+                }
+                None => {
+                    missing.insert(key, row);
+                }
             }
         }
     }
@@ -1778,7 +1803,7 @@ where
             let Some((key, looked_up)) = running.next().await else {
                 break;
             };
-            if let Ok(availability) = &looked_up {
+            if let (Some(cache), Ok(availability)) = (cache, &looked_up) {
                 store::put_registry_release_cache(cache, &key, now, availability)?;
             }
             settled.insert(key, looked_up);

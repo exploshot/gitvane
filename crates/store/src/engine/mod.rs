@@ -52,7 +52,7 @@ use shared_errors::Error;
 use tokio::sync::watch;
 
 pub(crate) use self::format::format_marker_path;
-pub(crate) use self::registry::{ISSUE_MARKS, JIRA_PROGRESS, JIRA_QUEUE};
+pub(crate) use self::registry::{ISSUE_MARKS, JIRA_PROGRESS, JIRA_QUEUE, REGISTRY_RELEASES};
 pub(crate) use self::resilient::ResilientEngine;
 pub(crate) use self::shared::open_shared;
 pub use self::{

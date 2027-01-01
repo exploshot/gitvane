@@ -165,13 +165,13 @@ impl RepositoryRuntime {
         let common = self.common_directory(path);
         let session = Arc::clone(&self.session);
         let path = path.to_path_buf();
-        self.on_providers(move |providers| async move {
+        let cache = self.cache_engine();
+        run_on(&self.handle, async move {
             let source = source?;
             let common = common?;
-            if providers.is_err() && matches!(source_of_releases, ReleaseSource::Cache) {
+            if cache.is_none() && matches!(source_of_releases, ReleaseSource::Cache) {
                 return Ok(ReleaseFetch::Offline);
             }
-            let cache = providers?.cache;
             let transport = match source_of_releases {
                 ReleaseSource::Cache => None,
                 ReleaseSource::Registry => {
@@ -191,7 +191,7 @@ impl RepositoryRuntime {
             let mut fetch = fetch_release_rows(
                 &direct,
                 &policies,
-                &cache,
+                cache.as_deref(),
                 lookup,
                 || {
                     let store = Arc::clone(&store);
@@ -231,7 +231,7 @@ impl RepositoryRuntime {
         head: String,
     ) -> RuntimeFuture<DependencyCompareOutcome> {
         let source = self.dependency_source();
-        let cache = self.providers.as_ref().map(|providers| Arc::clone(&providers.cache));
+        let cache = self.cache_engine();
         self.on_session(move |session| async move {
             let source = source?;
             let read = |operation| session.load(path.clone(), operation);

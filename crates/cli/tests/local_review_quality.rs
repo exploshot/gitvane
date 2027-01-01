@@ -1080,6 +1080,37 @@ fn dependency_fixture() -> (common::Fixture, std::path::PathBuf, String, String)
 }
 
 #[test]
+fn dependency_diff_reads_the_licences_the_running_app_holds() {
+    let (fixture, data, base, head) = dependency_fixture();
+    let settings_store = store::open_peer_sql_store(&data).expect("settings store");
+    let mut online = shared_types::AppSettings::default();
+    online.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Online;
+    store::put_app_settings(&settings_store, &online).expect("store online mode");
+    drop(settings_store);
+    let app_cache = store::open_cache_engine(&data).expect("app cache");
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs();
+    for (declared, version, license) in [("0.2", "0.2.0", "MIT"), ("0.3", "0.3.0", "GPL-3.0-only")]
+    {
+        let releases = shared_types::ReleaseAvailability {
+            license: Some(license.to_owned()),
+            ..shared_types::ReleaseAvailability::default()
+        };
+        let ecosystem = shared_types::Ecosystem::CratesIo.name();
+        let key = [ecosystem, "unicode-width", declared, version];
+        store::put_registry_release_cache(&app_cache, &key, now, &releases).expect("held release");
+    }
+    let (code, compared) = json_command(
+        &fixture.path,
+        &data,
+        &["dependency", "diff", "--base", &base, "--head", &head],
+    );
+    assert_eq!(code, 0, "{compared}");
+    let license = &compared["result"]["data"]["licenses"][0]["license"];
+    assert_eq!(license["before"], "MIT", "{compared}");
+    assert_eq!(license["after"], "GPL-3.0-only", "{compared}");
+}
+
+#[test]
 fn dependency_tree_why_locate_usages_and_bump_answer_with_checked_facts() {
     let (fixture, data, base, _) = dependency_fixture();
     common::commit_file(&fixture, "src/lib.rs", "use unicode_width::UnicodeWidthStr;\n");

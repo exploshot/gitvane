@@ -2190,7 +2190,6 @@ fn dispatch_read(
                 &identity,
                 &target,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
-                services.graph_cache.as_deref().map(GraphCacheService::database),
                 &DEPENDENCY_INDEX,
             )?;
             validated(

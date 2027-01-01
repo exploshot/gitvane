@@ -3,7 +3,7 @@ mod forest;
 use crate::symbols;
 use forest::ForestState;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering as Compare;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -290,6 +290,25 @@ struct InventoryShape {
     key: ShapeKey,
     facets: Vec<FacetGroupView>,
     lines: Vec<Line>,
+}
+
+type ShapeMemo = RefCell<Option<Arc<InventoryShape>>>;
+
+fn memoized(
+    memo: Option<&ShapeMemo>,
+    key: ShapeKey,
+    build: impl FnOnce(&ShapeKey) -> (Vec<FacetGroupView>, Vec<Line>),
+) -> Arc<InventoryShape> {
+    let held = memo.and_then(|memo| memo.borrow().clone());
+    if let Some(shape) = held.filter(|shape| shape.key == key) {
+        return shape;
+    }
+    let (facets, lines) = build(&key);
+    let shape = Arc::new(InventoryShape { key, facets, lines });
+    if let Some(memo) = memo {
+        memo.replace(Some(Arc::clone(&shape)));
+    }
+    shape
 }
 
 pub(super) fn compare_optional_versions(left: Option<&str>, right: Option<&str>) -> Compare {
@@ -1547,7 +1566,9 @@ struct InventoryData {
     releases_checked_millis: Option<i64>,
     releases_unchecked: usize,
     advisory_npm_packages: BTreeSet<String>,
-    shape: RefCell<Option<Arc<InventoryShape>>>,
+    shape: ShapeMemo,
+    compared: ShapeMemo,
+    menu_node: Cell<Option<(usize, Option<usize>)>>,
     loaded: LoadedRows,
     transitive: Vec<DependencyInsight>,
     risk: BTreeMap<NeedGroup, usize>,
@@ -1589,6 +1610,17 @@ impl InventoryData {
         let node = self.nodes.get(key).ok_or_else(invalid)?;
         let facts = self.facts.get(key).ok_or_else(invalid)?;
         facts.node_state(node, version).map_err(|_| invalid())
+    }
+
+    fn head_index(&self, delta: &DependencyDelta) -> Option<usize> {
+        self.nodes.iter().position(|node| {
+            node.identity == delta.identity
+                && delta.to.as_deref() == Some(node.resolved_version.as_str())
+        })
+    }
+
+    fn node_at(&self, key: usize) -> Option<(&DependencyNode, &NodeFacts)> {
+        Some((self.nodes.get(key)?, self.facts.get(key)?))
     }
 
     fn refresh_risk(&mut self) {
@@ -1698,12 +1730,14 @@ impl InventoryData {
 
     fn forget_release_statuses(&mut self) {
         self.shape.take();
+        self.compared.take();
         Arc::make_mut(&mut self.facts).iter_mut().for_each(NodeFacts::forget_release_status);
         self.refresh_risk();
     }
 
     fn apply_releases(&mut self, fetch: ReleaseFetch) {
         self.shape.take();
+        self.compared.take();
         match fetch {
             ReleaseFetch::Offline => self.releases_offline = true,
             ReleaseFetch::Fetched(fetched) => {
@@ -2458,10 +2492,20 @@ impl DependencyInsightsModel {
 
     fn head_node(&self, delta: &DependencyDelta) -> Option<(&DependencyNode, &NodeFacts)> {
         let data = self.inventory.data()?;
-        data.nodes.iter().zip(data.facts.iter()).find(|(node, _)| {
-            node.identity == delta.identity
-                && delta.to.as_deref() == Some(node.resolved_version.as_str())
-        })
+        data.node_at(data.head_index(delta)?)
+    }
+
+    fn menu_node(&self, result: &CompareResult) -> Option<(&DependencyNode, &NodeFacts)> {
+        let (data, key) = (self.inventory.data()?, self.inventory.menu?);
+        let found = match data.menu_node.get() {
+            Some((held, found)) if held == key => found,
+            _ => {
+                let found = data.head_index(&result.deltas.get(key)?.delta);
+                data.menu_node.set(Some((key, found)));
+                found
+            }
+        };
+        data.node_at(found?)
     }
 
     fn policy_node(&self) -> Option<(&DependencyNode, &NodeFacts)> {
@@ -2472,8 +2516,7 @@ impl DependencyInsightsModel {
     }
 
     fn offer_delta_policies(&self, result: &CompareResult, lines: &mut [DependencyLineView]) {
-        let entry = self.inventory.menu.and_then(|key| result.deltas.get(key));
-        let Some((node, facts)) = entry.and_then(|entry| self.head_node(&entry.delta)) else {
+        let Some((node, facts)) = self.menu_node(result) else {
             return;
         };
         for line in lines {
@@ -2493,17 +2536,20 @@ impl DependencyInsightsModel {
         self.inventory.compare_selected = key;
     }
 
-    fn compare_lines(&self) -> Option<Vec<Line>> {
-        let result = self.inventory.result()?;
-        let (query, manifests) = (self.inventory.normalised_query(), result.manifests());
-        let profile = |identity: &DependencyIdentity| head_profile(&self.inventory.load, identity);
-        let filter = DeltaFilter {
-            profile: &profile,
-            selected: &self.inventory.facets,
-            query: &query,
-            manifests: &manifests,
-        };
-        Some(self.delta_lines(result, &filter))
+    fn compared_shape(&self, result: &CompareResult) -> Arc<InventoryShape> {
+        let memo = self.inventory.data().map(|data| &data.compared);
+        memoized(memo, self.shape_key(), |key| {
+            let manifests = result.manifests();
+            let profile =
+                |identity: &DependencyIdentity| head_profile(&self.inventory.load, identity);
+            let filter = DeltaFilter {
+                profile: &profile,
+                selected: &self.inventory.facets,
+                query: &key.query,
+                manifests: &manifests,
+            };
+            (filter.groups(&result.deltas), self.delta_lines(result, &filter))
+        })
     }
 
     fn delta_lines(&self, result: &CompareResult, filter: &DeltaFilter) -> Vec<Line> {
@@ -2524,7 +2570,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn step_delta(&mut self, step: DependencyStep) -> Option<usize> {
-        let rows = row_positions(&self.compare_lines()?);
+        let rows = row_positions(&self.compared_shape(self.inventory.result()?).lines);
         let current = self
             .inventory
             .compare_selected
@@ -2712,27 +2758,29 @@ impl DependencyInsightsModel {
         Some(row_positions(&shape.lines))
     }
 
-    fn shape(&self, data: &InventoryData) -> Arc<InventoryShape> {
+    fn shape_key(&self) -> ShapeKey {
         let state = &self.inventory;
-        let key = ShapeKey {
+        ShapeKey {
             facets: state.facets.clone(),
             query: state.normalised_query(),
             sort: state.sort,
             flat: state.flat,
             toggles: state.group_toggles.clone(),
-        };
-        if let Some(shape) = data.shape.borrow().as_ref().filter(|shape| shape.key == key) {
-            return Arc::clone(shape);
         }
-        let filter =
-            FacetFilter { selected: &state.facets, query: &key.query, manifests: &data.manifests };
-        let (facets, lines) = (
-            filter.groups(&data.nodes, &data.facts, &data.packages),
-            self.lines_from(data, &filter),
-        );
-        let shape = Arc::new(InventoryShape { key, facets, lines });
-        data.shape.replace(Some(Arc::clone(&shape)));
-        shape
+    }
+
+    fn shape(&self, data: &InventoryData) -> Arc<InventoryShape> {
+        memoized(Some(&data.shape), self.shape_key(), |key| {
+            let filter = FacetFilter {
+                selected: &self.inventory.facets,
+                query: &key.query,
+                manifests: &data.manifests,
+            };
+            (
+                filter.groups(&data.nodes, &data.facts, &data.packages),
+                self.lines_from(data, &filter),
+            )
+        })
     }
 
     fn lines_from(&self, data: &InventoryData, filter: &FacetFilter) -> Vec<Line> {
@@ -3044,6 +3092,8 @@ impl DependencyInsightsModel {
                     releases_checked_millis: None,
                     releases_unchecked: 0,
                     shape: RefCell::default(),
+                    compared: RefCell::default(),
+                    menu_node: Cell::default(),
                     loaded,
                     transitive,
                     risk: BTreeMap::new(),
@@ -3158,9 +3208,15 @@ impl DependencyInsightsModel {
         };
         let state = &mut self.inventory;
         if settle(&state.compares, generation, &mut state.compare_load, load) {
+            if let Some(data) = self.inventory.data() {
+                data.compared.take();
+                data.menu_node.set(None);
+            }
             self.inventory.compare_selected = self
-                .compare_lines()
-                .and_then(|lines| row_positions(&lines).first().map(|&(_, key)| key));
+                .inventory
+                .result()
+                .map(|result| self.compared_shape(result))
+                .and_then(|shape| row_positions(&shape.lines).first().map(|&(_, key)| key));
         }
     }
 
@@ -3631,9 +3687,10 @@ impl DependencyInsightsModel {
     pub fn line_source(
         &self,
     ) -> impl Fn(&Self, usize) -> Option<DependencyLineView> + 'static + use<> {
-        let compared = self.compare_lines().filter(|_| self.inventory.compare);
+        let compared = self.inventory.result().filter(|_| self.inventory.compare);
+        let compared = compared.map(|result| self.compared_shape(result));
         move |model: &Self, index: usize| match &compared {
-            Some(lines) => model.compared_line(*lines.get(index)?),
+            Some(shape) => model.compared_line(*shape.lines.get(index)?),
             None => model.inventory_line(index),
         }
     }
@@ -3695,16 +3752,16 @@ impl DependencyInsightsModel {
                     query,
                     manifests: &manifests,
                 };
-                view.facets = filter.groups(&result.deltas);
+                let shape = self.compared_shape(result);
+                view.facets = shape.facets.clone();
                 if let InventoryLoad::Ready(data) = &state.load {
                     data.blank_unknown_counts(view, state);
                 }
                 view.packages = result.deltas.len();
-                let lines = self.delta_lines(result, &filter);
                 let header = |group, count, collapsed| state.group_view(group, count, collapsed);
                 let (selected, menu) = (state.compare_selected, state.menu);
                 let (mut body, summary) =
-                    delta_body(result, &filter, &lines, selected, menu, header, window);
+                    delta_body(result, &filter, &shape.lines, selected, menu, header, window);
                 if let DependencyInventoryBody::Delta { lines, .. } = &mut body {
                     self.offer_delta_policies(result, lines);
                 }

@@ -119,6 +119,9 @@ pub const EXPLAIN_ANSWER_LAST_USE: Keyspace<i64> =
 pub const FIT_SUGGESTIONS: Keyspace<StoredFitSuggestions> =
     Keyspace::new("cache.fit_suggestions", &[0x20, 0x0d], 1, DurabilityClass::Relaxed);
 
+pub(crate) const REGISTRY_RELEASES: Keyspace<crate::registry_release_cache::CachedReleases> =
+    Keyspace::new("cache.registry_releases", &[0x20, 0x0e], 1, DurabilityClass::Relaxed);
+
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
     Keyspace::new("durable.repository_settings", &[0x30, 0x01], 3, DurabilityClass::Synced);
 
@@ -912,6 +915,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         EXPLAIN_ANSWER_USES.descriptor(),
         EXPLAIN_ANSWER_LAST_USE.descriptor(),
         FIT_SUGGESTIONS.descriptor(),
+        REGISTRY_RELEASES.descriptor(),
         AGENT_LOG.descriptor(),
         REPOSITORY_SETTINGS.descriptor(),
         REPOSITORY_COMMAND_OPTIONS.descriptor(),
@@ -1152,6 +1156,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     EXPLAIN_ANSWER_USES.prefix(),
     EXPLAIN_ANSWER_LAST_USE.prefix(),
     FIT_SUGGESTIONS.prefix(),
+    REGISTRY_RELEASES.prefix(),
     AGENT_LOG.prefix(),
     REPOSITORY_SETTINGS.prefix(),
     REPOSITORY_COMMAND_OPTIONS.prefix(),

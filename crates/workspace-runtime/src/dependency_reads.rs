@@ -662,7 +662,7 @@ fn now_unix() -> Result<u64> {
 fn cached_target(
     row: &DependencyInsight,
     target: &BumpTarget,
-    database: Option<&store::StoreHandle>,
+    cache: Option<&Engine>,
 ) -> Result<String> {
     let unavailable = || Error::DependencyInsights {
         reason: DependencyInsightsRejection::ReleaseDataUnavailable {
@@ -672,7 +672,7 @@ fn cached_target(
     if let BumpTarget::Fixed(version) = target {
         return Ok(version.clone());
     }
-    let (Some(database), Some(resolved)) = (database, row.resolved.as_ref()) else {
+    let (Some(cache), Some(resolved)) = (cache, row.resolved.as_ref()) else {
         return Err(unavailable());
     };
     let parts = [
@@ -681,14 +681,14 @@ fn cached_target(
         row.declared.raw.as_str(),
         resolved.version.as_str(),
     ];
-    let now = now_unix()?;
+    let (now, held) = (now_unix()?, cache.snapshot()?);
     let releases = [parts[0], shared_types::dependency_insights::NPM_RELEASE_TIMES_CACHE_KEY]
         .into_iter()
         .filter(|kind| *kind == parts[0] || row.identity.ecosystem == Ecosystem::Npm)
         .find_map(|kind| {
             let mut key = parts;
             key[0] = kind;
-            store::get_registry_release_cache(database, &key, now, RELEASE_CACHE_MAX_AGE_SECONDS)
+            store::get_registry_release_cache(&held, &key, now, RELEASE_CACHE_MAX_AGE_SECONDS)
                 .transpose()
         })
         .transpose()?
@@ -707,7 +707,6 @@ pub fn read_bump_plan(
     identity: &DependencyIdentity,
     target: &BumpTarget,
     cache: Option<&Engine>,
-    database: Option<&store::StoreHandle>,
     index: &DependencyIndex,
 ) -> Result<DependencyBumpPlan> {
     let entry = index.revision(path, revision.as_str())?;
@@ -724,7 +723,7 @@ pub fn read_bump_plan(
             None => manifest_unknown(&identity.manifest_path),
         });
     };
-    let to = cached_target(row, target, database)?;
+    let to = cached_target(row, target, cache)?;
     let documents = index.documents(path, &entry, [identity.manifest_path.clone()])?;
     let bytes = documents
         .get(&identity.manifest_path)

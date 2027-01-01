@@ -83,6 +83,19 @@ class CargoProgressTests(unittest.TestCase):
                   for line in output.getvalue().splitlines()]
         return events, emissions
 
+    def test_peak_memory_is_the_largest_per_package_of_the_running_compilers(self):
+        processes = {1: ('rustc', 'gitvane-cli', 2048), 2: ('rustc', 'gitvane-cli', 4096),
+                     3: ('rustc', 'gitvane-daemon', 1024), 4: ('ld', 'gitvane-daemon', 8192),
+                     5: ('rustc', None, 8192)}
+        for pid, (name, package, peak) in processes.items():
+            entry = self.proc / str(pid)
+            entry.mkdir()
+            (entry / 'status').write_text(f'Name:\t{name}\nVmHWM:\t{peak} kB\n')
+            (entry / 'environ').write_bytes(
+                b'HOME=/root\0' + (f'CARGO_PKG_NAME={package}\0'.encode() if package else b''))
+        self.assertEqual(progress.rustc_peaks([(pid, pid) for pid in [*processes, 6]], self.proc),
+                         {'gitvane-cli': 4096 * 1024, 'gitvane-daemon': 1024 * 1024})
+
     def test_failure_status_is_preserved(self):
         events, emitted = self.monitor([{(100, 100): 1}] * 2, [{'cached': 20}] * 2, status=17)
         self.assertEqual((events, emitted), ([], []))

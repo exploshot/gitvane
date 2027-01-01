@@ -5,7 +5,12 @@ const GIB = 1024 ** 3
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES = GIB
 // A 10.7 GiB lease was killed building gitvane-gpui with 2 threads
-const HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES = 5 * GIB
+// The gv and daemon budgets are not measured yet
+const HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES: Record<string, number> = {
+  'gitvane-gpui': 5 * GIB,
+  'gitvane-cli': 2.5 * GIB,
+  'gitvane-daemon': 2.5 * GIB,
+}
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const MIN_CARGO_JOBS_PER_LANE = 3
@@ -130,10 +135,11 @@ export function sizeReleaseBuild(capacity: EngineCapacity, requestedJobs: number
   return { cargoJobs, linkJobs: Math.min(jobCap, jobsWithin(RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES)) }
 }
 
-export function sizeHeavyRustcThreads(capacity: EngineCapacity, requestedJobs: number = AUTO_SIZING): number {
+export function sizeHeavyRustcThreads(capacity: EngineCapacity, requestedJobs: number = AUTO_SIZING): Record<string, number> {
   const { cargoJobs } = sizeReleaseBuild(capacity, requestedJobs)
-  const fitting = Math.floor((leaseBudget(capacity).memory_bytes - VERIFY_LANE_PROCESS_RESERVE_BYTES) / HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES)
-  return Math.max(1, Math.min(cargoJobs, fitting))
+  const available = leaseBudget(capacity).memory_bytes - VERIFY_LANE_PROCESS_RESERVE_BYTES
+  return Object.fromEntries(Object.entries(HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES)
+    .map(([name, budget]) => [name, Math.max(1, Math.min(cargoJobs, Math.floor(available / budget)))]))
 }
 
 export function sizeRustTestThreads(cargoJobs: number, concurrentShards: number = 1): number {

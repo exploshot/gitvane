@@ -245,8 +245,10 @@ test('every rustc job is budgeted at 2 GiB so a measured 2.15 GiB peak does not 
   }
 })
 
-test('the heavy crates get as many release threads as 5 GiB each fit', () => {
+test('each heavy crate gets as many release threads as its own budget fits', () => {
   const engine = (gib) => ({ cpu_count: 12, memory_bytes: 64 * 1024 ** 3, lease_slots: 1, lease_memory_bytes: gib * 1024 ** 3 })
-  assert.deepEqual([10.671875, 12.5, 26, 4].map(gib => sizeHeavyRustcThreads(engine(gib))), [1, 2, 5, 1])
-  assert.equal(sizeHeavyRustcThreads(engine(26), 2), 2)
+  const expected = [[10.671875, 1, 3], [12.5, 2, 4], [26, 5, 10], [4, 1, 1]]
+  assert.deepEqual(expected.map(([gib]) => sizeHeavyRustcThreads(engine(gib))), expected.map(([, app, other]) =>
+    ({ 'gitvane-gpui': app, 'gitvane-cli': other, 'gitvane-daemon': other })))
+  assert.deepEqual(Object.values(sizeHeavyRustcThreads(engine(26), 2)), [2, 2, 2])
 })

@@ -17,6 +17,10 @@ PROC_USER_TICKS = 11
 PROC_SYSTEM_TICKS = 12
 PROC_START_TICKS = 19
 DEAD_STATES = frozenset(('Z', 'X', 'x'))
+COMPILER_NAME = 'rustc'
+PEAK_MEMORY_FIELD = 'VmHWM'
+PACKAGE_ENTRY = b'CARGO_PKG_NAME='
+KIB = 1024
 
 
 def process_ticks(pid, proc_root=PROC_ROOT):
@@ -58,6 +62,25 @@ def process_ticks(pid, proc_root=PROC_ROOT):
         owned[identity] = ticks
         pending.extend(children.get(current, ()))
     return owned
+
+
+def rustc_peaks(identities, proc_root=PROC_ROOT):
+    peaks = {}
+    for pid, _ in identities:
+        try:
+            status = (proc_root / str(pid) / 'status').read_text()
+            environment = (proc_root / str(pid) / 'environ').read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        fields = dict(line.split(':', 1) for line in status.splitlines())
+        if fields['Name'].strip() != COMPILER_NAME or PEAK_MEMORY_FIELD not in fields:
+            continue
+        for entry in environment.split(b'\0'):
+            if entry.startswith(PACKAGE_ENTRY):
+                package = entry.removeprefix(PACKAGE_ENTRY).decode()
+                peak = int(fields[PEAK_MEMORY_FIELD].split()[0]) * KIB
+                peaks[package] = max(peak, peaks.get(package, 0))
+    return peaks
 
 
 def progress_delta(previous_cpu, current_cpu, previous_files, current_files):
@@ -103,7 +126,7 @@ def run_build(command, target, output=None, merge_stderr=True):
             if (cpu_ticks or target_bytes) and process.poll() is None:
                 print('cargo snapshot: ' + json.dumps({
                     'event': 'build_progress', 'cpu_ticks': cpu_ticks,
-                    'target_bytes': target_bytes,
+                    'target_bytes': target_bytes, 'rustc_peak_bytes': rustc_peaks(current_cpu),
                 }, sort_keys=True), file=sys.stderr, flush=True)
             next_sample = time.monotonic() + HEARTBEAT_SECONDS
         status = process.wait()

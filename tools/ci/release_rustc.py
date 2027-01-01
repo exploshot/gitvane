@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import fcntl
+import json
 import os
 import sys
 
@@ -9,11 +10,10 @@ PACKAGE_VARIABLE = 'CARGO_PKG_NAME'
 JOBSERVER_VARIABLE = 'CARGO_MAKEFLAGS'
 CRATE_NAME_ARGUMENT = '--crate-name'
 CARGO_PROBE_CRATE = '___'
-HEAVY_PACKAGES = ('gitvane-gpui', 'gitvane-cli', 'gitvane-daemon')
 
 
-def heavy(arguments, package):
-    if package not in HEAVY_PACKAGES or CRATE_NAME_ARGUMENT not in arguments:
+def heavy(arguments, package, budgets):
+    if package not in budgets or CRATE_NAME_ARGUMENT not in arguments:
         return False
     return arguments[arguments.index(CRATE_NAME_ARGUMENT) + 1] != CARGO_PROBE_CRATE
 
@@ -29,12 +29,14 @@ def own_jobserver(threads):
 
 
 def main(command):
-    if heavy(command, os.environ.get(PACKAGE_VARIABLE)):
+    package = os.environ.get(PACKAGE_VARIABLE)
+    threads = json.loads(os.environ[THREADS_VARIABLE])
+    if heavy(command, package, threads):
         descriptor = os.open(os.environ[LOCK_VARIABLE], os.O_RDWR | os.O_CREAT, 0o600)
         fcntl.flock(descriptor, fcntl.LOCK_EX)
         # The lock stays with the descriptor that rustc and its linker inherit.
         os.set_inheritable(descriptor, True)
-        os.environ[JOBSERVER_VARIABLE] = own_jobserver(int(os.environ[THREADS_VARIABLE]))
+        os.environ[JOBSERVER_VARIABLE] = own_jobserver(threads[package])
     os.execvp(command[0], command)
 
 

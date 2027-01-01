@@ -395,9 +395,9 @@ function withReleaseTag(tag: string): (container: Container) => Container {
   return container => tag === '' ? container : container.withEnvVariable(RELEASE_TAG_VARIABLE, tag)
 }
 
-const withHeavyRustcLimit = (threads: number) => (container: Container): Container => container
+const withHeavyRustcLimit = (threads: Record<string, number>) => (container: Container): Container => container
   .withEnvVariable('RUSTC_WRAPPER', HEAVY_RUSTC_WRAPPER)
-  .withEnvVariable('NGG_HEAVY_RUSTC_THREADS', String(threads))
+  .withEnvVariable('NGG_HEAVY_RUSTC_THREADS', JSON.stringify(threads))
   .withEnvVariable('NGG_HEAVY_RUSTC_LOCK', HEAVY_RUSTC_LOCK_PATH)
 
 function withInstalledGpuiBinaries(cargo: string, binaries: string[], linkJobs: number, directory: string, format: string, output: string): (container: Container) => Container {
@@ -629,7 +629,7 @@ export class Ci {
     return sizeReleaseBuild(await this.engineCapacity(source), requestedJobs)
   }
 
-  private async probedHeavyRustcThreads(source: Directory, requestedJobs: number = 0): Promise<number> {
+  private async probedHeavyRustcThreads(source: Directory, requestedJobs: number = 0): Promise<Record<string, number>> {
     return sizeHeavyRustcThreads(await this.engineCapacity(source), requestedJobs)
   }
 
@@ -746,7 +746,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const nativeContainer = this.muslContainer(source, nativeTarget, nativeCache, await this.probedCargoJobs(source), cross ? target : undefined)
     const verifierBins = merged ? ['--bin', 'verify_daemon_bundle', '--bin', DAEMON_BINARY] : ['--bin', 'verify_daemon_bundle']
     const nativeVerifier = (merged ? nativeContainer.with(withBuildCommit(buildCommit)) : nativeContainer)
-      .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, ...verifierBins, '--target', nativeTarget])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, ...verifierBins, '--target', nativeTarget])
       .withExec(['install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL])
     const base = cross ? this.withCargoTargetCache(nativeVerifier, crossCache) : nativeVerifier
     let builder = base
@@ -785,7 +785,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const container = this.muslContainer(source, nativeTarget, nativeCache, await this.probedCargoJobs(source))
       .with(withBuildCommit(buildCommit))
       .withExec(['sh', '-ec', [
-        `cargo build --locked --profile ${DAEMON_RELEASE_PROFILE} -p ${DAEMON_PACKAGE} --bin verify_daemon_bundle --bin ${DAEMON_BINARY} --target ${nativeTarget}`,
+        `${CARGO_SNAPSHOT.join(' ')} build --locked --profile ${DAEMON_RELEASE_PROFILE} -p ${DAEMON_PACKAGE} --bin verify_daemon_bundle --bin ${DAEMON_BINARY} --target ${nativeTarget}`,
         `install -D ${built}/verify_daemon_bundle ${DAEMON_VERIFY_TOOL}`,
         `install -D ${built}/${DAEMON_BINARY} ${DAEMON_NATIVE_PROBE_TOOL}`,
       ].join('\n')])

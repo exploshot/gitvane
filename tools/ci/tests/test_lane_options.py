@@ -21,7 +21,8 @@ REFUSALS = (
     'lane target is not a test target',
     'lane target needs the root-only runner',
     'lane gate names a package twice',
-    'lane target must be',
+    '${NIX_LANE_PACKAGE} lane target must be',
+    '${LORE_LANE_PACKAGE} lane target must be',
 )
 
 sys.path.insert(0, str(ROOT / 'tools/ci'))
@@ -122,7 +123,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn("{ name: 'clippy', run: clippyLane }", body)
         self.assertIn("{ name: 'packageTests', run: () => runPackageTests(async () => {", body)
         self.assertIn('const built = await build.sync()', body)
-        self.assertIn("tasks.push(...nixTasks)", body)
+        self.assertIn("tasks.push(...loreTasks, ...nixTasks)", body)
         self.assertIn('maxConcurrent: tasks.length', body)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
         self.assertNotIn('gates.reduce(', run)

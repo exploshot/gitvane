@@ -74,6 +74,21 @@ class TouchedLanesSpecTests(unittest.TestCase):
             with self.subTest(path):
                 self.assertTrue(path in listed or path.startswith(touched_lanes.NIX_LANE_DIRECTORY))
 
+    def test_everything_that_goes_into_the_lore_helper_touches_its_lane(self):
+        lane = touched_lanes.LORE_LANE_DIRECTORY
+        manifest = tomllib.loads((ROOT / lane / 'Cargo.toml').read_text())
+        local = [(ROOT / lane / entry['path']).resolve().relative_to(ROOT).as_posix()
+                 for entry in manifest['dependencies'].values()
+                 if isinstance(entry, dict) and 'path' in entry]
+        self.assertGreaterEqual(len(local), 3)
+        files = {f'{path}/Cargo.toml' for path in [lane, *local]} | {f'{lane}/Cargo.lock'}
+        for path in [*(f'{path}/src/lore.rs' for path in local), f'{lane}/Cargo.lock', 'deny.toml']:
+            with self.subTest(path), mock.patch.object(touched_lanes, 'git', return_value=path + '\0'), \
+                    mock.patch.object(touched_lanes, 'reaches_nix_lane', return_value=False):
+                self.assertIn(lane, touched_lanes.touched_crate_directories('base', 'head', files))
+        gate = re.search(r'LORE_LANE_TEST_TARGETS = \[(.*?),', (ROOT / 'ci/src/index.ts').read_text())
+        self.assertEqual([gate.group(1).strip("'")], [entry['name'] for entry in manifest['test']])
+
     def test_the_webview_lane_runs_every_test_that_needs_no_vm(self):
         manifest = tomllib.loads((ROOT / 'crates/webview-wpe/Cargo.toml').read_text())
         lane = [entry['name'] for entry in manifest['test'] if 'required-features' not in entry]

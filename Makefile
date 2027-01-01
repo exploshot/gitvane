@@ -120,7 +120,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci test-ci-tools guest-image guest-image-sources sidecars nix-package nix-cache-fetch test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle gpui-macos-dmg companion-ios-lib
+override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-lore-lockfile lore-helper lore-helper-binary generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci test-ci-tools guest-image guest-image-sources sidecars nix-package nix-cache-fetch test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle gpui-macos-dmg companion-ios-lib
 override LEASE_WRAP :=
 override GATE_WRAP :=
 override GATE_HELD :=
@@ -246,6 +246,23 @@ endef
 
 generate-cargo-lockfile:
 	$(call export-lockfile,Cargo.lock,cargo-lock)
+
+.PHONY: generate-lore-lockfile lore-helper lore-helper-binary
+generate-lore-lockfile:
+	$(call export-lockfile,crates/engine/lore-helper/Cargo.lock,cargo-lock --workspace-path=crates/engine/lore-helper)
+
+lore-helper:
+	$(DAGGER_RUN) lore-helper --source=. --run-id="$(LANE_RUN_ID)"
+
+LORE_HELPER_TARGET ?= aarch64-apple-darwin
+lore-helper-binary:
+	@set -eu; set --; \
+	if [ "$(LORE_HELPER_TARGET)" = aarch64-apple-darwin ]; then \
+		sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
+		set -- --macos-sdk="$$sdk"; \
+	fi; \
+	$(DAGGER_RUN) lore-helper-binary --source=. --target="$(LORE_HELPER_TARGET)" "$$@" export --path="dist/lore-helper/$(LORE_HELPER_TARGET)"; \
+	ls -l "dist/lore-helper/$(LORE_HELPER_TARGET)"
 
 generate-license-notices:
 	$(call export-lockfile,THIRD_PARTY_NOTICES.txt,license-notices --run-id="$$($(GATE_PRECOMMAND) python3 -c 'import uuid; print(uuid.uuid4())')")

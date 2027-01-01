@@ -32,7 +32,7 @@ const EXEC_FUNCTIONS: [&str; 11] = [
     "posix_spawnp",
 ];
 const WRAPPERS: [&str; 7] = ["!", "command", "do", "env", "exec", "then", "time"];
-const PROCESS_STARTS: [(&str, usize); 29] = [
+const PROCESS_STARTS: [(&str, usize); 30] = [
     ("agents/src/host_process.rs", 1),
     ("agents/src/microvm/linux.rs", 1),
     ("agents/src/vendor_program.rs", 1),
@@ -46,6 +46,7 @@ const PROCESS_STARTS: [(&str, usize); 29] = [
     ("engine/git/src/ssh_session.rs", 5),
     ("engine/git/src/structural_helper.rs", 1),
     ("engine/git/src/tags.rs", 1),
+    ("engine/lore-wire/src/client.rs", 1),
     ("gitvane-core/src/app_install.rs", 7),
     ("gitvane-core/src/run_host.rs", 1),
     ("gitvane-gpui/src/qa_bridge/mod.rs", 1),

@@ -247,7 +247,7 @@ const CI_TEST_SOURCE = ['rust-toolchain.toml', '.github/rulesets/owner-updates-m
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'CLAUDE.md', 'AGENTS.override.md', '.envrc.local', '.claude/settings.json', '.claude/worktrees/agent-probe/.git', '.codex/hooks.json', 'tools/shims/git', 'tools/youtrack/yt']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude', '.codex', 'CLAUDE.md', 'AGENTS.override.md', 'tools/shims', 'tools/youtrack', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '!.envrc', '.gate.*', 'crates/providers/graphql/octokit/**', '!crates/providers/graphql/octokit/schema.graphql']
-const CARGO_LOCKFILE = '/src/Cargo.lock'
+const CARGO_LOCKFILE = 'Cargo.lock'
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
 const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git', 'lld', 'file', 'mimalloc2']
@@ -329,6 +329,19 @@ const LANE_TEST_TARGET_PATTERN = /^[A-Za-z0-9_]+$/
 const NIX_LANE_PACKAGE = 'webview-wpe'
 const NIX_LANE_TEST_TARGETS = ['rules', 'helper']
 const NIX_LANE_LIB_TARGET = 'lib'
+const LORE_LANE_PACKAGE = 'engine-lore-helper'
+const LORE_LANE_TEST_TARGETS = ['repository', NIX_LANE_LIB_TARGET]
+const LORE_HELPER_PATH = '/src/crates/engine/lore-helper'
+const LORE_HELPER_BINARY = 'gitvane-lore'
+const LORE_HELPER_LICENCES = 'THIRD_PARTY_LICENSES'
+const LORE_HELPER_VOLUME = `${CARGO_CACHE_PREFIX}-lore-helper`
+const LORE_HELPER_MACOS_TARGET = 'aarch64-apple-darwin'
+const LORE_HELPER_LINUX_PLATFORMS: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'linux/amd64', 'aarch64-unknown-linux-gnu': 'linux/arm64' }
+const LORE_HELPER_TARGET_UNSUPPORTED = 'the Lore helper is built for aarch64-apple-darwin, x86_64-unknown-linux-gnu and aarch64-unknown-linux-gnu'
+const LORE_HELPER_STEPS = `cd ${LORE_HELPER_PATH}
+find . ../lore ../lore-wire ../../shared-errors -name '*.rs' -exec touch {} +
+began=$(date +%s)
+passed() { echo "lore_helper step=$1 seconds=$(($(date +%s) - began)) memory_peak_bytes=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null)"; }`
 const NIX_LANE_SKIP_REASON = 'no Nix cache is set; build by hand with make nix-package NIX_PACKAGE=webview-wpe'
 const FAST_GATE_BUDGET_MINUTES = 15
 const FAST_GATE_BUDGET_MS = FAST_GATE_BUDGET_MINUTES * 60_000
@@ -1065,13 +1078,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async cargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<File> {
-    return this.cargoLockBody(source)
+  async cargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory, workspacePath: string = ''): Promise<File> {
+    return this.cargoLockBody(source, workspacePath)
   }
 
-  private async cargoLockBody(source: Directory): Promise<File> {
+  private async cargoLockBody(source: Directory, workspacePath: string): Promise<File> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withoutEnvVariable(CARGO_NET_OFFLINE)
+      .withWorkdir(`/src/${workspacePath}`)
       .withExec(['cargo', 'update', '--workspace'])
       .withExec([
         'sh',
@@ -1083,7 +1097,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         '-ec',
         "cargo metadata --locked --format-version 1 > /dev/null || { echo 'Cargo.lock: lockfile does not satisfy workspace manifests or dependency resolution failed' >&2; exit 1; }",
       ])
-      .file(CARGO_LOCKFILE)
+      .file(`/src/${workspacePath}/${CARGO_LOCKFILE}`)
   }
 
   @func()
@@ -1573,6 +1587,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
           || testTargets.some(target => !NIX_LANE_TEST_TARGETS.includes(target) && target !== NIX_LANE_LIB_TARGET))) {
         throw new Error(`${NIX_LANE_PACKAGE} lane target must be ${NIX_LANE_PACKAGE}:${NIX_LANE_TEST_TARGETS.join(',')}`)
       }
+      if (packageName === LORE_LANE_PACKAGE && testTargets.some(target => !LORE_LANE_TEST_TARGETS.includes(target))) {
+        throw new Error(`${LORE_LANE_PACKAGE} lane target must be ${LORE_LANE_PACKAGE}:${LORE_LANE_TEST_TARGETS.join(',')}`)
+      }
       return { packageName, testTargets }
     })
     if (new Set(gates.map(gate => gate.packageName)).size !== gates.length) throw new Error('lane gate names a package twice')
@@ -1611,7 +1628,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = '', buildCommit: string = '', outside: boolean = false, nixCache: string = ''): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
-    const cargoLaneGates = laneGates.filter(gate => gate.packageName !== NIX_LANE_PACKAGE)
+    const cargoLaneGates = laneGates.filter(gate => gate.packageName !== NIX_LANE_PACKAGE && gate.packageName !== LORE_LANE_PACKAGE)
     const nixLaneTouched = tests || laneGates.some(gate => gate.packageName === NIX_LANE_PACKAGE)
     const nixLaneRequested = nixLaneTouched && nixCache !== ''
     const baseLaneNames = selectLanes(tests || outside ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)
@@ -1656,11 +1673,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       .stdout()
+    const loreTasks = tests || laneGates.some(gate => gate.packageName === LORE_LANE_PACKAGE)
+      ? [{ name: LORE_LANE_PACKAGE, run: () => runPackageTests(() => this.loreHelperBody(source, runId, sizing.cargoJobs)) }]
+      : []
     const nixTasks = nixLaneRequested
       ? [{ name: NIX_LANE_PACKAGE, run: () => nixPackage(source, NIX_LANE_PACKAGE, NIX_CACHE_ARCHITECTURE, nixCache) }]
       : []
     const clippyWithPackageTests = async (): Promise<string> => {
-      if (cargoLaneGates.length === 0 && !nixLaneRequested) return clippyLane()
+      if (cargoLaneGates.length + loreTasks.length + nixTasks.length === 0) return clippyLane()
       const tasks = [{ name: 'clippy', run: clippyLane }]
       if (cargoLaneGates.length > 0) {
         const build = this.laneGateBuild(gateRust(CARGO_SHARDED_TEST_VOLUME), cargoLaneGates)
@@ -1669,7 +1689,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
           return this.laneGateRun(built, cargoLaneGates, sizePackageTestJobs(capacity), timeoutMs)
         }) })
       }
-      tasks.push(...nixTasks)
+      tasks.push(...loreTasks, ...nixTasks)
       return verifyLanes(tasks, { maxConcurrent: tasks.length, reportAll: true, timeoutMs })
     }
     const guestPinsTest = (container: Container, pins: string, name: string, profile: string[] = []): Promise<string> => container
@@ -1701,6 +1721,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         { name: 'volume', run: inTurn(volumeLanes.filter(lane => !besideLanes.includes(lane))) },
         ...(besideLanes.length > 0 ? [{ name: 'besideVolume', run: inTurn(besideLanes.filter(lane => !ownVolumeLanes.includes(lane))) }] : []),
         ...ownVolumeLanes.map(lane => ({ name: lane.name, run: () => verifyLanes(timedTasks([lane]), { maxConcurrent: 1, reportAll: true, timeoutMs }) })),
+            ...loreTasks,
         ...nixTasks,
       ]
       return verifyLanes(rustTasks, { maxConcurrent: rustTasks.length, reportAll: true, timeoutMs })
@@ -1791,12 +1812,57 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
-  private async licenseNoticesContainer(source: Directory, runId: string, cargoJobs: number, inventoryFlags: string[]): Promise<Container> {
+  private async installCargoDeny(): Promise<void> {
     await dag.container().from(RUST_IMAGE)
       .withMountedCache(CARGO_DENY_HOME_PATH, dag.cacheVolume(CARGO_DENY_HOME_VOLUME), { sharing: CacheSharingMode.Locked })
       .withEnvVariable('CARGO_HOME', CARGO_DENY_HOME_PATH)
       .withExec(['cargo', 'install', '--locked', '--jobs', CARGO_DENY_INSTALL_JOBS, '--version', CARGO_DENY_VERSION, 'cargo-deny'])
       .sync()
+  }
+
+  @func()
+  async loreHelper(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
+    return this.loreHelperBody(source, runId, await this.probedCargoJobs(source, cargoJobs))
+  }
+
+  private async loreHelperBody(source: Directory, runId: string, cargoJobs: number): Promise<string> {
+    await this.installCargoDeny()
+    return this.withLoreHelper(this.withLaneRunId(this.rustToolchainContainer(source, cargoJobs, LORE_HELPER_VOLUME), runId))
+      .withMountedCache(CARGO_DENY_HOME_PATH, dag.cacheVolume(CARGO_DENY_HOME_VOLUME), { sharing: CacheSharingMode.Locked })
+      .withExec(['sh', '-ec', `${LORE_HELPER_STEPS}
+cargo fmt --check -- --config-path /src/rustfmt.toml
+${CARGO_DENY_BINARY} --locked --all-features check --config /src/deny.toml licenses bans; passed licences
+cargo clippy --locked --all-targets -- -D warnings; passed clippy
+cargo test --locked -- --nocapture; passed tests`])
+      .stdout()
+  }
+
+  @func()
+  async loreHelperBinary(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, macosSdk?: Directory): Promise<Directory> {
+    const { cargoJobs } = await this.probedReleaseSizing(source)
+    const volume = `${LORE_HELPER_VOLUME}-${target}`
+    const platform = LORE_HELPER_LINUX_PLATFORMS[target]
+    if (platform === undefined && (target !== LORE_HELPER_MACOS_TARGET || macosSdk === undefined)) throw new Error(LORE_HELPER_TARGET_UNSUPPORTED)
+    const container = macosSdk === undefined
+      ? this.rustToolchainContainer(source, cargoJobs, volume, platform as Platform)
+      : this.withCargoTargetCache(this.macosReleaseContainer(source, macosSdk, cargoJobs), volume)
+    return this.withLoreHelper(container)
+      .withExec(['sh', '-ec', `${LORE_HELPER_STEPS}
+cargo ${macosSdk === undefined ? 'build' : 'zigbuild'} --release --locked --bin ${LORE_HELPER_BINARY} --target ${target}; passed release
+install -D ${CARGO_TARGET_PATH}/${target}/release/${LORE_HELPER_BINARY} /lore-output/${LORE_HELPER_BINARY}
+install -m 0644 ${LORE_HELPER_LICENCES} /lore-output/${LORE_HELPER_LICENCES}
+stat -c 'lore_helper size_bytes=%s' /lore-output/${LORE_HELPER_BINARY}`])
+      .directory('/lore-output')
+  }
+
+  private withLoreHelper(container: Container): Container {
+    return container
+      .withEnvVariable('CARGO_TARGET_DIR', CARGO_TARGET_PATH)
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_ONLINE_VALUE)
+  }
+
+  private async licenseNoticesContainer(source: Directory, runId: string, cargoJobs: number, inventoryFlags: string[]): Promise<Container> {
+    await this.installCargoDeny()
     const rust = this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
       .withMountedCache(CARGO_DENY_HOME_PATH, dag.cacheVolume(CARGO_DENY_HOME_VOLUME), { sharing: CacheSharingMode.Locked })
       .withExec([CARGO_DENY_BINARY, '--locked', '--all-features', 'check', 'licenses', 'bans'])

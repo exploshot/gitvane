@@ -1,0 +1,23 @@
+[package]
+autotests = false
+name = "engine-lore-wire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "engine_lore_wire"
+path = "src/lib.rs"
+test = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+shared-errors = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[[test]]
+name = "client"
+path = "tests/client.rs"

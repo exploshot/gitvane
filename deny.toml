@@ -43,6 +43,10 @@ crate = "xxhash-rust@0.8.21"
 allow = ["BSL-1.0"]
 
 [[licenses.exceptions]]
+crate = "xxhash-rust@0.8.19"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
 crate = "notify@7.0.0"
 allow = ["CC0-1.0"]
 
@@ -60,6 +64,10 @@ allow = ["CC0-1.0"]
 
 [[licenses.exceptions]]
 crate = "webpki-roots@1.0.12"
+allow = ["CDLA-Permissive-2.0"]
+
+[[licenses.exceptions]]
+crate = "webpki-roots@1.0.11"
 allow = ["CDLA-Permissive-2.0"]
 
 [[licenses.exceptions]]
@@ -101,6 +109,76 @@ allow = ["Apache-2.0 WITH LLVM-exception"]
 [[licenses.exceptions]]
 crate = "target-lexicon@0.13.6"
 allow = ["Apache-2.0 WITH LLVM-exception"]
+
+[[licenses.clarify]]
+crate = "lore"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-base"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-credential"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-error-set"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-error-set-macro"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-fuse"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-io"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-macro"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-notification"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-proto"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-revision"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-storage"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-telemetry"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "lore-transport"
+expression = "MIT"
+license-files = []
 
 [bans]
 multiple-versions = "allow"

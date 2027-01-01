@@ -25,6 +25,10 @@ ERRORS_ROOT = ERRORS_DIRECTORY + "src/lib.rs"
 ERRORS_FOR_NIX_LANE = (ERRORS_DIRECTORY + "Cargo.toml", ERRORS_DIRECTORY + "src/webview_helper.rs",
                        ERRORS_DIRECTORY + "src/webview_wire.rs")
 NIX_LANE_MARKER = "ebview"
+LORE_LANE_DIRECTORY = "crates/engine/lore-helper"
+LORE_LANE_SOURCES = ("crates/engine/lore-wire/", "crates/engine/lore/",
+                     "crates/shared-errors/src/lore.rs", "rustfmt.toml", "rust-toolchain.toml",
+                     "deny.toml")
 VM_ONLY_TEST_TARGETS = {("webview-wpe", "page")}
 LIB_TARGET = "lib"
 CONSOLIDATED_SOURCE = "tools/ci/cargo_test_targets.py"
@@ -91,13 +95,16 @@ def touched_crate_directories(base, head, files):
         paths = files
     else:
         paths = filter(None, git("diff", "--no-renames", "-z", "--name-only", base, head,
-                                 "--", CRATES_DIR, *NIX_LANE_SOURCES).split("\0"))
+                                 "--", CRATES_DIR, *NIX_LANE_SOURCES,
+                                 *LORE_LANE_SOURCES).split("\0"))
     directories = {path[:-len(MANIFEST) - 1] for path in files
                    if path.endswith("/" + MANIFEST)}
     touched = set()
     for path in paths:
         if NIX_LANE_DIRECTORY in directories and reaches_nix_lane(base, head, path):
             touched.add(NIX_LANE_DIRECTORY)
+        if LORE_LANE_DIRECTORY in directories and path.startswith(LORE_LANE_SOURCES):
+            touched.add(LORE_LANE_DIRECTORY)
         directory = lane_crate_directory(path, directories)
         if directory is None:
             continue

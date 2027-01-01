@@ -1,9 +1,16 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LoreRefusal {
     NotOnThisComputer,
     SharedStore,
     TooLarge,
     Unreadable,
+    UnknownFormat,
+    VirtualFolder,
+    InUse,
+    NothingStaged,
+    Stopped,
+    Failed,
+    HelperUnavailable,
 }
 
 impl std::fmt::Display for LoreRefusal {
@@ -13,6 +20,15 @@ impl std::fmt::Display for LoreRefusal {
             Self::SharedStore => "this Lore repository keeps its content in a shared store",
             Self::TooLarge => "this Lore content is too large to show",
             Self::Unreadable => "this Lore repository could not be read",
+            Self::UnknownFormat => {
+                "this Lore repository has a format that GitVane does not know, so nothing was written"
+            }
+            Self::VirtualFolder => "this Lore repository shows its files through a virtual folder",
+            Self::InUse => "another program is using this Lore repository",
+            Self::NothingStaged => "nothing is staged in this Lore repository",
+            Self::Stopped => "the work on this Lore repository was stopped",
+            Self::Failed => "Lore could not finish the work",
+            Self::HelperUnavailable => "the Lore helper program of GitVane could not run",
         })
     }
 }

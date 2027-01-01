@@ -2724,6 +2724,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-lore-wire"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shared-errors",
+ "tempfile",
+]
+
+[[package]]
 name = "engine-shared"
 version = "0.1.0"
 dependencies = [

@@ -28,6 +28,7 @@ members = [
     "crates/companion-client-ffi",
     "crates/gitvane-terminal",
     "crates/engine/lore",
+    "crates/engine/lore-wire",
 ]
 
 [workspace.package]

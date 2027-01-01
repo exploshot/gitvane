@@ -839,21 +839,30 @@ fn fill_cached_licenses(
     direct: &[DependencyInsight],
 ) -> Result<()> {
     let now = u64::try_from(now_millis()? / 1000).map_err(|error| invalid(&error.to_string()))?;
+    let transitive = transitive_rows(&inventory.nodes)?;
     let unlicensed = inventory
         .nodes
         .iter_mut()
         .filter(|node| node.license.is_none() && node.identity.source == PackageSource::Registry);
     for node in unlicensed {
-        let row = direct.iter().find(|row| row.identity == node.identity);
-        let constraint = row.map_or(&node.resolved_version, |row| &row.declared.raw);
+        let listed = direct.iter().chain(&transitive).filter(|row| {
+            let version = row.resolved.as_ref().map(|resolved| &resolved.version);
+            row.identity == node.identity && version == Some(&node.resolved_version)
+        });
         let ecosystem = node.identity.ecosystem;
         let timed = (ecosystem == Ecosystem::Npm)
             .then_some(shared_types::dependency_insights::NPM_RELEASE_TIMES_CACHE_KEY);
-        for kind in [Some(ecosystem.name()), timed].into_iter().flatten() {
-            let key = [kind, &node.identity.name, constraint, &node.resolved_version];
-            let cached =
-                store::get_registry_release_cache(cache, &key, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
-            node.license = node.license.take().or(cached.and_then(|releases| releases.license));
+        for row in listed {
+            for kind in [Some(ecosystem.name()), timed].into_iter().flatten() {
+                let key = [kind, &node.identity.name, &row.declared.raw, &node.resolved_version];
+                let cached = store::get_registry_release_cache(
+                    cache,
+                    &key,
+                    now,
+                    RELEASE_CACHE_MAX_AGE_SECONDS,
+                )?;
+                node.license = node.license.take().or(cached.and_then(|releases| releases.license));
+            }
         }
     }
     Ok(())

@@ -1092,6 +1092,7 @@ struct ReleaseFacts {
 
 #[derive(Debug, Clone)]
 pub(super) struct NodeFacts {
+    fetched_license: Option<String>,
     facet: StatusFacet,
     status: DependencyStatus,
     unchecked: bool,
@@ -1320,6 +1321,10 @@ pub(super) fn package_state(
 }
 
 impl NodeFacts {
+    fn license<'a>(&'a self, node: &'a DependencyNode) -> Option<&'a str> {
+        node.license.as_deref().or(self.fetched_license.as_deref())
+    }
+
     fn state(&self) -> (NeedGroup, DependencyStatus) {
         let need = match NeedGroup::of(self.risk) {
             NeedGroup::Fine if self.facet == StatusFacet::Unmaintained => NeedGroup::Unmaintained,
@@ -1349,7 +1354,8 @@ impl NodeFacts {
             _ => None,
         };
         let troubled = need.is_problem();
-        let license = node.license.clone().filter(|_| node.resolved_version == version);
+        let held = self.license(node).filter(|_| node.resolved_version == version);
+        let license = held.map(str::to_owned);
         Ok(NodeState { status, advisories, troubled, licence_gap, license })
     }
 
@@ -1730,8 +1736,7 @@ impl InventoryData {
                     .iter()
                     .map(|known| ((&known.identity, known.version.as_str()), &known.concern))
                     .collect();
-                let nodes = Arc::make_mut(&mut self.nodes);
-                for (node, facts) in nodes.iter_mut().zip(Arc::make_mut(&mut self.facts)) {
+                for (node, facts) in self.nodes.iter().zip(Arc::make_mut(&mut self.facts)) {
                     let Some(row) = by_node.get(&(&node.identity, node.resolved_version.as_str()))
                     else {
                         continue;
@@ -1755,7 +1760,7 @@ impl InventoryData {
                     });
                     facts.apply_status(&row.status, fetched.today);
                     if node.license.is_none() && row.license.is_some() {
-                        node.license.clone_from(&row.license);
+                        facts.fetched_license.clone_from(&row.license);
                         let key = (&node.identity, node.resolved_version.as_str());
                         facts.licence = concerns.get(&key).map(|concern| (*concern).clone());
                     }
@@ -2059,6 +2064,7 @@ fn node_facts(
     let findings = insight.map_or_else(Vec::new, advisory_cards);
     let (facet, risk, shown) = matched;
     NodeFacts {
+        fetched_license: None,
         facet,
         status: shown,
         matched,
@@ -2190,7 +2196,7 @@ fn inventory_row_view(
     DependencyInventoryRowView {
         places: places.map(<[String]>::to_vec),
         places_open: state.places == Some(key),
-        why: if pending { None } else { row_note(facts, node.license.as_deref(), state) },
+        why: if pending { None } else { row_note(facts, facts.license(node), state) },
         fixed_from: facts.fixed_from().cloned(),
         versions: state
             .data()
@@ -3386,24 +3392,23 @@ impl DependencyInsightsModel {
         if !state.manifests_open {
             manifests.truncate(MANIFEST_PREVIEW_COUNT);
         }
-        let label = licence_label(node.license.as_deref(), facts.licence.as_ref());
+        let held = facts.license(node);
+        let label = licence_label(held, facts.licence.as_ref());
         Some(PackageFactsView {
-            license: node
-                .license
-                .as_deref()
+            license: held
                 .filter(|_| label.is_none())
                 .map(|license| bounded_line(license, shared_types::MAX_DEPENDENCY_LICENSE_BYTES)),
             licence_problem: facts
                 .licence
                 .as_ref()
                 .filter(|concern| concern.does_not_fit())
-                .and_then(|concern| licence_reason(node.license.as_deref(), concern)),
+                .and_then(|concern| licence_reason(held, concern)),
             licence_note: label.or_else(|| {
                 facts
                     .licence
                     .as_ref()
                     .filter(|concern| !concern.does_not_fit())
-                    .and_then(|concern| licence_reason(node.license.as_deref(), concern))
+                    .and_then(|concern| licence_reason(held, concern))
             }),
             help: facts.help_lines(matches!(node.relation, DependencyRelation::Direct), &chain),
             hidden_manifests: total - manifests.len(),

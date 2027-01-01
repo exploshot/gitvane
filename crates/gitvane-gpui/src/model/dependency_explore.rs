@@ -551,7 +551,7 @@ pub(super) fn tree_rows(
             }
         }
         let branch = cached_totals(totals, tree, index, resolved)?;
-        let mut row = TreeRowView::new(node, state, branch);
+        let mut row = TreeRowView::new(node, state.clone(), branch);
         (row.depth, row.guides, row.last, row.path) = (depth, guides, last, path);
         row.reference = reference;
         row.expandable = expandable;

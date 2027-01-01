@@ -174,7 +174,7 @@ fn command_run_button(
         Some(hint) => tooltip(&copy::with_hint(label, hint), Some(kind.shortcut_id()), state),
         None => tooltip(label, Some(kind.shortcut_id()), state),
     };
-    let (hint, enabled) = state.gated(kind == CommandKind::Pull, shown, state.idle_with_options());
+    let (hint, enabled) = state.gated(kind.write_action(), shown, state.idle_with_options());
     state.control(
         command_run_id(kind.slug()),
         glyph,
@@ -187,7 +187,7 @@ fn command_run_button(
 
 fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHandlers) -> Div {
     let (hint, enabled) = state.gated(
-        kind == CommandKind::Pull,
+        kind.write_action(),
         copy::command_options_of(kind.label()).into(),
         state.idle_with_options(),
     );

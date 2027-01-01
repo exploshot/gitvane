@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, MouseButton, MouseDownEvent, ScrollHandle, Stateful, Window,
-    div, px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, MouseButton, MouseDownEvent, ScrollHandle,
+    SharedString, Stateful, Window, div, px, rgb,
 };
 use gpui_base::v_flex;
 

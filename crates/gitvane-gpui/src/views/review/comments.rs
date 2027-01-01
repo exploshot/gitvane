@@ -233,8 +233,7 @@ impl ReviewView {
     }
 
     pub(super) fn recover_draft(&mut self, action: DraftRecoveryAction, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_DRAFT_RECOVERY_FAILED.as_str(), cx)
-        else {
+        let Some(repository) = self.repository(copy::REVIEW_DRAFT_RECOVERY_FAILED, cx) else {
             return;
         };
         let number = self.model.target().number;
@@ -359,7 +358,7 @@ impl ReviewView {
                 cx,
             );
         };
-        let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED, cx) else {
             return;
         };
         let synced_repository = repository.clone();
@@ -649,7 +648,7 @@ impl ReviewView {
                 return;
             }
         };
-        let Some(repository) = self.repository(copy::THREAD_WRITE_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::THREAD_WRITE_FAILED, cx) else {
             self.finish_thread_write(None, owns_compose, false);
             return;
         };

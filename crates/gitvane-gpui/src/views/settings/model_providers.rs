@@ -45,7 +45,7 @@ fn login_failed_summary(claim: &ManagedCommand) -> ::texts::Text {
 
 struct LoginEnd {
     outcome: JobOutcome,
-    report: Option<(&'static str, Error)>,
+    report: Option<(::texts::Text, Error)>,
 }
 
 impl LoginEnd {

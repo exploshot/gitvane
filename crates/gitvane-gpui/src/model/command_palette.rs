@@ -592,7 +592,12 @@ fn write_action(target: &PaletteTarget) -> Option<WriteAction> {
             }
             _ => None,
         },
-        PaletteTarget::Repository(_) | PaletteTarget::Ref { .. } => None,
+        PaletteTarget::Repository(_)
+        | PaletteTarget::Ref { .. }
+        | PaletteTarget::PullRequest(_)
+        | PaletteTarget::File(_)
+        | PaletteTarget::Commit(_)
+        | PaletteTarget::HistorySearch(_) => None,
     }
 }
 

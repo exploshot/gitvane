@@ -17,7 +17,7 @@ impl ReviewView {
         self.files_settled = false;
         self.load_drafts(cx);
         self.loading = true;
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             self.loading = false;
             self.model.fail(generation);
             return;
@@ -92,7 +92,7 @@ impl ReviewView {
     }
 
     fn load_status(&mut self, generation: u64, attempt: u32, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
         };
         let loading = self.runtime.provider_review_status(repository, self.model.target().number);
@@ -239,7 +239,7 @@ impl ReviewView {
     }
 
     fn stream_snapshot_files(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             self.files_settled = true;
             self.load_dependencies(cx);
             return;
@@ -305,7 +305,7 @@ impl ReviewView {
         if self.checks_opening == Some(generation) {
             return;
         }
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
         };
         let opening = self.runtime.open_review_stream(

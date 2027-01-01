@@ -47,7 +47,7 @@ impl RepositoryView {
         WriteQueue::spawn(
             &self.draft_save,
             draft,
-            copy::COMMIT_DRAFT_FAILED.as_str(),
+            copy::COMMIT_DRAFT_FAILED,
             self.messages.clone(),
             move |draft| {
                 let saving = runtime.save_commit_draft(path.clone(), draft);

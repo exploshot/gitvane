@@ -84,6 +84,10 @@ super::enum_metadata! {
 impl CommandKind {
     pub const ALL: [Self; 3] = [Self::Fetch, Self::Pull, Self::Push];
 
+    pub fn write_action(self) -> Option<WriteAction> {
+        (self == Self::Pull).then_some(WriteAction::Pull)
+    }
+
     pub fn cancelled(self) -> ::texts::Text {
         match self {
             Self::Pull => copy::PULL_CANCELLED,
@@ -210,7 +214,7 @@ impl MenuChoice {
             Self::BranchForm => Some(WriteAction::Branch),
             Self::Operation(_) => Some(WriteAction::Rebase),
             Self::Command(CommandAction::Run(kind) | CommandAction::Options(kind)) => {
-                (kind == CommandKind::Pull).then_some(WriteAction::Pull)
+                kind.write_action()
             }
             Self::Command(_) | Self::CompareWithCurrent => None,
         }
@@ -318,7 +322,7 @@ impl RepositoryShortcut {
             Self::Commit => Some(WriteAction::Commit),
             Self::Stage | Self::Unstage => Some(WriteAction::Stage),
             Self::MoveCommit(_) => Some(WriteAction::Rebase),
-            Self::Run(kind) => (kind == CommandKind::Pull).then_some(WriteAction::Pull),
+            Self::Run(kind) => kind.write_action(),
             Self::FocusSearch
             | Self::ToggleBlame
             | Self::DiffHunk { .. }

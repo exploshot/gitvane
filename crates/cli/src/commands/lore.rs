@@ -91,11 +91,10 @@ fn refused(reason: &str) -> Failure {
 fn log(lore: &LoreRepository, request: GraphPageRequest, graph: bool) -> Result<Output, Failure> {
     let result = lore.read(&ReadOperation::GraphPage { request }, &|| Ok(()))?;
     expect_read!(&result, GraphPage(page), LOG_COMMAND);
-    let refs = HashMap::new();
     let text = if graph {
-        views::graph(&page.nodes, &page.layout, &refs, &page.opening_rails)?
+        views::graph(&page.nodes, &page.layout, &HashMap::new(), &page.opening_rails)?
     } else {
-        views::log(page, &refs, page.has_more)
+        views::log(page, &HashMap::new(), page.has_more)
     };
     Output::new(LOG_COMMAND, &result, text)
 }

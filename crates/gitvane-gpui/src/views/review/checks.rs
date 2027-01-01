@@ -12,7 +12,7 @@ impl ReviewView {
         self.ci = Some(CiInsightsBody::Loading);
         self.ci_generation += 1;
         let generation = self.ci_generation;
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             self.ci = None;
             return;
         };
@@ -81,7 +81,7 @@ impl ReviewView {
         let Some(job_id) = self.model.rerun_confirming().map(str::to_owned) else {
             return;
         };
-        let Some(repository) = self.repository(copy::PR_RERUN_JOB_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::PR_RERUN_JOB_FAILED, cx) else {
             self.model.cancel_rerun_confirm();
             return;
         };
@@ -101,7 +101,7 @@ impl ReviewView {
             Ok(work) => work,
             Err(error) => {
                 self.model.cancel_rerun_confirm();
-                self.report(command.job_and_failure().1.as_str(), &error, cx);
+                self.report(command.job_and_failure().1, &error, cx);
                 return;
             }
         };
@@ -231,7 +231,7 @@ impl ReviewView {
             ),
             Err(error) => {
                 self.bar.finish(false, command.posted_comment().as_ref());
-                self.report(command.job_and_failure().1.as_str(), &error, cx);
+                self.report(command.job_and_failure().1, &error, cx);
             }
         }
     }
@@ -251,7 +251,7 @@ impl ReviewView {
     }
 
     fn reload_checks(&mut self, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
         };
         let loading = self.runtime.provider_review_status(repository, self.model.target().number);
@@ -285,7 +285,7 @@ impl CheckLogHost for ReviewView {
         searched: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<RuntimeFuture<ProviderJobLog>> {
-        let repository = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx)?;
+        let repository = self.repository(copy::REVIEW_LOAD_FAILED, cx)?;
         Some(self.runtime.provider_job_log(repository, job_id, searched))
     }
 
@@ -294,7 +294,7 @@ impl CheckLogHost for ReviewView {
         job_id: String,
         cx: &mut Context<Self>,
     ) -> Option<RuntimeFuture<Vec<CiStep>>> {
-        let repository = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx)?;
+        let repository = self.repository(copy::REVIEW_LOAD_FAILED, cx)?;
         Some(self.runtime.check_job_steps(repository, job_id))
     }
 }

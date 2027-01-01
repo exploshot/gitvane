@@ -241,8 +241,7 @@ impl DashboardView {
         cx.notify();
     }
 
-    fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
-        let summary = SharedString::from(summary.to_owned());
+    fn report(&self, summary: ::texts::Text, detail: Option<String>, cx: &mut Context<Self>) {
         push_note(&self.messages, summary, detail, cx);
     }
 
@@ -274,7 +273,7 @@ impl DashboardView {
         }
         for (source, reported) in &model.watch_failures {
             if self.reported_watch_failures.get(source) != Some(reported) {
-                self.report(reported.0.as_str(), Some(reported.1.clone()), cx);
+                self.report(reported.0, Some(reported.1.clone()), cx);
             }
         }
         self.reported_watch_failures = model.watch_failures.clone();
@@ -307,32 +306,32 @@ impl DashboardView {
     }
 
     fn report_row_failures(&mut self, cx: &mut Context<Self>) {
-        let failed: Vec<(&'static str, String)> = self
+        let failed: Vec<(::texts::Text, String)> = self
             .snapshot
             .rows
             .iter()
             .flat_map(|row| {
                 let restore = match row.state.unavailable_reason() {
                     Some(UnavailableReason::RestoreFailed(failure)) => {
-                        Some((copy::RESTORE_REPORTED.as_str(), failure.detail.clone()))
+                        Some((copy::RESTORE_REPORTED, failure.detail.clone()))
                     }
                     Some(UnavailableReason::RestoreTimedOut) => {
-                        Some((copy::RESTORE_REPORTED.as_str(), copy::RESTORE_TIMED_OUT.to_owned()))
+                        Some((copy::RESTORE_REPORTED, copy::RESTORE_TIMED_OUT.to_owned()))
                     }
                     Some(UnavailableReason::StatusUnavailable(failure)) => {
-                        Some((copy::STATUS_READ_FAILED.as_str(), failure_detail(failure)))
+                        Some((copy::STATUS_READ_FAILED, failure_detail(failure)))
                     }
                     _ => None,
                 };
                 let refresh = match &row.state {
                     RowState::Stale { cause: StaleCause::Failed(failure), .. } => {
-                        Some((copy::STATUS_READ_FAILED.as_str(), failure_detail(failure)))
+                        Some((copy::STATUS_READ_FAILED, failure_detail(failure)))
                     }
                     _ => None,
                 };
                 let operations = row.state.report().and_then(|report| {
                     let failure = report.operations_failure.as_ref()?;
-                    Some((copy::OPERATION_READ_FAILED.as_str(), failure_detail(failure)))
+                    Some((copy::OPERATION_READ_FAILED, failure_detail(failure)))
                 });
                 restore
                     .into_iter()
@@ -343,7 +342,7 @@ impl DashboardView {
             .collect();
         for (summary, detail) in &failed {
             if !self.reported_failures.contains(detail) {
-                self.report(summary, Some(detail.clone()), cx);
+                self.report(*summary, Some(detail.clone()), cx);
             }
         }
         self.reported_failures = failed.into_iter().map(|(_, detail)| detail).collect();

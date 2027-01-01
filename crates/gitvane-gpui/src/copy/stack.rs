@@ -15,7 +15,7 @@ pub const STACK_CANDIDATE_MAX_ADOPT_OVERLAPS: usize = 1;
 
 pub const STACK_RESTORE_BRANCHES_SLUG: &str = "branches";
 
-pub fn stack_failure(summary: &'static str, error: &Error) -> String {
+pub fn stack_failure(summary: ::texts::Text, error: &Error) -> String {
     let Error::Stack { reason } = error else { return summary.to_owned() };
     match reason {
         StackRejection::StackSubmissionRemoteAhead { branch_name, .. } => {

@@ -289,7 +289,7 @@ impl RepositoryView {
         WriteQueue::spawn(
             &self.open_summary_save,
             summary,
-            copy::OPEN_SUMMARY_SAVE_FAILED.as_str(),
+            copy::OPEN_SUMMARY_SAVE_FAILED,
             self.messages.clone(),
             move |summary| runtime.set_open_summary(path.clone(), summary),
             cx,

@@ -156,7 +156,7 @@ impl RepositoryView {
         self.undo.listing = None;
         let working = self.runtime.mutation_operation(self.path.clone(), operation, converting);
         self.spawn_tracked(
-            (if redo { copy::REDO_JOB } else { copy::UNDO_JOB }).as_str(),
+            if redo { copy::REDO_JOB } else { copy::UNDO_JOB },
             working,
             cx,
             move |view, result, cx| {

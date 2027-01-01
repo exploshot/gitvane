@@ -23,12 +23,7 @@ impl SettingsView {
                 Ok(load) => view.review_defaults.set_load(load),
                 Err(error) => {
                     view.review_defaults.clear();
-                    view.report(
-                        None,
-                        copy::REVIEW_SETTINGS_LOAD_FAILED.as_str(),
-                        error.to_string(),
-                        cx,
-                    );
+                    view.report(None, copy::REVIEW_SETTINGS_LOAD_FAILED, error.to_string(), cx);
                 }
             }
             cx.notify();
@@ -55,7 +50,7 @@ impl SettingsView {
             Ok(None) => return,
             Err(error) => {
                 let detail = error.to_string();
-                return self.report(None, copy::REVIEW_SETTINGS_SAVE_FAILED.as_str(), detail, cx);
+                return self.report(None, copy::REVIEW_SETTINGS_SAVE_FAILED, detail, cx);
             }
         };
         let store = Arc::clone(&self.store);
@@ -65,7 +60,7 @@ impl SettingsView {
                 Ok(()) => announce_review_change(cx),
                 Err(error) => {
                     let detail = error.to_string();
-                    view.report(None, copy::REVIEW_SETTINGS_SAVE_FAILED.as_str(), detail, cx);
+                    view.report(None, copy::REVIEW_SETTINGS_SAVE_FAILED, detail, cx);
                     view.load_review_defaults(cx);
                 }
             }

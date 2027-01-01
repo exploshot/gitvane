@@ -639,7 +639,7 @@ impl RepositoryView {
         WriteQueue::spawn(
             &self.status_save,
             status,
-            copy::STORED_COPY_WRITE_FAILED.as_str(),
+            copy::STORED_COPY_WRITE_FAILED,
             self.messages.clone(),
             move |status| runtime.remember_status(path.clone(), status),
             cx,

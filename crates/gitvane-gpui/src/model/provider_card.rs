@@ -303,5 +303,5 @@ fn checks_line(
             CheckOutcome::Running | CheckOutcome::Pending | CheckOutcome::Unknown => pending += 1,
         }
     }
-    Some(copy::common_checks(passed, failed, cancelled, neutral, pending))
+    Some(copy::provider_card_checks(passed, failed, cancelled, neutral, pending))
 }

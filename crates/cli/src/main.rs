@@ -185,10 +185,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
                 Ok(ExitCode::from(output.exit_code()))
             }
             Err(Failure::Local(Error::CliOutputClosed)) => Err(Error::CliOutputClosed),
-            Err(failure) => {
-                write_failure(json, &failure)?;
-                Ok(ExitCode::from(failure.exit_code()))
-            }
+            Err(failure) => failed(json, &failure),
         };
     }
     if let commands::Command::Preview {
@@ -203,10 +200,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
         write_left_files()?;
         return match result {
             Ok(code) => Ok(ExitCode::from(code)),
-            Err(failure) => {
-                write_failure(json, &failure)?;
-                Ok(ExitCode::from(failure.exit_code()))
-            }
+            Err(failure) => failed(json, &failure),
         };
     }
     if let commands::Command::Preview {
@@ -226,10 +220,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
         write_left_files()?;
         return match result {
             Ok(code) => Ok(ExitCode::from(code)),
-            Err(failure) => {
-                write_failure(json, &failure)?;
-                Ok(ExitCode::from(failure.exit_code()))
-            }
+            Err(failure) => failed(json, &failure),
         };
     }
     if matches!(
@@ -264,10 +255,7 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
         return match result {
             Ok(()) => Ok(ExitCode::SUCCESS),
             Err(Failure::Local(Error::CliOutputClosed)) => Err(Error::CliOutputClosed),
-            Err(failure) => {
-                write_failure(json, &failure)?;
-                Ok(ExitCode::from(failure.exit_code()))
-            }
+            Err(failure) => failed(json, &failure),
         };
     }
     if !commands::handles_signals(&cli.command) {
@@ -317,6 +305,11 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
             Ok(ExitCode::from(failure.exit_code()))
         }
     }
+}
+
+fn failed(json: bool, failure: &Failure) -> Result<ExitCode, Error> {
+    write_failure(json, failure)?;
+    Ok(ExitCode::from(failure.exit_code()))
 }
 
 fn usage(arguments: &[std::ffi::OsString], error: &clap::Error) -> Result<ExitCode, Error> {

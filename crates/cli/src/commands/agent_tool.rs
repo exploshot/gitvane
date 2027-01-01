@@ -1,10 +1,10 @@
 use crate::GlobalArgs;
+use crate::commands::agent_bus::field;
 use crate::commands::{companion, history};
 use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
-use crate::views;
 use clap::Subcommand;
 use gitvane_core::agent_tooling::{
     SharedToolingService, redact_agent_tooling_error, tooling_service,
@@ -72,7 +72,6 @@ const TOOL_RESULT_TOO_LARGE: &str = "tool result exceeds the output size limit";
 const MAX_TOOL_LIST_INPUT_BYTES: usize = 1024;
 const MAX_TOOL_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HUMAN_ROWS: usize = 100;
-const MAX_HUMAN_FIELD_CHARS: usize = 160;
 const APPROVAL_ID_VALUE: &str = "ID";
 const JSON_VALUE: &str = "JSON";
 
@@ -341,10 +340,6 @@ fn output<T: Serialize>(command: &'static str, value: &T, text: String) -> Resul
         return Err(Error::Validation { reason: TOOL_RESULT_TOO_LARGE.to_owned() }.into());
     }
     Ok(output)
-}
-
-fn field(value: &str) -> String {
-    views::sanitize(&value.chars().take(MAX_HUMAN_FIELD_CHARS).collect::<String>())
 }
 
 fn status_text(status: &ToolingConfigurationStatus) -> String {

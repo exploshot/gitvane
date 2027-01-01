@@ -189,19 +189,15 @@ pub fn validate_settings_target(
                         | SettingsCommand::Set { key, .. }
                         | SettingsCommand::Unset { key },
                 },
-        } if is_agents_key(key) => Err(agents_runs_remote_refusal()),
-        super::Command::Repo {
-            command:
-                RepoCommand::Settings {
-                    command:
-                        SettingsCommand::Get { key }
-                        | SettingsCommand::Set { key, .. }
-                        | SettingsCommand::Unset { key },
-                },
-        } => match SettingsKey::parse(key)?.remote_refusal() {
-            Some(refusal) => Err(refusal),
-            None => Ok(()),
-        },
+        } => {
+            if is_agents_key(key) {
+                return Err(agents_runs_remote_refusal());
+            }
+            match SettingsKey::parse(key)?.remote_refusal() {
+                Some(refusal) => Err(refusal),
+                None => Ok(()),
+            }
+        }
         _ => Ok(()),
     }
 }

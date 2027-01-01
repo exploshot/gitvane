@@ -97,14 +97,18 @@ pub(crate) fn service_model_text(service: &AiHelpServiceIdentity, model: &str) -
     )
 }
 
-pub(crate) const SIZE_CONFIRM_REQUIRED: &str =
+const SIZE_CONFIRM_REQUIRED: &str =
     "nothing was sent: the first request that may cost money needs a terminal to confirm its size";
-pub(crate) const SIZE_CONFIRM_DECLINED: &str = "the request size was not confirmed";
+const SIZE_CONFIRM_DECLINED: &str = "the request size was not confirmed";
 
 pub(crate) async fn approve_request(
     prepared: AiHelpPreparedRequest,
 ) -> Result<AiHelpPreparedRequest, Failure> {
-    let details = prepared.details();
+    let must_be_shown = approve_details(prepared.details()).await?;
+    Ok(if must_be_shown { prepared.size_shown() } else { prepared })
+}
+
+pub(crate) async fn approve_details(details: &AiHelpRequestDetails) -> Result<bool, Failure> {
     match details.consent {
         AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
         AiHelpConsentState::Declined => {
@@ -115,11 +119,10 @@ pub(crate) async fn approve_request(
         }
     }
     eprint!("{}", request_text(details));
-    if !details.size_must_be_shown {
-        return Ok(prepared);
+    if details.size_must_be_shown {
+        confirm(&copy::ASK_SEND_SIZE, SIZE_CONFIRM_REQUIRED, SIZE_CONFIRM_DECLINED).await?;
     }
-    confirm(&copy::ASK_SEND_SIZE, SIZE_CONFIRM_REQUIRED, SIZE_CONFIRM_DECLINED).await?;
-    Ok(prepared.size_shown())
+    Ok(details.size_must_be_shown)
 }
 
 pub(crate) fn report_response(response: &AiHelpAskResponse) {
@@ -129,6 +132,10 @@ pub(crate) fn report_response(response: &AiHelpAskResponse) {
     };
     let seconds = response.elapsed_ms as f64 / 1000.0;
     eprintln!("{}", copy::ai_answered_by(views::sanitize(model), format!("{seconds:.1}")));
+    report_notices(response);
+}
+
+pub(crate) fn report_notices(response: &AiHelpAskResponse) {
     if response.cut_off {
         eprintln!("{}", copy::AI_CUT_OFF);
     }
@@ -137,7 +144,7 @@ pub(crate) fn report_response(response: &AiHelpAskResponse) {
     }
 }
 
-pub(crate) fn request_text(details: &AiHelpRequestDetails) -> String {
+fn request_text(details: &AiHelpRequestDetails) -> String {
     let cost = if details.local {
         format!("{}\n", copy::AI_REQUEST_LOCAL)
     } else if details.may_cost_money {

@@ -1,9 +1,10 @@
 use crate::GlobalArgs;
+use crate::commands::agent::{isolation_required, run_id_value};
+use crate::commands::agent_bus::field;
 use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Remote, Target};
-use crate::views;
 use clap::Subcommand;
 use gitvane_core::agent_tooling::{SharedMcpHost, tooling_service};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
@@ -50,7 +51,6 @@ const DISCARDED_TEXT: &str = "discarded";
 const ACCEPTED_TEXT: &str = "accepted";
 const PENDING_TEXT: &str = "pending";
 const READY_TEXT: &str = "ready";
-const MAX_HUMAN_FIELD_CHARS: usize = 160;
 pub(crate) const RUN_SETTLEMENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Serialize)]
@@ -269,7 +269,7 @@ pub async fn run_with_services(
                     operation_id,
                     branch_name: &branch_name,
                 },
-                parse_run_id(run_id)?,
+                run_id_value(run_id)?,
             )
             .await?;
             let text = format!(
@@ -299,7 +299,7 @@ pub async fn run_with_services(
             Output::new(DRAFT_COMMAND, &draft, text)
         }
         ConflictCommand::Discard { operation_id, branch_name, run_id } => {
-            let run_id = parse_run_id(run_id)?;
+            let run_id = run_id_value(run_id)?;
             conflict_agent::discard_draft(
                 store.as_ref(),
                 &repository,
@@ -317,7 +317,7 @@ pub async fn run_with_services(
                 }
                 .into());
             }
-            let run_id = parse_run_id(run_id)?;
+            let run_id = run_id_value(run_id)?;
             local
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
@@ -493,13 +493,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
 }
 
 fn host_unavailable() -> Failure {
-    Error::AgentRun {
-        reason: AgentRunError::IsolationUnavailable {
-            required: HEADLESS_HOST.to_owned(),
-            micro_vm_refusal: None,
-        },
-    }
-    .into()
+    isolation_required(HEADLESS_HOST)
 }
 
 fn host_dispatch_error(error: HostDispatchError) -> Failure {
@@ -532,14 +526,6 @@ fn isolated_services(local: &Local, store: Arc<SqlStore>) -> Result<RunServices,
         DEFAULT_RUN_CAPACITY,
         launch,
     )?)
-}
-
-fn parse_run_id(value: String) -> Result<AgentRunId, Failure> {
-    AgentRunId::try_from(value).map_err(Failure::from)
-}
-
-fn field(value: &str) -> String {
-    views::sanitize(&value.chars().take(MAX_HUMAN_FIELD_CHARS).collect::<String>())
 }
 
 fn unavailable_error() -> Error {

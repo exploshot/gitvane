@@ -1,4 +1,5 @@
 use crate::GlobalArgs;
+use crate::commands::agent_bus::field;
 use crate::commands::revision::resolve_revision;
 use crate::commands::{agent_bus, agent_conflict, agent_tool};
 use crate::copy;
@@ -74,7 +75,6 @@ const SHOW_DETAIL_LIMIT: u32 = 1;
 const ARTIFACT_CHUNK_BYTES: u32 = workspace_runtime::agent_runs::AGENT_ARTIFACT_CHUNK_BYTES;
 const ARTIFACT_UTF8_LOOKAHEAD_BYTES: u32 = 4;
 const MAX_HUMAN_ROWS: usize = PAGE_LIMIT as usize;
-const MAX_HUMAN_FIELD_CHARS: usize = 160;
 const MAX_HUMAN_OUTPUT_BYTES: usize = 1024;
 const MAX_JSON_RESULT_BYTES: usize = MAX_AGENT_RUN_RESULT_BYTES;
 const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
@@ -1497,14 +1497,18 @@ pub async fn model(command: ModelCommand, global: &GlobalArgs) -> Result<Output,
     model_with_store(command, store, &root, local).await
 }
 
-pub(crate) fn host_unavailable() -> Failure {
+pub(crate) fn isolation_required(required: &str) -> Failure {
     Error::AgentRun {
         reason: AgentRunError::IsolationUnavailable {
-            required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+            required: required.to_owned(),
             micro_vm_refusal: None,
         },
     }
     .into()
+}
+
+pub(crate) fn host_unavailable() -> Failure {
+    isolation_required(PERSISTENT_AGENT_RUN_HOST)
 }
 
 async fn admit_run(
@@ -1537,13 +1541,7 @@ fn command_unsupported() -> Failure {
 }
 
 fn remote_unavailable() -> Failure {
-    Error::AgentRun {
-        reason: AgentRunError::IsolationUnavailable {
-            required: AGENT_REMOTE_UNAVAILABLE.to_owned(),
-            micro_vm_refusal: None,
-        },
-    }
-    .into()
+    isolation_required(AGENT_REMOTE_UNAVAILABLE)
 }
 
 pub async fn subscription_snapshot(store: Arc<SqlStore>, root: &Path) -> Result<Output, Failure> {
@@ -1634,16 +1632,12 @@ fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, F
     .map_err(Failure::from)
 }
 
-fn run_id_value(value: String) -> Result<AgentRunId, Failure> {
+pub(crate) fn run_id_value(value: String) -> Result<AgentRunId, Failure> {
     AgentRunId::try_from(value).map_err(Failure::from)
 }
 
 fn account_id_value(value: String) -> Result<AccountId, Failure> {
     AccountId::try_from(value).map_err(|reason| Error::AccountRegistry { reason }.into())
-}
-
-fn field(value: &str) -> String {
-    views::sanitize(&value.chars().take(MAX_HUMAN_FIELD_CHARS).collect::<String>())
 }
 
 fn waiting_reason(

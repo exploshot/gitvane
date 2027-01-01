@@ -473,15 +473,7 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             fresh_grace,
         } => {
             if cleanup {
-                let base = match base {
-                    Some(base) => base,
-                    None => DEFAULT_HYGIENE_BASE.to_owned(),
-                };
-                let stale_after_days = match stale_after_days {
-                    Some(days) => days,
-                    None => workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
-                };
-                workspace_runtime::branch_hygiene::validate_stale_after_days(stale_after_days)?;
+                let (base, stale_after_days) = hygiene_bounds(base, stale_after_days)?;
                 let grace = match fresh_grace {
                     Some(grace) => grace,
                     None => workspace_runtime::branch_hygiene::DEFAULT_FRESH_GRACE,
@@ -523,13 +515,11 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
     }
 }
 
-async fn classify_hygiene(
-    target: &Target,
+fn hygiene_bounds(
     base: Option<String>,
     stale_after_days: Option<u32>,
-    command: &'static str,
-) -> Result<Output, Failure> {
-    let base_ref = match base {
+) -> Result<(String, u32), Failure> {
+    let base = match base {
         Some(base) => base,
         None => DEFAULT_HYGIENE_BASE.to_owned(),
     };
@@ -538,6 +528,16 @@ async fn classify_hygiene(
         None => workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
     };
     workspace_runtime::branch_hygiene::validate_stale_after_days(stale_after_days)?;
+    Ok((base, stale_after_days))
+}
+
+async fn classify_hygiene(
+    target: &Target,
+    base: Option<String>,
+    stale_after_days: Option<u32>,
+    command: &'static str,
+) -> Result<Output, Failure> {
+    let (base_ref, stale_after_days) = hygiene_bounds(base, stale_after_days)?;
     let report = hygiene_report(target, base_ref, stale_after_days).await?;
     Output::new(command, &report, views::branch_hygiene(&report))
 }

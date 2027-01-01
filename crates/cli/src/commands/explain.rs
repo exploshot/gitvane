@@ -5,8 +5,7 @@ use gitvane_core::ai_help::repository_clone;
 use gitvane_core::explain::{
     ExplainMaterialRequest, gather_explain_material, prepare_explain, send_explain,
 };
-use shared_errors::{AiHelpRefusal, Error, ExplainRefusal};
-use shared_types::ai_help::AiHelpConsentState;
+use shared_errors::{Error, ExplainRefusal};
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::explain::{ExplainSpan, StoredExplainAnswer};
 use workspace_runtime::reads::ReadOperation;
@@ -47,36 +46,14 @@ pub async fn run(target: &Target, revision: &str, path: Option<&str>) -> Result<
     let data_dir = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&data_dir)?);
     let prepared = prepare_explain(Arc::clone(&store), collected_from, material).await?;
-    let details = prepared.details();
-
-    match details.consent {
-        AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
-        AiHelpConsentState::Declined => {
-            return Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined }.into());
-        }
-        AiHelpConsentState::NeedsConsent => {
-            return Err(Error::AiHelp { reason: AiHelpRefusal::ConsentRequired }.into());
-        }
-    }
-    eprint!("{}", ai::request_text(details));
-    let prepared = if details.size_must_be_shown {
-        ai::confirm(&copy::ASK_SEND_SIZE, ai::SIZE_CONFIRM_REQUIRED, ai::SIZE_CONFIRM_DECLINED)
-            .await?;
-        prepared.size_shown()
-    } else {
-        prepared
-    };
+    let must_be_shown = ai::approve_details(prepared.details()).await?;
+    let prepared = if must_be_shown { prepared.size_shown() } else { prepared };
 
     let (_sender, cancel) = tokio::sync::watch::channel(false);
     let (answer, response) = send_explain(Arc::clone(&store), prepared, cancel).await?;
     let seconds = response.elapsed_ms as f64 / 1000.0;
     eprintln!("{}", copy::ai_time(format!("{seconds:.1}")));
-    if response.cut_off {
-        eprintln!("{}", copy::AI_CUT_OFF);
-    }
-    if let Some(paid_use_unsaved) = &response.paid_use_unsaved {
-        eprintln!("{}", views::sanitize(paid_use_unsaved));
-    }
+    ai::report_notices(&response);
     let text = render_text(&answer);
     Output::new(COMMAND, &answer, text)
 }

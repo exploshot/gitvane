@@ -154,17 +154,23 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
             remove_user_local(&root, &name, USER_REMOVE_COMMAND).await
         }
         LayerCommand::Remove { name, all } => {
-            let name = if all {
-                None
-            } else {
-                Some(name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?)
-            };
+            let name = selected_name(name, all)?;
             if let Some(user) = name.as_deref().filter(|name| !GUEST_LAYER_NAMES.contains(name)) {
                 return remove_user_local(&root, user, REMOVE_COMMAND).await;
             }
             let removed = guest_layers::remove(&root, name).await?;
             Output::new(REMOVE_COMMAND, &removed, format!("{removed}\n"))
         }
+    }
+}
+
+fn selected_name(name: Option<String>, all: bool) -> Result<Option<String>, Error> {
+    if all {
+        return Ok(None);
+    }
+    match name {
+        Some(name) => Ok(Some(name)),
+        None => Err(Error::Validation { reason: MISSING_NAME.to_owned() }),
     }
 }
 
@@ -315,11 +321,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
             Ok(Output::new(STATUS_COMMAND, &statuses, text)?.with_warning(warning))
         }
         LayerCommand::Fetch { name, all } => {
-            let name = if all {
-                None
-            } else {
-                Some(name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?)
-            };
+            let name = selected_name(name, all)?;
             let (result, warning) =
                 live_client::request_host_controller(global, LiveOperation::LayerFetch { name })
                     .await?;
@@ -368,11 +370,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
             remove_user_daemon(global, &name, USER_REMOVE_COMMAND).await
         }
         LayerCommand::Remove { name, all } => {
-            let name = if all {
-                None
-            } else {
-                Some(name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?)
-            };
+            let name = selected_name(name, all)?;
             if let Some(user) = name.as_deref().filter(|name| !GUEST_LAYER_NAMES.contains(name)) {
                 return remove_user_daemon(global, user, REMOVE_COMMAND).await;
             }

@@ -6,7 +6,16 @@ use std::sync::Arc;
 
 use agents::{LeaseService, SystemLeaseClock};
 use fixture::Fixture;
+use jj_lib::config::StackedConfig;
+use jj_lib::default_backend_factories::{
+    default_backend_factories, default_working_copy_factories, default_working_copy_factory,
+};
 use jj_lib::object_id::ObjectId as _;
+use jj_lib::ref_name::{RefName, RemoteName, WorkspaceName};
+use jj_lib::repo::ReadonlyRepo;
+use jj_lib::settings::UserSettings;
+use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory as _};
+use pollster::block_on;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{CommitRequest, DiffTarget, Signature, WorkingTreeStatus};
 use workspace_runtime::jobs::GitScheduler;
@@ -20,6 +29,9 @@ use workspace_runtime::repository_scope::{
 };
 
 const NOTE: &str = "note";
+const EXTRA: &str = "extra";
+const PUBLISHED_BRANCH: &str = "refs/remotes/origin/develop";
+const PUBLISHED_HEAD: &str = "refs/remotes/origin/HEAD";
 
 struct Opened {
     path: PathBuf,
@@ -136,6 +148,134 @@ async fn a_conflict_inside_a_commit_is_one_changed_file() {
     assert_eq!(paths.collect::<Vec<_>>(), [NOTE]);
 }
 
+fn commit_request(message: &str) -> CommitRequest {
+    CommitRequest {
+        message: message.to_owned(),
+        author: Signature {
+            name: "Ada".to_owned(),
+            email: "ada@example.com".to_owned(),
+            timestamp: 0,
+            offset_minutes: 0,
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    }
+}
+
+#[tokio::test]
+async fn a_commit_git_published_meanwhile_is_followed_and_not_rewritten() {
+    for published_as in ["refs/remotes/origin/topic", "refs/tags/v1"] {
+        let mut fixture = Fixture::beside_git();
+        fixture.write(NOTE, "one\n");
+        fixture.commit("First");
+        let opened = Opened::new(fixture.root());
+        fixture.write(NOTE, "two\n");
+        opened.write(MutationOperation::EditCommit { revision: "@".to_owned() }).await.unwrap();
+        let shared = opened.resolve("@").await.unwrap();
+        let git = git2::Repository::open(fixture.root()).unwrap();
+        let shared = git2::Oid::from_str(&shared).unwrap();
+        git.reference(published_as, shared, false, "published").unwrap();
+
+        fixture.write(NOTE, "three\n");
+        let request = commit_request("Next");
+        let outcome = opened.write(MutationOperation::CreateCommit { request }).await.unwrap();
+        let MutationResult::CreateCommit(written) = outcome else {
+            panic!("not a commit");
+        };
+        let commit = git.find_commit(git2::Oid::from_str(&written.commit_oid).unwrap()).unwrap();
+        assert_eq!(commit.parent_id(0).unwrap(), shared, "{published_as}");
+        assert_eq!(git.refname_to_id(published_as).unwrap(), shared, "{published_as}");
+    }
+}
+
+fn load(root: &Path) -> (Workspace, Arc<ReadonlyRepo>) {
+    let config = StackedConfig::with_defaults();
+    let settings = UserSettings::from_config_and_home_dir(config, None).unwrap();
+    let loader = DefaultWorkspaceLoaderFactory.create(root).unwrap();
+    let workspace = loader
+        .load(&settings, &default_backend_factories(), &default_working_copy_factories())
+        .unwrap();
+    let repo = block_on(workspace.repo_loader().load_at_head(None)).unwrap();
+    (workspace, repo)
+}
+
+#[tokio::test]
+async fn a_tracked_branch_is_writable_until_the_remote_names_it_as_its_main_branch() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    fixture.commit("First");
+    fixture.write(NOTE, "two\n");
+    let second = fixture.commit("Second").id().hex();
+    let opened = Opened::new(fixture.root());
+    let git = git2::Repository::open(fixture.root()).unwrap();
+    let published = git2::Oid::from_str(&second).unwrap();
+    git.reference(PUBLISHED_BRANCH, published, false, "published").unwrap();
+    opened.write(MutationOperation::EditCommit { revision: "@".to_owned() }).await.unwrap();
+    let (_, repo) = load(fixture.root());
+    let mut change = repo.start_transaction();
+    let develop = RefName::new("develop").to_remote_symbol(RemoteName::new("origin"));
+    assert!(change.repo_mut().get_remote_bookmark(develop).target.is_present());
+    block_on(change.repo_mut().track_remote_bookmark(develop)).unwrap();
+    block_on(change.commit("track a branch")).unwrap();
+
+    let edit = || MutationOperation::EditCommit { revision: second.clone() };
+    opened.write(edit()).await.unwrap();
+    git.reference_symbolic(PUBLISHED_HEAD, PUBLISHED_BRANCH, false, "published").unwrap();
+    let refused = opened.write(edit()).await;
+    assert!(matches!(
+        refused,
+        Err(Error::Jujutsu { refusal: JujutsuRefusal::Published, detail }) if detail == second
+    ));
+}
+
+#[tokio::test]
+async fn a_workspace_in_a_git_worktree_follows_the_head_of_that_worktree() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    fixture.commit("First");
+    fixture.write(NOTE, "two\n");
+    let request = commit_request("Second");
+    let main = Opened::new(fixture.root());
+    main.write(MutationOperation::CreateCommit { request }).await.unwrap();
+    let git = git2::Repository::open(fixture.root()).unwrap();
+    let main_head = git.head().unwrap().peel_to_commit().unwrap();
+
+    let directory = tempfile::tempdir().unwrap();
+    let place = directory.path().canonicalize().unwrap().join(EXTRA);
+    git.worktree(EXTRA, &place, None).unwrap();
+    let (workspace, repo) = load(fixture.root());
+    block_on(Workspace::init_workspace_with_existing_repo(
+        &place,
+        workspace.repo_path(),
+        &repo,
+        default_working_copy_factory().as_ref(),
+        WorkspaceName::new(EXTRA).to_owned(),
+        None,
+    ))
+    .unwrap();
+    let worktree = git2::Repository::open(&place).unwrap();
+    let author = git2::Signature::now("Ada", "ada@example.com").unwrap();
+    let parent = worktree.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(parent.id(), main_head.id());
+    let tree = parent.tree().unwrap();
+    let outside =
+        worktree.commit(Some("HEAD"), &author, &author, "By Git", &tree, &[&parent]).unwrap();
+    std::fs::write(place.join(NOTE), "three\n").unwrap();
+
+    let request = commit_request("Third");
+    let extra = Opened::new(&place);
+    let outcome = extra.write(MutationOperation::CreateCommit { request }).await.unwrap();
+    let MutationResult::CreateCommit(written) = outcome else {
+        panic!("not a commit");
+    };
+    let commit = worktree.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.id().to_string(), written.commit_oid);
+    assert_eq!(commit.parent_id(0).unwrap(), outside);
+    assert_eq!(git.refname_to_id(&format!("refs/heads/{EXTRA}")).unwrap(), outside);
+    assert_eq!(git.head().unwrap().peel_to_commit().unwrap().id(), main_head.id());
+}
+
 #[tokio::test]
 async fn a_commit_takes_the_folder_and_what_git_did_meanwhile() {
     let mut fixture = Fixture::beside_git();
@@ -153,18 +293,7 @@ async fn a_commit_takes_the_folder_and_what_git_did_meanwhile() {
     let outside = git.commit(Some("HEAD"), &author, &author, "By Git", &tree, &[&parent]).unwrap();
     fixture.write(NOTE, "two\n");
 
-    let request = CommitRequest {
-        message: "Second".to_owned(),
-        author: Signature {
-            name: "Ada".to_owned(),
-            email: "ada@example.com".to_owned(),
-            timestamp: 0,
-            offset_minutes: 0,
-        },
-        author_date: None,
-        committer_date: None,
-        no_verify: false,
-    };
+    let request = commit_request("Second");
     let outcome = opened.write(MutationOperation::CreateCommit { request }).await;
     let MutationResult::CreateCommit(written) = outcome.unwrap() else {
         panic!("not a commit");

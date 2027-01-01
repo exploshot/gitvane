@@ -14,7 +14,7 @@ use crate::read::{contained, unreadable};
 use crate::{Checkpoint, JujutsuRepository};
 
 const BOOKMARKS: &str = "refs/heads/";
-const REMOTE_BOOKMARKS: &str = "refs/remotes/";
+pub(crate) const REMOTE_BOOKMARKS: &str = "refs/remotes/";
 const TAGS: &str = "refs/tags/";
 
 #[derive(Clone, Debug)]

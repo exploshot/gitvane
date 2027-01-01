@@ -324,6 +324,25 @@ pub fn resolve_head_state(repo_path: &str) -> Result<(Option<String>, Option<Str
     Ok((oid.map(|oid| oid.to_string()), branch))
 }
 
+fn require_seen_head(
+    before: &(Option<Oid>, Option<String>),
+    request: &SwitchWithChangesRequest,
+) -> Result<(), Error> {
+    let expected =
+        request.expected_head_oid.as_deref().map(crate::validation::validated_oid).transpose()?;
+    if before.0 != expected || before.1 != request.expected_branch {
+        return Err(refused(SwitchMutationRefusal::StaleHead, before, &request.target));
+    }
+    Ok(())
+}
+
+pub fn require_expected_head(
+    repo_path: &str,
+    request: &SwitchWithChangesRequest,
+) -> Result<(), Error> {
+    require_seen_head(&head_state(&open_repository(repo_path)?)?, request)
+}
+
 pub fn switch_with_changes(
     repo_path: &str,
     request: &SwitchWithChangesRequest,
@@ -336,11 +355,7 @@ pub fn switch_with_changes(
     if crate::agent_worktrees::is_managed_filter_worktree(&repo)? {
         return Err(refused(SwitchMutationRefusal::AgentWorktree, &before, &request.target));
     }
-    let expected =
-        request.expected_head_oid.as_deref().map(crate::validation::validated_oid).transpose()?;
-    if before.0 != expected || before.1 != request.expected_branch {
-        return Err(refused(SwitchMutationRefusal::StaleHead, &before, &request.target));
-    }
+    require_seen_head(&before, request)?;
     let (to, target_branch) = match crate::checkout::resolve_branch(&repo, &request.target)? {
         Some((branch, remote)) => (
             branch.get().peel_to_commit().map_err(|error| git_err(SWITCH, error))?.id(),
@@ -703,11 +718,7 @@ pub fn with_integration_changes<T>(
     let repo = open_repository(repo_path)?;
     crate::checkout::require_clean_operation(&repo)?;
     let before = head_state(&repo)?;
-    let expected =
-        request.expected_head_oid.as_deref().map(crate::validation::validated_oid).transpose()?;
-    if before.0 != expected || before.1 != request.expected_branch {
-        return Err(refused(SwitchMutationRefusal::StaleHead, &before, &request.target));
-    }
+    require_seen_head(&before, request)?;
     if crate::agent_worktrees::is_managed_filter_worktree(&repo)? {
         return Err(refused(SwitchMutationRefusal::AgentWorktree, &before, &request.target));
     }

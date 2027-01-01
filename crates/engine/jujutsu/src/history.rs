@@ -12,7 +12,7 @@ use crate::read::{contained, unreadable};
 use crate::{Checkpoint, JujutsuRepository};
 
 pub const WORKING_COPY_REVISION: &str = "@";
-const HEAD_REVISION: &str = "HEAD";
+pub(crate) const HEAD_REVISION: &str = "HEAD";
 const PARENT_SUFFIX: char = '-';
 const REMOTE_SEPARATOR: char = '/';
 const MILLIS_PER_SECOND: i64 = 1_000;
@@ -124,6 +124,12 @@ impl JujutsuRepository {
     }
 
     async fn named(&self, revision: &str) -> Result<Option<CommitId>, Error> {
+        let whole = CommitId::try_from_hex(revision)
+            .filter(|id| id.as_bytes().len() == self.repo.store().commit_id_length());
+        if let Some(id) = whole {
+            let known = self.repo.index().has_id(&id).await.map_err(unreadable)?;
+            return Ok(known.then_some(id));
+        }
         let bookmark = self.repo.view().get_local_bookmark(RefName::new(revision));
         let tag = self.repo.view().get_local_tag(RefName::new(revision));
         let remote = self.repo.view().all_remote_bookmarks().find(|(symbol, _)| {

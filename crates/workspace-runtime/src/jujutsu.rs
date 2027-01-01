@@ -9,7 +9,8 @@ use engine_shared::JUJUTSU_DIRECTORY;
 use shared_errors::Error;
 use shared_types::{
     AmendedAuthor, CheckoutOutcome, CommitIdentity, CommitMarks, CommitNode, CommitOutcome,
-    CommitRequest, DiffFile, DiffFileStats, DiffTarget, RepositoryStatus, SwitchWithChangesOutcome,
+    CommitRequest, DiffFile, DiffFileStats, DiffTarget, RepositoryStatus, SwitchChangesChoice,
+    SwitchWithChangesOutcome,
 };
 use store::jujutsu_index::JujutsuIndex;
 
@@ -68,6 +69,9 @@ pub(crate) fn write(
         return Err(Error::JujutsuRepository);
     }
     let change = change_of(operation.guarded()).ok_or(Error::JujutsuRepository)?;
+    if let MutationOperation::SwitchWithChanges { request } = operation.guarded() {
+        engine_git::require_expected_head(repository_str(admission)?, request)?;
+    }
     let identity = match &change {
         JujutsuChange::Commit { author, .. } => Some(author.clone()),
         _ => engine_git::get_commit_identity(repository_str(admission)?, environment)?,
@@ -112,7 +116,10 @@ fn change_of(operation: &MutationOperation) -> Option<JujutsuChange> {
         }
         MutationOperation::Checkout { request } => new(&request.target),
         MutationOperation::CheckoutCommit { commit_oid } => new(commit_oid),
-        MutationOperation::SwitchWithChanges { request } => new(&request.target),
+        MutationOperation::SwitchWithChanges { request } => {
+            (request.choice == SwitchChangesChoice::Unspecified).then_some(())?;
+            new(&request.target)
+        }
         MutationOperation::EditCommit { revision } => {
             Some(JujutsuChange::Edit { revision: revision.clone() })
         }

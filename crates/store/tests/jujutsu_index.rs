@@ -38,6 +38,7 @@ fn an_index_is_kept_until_it_is_full_forgotten_or_the_longest_unused() {
         filled(data, &format!("/work/{repository}"), 1);
     }
     assert!(!other.exists());
-    let left = std::fs::read_dir(other.parent().unwrap()).unwrap().count();
-    assert_eq!(left, 2 * JUJUTSU_INDEXES_KEPT);
+    let left = std::fs::read_dir(other.parent().unwrap()).unwrap();
+    let indexes = left.filter(|entry| entry.as_ref().unwrap().path().is_dir());
+    assert_eq!(indexes.count(), JUJUTSU_INDEXES_KEPT);
 }

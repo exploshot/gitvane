@@ -774,6 +774,7 @@ job-queue-deadline-exceeded = Die Aufgabe hat zu lange gewartet und wurde verwor
 job-sequence-is-exhausted = Die Nummern für Aufgaben sind ausgeschöpft.
 job-superseded = Eine neuere Aufgabe hat diese ersetzt.
 jujutsu-repository = Das ist ein Jujutsu-Repository. GitVane kann das darin noch nicht.
+jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioniert liegen. Verschiebe sie zuerst.
 jujutsu-other-index = Mit diesem Repository arbeitet eine andere jj-Version. GitVane liest es nur.
 jujutsu-published = Dieser Commit ist schon veröffentlicht und bleibt, wie er ist.
 jujutsu-stale-working-copy = Der Ordner hängt hinter dem Repository zurück. „jj workspace update-stale“ bringt ihn auf den neuen Stand.

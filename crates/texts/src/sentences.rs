@@ -1,7 +1,7 @@
 use shared_errors::{
     AccessRefusal, AgentRunError, BYTES_PER_MEGABYTE, CredentialHelperFailure, Error, HelperAnswer,
-    MicroVmRefusal, PreviewImageRefusal, RebasedLeft, TransportCause, holders_in_held_reason,
-    local_network_may_block,
+    JujutsuRefusal, MicroVmRefusal, PreviewImageRefusal, RebasedLeft, TransportCause,
+    holders_in_held_reason, local_network_may_block,
 };
 
 use crate::errors::{german_note, shown, shown_reason};
@@ -133,6 +133,9 @@ pub fn of(error: &Error) -> Option<String> {
         Error::StoreHeldByOtherVersion { holders } => german::store_held_by_other_version(holders),
         Error::RepositoryLeaseBusy { owner, task_id, worktree_path, .. } => {
             german::repository_lease_busy(owner, task_id, worktree_path)
+        }
+        Error::Jujutsu { refusal: JujutsuRefusal::FilesInTheWay, detail } => {
+            german::jujutsu_files_in_the_way(detail)
         }
         Error::SigningFailed { detail, program, .. } => german::signing_failed(program, detail),
         Error::ProgramMissing { configured_by, program, .. } => {

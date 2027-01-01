@@ -9,10 +9,12 @@ use shared_types::{
     SubtreePushRequest, SwitchChangesChoice, SwitchWithChangesRequest, WorkingFileSaveRequest,
     WorkingFileVersion,
 };
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{MutationAdmission, MutationOperation};
+use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -22,6 +24,7 @@ use workspace_runtime::transport::{
     TransportOperation, TransportRequest, execute_guarded_transport,
 };
 
+const JUJUTSU_STORE: &str = ".jj/repo";
 const TRACKING_REFSPEC: &str = "+refs/heads/main:refs/remotes/origin/main";
 const LOCAL_REFSPEC: &str = "refs/heads/main:refs/heads/other";
 
@@ -205,25 +208,52 @@ fn allowed_transports() -> Vec<TransportOperation> {
     ]
 }
 
-#[tokio::test]
-async fn a_colocated_repository_refuses_each_listed_write_and_admits_the_rest() {
-    let root = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(root.path().join("repo")).unwrap();
+fn repository(root: &Path) -> PathBuf {
+    let repo = git2::Repository::init(root.join("repo")).unwrap();
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
     let tree = repo.find_tree(repo.index().unwrap().write_tree().unwrap()).unwrap();
     repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
-    let path = root.path().join("repo").canonicalize().unwrap();
-    std::fs::create_dir_all(path.join(".jj").join("repo")).unwrap();
+    root.join("repo").canonicalize().unwrap()
+}
+
+fn gate(path: &Path) -> (Arc<RepositoryScope>, Arc<LeaseMutationAdmission>) {
     let scope = Arc::new(RepositoryScope::default());
     scope
         .grant_repository_identity(
-            repository_identity_from_directory(&path).unwrap(),
-            &path,
+            repository_identity_from_directory(path).unwrap(),
+            path,
             GrantSource::UserDialog,
         )
         .unwrap();
     let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
-    let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases));
+    (scope.clone(), Arc::new(LeaseMutationAdmission::new(scope, leases)))
+}
+
+#[test]
+fn a_jujutsu_write_holds_the_whole_repository_and_a_git_write_its_worktree() {
+    for jujutsu in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let path = repository(root.path());
+        if jujutsu {
+            std::fs::create_dir_all(path.join(JUJUTSU_STORE)).unwrap();
+        }
+        let (scope, gate) = gate(&path);
+        let admission = Arc::new(scope.admit(&path).unwrap());
+        let whole = RepositoryLocalLeaseBackend::new(scope, admission.clone()).unwrap();
+        let edit = MutationOperation::EditCommit { revision: text("@") };
+        let held = gate.acquire_for_operation(admission, &edit).unwrap();
+        assert_eq!(whole.live_record().unwrap().is_some(), jujutsu);
+        held.release().unwrap();
+        assert!(whole.live_record().unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_colocated_repository_refuses_each_listed_write_and_admits_the_rest() {
+    let root = tempfile::tempdir().unwrap();
+    let path = repository(root.path());
+    std::fs::create_dir_all(path.join(JUJUTSU_STORE)).unwrap();
+    let (scope, gate) = gate(&path);
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let admit = || Arc::new(scope.admit(&path).unwrap());
 

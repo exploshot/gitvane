@@ -88,33 +88,14 @@ pub(crate) fn loaded(
 }
 
 pub(crate) async fn at_latest_operation(workspace: &Workspace) -> Result<Arc<ReadonlyRepo>, Error> {
-    let (repo, _) = workspace
-        .repo_loader()
-        .merge_operations(
-            latest_operations(workspace).await?,
-            Some(workspace.workspace_name()),
-            None,
-            [],
-        )
-        .await
-        .map_err(unreadable)?;
-    Ok(repo)
-}
-
-async fn latest_operations(workspace: &Workspace) -> Result<Vec<Operation>, Error> {
-    let loader = workspace.repo_loader();
-    let operations = get_current_head_ops(loader.op_store(), loader.op_heads_store().as_ref())
-        .await
-        .map_err(unreadable)?;
-    if operations.is_empty() {
-        return Err(refused(JujutsuRefusal::Unreadable, NO_OPERATION));
-    }
-    Ok(operations)
+    workspace.repo_loader().load_at_head(Some(workspace.workspace_name())).await.map_err(unreadable)
 }
 
 async fn at_every_operation(workspace: &Workspace) -> Result<Arc<ReadonlyRepo>, Error> {
     let loader = workspace.repo_loader();
-    let mut operations = latest_operations(workspace).await?;
+    let mut operations = get_current_head_ops(loader.op_store(), loader.op_heads_store().as_ref())
+        .await
+        .map_err(unreadable)?;
     operations.sort_unstable_by(|left, right| left.id().cmp(right.id()));
     let (first, others) = operations
         .split_first()

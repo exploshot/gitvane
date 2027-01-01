@@ -97,13 +97,8 @@ fn remove_oldest(directory: &Path, kept: &Path) -> Result<()> {
 }
 
 fn remove_unused(path: &Path) -> Result<()> {
-    let lock_path = lock_of(path);
-    let lock = open_private_file(&lock_path, OFlags::empty(), OPERATION, SUBJECT)?;
-    if is_free(&lock)? {
-        remove_tree(path)?;
-        present(fs::remove_file(lock_path).map(|()| true))?;
-    }
-    Ok(())
+    let lock = open_private_file(&lock_of(path), OFlags::empty(), OPERATION, SUBJECT)?;
+    if is_free(&lock)? { remove_tree(path) } else { Ok(()) }
 }
 
 fn remove_tree(path: &Path) -> Result<()> {

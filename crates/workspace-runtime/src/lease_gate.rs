@@ -293,9 +293,14 @@ impl MutationAdmission for LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
         operation: &MutationOperation,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        if !operation.keeps_jujutsu_state() && !crate::jujutsu::writes(operation) {
-            admission.require_without_jujutsu()?;
-        }
+        let moves_every_bookmark = match admission.require_without_jujutsu() {
+            _ if operation.keeps_jujutsu_state() => false,
+            Err(Error::JujutsuRepository) if crate::jujutsu::writes(operation) => true,
+            outcome => {
+                outcome?;
+                false
+            }
+        };
         let Some(branch_name) = operation.cleanup_branch_name() else {
             let target = reservation_target(&admission, operation)?;
             let reservation = match (&target, operation) {
@@ -307,7 +312,11 @@ impl MutationAdmission for LeaseMutationAdmission {
                 ) => RepositoryReservation::Exclusive,
                 _ => RepositoryReservation::Shared,
             };
-            let scope = operation.lease_scope();
+            let scope = if moves_every_bookmark {
+                MutationLeaseScope::Repository
+            } else {
+                operation.lease_scope()
+            };
             let own = match (&target, scope) {
                 (Some(path), _) => Some(path.as_path()),
                 (None, MutationLeaseScope::Worktree) => Some(admission.canonical()),

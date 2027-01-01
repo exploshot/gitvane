@@ -116,3 +116,4 @@ release-command-failed = Der Befehl ist fehlgeschlagen.
 release-target-replaced = { $branch } enthält das Release auf dem Server in einem anderen Commit, { $found }. Dein lokaler { $branch } bleibt bei { $released }. Bring ihn vor dem nächsten Release auf den Commit des Servers.
 release-target-not-merged = { $branch } steht auf dem Server bei { $found }, ohne den veröffentlichten Commit { $released }. Merge das Release dort zuerst.
 release-too-many-commits = Mit { $ref_name } würden { $total } Commits diesen Computer verlassen. Führe zuerst einen Fetch oder Push aus.
+jujutsu-files-in-the-way = Dieser Commit bringt Dateien mit, die hier unversioniert liegen. Verschiebe sie zuerst: { $files }

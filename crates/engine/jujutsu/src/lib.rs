@@ -2,6 +2,7 @@ mod change;
 mod comparison;
 mod history;
 mod ignores;
+mod places;
 mod read;
 mod references;
 mod repository;

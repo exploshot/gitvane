@@ -5,15 +5,19 @@ use std::path::Path;
 use jj_lib::commit::Commit;
 use jj_lib::default_backend_factories::default_backend_factories;
 use jj_lib::git::{self, GitImportOptions};
+use jj_lib::git_backend::{GitBackend, GitRepoAtWorkdirError};
+use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
-use jj_lib::ref_name::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, WorkspaceNameBuf};
+use jj_lib::ref_name::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, RemoteRefSymbol, WorkspaceNameBuf};
 use jj_lib::repo::{MutableRepo, Repo as _};
 use jj_lib::working_copy::LockedWorkingCopy;
 use jj_lib::workspace::WorkingCopyFreshness;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::CommitIdentity;
 
+use crate::history::HEAD_REVISION;
 use crate::read::{contained, refused, unreadable};
+use crate::references::REMOTE_BOOKMARKS;
 use crate::repository::{at_latest_operation, loaded};
 use crate::settings::store_directory;
 use crate::{Checkpoint, JujutsuRepository};
@@ -111,11 +115,17 @@ impl JujutsuRepository {
         let beside_git = self.is_beside_git()?;
         if beside_git {
             self.take_over_git_head(locked).await?;
-        }
-        self.record_folder(locked, beside_git).await?;
-        if beside_git {
             self.take_over_git_references().await?;
         }
+        let (folder, _) = self.snapshot(locked).await?;
+        if let JujutsuChange::New { revision } | JujutsuChange::Edit { revision } = change
+            && let Err(refusal) = self.require_reachable(change, revision, &folder).await
+        {
+            let unrecorded = self.working_copy_commit().await?;
+            locked.reset(&unrecorded).await.map_err(unreadable)?;
+            return Err(refusal);
+        }
+        self.record_folder(folder, beside_git).await?;
         checkpoint()?;
         let current = self.working_copy_commit().await?;
         let name = self.workspace.workspace_name().to_owned();
@@ -131,6 +141,9 @@ impl JujutsuRepository {
         if matches!(change, JujutsuChange::Edit { .. }) && target.id() == current.id() {
             return Ok(current);
         }
+        if matches!(change, JujutsuChange::New { .. } | JujutsuChange::Edit { .. }) {
+            self.require_free_places(&current.tree(), &target.tree()).await?;
+        }
         let mut transaction = self.repo.start_transaction();
         transaction.set_workspace_name(&name);
         let applied = apply(transaction.repo_mut(), change, &name, &target).await?;
@@ -143,11 +156,18 @@ impl JujutsuRepository {
     }
 
     fn is_beside_git(&self) -> Result<bool, Error> {
-        let git = self.workspace.workspace_root().join(VISIBLE_GIT);
-        if !git.exists() {
+        let root = self.workspace.workspace_root();
+        let Some(backend) = self.repo.store().backend_impl::<GitBackend>() else {
+            return Ok(false);
+        };
+        if !root.join(VISIBLE_GIT).exists() {
             return Ok(false);
         }
-        self.keeps_commits_in(&git.canonicalize().map_err(unreadable)?)
+        match backend.open_git_repo_at_workdir(root) {
+            Ok(_) => Ok(true),
+            Err(GitRepoAtWorkdirError::Unrelated { .. }) => Ok(false),
+            Err(error) => Err(unreadable(error)),
+        }
     }
 
     async fn take_over_git_head(
@@ -174,13 +194,26 @@ impl JujutsuRepository {
         Ok(())
     }
 
-    async fn record_folder(
-        &mut self,
-        locked: &mut dyn LockedWorkingCopy,
-        beside_git: bool,
+    async fn require_reachable(
+        &self,
+        change: &JujutsuChange,
+        revision: &str,
+        folder: &MergedTree,
     ) -> Result<(), Error> {
+        let current = self.working_copy_commit().await?;
+        let target = self.resolve(revision).await?;
+        let index = self.repo.index();
+        if index.is_ancestor(current.id(), target.id()).await.map_err(unreadable)? {
+            return Ok(());
+        }
+        if matches!(change, JujutsuChange::Edit { .. }) {
+            self.require_unpublished(&target).await?;
+        }
+        self.require_free_places(folder, &target.tree()).await
+    }
+
+    async fn record_folder(&mut self, tree: MergedTree, beside_git: bool) -> Result<(), Error> {
         let before = self.working_copy_commit().await?;
-        let (tree, _) = self.snapshot(locked).await?;
         if tree.tree_ids_and_labels() == before.tree().tree_ids_and_labels() {
             return Ok(());
         }
@@ -246,12 +279,17 @@ impl JujutsuRepository {
 
     async fn is_published(&self, commit: &Commit) -> Result<bool, Error> {
         let view = self.repo.view();
-        let tags = view.local_tags().map(|(_, target)| target);
-        let others = view.all_remote_bookmarks().filter(|(symbol, remote)| {
-            symbol.remote != REMOTE_NAME_FOR_LOCAL_GIT_REPO
-                && (!remote.is_tracked() || TRUNKS.contains(&symbol.name.as_str()))
-        });
-        for target in tags.chain(others.map(|(_, remote)| &remote.target)) {
+        let mut fixed = view.local_tags().map(|(_, target)| target).collect::<Vec<_>>();
+        for (symbol, remote) in view.all_remote_bookmarks() {
+            if symbol.remote != REMOTE_NAME_FOR_LOCAL_GIT_REPO
+                && (!remote.is_tracked()
+                    || TRUNKS.contains(&symbol.name.as_str())
+                    || self.is_default_branch(symbol)?)
+            {
+                fixed.push(&remote.target);
+            }
+        }
+        for target in fixed {
             for id in target.present_adds() {
                 let index = self.repo.index();
                 if index.is_ancestor(commit.id(), id).await.map_err(unreadable)? {
@@ -260,6 +298,22 @@ impl JujutsuRepository {
             }
         }
         Ok(false)
+    }
+
+    fn is_default_branch(&self, symbol: RemoteRefSymbol<'_>) -> Result<bool, Error> {
+        let Some(backend) = self.repo.store().backend_impl::<GitBackend>() else {
+            return Ok(false);
+        };
+        let remote = format!("{REMOTE_BOOKMARKS}{}/", symbol.remote.as_str());
+        let git = backend.git_repo();
+        let head = git
+            .try_find_reference(format!("{remote}{HEAD_REVISION}").as_str())
+            .map_err(|error| refused(JujutsuRefusal::Unreadable, error.to_string()))?;
+        let Some(head) = head else {
+            return Ok(false);
+        };
+        let branch = format!("{remote}{}", symbol.name.as_str());
+        Ok(head.target().try_name().is_some_and(|name| name.as_bstr() == branch))
     }
 }
 
@@ -318,7 +372,11 @@ fn require_known_index(root: &Path) -> Result<(), Error> {
     };
     for segment in segments {
         let mut version = [0; size_of::<u32>()];
-        std::fs::File::open(segment.map_err(unreadable)?.path())
+        let path = segment.map_err(unreadable)?.path();
+        if !path.is_file() {
+            return Err(refused(JujutsuRefusal::Unreadable, path.display().to_string()));
+        }
+        std::fs::File::open(path)
             .and_then(|mut file| file.read_exact(&mut version))
             .map_err(unreadable)?;
         if u32::from_le_bytes(version) != INDEX_VERSION {

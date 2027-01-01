@@ -515,8 +515,8 @@ pub use subtrees::{
     push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
 pub use switch::{
-    IntegrationChangesMode, resolve_head_state, switch_with_changes, unborn_branch,
-    with_integration_changes,
+    IntegrationChangesMode, require_expected_head, resolve_head_state, switch_with_changes,
+    unborn_branch, with_integration_changes,
 };
 pub use tags::{
     MAX_LIST_TAG_BYTES, TAG_LIST_LIMIT, TagList, TagTarget, create_tag, delete_tag, list_tags,

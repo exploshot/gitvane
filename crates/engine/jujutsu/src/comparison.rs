@@ -1,18 +1,20 @@
 use std::mem::discriminant;
 
 use futures_util::StreamExt as _;
-use jj_lib::backend::{MergedTreeValue, MergedTreeValueExt as _};
+use jj_lib::backend::{MergedTreeValue, MergedTreeValueExt as _, TreeValue};
 use jj_lib::conflicts::{
     ConflictMarkerStyle, ConflictMaterializeOptions, MaterializedTreeValue,
     materialize_merge_result_to_bytes, materialize_tree_value,
 };
 use jj_lib::copies::{CopiesTreeDiffEntryPath, CopyOperation, CopyRecords};
+use jj_lib::git_backend::GitBackend;
 use jj_lib::matchers::EverythingMatcher;
 use jj_lib::merge::Diff;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::Repo as _;
 use jj_lib::repo_path::RepoPath;
+use jj_lib::store::Store;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{DiffFileStatus, DiffFileSummary, DiffTarget};
 
@@ -160,6 +162,7 @@ async fn content(tree: &MergedTree, path: &str) -> Result<Option<Vec<u8>>, Error
     let path = RepoPath::from_internal_string(path).map_err(unreadable)?;
     let value = tree.path_value(path).await.map_err(unreadable)?;
     let store = tree.store();
+    require_small(store, path, &value)?;
     let materialized =
         materialize_tree_value(store, path, value, tree.labels()).await.map_err(unreadable)?;
     let content = match materialized {
@@ -182,11 +185,38 @@ async fn content(tree: &MergedTree, path: &str) -> Result<Option<Vec<u8>>, Error
         }
         MaterializedTreeValue::OtherConflict { id, labels } => id.describe(&labels).into_bytes(),
     };
-    if content.len() > MAX_FILE_BYTES {
-        return Err(refused(
-            JujutsuRefusal::TooLarge,
-            format!("{} has {} bytes", path.as_internal_file_string(), content.len()),
-        ));
-    }
+    require_length(path, content.len() as u64)?;
     Ok(Some(content))
+}
+
+fn require_small(store: &Store, path: &RepoPath, value: &MergedTreeValue) -> Result<(), Error> {
+    let Some(backend) = store.backend_impl::<GitBackend>() else {
+        return Ok(());
+    };
+    let git = backend.git_repo();
+    let mut length = 0_u64;
+    for side in value.iter().flatten() {
+        let bytes = match side {
+            TreeValue::File { id, .. } => id.as_bytes(),
+            TreeValue::Symlink(id) => id.as_bytes(),
+            TreeValue::Tree(_) | TreeValue::GitSubmodule(_) => continue,
+        };
+        let mut id = git.object_hash().null();
+        id.as_mut_slice().copy_from_slice(bytes);
+        let header = git
+            .find_header(id)
+            .map_err(|error| refused(JujutsuRefusal::Unreadable, error.to_string()))?;
+        length = length.saturating_add(header.size());
+    }
+    require_length(path, length)
+}
+
+fn require_length(path: &RepoPath, length: u64) -> Result<(), Error> {
+    if length <= MAX_FILE_BYTES as u64 {
+        return Ok(());
+    }
+    Err(refused(
+        JujutsuRefusal::TooLarge,
+        format!("{} has {length} bytes", path.as_internal_file_string()),
+    ))
 }

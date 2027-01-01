@@ -114,6 +114,17 @@ fn status_reads_the_folder_and_leaves_the_operation_log_alone() {
 }
 
 #[test]
+fn a_whole_commit_hash_wins_over_a_bookmark_of_that_name() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write("note", "one\n");
+    let first = fixture.commit("First");
+    fixture.write("note", "two\n");
+    let second = fixture.commit("Second").id().hex();
+    fixture.bookmark(&second, &first);
+    assert_eq!(open(&fixture).revision(&second).unwrap().commit.sha, second);
+}
+
+#[test]
 fn a_moved_file_is_one_rename() {
     let mut fixture = Fixture::beside_git();
     fixture.write("old", "same text\n");

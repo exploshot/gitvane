@@ -5,11 +5,14 @@ use std::path::{Path, PathBuf};
 
 use engine_jujutsu::{JujutsuChange, JujutsuChanged, JujutsuRepository};
 use fixture::Fixture;
+use jj_lib::commit::Commit;
 use jj_lib::object_id::ObjectId as _;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::CommitIdentity;
 
+const LOCAL_FILE: &str = ".env";
 const NOTE: &str = "note";
+const UNSAVED: &str = "unsaved";
 const OPERATIONS: &str = ".jj/repo/op_store/operations";
 const OPERATION_HEADS: &str = ".jj/repo/op_heads/heads";
 const REPOSITORY: &str = ".jj/repo";
@@ -101,14 +104,9 @@ fn each_change_is_one_operation_and_unsaved_work_is_recorded_first() {
     }
 }
 
-#[test]
-fn two_operation_heads_are_read_together_and_nothing_is_stored() {
-    let mut fixture = Fixture::beside_git();
-    fixture.write(NOTE, "one\n");
-    let first = fixture.commit("First");
+fn split_operations(fixture: &mut Fixture, bookmarked_commit: &Commit) {
     let shared = operation_head(fixture.root());
-    let revisions = open(fixture.root()).history(0, 100, &|| Ok(())).unwrap().revisions.len();
-    fixture.bookmark("kept", &first);
+    fixture.bookmark("kept", bookmarked_commit);
     let root = fixture.root();
     let bookmarked = operation_head(root);
     std::fs::remove_file(&bookmarked).unwrap();
@@ -116,6 +114,71 @@ fn two_operation_heads_are_read_together_and_nothing_is_stored() {
     write(root, &JujutsuChange::Describe { message: "Named".to_owned() }).unwrap();
     std::fs::write(bookmarked, "").unwrap();
     assert_eq!(std::fs::read_dir(root.join(OPERATION_HEADS)).unwrap().count(), 2);
+}
+
+#[test]
+fn a_refused_change_on_two_operation_heads_leaves_the_repository_writable() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First");
+    split_operations(&mut fixture, &first);
+    let root = fixture.root();
+
+    let absent = JujutsuChange::Edit { revision: "absent".to_owned() };
+    assert!(matches!(write(root, &absent), Err(Error::RevisionNotFound { .. })));
+    operation_head(root);
+    fixture.write(NOTE, "two\n");
+    write(root, &JujutsuChange::Describe { message: "Again".to_owned() }).unwrap();
+    operation_head(root);
+    let repository = open(root);
+    assert_eq!(repository.revision("@").unwrap().commit.summary, "Again");
+    assert_eq!(repository.revision("kept").unwrap().commit.sha, first.id().hex());
+}
+
+#[test]
+fn a_commit_that_brings_an_ignored_local_file_is_refused_by_name() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(LOCAL_FILE, "theirs\n");
+    let with_file = fixture.commit("With the file");
+    std::fs::remove_file(fixture.root().join(LOCAL_FILE)).unwrap();
+    fixture.write(".gitignore", LOCAL_FILE);
+    fixture.commit("Without the file");
+    fixture.write(LOCAL_FILE, "mine\n");
+    fixture.write(UNSAVED, "mine\n");
+    let root = fixture.root();
+    let before = operation_head(root);
+
+    let new = JujutsuChange::New { revision: with_file.id().hex() };
+    let Err(Error::Jujutsu { refusal: JujutsuRefusal::FilesInTheWay, detail }) = write(root, &new)
+    else {
+        panic!("the local file was not named");
+    };
+    assert_eq!(detail, LOCAL_FILE);
+    assert_eq!(std::fs::read_to_string(root.join(LOCAL_FILE)).unwrap(), "mine\n");
+    assert_eq!(operation_head(root), before);
+
+    std::fs::remove_file(root.join(LOCAL_FILE)).unwrap();
+    write(root, &new).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join(LOCAL_FILE)).unwrap(), "theirs\n");
+    assert!(!root.join(UNSAVED).exists());
+    let history = open(root).history(0, 100, &|| Ok(())).unwrap();
+    let mut left = history
+        .revisions
+        .iter()
+        .filter(|revision| revision.commit.summary.is_empty() && revision.workspaces.is_empty());
+    let edit = JujutsuChange::Edit { revision: left.next().unwrap().commit.sha.clone() };
+    write(root, &edit).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join(UNSAVED)).unwrap(), "mine\n");
+}
+
+#[test]
+fn two_operation_heads_are_read_together_and_nothing_is_stored() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    let first = fixture.commit("First");
+    let revisions = open(fixture.root()).history(0, 100, &|| Ok(())).unwrap().revisions.len();
+    split_operations(&mut fixture, &first);
+    let root = fixture.root();
 
     let untouched = files(root);
     let repository = open(root);

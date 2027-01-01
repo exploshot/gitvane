@@ -82,33 +82,62 @@ fn a_transitive_second_version_is_not_located_at_the_direct_declaration() {
 }
 
 #[test]
-fn nested_packages_past_the_shared_cap_scan_no_blob_again() {
-    let source = format!(
-        "log::info!(\"first\");\n{}",
-        "use serde::Serialize;\n".repeat(4 * git_engine::MAX_GREP_MATCHES + 1)
-    );
-    let (_root, path) = repository_at(&source, "nested");
+fn one_flooding_package_neither_hides_another_nor_fails() {
+    let flood = "use serde::Serialize;\n".repeat(git_engine::MAX_GREP_MATCHES + 1);
+    let (root, repo) = git_fixtures::repository();
+    for (file, content) in [
+        ("nested/Cargo.toml", MANIFEST),
+        ("nested/Cargo.lock", LOCK),
+        ("flood/src/lib.rs", flood.as_str()),
+        ("nested/src/main.rs", "log::info!(\"late\");\n"),
+    ] {
+        let file = root.path().join(file);
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("directory");
+        std::fs::write(file, content).expect("write");
+    }
+    git_fixtures::stage_all(&repo);
+    let signature = git_fixtures::signature("test", "test@example.com");
+    git_fixtures::commit_staged_to(&repo, Some("HEAD"), &[], "init", &signature);
+    let path = root.path().to_string_lossy().into_owned();
     let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
     let index = DependencyIndex::default();
     let direct = ready(&path, &revision, &index);
     assert_eq!(direct.len(), 2);
-    let usages = |name| {
+    let usages = |name: &str| {
         let identity = direct.iter().find(|identity| identity.name == name).expect("package");
-        assert_eq!(identity.manifest_path, "nested/Cargo.toml");
         let query = DependencyUsageQuery {
             revision: Some(revision.as_str().to_owned()),
             identity: identity.clone(),
             roots: Vec::new(),
         };
-        let report = read_usages(&path, &query, None, &index, &|| Ok(())).expect("cached usages");
-        assert!(!report.usages.is_empty());
-        assert!(report.truncated);
-        assert!(report.usages.iter().all(|hit| hit.path.starts_with("nested/")));
+        read_usages(&path, &query, None, &index, &|| Ok(())).expect("usages")
     };
-    usages("serde");
-    assert_eq!(delete_blobs(&path), TRACKED_FILES);
-    usages("log");
-    usages("serde");
+    let flooded = usages("serde");
+    assert!(flooded.usages.is_empty() && flooded.truncated);
+    assert_eq!(delete_blobs(&path), TRACKED_FILES + 1);
+    let late = usages("log");
+    assert_eq!(late.usages.len(), 1);
+    assert!(!late.truncated);
+}
+
+#[test]
+fn an_indirect_crate_is_answered_without_reading_sources() {
+    let lock =
+        LOCK.replace("version = \"0.4.22\"\n", "version = \"0.4.22\"\ndependencies = [\"itoa\"]\n");
+    let itoa = "\n[[package]]\nname = \"itoa\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    let (_root, path) = repository_locked("itoa::Buffer::new();", "", &format!("{lock}{itoa}"));
+    let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
+    let index = DependencyIndex::default();
+    let serde = ready(&path, &revision, &index).remove(0);
+    let identity =
+        DependencyIdentity { name: "itoa".to_owned(), version: Some("1.0.0".to_owned()), ..serde };
+    let query = DependencyUsageQuery {
+        revision: Some(revision.as_str().to_owned()),
+        identity,
+        roots: Vec::new(),
+    };
+    let report = read_usages(&path, &query, None, &index, &|| Ok(())).expect("usages");
+    assert!(report.usages.is_empty() && !report.truncated);
 }
 
 #[test]

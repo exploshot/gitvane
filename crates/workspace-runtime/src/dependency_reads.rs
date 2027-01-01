@@ -59,7 +59,6 @@ const SINGLE_ENTRY: usize = 1;
 const ORIGIN_WALK_CAPACITY: usize = 8;
 const ORIGIN_STEP_CAPACITY: usize = 4 * ORIGIN_WALK_COMMIT_CAP;
 const USAGE_WAIT_TICK: Duration = Duration::from_millis(25);
-const USAGE_HIT_CAPACITY: usize = 4 * git_engine::MAX_GREP_MATCHES;
 const DEPENDENCY_INDEX_POISONED: &str = "dependency index lock is poisoned";
 const PATH_SEPARATOR: char = '/';
 const USAGE_SLOT_MISSING: &str = "usage index has no slot for the package";
@@ -184,7 +183,7 @@ impl DependencyIndex {
                         .iter()
                         .map(|row| &row.identity)
                         .chain(read.inventory.nodes.iter().map(|node| &node.identity));
-                    break UsageScan::of(UsageIndex::new(identities, USAGE_HIT_CAPACITY));
+                    break UsageScan::of(UsageIndex::new(identities, git_engine::MAX_GREP_MATCHES));
                 }
                 UsageState::Running => {
                     checkpoint()?;
@@ -508,6 +507,22 @@ fn within(path: &str, pathspecs: &[String]) -> bool {
         })
 }
 
+fn no_source_can_use(
+    read: &DependencyInventoryRead,
+    identity: &DependencyIdentity,
+    pathspecs: &[String],
+) -> bool {
+    let named = |other: &DependencyIdentity| {
+        other.ecosystem == identity.ecosystem && other.name == identity.name
+    };
+    identity.ecosystem == Ecosystem::CratesIo
+        && read.inventory.nodes.iter().any(|node| named(&node.identity))
+        && !read
+            .direct
+            .iter()
+            .any(|row| named(&row.identity) && within(&row.identity.manifest_path, pathspecs))
+}
+
 pub fn read_usages(
     path: &str,
     query: &DependencyUsageQuery,
@@ -520,6 +535,10 @@ pub fn read_usages(
     let scan = match query.revision.as_deref() {
         Some(revision) => {
             let entry = index.revision(path, revision)?;
+            let read = index.full(path, &entry, cache)?;
+            if no_source_can_use(&read, &query.identity, &pathspecs) {
+                return Ok(DependencyUsageReport { usages: Vec::new(), truncated: false });
+            }
             let shared = index.shared_usages(path, &entry, cache, checkpoint)?;
             if let Some(error) = shared.index.unmatchable(&query.identity) {
                 return Err(error.clone());
@@ -547,11 +566,6 @@ pub fn read_usages(
     let scan_over_cap = scan.scan.truncated || slot_over_cap;
     let over_cap = usages.len() > MAX_USAGES;
     usages.truncate(MAX_USAGES);
-    if scan_over_cap && usages.is_empty() {
-        return Err(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::UsageScanOverCap,
-        });
-    }
     Ok(DependencyUsageReport { usages, truncated: scan_over_cap || over_cap })
 }
 

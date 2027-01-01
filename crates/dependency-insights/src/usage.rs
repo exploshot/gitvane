@@ -11,7 +11,7 @@ const SCRIPT_EXTENSIONS: [&str; 10] =
 const DOTNET_EXTENSIONS: [&str; 3] = ["cs", "fs", "vb"];
 const PYTHON_EXTENSIONS: [&str; 1] = ["py"];
 const GO_EXTENSIONS: [&str; 1] = ["go"];
-const EXCLUDED_DIRECTORIES: [&str; 2] = ["target", "node_modules"];
+const EXCLUDED_DIRECTORIES: [&str; 3] = ["target", "node_modules", "vendor"];
 const RUST_IMPORT_PREFIXES: [&str; 2] = ["use ", "extern crate"];
 const REEXPORT_PREFIX: &str = "pub use";
 const EXPORT_PREFIX: &str = "export";
@@ -48,7 +48,6 @@ pub struct UsageIndex {
     hits: Vec<Vec<UsageHit>>,
     over_cap: Vec<bool>,
     unmatchable: BTreeMap<(Ecosystem, String), Error>,
-    stored: usize,
     cap: usize,
 }
 
@@ -93,7 +92,6 @@ impl UsageIndex {
         else {
             return true;
         };
-        let mut within_cap = true;
         let text = String::from_utf8_lossy(content);
         for (number, line) in text.split('\n').enumerate() {
             let mut candidates: Vec<usize> = line_tokens(*ecosystem, line)
@@ -105,12 +103,10 @@ impl UsageIndex {
                 let Some((column, kind, text)) = self.matchers[slot].classify(line) else {
                     continue;
                 };
-                if self.stored >= self.cap {
+                if self.hits[slot].len() >= self.cap {
                     self.over_cap[slot] = true;
-                    within_cap = false;
                     continue;
                 }
-                self.stored += 1;
                 self.hits[slot].push(UsageHit {
                     path: path.to_owned(),
                     line: number + 1,
@@ -120,7 +116,7 @@ impl UsageIndex {
                 });
             }
         }
-        within_cap
+        !self.over_cap.iter().all(|full| *full)
     }
 
     pub fn unmatchable(&self, identity: &DependencyIdentity) -> Option<&Error> {

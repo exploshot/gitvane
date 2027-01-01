@@ -66,8 +66,6 @@ pub enum DependencyInsightsRejection {
     LockfileNeedsResolver { lockfile: String, package: String, reason: String },
     #[error("bump path {path} is not an allowed manifest or lockfile")]
     BumpPathNotAllowed { path: String },
-    #[error("dependency usage scan reached a resource limit")]
-    UsageScanOverCap,
     #[error("cooldown of {days} days exceeds the maximum of {maximum}")]
     CooldownOutOfRange { days: u32, maximum: u32 },
     #[error("licence expression of {package} is invalid")]

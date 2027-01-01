@@ -133,6 +133,15 @@ fn npm_usage_classifies_require_and_import() {
 }
 
 #[test]
+fn vendored_copies_and_other_files_are_not_read() {
+    let select = UsageIndex::new([&serde_row(MANIFEST).identity], 1).selector();
+    assert!(select("crates/app/src/lib.rs"));
+    for path in ["vendor/serde/src/lib.rs", "a/vendor/b.rs", "Cargo.lock", "icon.png", "a.py"] {
+        assert!(!select(path), "{path}");
+    }
+}
+
+#[test]
 fn bump_rewrites_only_the_declared_requirement() {
     let row = serde_row(MANIFEST);
     let plan = plan_bump(&row, MANIFEST, "1.5.0").expect("plan");

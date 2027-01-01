@@ -364,7 +364,6 @@ ipc_refusal!(IpcDependencyInsightsRefusal, DependencyInsightsRejection {
     BumpTargetNotNewer { .. },
     LockfileNeedsResolver { .. },
     BumpPathNotAllowed { .. },
-    UsageScanOverCap,
     CooldownOutOfRange { .. },
     LicenseExpressionInvalid { .. },
     UsageQueryInvalid { .. },

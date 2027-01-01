@@ -19,7 +19,6 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
-use tokio::net::UnixListener;
 use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
 use workspace_runtime::daemon_runtime::run_host_directory;
 use workspace_runtime::jobs::GitScheduler;

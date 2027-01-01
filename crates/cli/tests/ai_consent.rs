@@ -111,11 +111,11 @@ fn code_search_is_off_and_its_consent_is_refused_without_a_switch() {
 fn a_space_shares_no_code_index_until_it_is_switched_on() {
     let data = tempfile::tempdir().expect("data");
     let store = store::open_app_sql_store(data.path()).expect("store");
-    let space = [7; 32];
+    let (space, genesis) = ([7; 16], [7; 32]);
     let stored = store::StoredSpace {
-        genesis: space,
-        head: space,
-        seen: space,
+        genesis,
+        head: genesis,
+        seen: genesis,
         role: shared_types::SpaceRole::Admin,
         admin_work: None,
         unanswered_cuts: Vec::new(),

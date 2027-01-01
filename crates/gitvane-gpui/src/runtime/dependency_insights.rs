@@ -253,9 +253,9 @@ impl RepositoryRuntime {
         self.on_session_read(move |session| async move {
             let read = |operation| session.load(path.clone(), operation);
             let registry = RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?);
-            let store = source?.store;
-            let cache = cache.as_deref();
-            installed_license(&read, &store, cache, &head, &identity, &version, &registry).await
+            let source = source?;
+            let (store, cache) = (&source.store, cache.as_deref());
+            installed_license(&read, store, cache, &head, &identity, &version, &registry).await
         })
     }
 

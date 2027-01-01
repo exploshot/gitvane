@@ -9,7 +9,6 @@ use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderProfile;
 const API_ORIGIN: &str = "https://api.github.com:443";
-const WEB_ORIGIN: &str = "https://github.com:443";
 const ACCOUNT_ID: &str = "1046";
 const CREDENTIAL_READ_FAILURE: &str = "OS credential store could not read the API credential";
 

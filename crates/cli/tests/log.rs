@@ -216,10 +216,7 @@ fn git_log_s_one_and_g_one_match_gv_edited_rename_path_filters() {
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = crate::common::signature();
     let root = fixture.repo.find_commit(fixture.head).unwrap();
-    let baseline = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "baseline", &tree, &[&root])
-        .unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "baseline", &tree, &[&root]).unwrap();
     std::fs::rename(fixture.path.join(TRACKED), fixture.path.join(RENAMED_TRACKED)).unwrap();
     std::fs::write(fixture.path.join(RENAMED_TRACKED), original.replace("old\n", "new\n")).unwrap();
     index.remove_path(Path::new(TRACKED)).unwrap();

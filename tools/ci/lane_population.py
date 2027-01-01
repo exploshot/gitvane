@@ -162,7 +162,7 @@ AARCH64_LINUX_CONSOLIDATED_TESTS = {
 }
 MACOS_CONSOLIDATED_TESTS = {'gitvane-core': 580, 'providers-remote': 76, 'agents': 223, 'git-engine': 1755, 'shared-types': 248, 'workspace-runtime': 977, 'gitvane-cli': 722, 'providers': 558, 'gitvane-gpui': 962}
 ADDITIONAL_TESTS = (
-    ('gitvane-core', 'issue_tracker_origin', 12),
+    ('gitvane-core', 'issue_tracker_origin', 8),
     ('agents', 'process', 3),
     ('agents', 'cli_driver', 46),
     ('agents', 'run_lifecycle', 12),
@@ -190,7 +190,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_target_is_preserved',
 )
 EXPECTED_NAME_DIGESTS = {
-    'gitvane-core/issue_tracker_origin': '55cf5eef16dc9e3adab0a7073b51a79d152a3b9ea58e12e9e9df015b88c5f832',
+    'gitvane-core/issue_tracker_origin': '85bc06228e716ea274b4124b820cd354a52d97f7ca755b62033fe8a588173da1',
     'providers-remote': '42ec1cce26c58cd78ca03defedbea627f3ffe0574fb0763a4c4a0f7b461415e7',
     'agent-mcp': '1a2a141f08de14c69d0b91258f9938c5cfb98619f59ab3d2a553c9ff747e5497',
     'git-engine': 'a3a0f122682648906428448e5607a3dd869d9bb123a8286f5a011d9453e1ff64',

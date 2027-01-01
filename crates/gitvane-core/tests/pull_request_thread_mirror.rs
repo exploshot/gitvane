@@ -32,7 +32,6 @@ const EXPECTED_UPSERTS: usize = 1;
 const HEAD_OID: &str = "2a20ba5eda32d793be4a29ea1ca6744865969d92";
 const TIMESTAMP: &str = "2026-12-01T10:00:00Z";
 const GITHUB_API_ORIGIN: &str = "https://api.github.com:443";
-const GITHUB_WEB_ORIGIN: &str = "https://github.com:443";
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,

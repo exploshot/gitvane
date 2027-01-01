@@ -38,7 +38,6 @@ impl RepositoryView {
     fn apply_identity(&mut self, outcome: Result<Option<CommitIdentity>>, cx: &mut Context<Self>) {
         match outcome {
             Ok(identity) => {
-                self.identity_absent = identity.is_none();
                 self.identity = identity;
             }
             Err(error) => push_failure(&self.messages, copy::IDENTITY_LOAD_FAILED, &error, cx),

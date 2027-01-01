@@ -6,6 +6,7 @@ fn a_commit_draft_is_kept_per_worktree_and_removed_on_request() {
     let draft = CommitDraft {
         summary: "Fix the thing".to_owned(),
         description: "first line\nsecond line".to_owned(),
+        stash_message: "half done".to_owned(),
         ..CommitDraft::default()
     };
     {

@@ -464,6 +464,22 @@ fn a_committed_message_leaves_a_composer_that_still_shows_it() {
 }
 
 #[test]
+fn a_commit_keeps_the_typed_stash_message_as_unsent_text() {
+    use gitvane_gpui::model::{CommitDrafts, ComposerField, ComposerModel};
+    let path = std::path::Path::new("/repo");
+    let mut drafts = CommitDrafts::default();
+    let mut composer = ComposerModel::default();
+    composer.set_active_text("sent".into());
+    composer.focus(ComposerField::StashMessage);
+    composer.set_active_text("later".into());
+    drafts.keep(path.to_path_buf(), &composer);
+    drafts.note_committed(path, "sent", composer.stored_draft());
+    let kept = drafts.take(path).expect("kept for the stash message");
+    assert_eq!((kept.summary(), kept.stash_message()), ("", "later"));
+    assert!(kept.holds_text());
+}
+
+#[test]
 fn a_closed_agent_task_text_comes_back_for_its_repository_only() {
     use gitvane_gpui::model::{AgentTaskDraft, TaskDrafts, TaskField};
     let (first, second) = (std::path::Path::new("/first"), std::path::Path::new("/second"));

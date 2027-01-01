@@ -225,13 +225,6 @@ impl ComposerModel {
         self.author_email = identity.email;
     }
 
-    pub fn use_author(&mut self, identity: CommitIdentity) {
-        self.author_editing = true;
-        self.author_typed = true;
-        self.author_name = identity.name;
-        self.author_email = identity.email;
-    }
-
     fn clear_author(&mut self) {
         self.author_name.clear();
         self.author_email.clear();
@@ -403,6 +396,11 @@ impl ComposerModel {
         let written = |texts: [&String; 2]| texts.iter().any(|text| !text.trim().is_empty());
         self.message_typed && written([&self.summary, &self.description])
             || self.author_typed && written([&self.author_name, &self.author_email])
+            || self.holds_stash_message()
+    }
+
+    fn holds_stash_message(&self) -> bool {
+        !self.stash_message.trim().is_empty()
     }
 
     pub fn stored_draft(&self) -> Option<CommitDraft> {
@@ -417,6 +415,7 @@ impl ComposerModel {
             author_email: typed(self.author_typed, &self.author_email),
             amend: self.amend,
             amend_head: self.amend_head.clone(),
+            stash_message: self.stash_message.clone(),
         })
     }
 
@@ -437,6 +436,7 @@ impl ComposerModel {
         }
         self.amend = draft.amend;
         self.amend_head = draft.amend_head;
+        self.stash_message = draft.stash_message;
     }
 
     fn draft(&self) -> Self {
@@ -550,6 +550,11 @@ impl CommitDrafts {
             None => kept.holds_text() && kept.message() != message,
         });
         if typed_since {
+            self.unsaved.insert(path.to_path_buf());
+        } else if let Some(kept) =
+            self.drafts.get_mut(path).filter(|kept| kept.holds_stash_message())
+        {
+            kept.reset_commit();
             self.unsaved.insert(path.to_path_buf());
         } else {
             self.drafts.remove(path);

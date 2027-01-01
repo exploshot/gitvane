@@ -158,6 +158,7 @@ pub struct InsightsModel {
     updated_millis: Option<i64>,
     dependencies: PeriodDependencies,
     dependency_period: Option<RangeInclusive<i64>>,
+    dependencies_stale: bool,
 }
 
 impl Default for InsightsModel {
@@ -178,6 +179,7 @@ impl Default for InsightsModel {
             updated_millis: None,
             dependencies: PeriodDependencies::default(),
             dependency_period: None,
+            dependencies_stale: false,
         }
     }
 }
@@ -531,22 +533,23 @@ impl InsightsModel {
     }
 
     pub fn forget_dependencies(&mut self) {
-        self.dependency_period = None;
+        self.dependencies_stale = true;
     }
 
     pub fn begin_dependencies(&mut self, today: i64, reading: bool) -> Option<RangeInclusive<i64>> {
         let (from, through) = self.bounds(today);
         let end = through.saturating_add(1).saturating_mul(DAY_SECONDS) - 1;
         let period = from.saturating_mul(DAY_SECONDS)..=end;
-        let held = match self.dependencies {
-            PeriodDependencies::Loading => reading,
-            PeriodDependencies::Ready(_) => true,
-            PeriodDependencies::NotExamined | PeriodDependencies::Failed => false,
-        };
-        if held && self.dependency_period.as_ref() == Some(&period) {
+        let same = self.dependency_period.as_ref() == Some(&period);
+        let shown = matches!(self.dependencies, PeriodDependencies::Ready(_));
+        let reading = reading && matches!(self.dependencies, PeriodDependencies::Loading);
+        if same && !self.dependencies_stale && (shown || reading) {
             return None;
         }
-        self.dependencies = PeriodDependencies::Loading;
+        if !(same && shown) {
+            self.dependencies = PeriodDependencies::Loading;
+        }
+        self.dependencies_stale = false;
         self.dependency_period = Some(period.clone());
         Some(period)
     }
@@ -559,7 +562,13 @@ impl InsightsModel {
         if self.dependency_period.as_ref() != Some(period) {
             return false;
         }
-        self.dependencies = rows.map_or(PeriodDependencies::Failed, PeriodDependencies::Ready);
+        match rows {
+            Some(rows) => self.dependencies = PeriodDependencies::Ready(rows),
+            None if matches!(self.dependencies, PeriodDependencies::Ready(_)) => {
+                self.dependencies_stale = true;
+            }
+            None => self.dependencies = PeriodDependencies::Failed,
+        }
         true
     }
 

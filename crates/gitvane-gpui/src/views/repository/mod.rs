@@ -51,8 +51,9 @@ use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
     RunOpen, ScrollRegion, SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field,
     counted_input_field, flow_width_px, icon_button, icon_sized, jump_to_row, keep_top, muted_text,
-    press, press_if, reveal_row, scrolled_rows, scrolled_top, secondary_button, split_gutter,
-    split_pane_handle, surface, text_action, text_input, toolbar_divider, viewport_rows,
+    press, press_if, reveal_row, reveal_row_covered, scrolled_rows, scrolled_top, secondary_button,
+    split_gutter, split_pane_handle, surface, text_action, text_input, toolbar_divider,
+    viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -1600,7 +1601,7 @@ impl RepositoryView {
         }
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
-        reveal_row(&self.graph_scroll, row, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
+        self.reveal_graph_row(row);
         self.management.open_branch_form(sha);
         cx.notify();
     }

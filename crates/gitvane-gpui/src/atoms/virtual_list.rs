@@ -42,6 +42,13 @@ pub fn reveal_row_after(handle: &ScrollHandle, index: usize, row_px: f32, leadin
     handle.set_offset(point(px(0.0), px(-target)));
 }
 
+pub fn reveal_row_covered(handle: &ScrollHandle, index: usize, row_px: f32, covered_px: f32) {
+    let viewport = f32::from(handle.bounds().size.height) - covered_px;
+    let offset = -f32::from(handle.offset().y);
+    let target = reveal_span(index as f32 * row_px, row_px, viewport, offset);
+    handle.set_offset(point(px(0.0), px(-target)));
+}
+
 pub fn virtual_list(
     id: impl Into<ElementId>,
     handle: &ScrollHandle,

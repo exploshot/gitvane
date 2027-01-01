@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{App, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 
 use super::{RepositorySubview, RepositoryView};
-use crate::atoms::{flow_leading_px, reveal_row, reveal_row_after};
+use crate::atoms::{flow_leading_px, reveal_row_after};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     BranchCardView, CardKey, CardMove, CommitCard, CommitCardView, DetailRow, GraphRowKey,
@@ -182,7 +182,7 @@ impl RepositoryView {
         };
         self.card.dismiss();
         self.card.cursor = Some(key.id().to_owned());
-        reveal_row(&self.graph_scroll, target, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
+        self.reveal_graph_row(target);
         cx.notify();
     }
 
@@ -325,7 +325,7 @@ impl RepositoryView {
             self.graph_members.replace(&start);
         }
         self.choose_row(&sha, SelectionGesture::Range, cx);
-        reveal_row(&self.graph_scroll, row, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
+        self.reveal_graph_row(row);
     }
 
     pub(super) fn files_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {

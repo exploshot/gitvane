@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{
-    CALENDAR_CELLS, InsightsBody, InsightsModel, InsightsPick, InsightsPreset, day_label,
-    parse_day, weekday_row,
+    CALENDAR_CELLS, InsightsBody, InsightsModel, InsightsPick, InsightsPreset, PeriodDependencies,
+    day_label, parse_day, weekday_row,
 };
 use shared_types::repository_insights::{
     ActivityCommit, ActivityDay, ActivityGrouping, ActivityMatches, ActivityPunch, ActivityVolume,
@@ -159,5 +159,22 @@ fn unchanged_days_do_not_read_the_dependencies_again() {
     assert!(model.settle_dependencies(&period, Some(Vec::new())));
     assert!(model.begin_dependencies(TODAY, false).is_none());
     model.forget_dependencies();
+    assert!(model.begin_dependencies(TODAY, false).is_some());
+}
+
+#[test]
+fn leaving_and_refreshing_keep_the_dependency_rows_while_they_are_read_again() {
+    let mut model = InsightsModel::default();
+    model.open();
+    let period = model.begin_dependencies(TODAY, false).expect("first read");
+    assert!(model.settle_dependencies(&period, Some(Vec::new())));
+    model.close();
+    model.open();
+    assert!(model.begin_dependencies(TODAY, false).is_some());
+    assert!(matches!(model.dependencies(), PeriodDependencies::Ready(_)));
+    model.forget_dependencies();
+    assert!(model.begin_dependencies(TODAY, false).is_some());
+    assert!(model.settle_dependencies(&period, None));
+    assert!(matches!(model.dependencies(), PeriodDependencies::Ready(_)));
     assert!(model.begin_dependencies(TODAY, false).is_some());
 }

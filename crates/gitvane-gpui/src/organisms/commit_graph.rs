@@ -9,8 +9,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ClickHandler, RunOpen, ScrollRegion, action_click, meta_text, scrolled_rows, secondary_button,
-    virtual_list,
+    ClickHandler, RunOpen, ScrollRegion, action_click, covered_list, meta_text, scrolled_rows,
+    secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,7 +19,7 @@ use crate::element_ids::{
 use crate::model::{
     AgentMarks, BisectMarks, BranchCardView, CommandAction, CommitCardView, CommitRowView,
     CommitSelection, DisplayRail, GraphColumns, GraphHeat, GraphHover, GraphModel, GraphRefView,
-    GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
+    GraphRow, ReorderGate, RowHeights, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
@@ -75,6 +75,7 @@ pub struct CommitGraph<'a> {
     pub bisect: Option<&'a BisectMarks>,
     pub agent_marks: &'a AgentMarks,
     pub shallow: bool,
+    pub covered_px: f32,
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -276,13 +277,13 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
             }
         })
         .collect();
-    virtual_list(
+    covered_list(
         GRAPH_LIST_ID,
         props.scroll,
-        total,
+        &RowHeights::uniform(total, theme::sized(theme::COMMIT_ROW_HEIGHT_PX)),
         window,
-        theme::sized(theme::COMMIT_ROW_HEIGHT_PX),
         rows,
+        props.covered_px,
     )
     .role(Role::ListBox)
     .aria_label(copy::COMMIT_LIST_LABEL)

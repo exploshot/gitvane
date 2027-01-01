@@ -33,7 +33,7 @@ use crate::organisms::{
     DetailPlacement, IntentAction, StackCards, StackFormView, StackHandler, StackMarks, StackSide,
     StackTree, stack_panel,
 };
-use crate::runtime::{credential_warning_sink, drain_warnings, keychain_still_waiting};
+use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
 use crate::views::open_external;
 
@@ -334,24 +334,25 @@ impl RepositoryView {
 
     fn announce_remote_stack_gap(&self, gap: Option<RemoteStackGap>, cx: &mut Context<Self>) {
         let group = self.notice_group(element_ids::STACK_REMOTE_NOTICE_GROUP);
-        let keychain_open = matches!(keychain_still_waiting(), Ok(true));
-        let notice = gap.as_ref().and_then(|gap| remote_stack_notice(gap, keychain_open));
-        self.messages.update(cx, |messages, cx| match notice {
-            Some(notice) => {
-                messages.dismiss_group_except(&group, &[notice.code.as_str()], cx);
-                let key = MessageKey {
-                    code: Some(notice.code),
-                    ..MessageKey::bare(group, MessageKind::StackRemoteNotice)
-                };
-                messages.push_keyed_severity(
-                    key,
-                    MessageSeverity::Warning,
-                    copy::STACK_REMOTE_LOAD_FAILED,
-                    Some(notice.detail),
-                    cx,
-                );
+        self.messages.update(cx, |messages, cx| {
+            let keychain_open = messages.keychain_waiting(cx) == Some(true);
+            match gap.as_ref().and_then(|gap| remote_stack_notice(gap, keychain_open)) {
+                Some(notice) => {
+                    messages.dismiss_group_except(&group, &[notice.code.as_str()], cx);
+                    let key = MessageKey {
+                        code: Some(notice.code),
+                        ..MessageKey::bare(group, MessageKind::StackRemoteNotice)
+                    };
+                    messages.push_keyed_severity(
+                        key,
+                        MessageSeverity::Warning,
+                        copy::STACK_REMOTE_LOAD_FAILED,
+                        Some(notice.detail),
+                        cx,
+                    );
+                }
+                None => messages.dismiss_group(&group, cx),
             }
-            None => messages.dismiss_group(&group, cx),
         });
     }
 

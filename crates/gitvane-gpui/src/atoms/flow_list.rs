@@ -128,11 +128,32 @@ pub fn flow_list(
     rows: Vec<AnyElement>,
     hscroll: Option<HScroll>,
 ) -> Stateful<Div> {
-    let id = id.into();
+    framed_rows(id.into(), handle, heights.row_px(), flow_rows(heights, window, rows), hscroll)
+}
+
+pub fn covered_list(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    heights: &RowHeights,
+    window: Range<usize>,
+    rows: Vec<AnyElement>,
+    covered_px: f32,
+) -> Stateful<Div> {
+    let body =
+        div().flex().flex_col().child(spacer(covered_px)).child(flow_rows(heights, window, rows));
+    framed_rows(id.into(), handle, heights.row_px(), body, None)
+}
+
+fn framed_rows(
+    id: ElementId,
+    handle: &ScrollHandle,
+    row_px: f32,
+    body: Div,
+    hscroll: Option<HScroll>,
+) -> Stateful<Div> {
     let frame_id = (id.clone(), SCROLL_FRAME_SUFFIX);
     let selector_id = id.clone();
-    let list =
-        flow_rows(heights, window, rows).id(id).debug_selector(move || selector_id.to_string());
+    let list = body.id(id).debug_selector(move || selector_id.to_string());
     let list = match hscroll {
         Some(HScroll { offset, max_px }) => {
             let offset = offset.clone();
@@ -145,7 +166,7 @@ pub fn flow_list(
         }
         None => list,
     };
-    scrollbar_frame(frame_id, handle, list).child(outgrown_probe(handle, heights.row_px()))
+    scrollbar_frame(frame_id, handle, list).child(outgrown_probe(handle, row_px))
 }
 
 fn outgrown_probe(handle: &ScrollHandle, row_px: f32) -> impl IntoElement + use<> {

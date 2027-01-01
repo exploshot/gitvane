@@ -60,8 +60,8 @@ pub use diff_line::{
     ranged, scrolling_diff_line,
 };
 pub use flow_list::{
-    HScroll, flow_leading_px, flow_list, flow_rows, flow_top, flow_width_px, flow_window,
-    flow_window_after, hscrollbar, jump_to_row, keep_top, wrapped_styled,
+    HScroll, covered_list, flow_leading_px, flow_list, flow_rows, flow_top, flow_width_px,
+    flow_window, flow_window_after, hscrollbar, jump_to_row, keep_top, wrapped_styled,
 };
 pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized, provider_icon};
 pub use icon_button::{IconButtonKind, hinted_icon_button, icon_button};
@@ -122,6 +122,6 @@ pub use text_field::{TextEditHandler, TextInput, edit_action, text_input, typing
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;
 pub use virtual_list::{
-    measured_list, resize_list, reveal_row, reveal_row_after, scrolled_rows, scrolled_top,
-    viewport_rows, virtual_list, visible_rows,
+    measured_list, resize_list, reveal_row, reveal_row_after, reveal_row_covered, scrolled_rows,
+    scrolled_top, viewport_rows, virtual_list, visible_rows,
 };

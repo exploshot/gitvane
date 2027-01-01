@@ -913,13 +913,19 @@ impl MessageCentre {
         self.ask_again = Some(ask_again);
     }
 
+    pub fn keychain_waiting(&mut self, cx: &mut Context<Self>) -> Option<bool> {
+        keychain_still_waiting()
+            .map_err(|error| self.push_error(copy::KEYCHAIN_SUMMARY, &error, cx))
+            .ok()
+    }
+
     pub fn push_keychain(
         &mut self,
         reason: CredentialStoreUnavailableReason,
         cx: &mut Context<Self>,
     ) {
         if reason == CredentialStoreUnavailableReason::Slow
-            && matches!(keychain_still_waiting(), Ok(false))
+            && self.keychain_waiting(cx) == Some(false)
         {
             return;
         }

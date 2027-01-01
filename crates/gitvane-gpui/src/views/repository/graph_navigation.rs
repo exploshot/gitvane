@@ -304,8 +304,17 @@ impl RepositoryView {
         let top = row_scroll_offset_px(row);
         let offset = -f32::from(self.graph_scroll.offset().y);
         if top >= offset && top + theme::sized(theme::COMMIT_ROW_HEIGHT_PX) <= offset + previous {
-            reveal_row(&self.graph_scroll, row, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
+            self.reveal_graph_row(row);
         }
+    }
+
+    pub(super) fn graph_covered_px(&self) -> f32 {
+        if self.code_search.shows_results() { theme::CODE_SEARCH_PANEL_HEIGHT_PX } else { 0.0 }
+    }
+
+    pub(super) fn reveal_graph_row(&self, row: usize) {
+        let row_px = theme::sized(theme::COMMIT_ROW_HEIGHT_PX);
+        reveal_row_covered(&self.graph_scroll, row, row_px, self.graph_covered_px());
     }
 
     fn scroll_graph_to_sha(&mut self, sha: &str) {

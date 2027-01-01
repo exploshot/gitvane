@@ -168,7 +168,7 @@ impl SettingsView {
             ManagedCommand::BeginRenameModel { account, label, revision } => {
                 self.models.form.open_rename(account.clone(), label.clone(), revision.clone());
             }
-            ManagedCommand::CopyText(text, line) => copy_to_clipboard(text.clone(), line, cx),
+            ManagedCommand::CopyText(text, line) => copy_to_clipboard(text.clone(), *line, cx),
             ManagedCommand::BeginRemoveModel { account, label, revision } => {
                 self.models.form.open_remove(account.clone(), label.clone(), revision.clone());
             }

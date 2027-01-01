@@ -871,7 +871,8 @@ impl RepositoryView {
                 };
                 let lines = push_warning_lines(&outcome.warnings);
                 view.messages.update(cx, |messages, cx| {
-                    let summary = ::texts::Label::sentence(move || copy::tag_pushed(&tag));
+                    let pushed = tag.clone();
+                    let summary = ::texts::Label::sentence(move || copy::tag_pushed(&pushed));
                     messages.push_lines(severity, summary, &lines, cx)
                 });
             },

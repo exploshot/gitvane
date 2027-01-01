@@ -1,10 +1,9 @@
 use gpui::KeyDownEvent;
-use shared_types::commit_suggestion::CommitSuggestionHintKind;
 
 use super::*;
 use crate::atoms::focus_ring;
 use crate::element_ids::{COMPOSER_RESIZE_ID, COMPOSER_STASH_MESSAGE_ID, KEY_DOWN, KEY_UP};
-use crate::model::{ComposerRefusal, DockTab, OperationKind, stash_plan};
+use crate::model::{AmendState, ComposerRefusal, DockTab, OperationKind, stash_plan};
 use crate::organisms::{CommitDock, DockAction, DockFields, commit_dock};
 use crate::views::bind;
 

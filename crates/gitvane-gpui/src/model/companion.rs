@@ -201,8 +201,7 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
         ManagedCommand::ShowCompanionDetails(endpoint_details(endpoint)),
     );
     ManagedRow {
-        failure: failure
-            .map(|error| (copy::COMPANION_NOT_REGISTERED.as_str(), failure_detail(error))),
+        failure: failure.map(|error| (copy::COMPANION_NOT_REGISTERED, failure_detail(error))),
         ..row(
             ENDPOINT_ROW_ID,
             copy::COMMON_THIS_COMPUTER,

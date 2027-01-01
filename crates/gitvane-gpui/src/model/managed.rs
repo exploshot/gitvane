@@ -469,7 +469,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
     let unavailable = accounts.unavailable.iter().map(|entry| {
         row(
             &entry.connection_id,
-            copy::common_unavailable_2(&entry.connection_id),
+            copy::unavailable_account(&entry.connection_id),
             unavailable_detail(entry),
             vec![action(
                 copy::COMMON_DISCONNECT,

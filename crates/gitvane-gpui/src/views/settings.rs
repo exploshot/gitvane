@@ -41,7 +41,7 @@ use workspace_runtime::settings_document::{
     parse_derivation, save_edits,
 };
 use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
-use workspace_runtime::signing_rows::{self, SigningKey};
+use workspace_runtime::signing_rows::{self, SigningKey, SigningRow};
 
 use crate::atoms::{
     ActionHandler, SearchInput, back_action, input_field, press, pressable, secondary_button,

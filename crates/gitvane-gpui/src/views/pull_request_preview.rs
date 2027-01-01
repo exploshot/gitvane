@@ -970,7 +970,7 @@ impl PullRequestPreviewHost {
             event => event,
         };
         page.halted |= halts_preview_page(event, page.documented);
-        let line: Option<(&'static str, Option<ToastAction>)> = match event {
+        let line: Option<(::texts::Text, Option<ToastAction>)> = match event {
             WebViewEvent::Started => {
                 page.started = true;
                 page.halted = false;

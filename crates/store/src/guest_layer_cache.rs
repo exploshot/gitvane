@@ -738,6 +738,35 @@ impl GuestLayerCache {
         Ok(())
     }
 
+    pub fn partial_download_bytes(&self, artifact_digest: &str) -> Result<u64> {
+        if !valid_digest(artifact_digest) {
+            return Err(invalid());
+        }
+        let staged = Path::new(STAGING_DIRECTORY).join(artifact_digest);
+        if !self.root.path_exists(&staged)? {
+            return Ok(0);
+        }
+        let (directory, _) = self.root.directory(&staged, false)?;
+        let mut total = 0_u64;
+        for entry in Dir::read_from(&directory).map_err(|_| unavailable())? {
+            let entry = entry.map_err(|_| unavailable())?;
+            let name = entry.file_name();
+            if name == c"." || name == c".." {
+                continue;
+            }
+            match statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {
+                    let length = u64::try_from(stat.st_size).map_err(|_| invalid())?;
+                    total = total.checked_add(length).ok_or_else(invalid)?;
+                }
+                Ok(_) => return Err(invalid()),
+                Err(rustix::io::Errno::NOENT) => {}
+                Err(_) => return Err(unavailable()),
+            }
+        }
+        Ok(total)
+    }
+
     fn clear_idle_staging(&self, digest: &str) -> Result<()> {
         let lock = self.root.open(
             &Path::new(STAGING_LOCK_DIRECTORY).join(digest),

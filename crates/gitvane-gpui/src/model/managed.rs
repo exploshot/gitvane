@@ -1281,7 +1281,7 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
     let detail = copy::guest_layer_detail(
         layer.version.as_deref(),
         layer.shipped_bytes,
-        layer.installed_bytes,
+        (layer.installed_bytes, layer.partial_bytes),
         &layer.pinned_digest,
     );
     ManagedRow {

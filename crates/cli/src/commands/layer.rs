@@ -459,7 +459,7 @@ fn status_text(statuses: &[guest_layers::GuestLayerStatus]) -> String {
                 "absent"
             };
             format!(
-                "{}\t{}\t{}\t{}\t{}\tsha256:{}\n",
+                "{}\t{}\t{}\t{}\t{}\tsha256:{}\t{}\n",
                 status.name,
                 state,
                 status.version.as_deref().into_iter().collect::<String>(),
@@ -469,7 +469,8 @@ fn status_text(statuses: &[guest_layers::GuestLayerStatus]) -> String {
                     .map(|bytes| bytes.to_string())
                     .into_iter()
                     .collect::<String>(),
-                status.pinned_digest
+                status.pinned_digest,
+                status.partial_bytes
             )
         })
         .collect()

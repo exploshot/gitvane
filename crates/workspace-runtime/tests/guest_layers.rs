@@ -577,6 +577,13 @@ async fn a_dropped_connection_keeps_the_partial_download_until_the_cache_is_clea
     let partial = staged.path().join("rootfs.squashfs.part");
     assert!(partial.exists());
     drop(staged);
+    let counted = |bytes: u64| {
+        let statuses = status_against_pin(root.path(), architecture, &pin).expect("status");
+        let base = statuses.iter().find(|status| status.name == "base").expect("base");
+        assert_eq!(base.partial_bytes, bytes);
+    };
+    counted(DISK_BYTES.len() as u64);
     cache.prune().expect("prune");
     assert!(!partial.exists());
+    counted(0);
 }

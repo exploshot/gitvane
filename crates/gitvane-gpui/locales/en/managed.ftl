@@ -129,5 +129,6 @@ guest-label-rust = Rust toolchain
 guest-label-nix = Nix builder
 guest-label-antigravity = Antigravity launcher
 guest-layer-version = version { $version }
+guest-layer-partial = { $size } partly downloaded
 snapshot-split = Snapshots { $snapshots }, review repositories { $sandbox }
 snapshot-only = Snapshots { $snapshots }

@@ -81,6 +81,7 @@ pub struct GuestLayerStatus {
     pub version: Option<String>,
     pub shipped_bytes: Option<u64>,
     pub installed_bytes: Option<u64>,
+    pub partial_bytes: u64,
     pub pinned_digest: String,
 }
 
@@ -235,6 +236,7 @@ pub fn status_against_pin(
             version,
             shipped_bytes,
             installed_bytes,
+            partial_bytes: cache.partial_download_bytes(artifact_pin.oci_digest())?,
             pinned_digest: artifact_pin.oci_digest().to_owned(),
         });
     }
@@ -450,6 +452,7 @@ pub async fn fetch_with_progress(
         },
         shipped_bytes: Some(display_bytes),
         installed_bytes: Some(display_bytes),
+        partial_bytes: 0,
         pinned_digest: if name == "base" {
             base_pin.oci_digest().to_owned()
         } else {

@@ -55,7 +55,7 @@ fn bare_digest(value: &str) -> &str {
 pub fn guest_layer_detail(
     version: Option<&str>,
     shipped: Option<u64>,
-    installed: Option<u64>,
+    (installed, partial): (Option<u64>, u64),
     digest: &str,
 ) -> String {
     let digest = bare_digest(digest);
@@ -63,6 +63,7 @@ pub fn guest_layer_detail(
     [
         version.map(super::guest_layer_version),
         installed.or(shipped).map(|bytes| scaled_bytes(u128::from(bytes))),
+        (partial > 0).then(|| super::guest_layer_partial(scaled_bytes(u128::from(partial)))),
     ]
     .into_iter()
     .flatten()

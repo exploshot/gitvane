@@ -433,6 +433,7 @@ verify-fast:
 	if [ -n "$$lanes" ]; then set -- "--lane-targets=$$lanes"; fi; \
 	nix_cache=$(call shell-quote,$(NIX_CACHE)); \
 	if [ -n "$$nix_cache" ]; then set -- "$$@" "--nix-cache=$$nix_cache"; fi; \
+	set -- "$$@" $(GATE_REPORT_ALL_ARG); \
 	sdk="$${MACOS_SDK:-}"; \
 	if [ -z "$$sdk" ] && [ "$(GATE_HOST_OS)" = Darwin ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 	if [ -n "$$sdk" ]; then \

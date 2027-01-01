@@ -1654,8 +1654,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       if (cargoLaneGates.length === 0 && !nixLaneRequested) return clippyLane()
       const tasks = [{ name: 'clippy', run: clippyLane }]
       if (cargoLaneGates.length > 0) {
-        const built = this.laneGateBuild(gateRust(CARGO_SHARDED_TEST_VOLUME), cargoLaneGates)
-        tasks.push({ name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, cargoLaneGates, sizePackageTestJobs(capacity), timeoutMs)) })
+        const build = this.laneGateBuild(gateRust(CARGO_SHARDED_TEST_VOLUME), cargoLaneGates)
+        tasks.push({ name: 'packageTests', run: () => runPackageTests(async () => {
+          const built = await build.sync()
+          return this.laneGateRun(built, cargoLaneGates, sizePackageTestJobs(capacity), timeoutMs)
+        }) })
       }
       tasks.push(...nixTasks)
       return verifyLanes(tasks, { maxConcurrent: tasks.length, reportAll: true, timeoutMs })

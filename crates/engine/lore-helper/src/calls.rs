@@ -9,7 +9,7 @@ use lore::interface::{
 use lore::repository::{LoreRepositoryCreateArgs, LoreVfsType};
 use lore_base::error::LoreErrorCode;
 use lore_revision::repository::{ImmutableStoreHold, try_hold_immutable_store};
-use shared_errors::{LoreRefusal, Result};
+use shared_errors::{Error, LoreRefusal, Result};
 
 use crate::format::{control_directory, require_known};
 use crate::paths::{named, require_files, require_no_link, require_taken};
@@ -227,6 +227,7 @@ impl Session {
         identity: String,
         call: impl FnOnce(LoreGlobalArgs, LoreEventCallback) -> Call,
     ) -> Result<Vec<Seen>> {
+        self.settled(root).await?;
         let (sender, seen) = mpsc::channel();
         let callback: LoreEventCallback = Some(Box::new(move |event: &LoreEvent| {
             if let Some(event) = noted(event) {
@@ -238,12 +239,6 @@ impl Session {
         if status == SUCCESS {
             return Ok(seen);
         }
-        let refusal = match status {
-            BUSY => LoreRefusal::InUse,
-            STOPPED => LoreRefusal::Stopped,
-            NOTHING_STAGED => LoreRefusal::NothingStaged,
-            _ => LoreRefusal::Failed,
-        };
         let said: Vec<String> = seen
             .into_iter()
             .filter_map(|seen| match seen {
@@ -251,7 +246,16 @@ impl Session {
                 _ => None,
             })
             .collect();
-        Err(refused(refusal, format!("Lore status {status}: {}", said.join("; "))))
+        Err(failed(status, &said.join("; ")))
+    }
+
+    async fn settled(&self, root: &Path) -> Result<()> {
+        let globals = self.globals(root, String::new());
+        let args = lore::repository::LoreRepositoryFlushArgs {};
+        match lore::repository::flush(globals, args, None).await {
+            SUCCESS => Ok(()),
+            status => Err(failed(status, "the call before it did not end")),
+        }
     }
 
     fn globals(&self, root: &Path, identity: String) -> LoreGlobalArgs {
@@ -267,6 +271,16 @@ impl Session {
             ..Default::default()
         }
     }
+}
+
+fn failed(status: i32, said: &str) -> Error {
+    let refusal = match status {
+        BUSY => LoreRefusal::InUse,
+        STOPPED => LoreRefusal::Stopped,
+        NOTHING_STAGED => LoreRefusal::NothingStaged,
+        _ => LoreRefusal::Failed,
+    };
+    refused(refusal, format!("Lore status {status}: {said}"))
 }
 
 pub fn finish() {

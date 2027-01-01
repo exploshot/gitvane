@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::machine_terminal::{machine_session, machine_size, watch_session};
-use gitvane_core::agent_run_setup::{AgentTaskStart, agent_task_request, submit_agent_run};
+use gitvane_core::agent_run_setup::{AgentTaskStart, agent_task_request};
 use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
     AgentSetupGap, ModelProviderAccount, agent_settings_status, agent_setup_gaps,
@@ -613,10 +613,15 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn rerun(&self, run_id: AgentRunId) -> RuntimeFuture<AgentRun> {
+    pub fn rerun(
+        &self,
+        run_id: AgentRunId,
+        admitted: oneshot::Sender<AgentRun>,
+    ) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
             let request = services.rerun_request(run_id).await?;
-            submit_agent_run(&services, request).await
+            let announce = |run: &AgentRun| drop(admitted.send(run.clone()));
+            services.submit_announced(request, announce).await
         })
     }
 

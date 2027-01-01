@@ -28,7 +28,9 @@ impl AgentsView {
     }
 
     pub(super) fn perform_rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
-        let work = self.runs_backend.rerun(run_id);
+        let (admitted, run_exists) = oneshot::channel();
+        let work = self.runs_backend.rerun(run_id, admitted);
+        Self::follow_admitted(run_exists, Self::show_admitted, cx);
         let folder = self.runs.folder_of(run_id);
         let start = folder.map(|path| PendingAgentStart::Rerun { path, run_id });
         self.begin_agent_run(
@@ -161,21 +163,33 @@ impl AgentsView {
         }
         let (admitted, run_exists) = oneshot::channel();
         let work = self.runs_backend.submit(path.clone(), submission.clone(), admitted);
+        Self::follow_admitted(run_exists, Self::task_started, cx);
+        let start = Some(PendingAgentStart::Submit { path, submission });
+        self.begin_agent_run(work, start, |_| {}, Self::release_task, cx);
+    }
+
+    fn follow_admitted(
+        run_exists: oneshot::Receiver<AgentRun>,
+        on_admitted: fn(&mut Self, AgentRun, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let Ok(run) = run_exists.await else { return };
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.task_started(run, cx));
+                view.update(cx, |view, cx| on_admitted(view, run, cx));
             }
         })
         .detach();
-        let start = Some(PendingAgentStart::Submit { path, submission });
-        self.begin_agent_run(work, start, |_| {}, Self::release_task, cx);
     }
 
     fn task_started(&mut self, run: AgentRun, cx: &mut Context<Self>) {
         if self.task_pending() {
             self.task = None;
         }
+        self.show_admitted(run, cx);
+    }
+
+    fn show_admitted(&mut self, run: AgentRun, cx: &mut Context<Self>) {
         let run_id = run.run_id;
         self.runs.apply_run(run);
         self.runs.select(run_id);

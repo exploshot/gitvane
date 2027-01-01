@@ -7,6 +7,7 @@ use futures_util::future::join_all;
 use shared_errors::Error;
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotResourceState};
+use text_sources::copy;
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
@@ -25,8 +26,6 @@ const LEASE_PREFIX: &str = "pr-sync";
 const FILES_RETRY_INITIAL: Duration = Duration::from_secs(30);
 const FILES_RETRY_MAX: Duration = Duration::from_secs(15 * 60);
 const FILES_RETRY_GROWTH: u32 = 2;
-const LIST_NUMBER_INVALID: &str = "provider returned a negative pull request number";
-const COORDINATOR_POISONED: &str = "pull request sync coordinator state is poisoned";
 
 pub trait DeltaSourceFactory: Send + Sync {
     fn source_for(&self, key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>>;
@@ -78,7 +77,7 @@ impl PullRequestListObservation {
     fn from_listed(item: &NormalizedPullRequest) -> Result<Self, Error> {
         Ok(Self {
             number: u64::try_from(item.number)
-                .map_err(|_| Error::Validation { reason: LIST_NUMBER_INVALID.to_owned() })?,
+                .map_err(|_| Error::Validation { reason: copy::LIST_NUMBER_INVALID.to_owned() })?,
             updated_at: item.provider_updated_at,
             head_oid: item.head_oid.clone(),
         })
@@ -568,7 +567,9 @@ impl PullRequestSyncCoordinator {
     }
 
     fn locked(&self) -> Result<MutexGuard<'_, CoordinatorState>, Error> {
-        self.state.lock().map_err(|_| Error::Validation { reason: COORDINATOR_POISONED.to_owned() })
+        self.state
+            .lock()
+            .map_err(|_| Error::Validation { reason: copy::COORDINATOR_POISONED.to_owned() })
     }
 }
 

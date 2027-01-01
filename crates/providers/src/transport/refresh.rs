@@ -4,6 +4,7 @@ use std::{
 };
 
 use shared_errors::{Error, Result};
+use text_sources::copy;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use crate::{
@@ -21,11 +22,6 @@ pub const MAX_TRACKED_REFRESH_KEYS: usize = 256;
 pub const MAX_REFRESH_TOPIC_BYTES: usize = 128;
 
 const KEY_SEPARATOR: char = '\u{1f}';
-const UNSUPPORTED_LIMITER: &str = "provider refresh limiter is outside its supported bounds";
-const UNSUPPORTED_TOPIC: &str = "provider refresh topic is invalid";
-const CLOSED_LIMITER: &str = "provider refresh limiter was closed";
-const POISONED_LIMITER: &str = "provider refresh limiter is unavailable";
-const FULL_TRACKED_KEYS: &str = "provider refresh limiter is full of active intervals";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RefreshKey(String);
@@ -37,7 +33,7 @@ impl RefreshKey {
             && topic.is_ascii()
             && !topic.chars().any(|character| character.is_control() || character.is_whitespace());
         if !acceptable {
-            return Err(Error::Validation { reason: UNSUPPORTED_TOPIC.to_owned() });
+            return Err(Error::Validation { reason: copy::UNSUPPORTED_TOPIC.to_owned() });
         }
         Ok(Self(format!("{}{KEY_SEPARATOR}{topic}", scope.id())))
     }
@@ -77,10 +73,10 @@ impl RefreshLimiter {
             && interval.subsec_nanos() == 0
             && (MIN_REFRESH_INTERVAL_SECONDS..=MAX_REFRESH_INTERVAL_SECONDS).contains(&seconds);
         if !supported {
-            return Err(Error::Validation { reason: UNSUPPORTED_LIMITER.to_owned() });
+            return Err(Error::Validation { reason: copy::UNSUPPORTED_LIMITER.to_owned() });
         }
         let interval_seconds = i64::try_from(seconds)
-            .map_err(|_| Error::Validation { reason: UNSUPPORTED_LIMITER.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::UNSUPPORTED_LIMITER.to_owned() })?;
         Ok(Self {
             permits: Arc::new(Semaphore::new(concurrency)),
             concurrency,
@@ -95,7 +91,9 @@ impl RefreshLimiter {
     }
 
     fn locked(&self) -> Result<MutexGuard<'_, BoundedFifoMap<Timestamp>>> {
-        self.started.lock().map_err(|_| Error::Validation { reason: POISONED_LIMITER.to_owned() })
+        self.started
+            .lock()
+            .map_err(|_| Error::Validation { reason: copy::POISONED_LIMITER.to_owned() })
     }
 
     fn claim(&self, key: &RefreshKey, permit: OwnedSemaphorePermit) -> Result<RefreshAdmission> {
@@ -112,7 +110,7 @@ impl RefreshLimiter {
         }) {
             drop(started);
             drop(permit);
-            return Err(Error::Validation { reason: FULL_TRACKED_KEYS.to_owned() });
+            return Err(Error::Validation { reason: copy::FULL_TRACKED_KEYS.to_owned() });
         }
         drop(started);
         Ok(RefreshAdmission::Granted(RefreshLease { _permit: permit }))
@@ -127,7 +125,7 @@ impl RefreshLimiter {
                 }))
             }
             Err(TryAcquireError::Closed) => {
-                Err(Error::Validation { reason: CLOSED_LIMITER.to_owned() })
+                Err(Error::Validation { reason: copy::CLOSED_LIMITER.to_owned() })
             }
         }
     }

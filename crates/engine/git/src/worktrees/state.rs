@@ -1,5 +1,6 @@
 use super::*;
 use shared_types::compare_names;
+use text_sources::copy;
 
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
@@ -504,10 +505,10 @@ pub(super) fn worktree_record(
         }
     };
     if linked_worktree_access_denied(repo, worktree)? {
-        let name = worktree
-            .name()
-            .map_err(|err| git_err(STATE_OPERATION, err))?
-            .ok_or_else(|| invalid_worktree(STATE_OPERATION, MISSING_WORKTREE_NAME))?;
+        let name =
+            worktree.name().map_err(|err| git_err(STATE_OPERATION, err))?.ok_or_else(|| {
+                invalid_worktree(STATE_OPERATION, copy::MISSING_WORKTREE_NAME_GIT_ENGINE)
+            })?;
         let (branch_name, head_oid) = if admin_worktree_access_denied(repo, name)? {
             (None, None)
         } else {
@@ -634,7 +635,7 @@ pub(crate) fn linked_worktree_access_denied(
     let name = worktree
         .name()
         .map_err(|err| git_err(STATE_OPERATION, err))?
-        .ok_or_else(|| invalid_worktree(STATE_OPERATION, MISSING_WORKTREE_NAME))?;
+        .ok_or_else(|| invalid_worktree(STATE_OPERATION, copy::MISSING_WORKTREE_NAME_GIT_ENGINE))?;
     if admin_worktree_access_denied(repo, name)? {
         return Ok(true);
     }
@@ -684,7 +685,7 @@ fn admin_head_details(
     let name = worktree
         .name()
         .map_err(|err| git_err(STATE_OPERATION, err))?
-        .ok_or_else(|| invalid_worktree(STATE_OPERATION, MISSING_WORKTREE_NAME))?;
+        .ok_or_else(|| invalid_worktree(STATE_OPERATION, copy::MISSING_WORKTREE_NAME_GIT_ENGINE))?;
     let head_path = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name).join(HEAD_FILE);
     let head = match std::fs::read_to_string(&head_path) {
         Ok(head) => head,

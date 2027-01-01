@@ -10,6 +10,7 @@ use shared_types::provider::{
     ProviderAccountView, ProviderOAuthGrant, ProviderScopeProfile, ProviderSignInErrorCode,
     ProviderSignInFailure, ProviderSignInState, ProviderSignInStatus,
 };
+use text_sources::copy;
 use tokio::sync::{Mutex, Notify, OwnedMutexGuard, oneshot};
 
 use super::code::{AuthorizationRequest, CallbackOutcome, exchange_code};
@@ -29,20 +30,12 @@ pub const ATTEMPT_ID_CHARACTERS: usize = ATTEMPT_ID_BYTES * 2;
 pub const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const BROWSER_LAUNCH_CHECK: Duration = Duration::from_millis(100);
 
-pub const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
-pub const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
-pub const ATTEMPT_NOT_DEVICE_CODE: &str = "provider sign-in attempt is not a device-code sign-in";
-pub const ATTEMPT_ALREADY_TERMINAL: &str = "provider sign-in attempt has already finished";
-pub const ATTEMPT_NO_VERIFICATION_URL: &str =
-    "provider sign-in attempt has no verification page yet";
-
 const MESSAGE_NOT_CONFIGURED: &str =
     "this build has no public OAuth client identifier for the provider";
 pub const MESSAGE_BROWSER: &str = "the system browser could not be opened";
 const MESSAGE_PROVIDER: &str = "the provider refused the sign-in request";
 const MESSAGE_NETWORK: &str = "the provider could not be reached";
 const MESSAGE_CALLBACK: &str = "the sign-in callback was rejected";
-pub const MESSAGE_CANCELLED: &str = "the sign-in was cancelled";
 const MESSAGE_EXPIRED: &str = "the sign-in request expired before it was approved";
 const MESSAGE_DENIED: &str = "the sign-in request was denied";
 const MESSAGE_LIMIT: &str = "too many sign-in attempts are already running";
@@ -87,7 +80,7 @@ impl SignInPublication {
             || self.attempt.is_finished().await
             || self.attempt.publication_started.swap(true, Ordering::SeqCst)
         {
-            return Err(Error::Validation { reason: MESSAGE_CANCELLED.to_owned() });
+            return Err(Error::Validation { reason: copy::MESSAGE_CANCELLED.to_owned() });
         }
         Ok(SignInCommitGuard { attempt: Arc::clone(&self.attempt), _guard: guard })
     }
@@ -113,7 +106,7 @@ impl AttemptId {
                 .chars()
                 .all(|character| character.is_ascii_digit() || matches!(character, 'a'..='f'));
         if !acceptable {
-            return Err(Error::Validation { reason: INVALID_ATTEMPT_ID.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_ATTEMPT_ID.to_owned() });
         }
         Ok(Self(raw.to_owned()))
     }
@@ -130,7 +123,7 @@ pub fn failure_message(code: ProviderSignInErrorCode) -> &'static str {
         ProviderSignInErrorCode::ProviderRejected => MESSAGE_PROVIDER,
         ProviderSignInErrorCode::Network => MESSAGE_NETWORK,
         ProviderSignInErrorCode::CallbackRejected => MESSAGE_CALLBACK,
-        ProviderSignInErrorCode::Cancelled => MESSAGE_CANCELLED,
+        ProviderSignInErrorCode::Cancelled => copy::MESSAGE_CANCELLED,
         ProviderSignInErrorCode::Expired => MESSAGE_EXPIRED,
         ProviderSignInErrorCode::Denied => MESSAGE_DENIED,
         ProviderSignInErrorCode::AttemptLimit => MESSAGE_LIMIT,
@@ -392,15 +385,16 @@ impl SignInRegistry {
     pub async fn reopen_verification(&self, raw: &str) -> Result<()> {
         let attempt = self.lookup(raw).await?;
         if !is_device_code_kind(attempt.kind) {
-            return Err(Error::Validation { reason: ATTEMPT_NOT_DEVICE_CODE.to_owned() });
+            return Err(Error::Validation { reason: copy::ATTEMPT_NOT_DEVICE_CODE.to_owned() });
         }
         let _poll = attempt.poll_gate.lock().await;
         if attempt.is_cancelled() || attempt.is_finished().await {
-            return Err(Error::Validation { reason: ATTEMPT_ALREADY_TERMINAL.to_owned() });
+            return Err(Error::Validation { reason: copy::ATTEMPT_ALREADY_TERMINAL.to_owned() });
         }
         let verification_url = attempt.record.lock().await.verification_url.clone();
-        let verification_url = verification_url
-            .ok_or_else(|| Error::Validation { reason: ATTEMPT_NO_VERIFICATION_URL.to_owned() })?;
+        let verification_url = verification_url.ok_or_else(|| Error::Validation {
+            reason: copy::ATTEMPT_NO_VERIFICATION_URL.to_owned(),
+        })?;
         let mut launched = self.opener.open(&verification_url)?;
         drop(_poll);
         match tokio::time::timeout(BROWSER_LAUNCH_CHECK, &mut launched).await {
@@ -485,7 +479,7 @@ impl SignInRegistry {
         let attempts = self.attempts.lock().await;
         match attempts.get(id.as_str()) {
             Some(attempt) => Ok(Arc::clone(attempt)),
-            None => Err(Error::Validation { reason: UNKNOWN_ATTEMPT.to_owned() }),
+            None => Err(Error::Validation { reason: copy::UNKNOWN_ATTEMPT.to_owned() }),
         }
     }
 

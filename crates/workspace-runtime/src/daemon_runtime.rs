@@ -5,6 +5,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use text_sources::copy;
 use tokio::net::UnixStream;
 
 pub const SOCKET_NAME: &str = "gitvane.sock";
@@ -31,8 +32,6 @@ const FINISH_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const HIDDEN_PREFIX: &str = ".";
 const RUN_HOST_NAME_BYTES: usize = 16;
 const MAX_DISCOVERY_CANDIDATES: usize = 64;
-const RUNTIME_OVERFLOW: &str = "too many daemon runtime directories to discover";
-const RUNTIME_UNTRUSTED: &str = "daemon runtime directory is not private";
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const PRIVATE_MODE_BITS: u32 = 0o7777;
 pub const RUNTIME_INSPECTION_OPERATION: &str = "daemon_runtime_inspection";
@@ -51,8 +50,12 @@ pub enum RuntimeFault {
 impl RuntimeFault {
     pub fn into_error(self) -> Error {
         match self {
-            RuntimeFault::Untrusted => Error::Validation { reason: RUNTIME_UNTRUSTED.to_owned() },
-            RuntimeFault::Overflow => Error::Validation { reason: RUNTIME_OVERFLOW.to_owned() },
+            RuntimeFault::Untrusted => {
+                Error::Validation { reason: copy::RUNTIME_UNTRUSTED.to_owned() }
+            }
+            RuntimeFault::Overflow => {
+                Error::Validation { reason: copy::RUNTIME_OVERFLOW.to_owned() }
+            }
             RuntimeFault::RuntimeIo { operation, path, error }
             | RuntimeFault::SocketIo { operation, path, error } => {
                 Error::Repo { operation, path: Some(path), detail: error.to_string() }

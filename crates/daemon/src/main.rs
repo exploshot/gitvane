@@ -27,6 +27,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use text_sources::copy;
 use tokio::net::UnixListener;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::task::JoinSet;
@@ -58,7 +59,6 @@ const SOCKET_MODE: u32 = 0o600;
 const APP_DATA_MODE: u32 = 0o700;
 const APP_DATA_MODE_BITS: u32 = 0o7777;
 const FAILED: &str = "GitVane daemon refused startup or shutdown";
-const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const BUS_RECONCILER_UNAVAILABLE: &str = "agent bus cross-process reconciler unavailable";
 const BUS_RECONCILE_RETRYING: &str = "agent bus cross-process reconcile failed, retrying";
 const ID_BYTES: usize = 16;
@@ -711,5 +711,5 @@ fn incarnation() -> Result<RemoteIncarnationId> {
     RemoteIncarnationId::try_from(text)
 }
 fn invalid() -> Error {
-    Error::Validation { reason: INVALID.to_owned() }
+    Error::Validation { reason: copy::INVALID_4.to_owned() }
 }

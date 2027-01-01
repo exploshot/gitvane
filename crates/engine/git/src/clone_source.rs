@@ -8,6 +8,7 @@ use rustix::fs::OFlags;
 use rustix::process::geteuid;
 use shared_errors::Error;
 use tempfile::TempDir;
+use text_sources::copy;
 
 use crate::clone_process::open_local_repository;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
@@ -24,9 +25,6 @@ const ALTERNATES_FILE: &str = "info/alternates";
 const DEFAULT_PACK_MODE: u32 = 0;
 const UNPACKED_PREFIX: &str = ".gitvane-bundle-";
 const COMMON_BRANCHES: [&str; 2] = ["refs/heads/main", "refs/heads/master"];
-const CANCELLED: &str = "the clone was cancelled";
-const NON_UTF8_SOURCE: &str = "the absolute path of the source is not valid UTF-8";
-const LINKED_OTHER_KIND: &str = "an object file of the source changed while it was cloned";
 const OBJECT_FILE_MODE: u32 = 0o444;
 
 const BUNDLE_READ_BYTES: usize = 64 * 1024;
@@ -66,7 +64,7 @@ fn refused(detail: &str) -> Error {
 }
 
 fn advance(progress: &mut ObjectProgress<'_>, completed: usize, total: usize) -> Result<(), Error> {
-    if progress(completed, total) { Ok(()) } else { Err(refused(CANCELLED)) }
+    if progress(completed, total) { Ok(()) } else { Err(refused(copy::CANCELLED_GIT_ENGINE)) }
 }
 
 fn absolute_url(path: &str) -> Result<String, Error> {
@@ -74,7 +72,7 @@ fn absolute_url(path: &str) -> Result<String, Error> {
         .map_err(io_failure)?
         .into_os_string()
         .into_string()
-        .map_err(|_| Error::Validation { reason: NON_UTF8_SOURCE.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::NON_UTF8_SOURCE.to_owned() })
 }
 
 impl CloneSource {
@@ -219,7 +217,7 @@ fn share_object_files(
         if !is_own_file(&original)? || fs::hard_link(&original, &target).is_err() {
             copy_object_file(&original, &target)?;
         } else if !is_own_file(&target)? {
-            return Err(refused(LINKED_OTHER_KIND));
+            return Err(refused(copy::LINKED_OTHER_KIND));
         }
     }
     advance(progress, files.len(), files.len())
@@ -238,7 +236,7 @@ fn copy_object_file(original: &Path, target: &Path) -> Result<(), Error> {
         .open(original)
         .map_err(io_failure)?;
     if !original.metadata().map_err(io_failure)?.is_file() {
-        return Err(refused(LINKED_OTHER_KIND));
+        return Err(refused(copy::LINKED_OTHER_KIND));
     }
     let mut target = File::options()
         .write(true)

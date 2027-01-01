@@ -6,9 +6,7 @@ use shared_errors::Error;
 use shared_types::JobId;
 use std::path::PathBuf;
 use std::sync::Arc;
-
-const PUBLICATION_REENTERED: &str = "stack mutation publication entered twice";
-const PUBLICATION_WITHOUT_RESULT: &str = "stack mutation publication returned no result";
+use text_sources::copy;
 
 // store-journalled stack mutations run under the same
 // scheduler admission and lease gate for the GUI and gv.
@@ -43,13 +41,14 @@ where
             guard.execute_with_publication(&mut |publication| {
                 publication()?;
                 let (operation, context) = pending.take().ok_or_else(|| Error::Validation {
-                    reason: PUBLICATION_REENTERED.to_owned(),
+                    reason: copy::PUBLICATION_REENTERED.to_owned(),
                 })?;
                 outcome = Some(admission.with_binding(|| operation(canonical.clone(), context))?);
                 Ok(())
             })?;
-            outcome
-                .ok_or_else(|| Error::Validation { reason: PUBLICATION_WITHOUT_RESULT.to_owned() })
+            outcome.ok_or_else(|| Error::Validation {
+                reason: copy::PUBLICATION_WITHOUT_RESULT.to_owned(),
+            })
         })
         .await
 }

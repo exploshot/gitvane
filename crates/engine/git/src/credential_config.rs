@@ -2,6 +2,7 @@ use std::path::Path;
 
 use git2::{Config, ConfigLevel};
 use shared_errors::Error;
+use text_sources::copy;
 use url::Url;
 
 use crate::caller_config;
@@ -20,7 +21,6 @@ const SCHEME_SEPARATOR: &str = "://";
 const PATH_SEPARATOR: char = '/';
 const LABEL_SEPARATOR: char = '.';
 const ANY_LABEL: &str = "*";
-const INVALID_REMOTE_URL: &str = "the credential request address is invalid";
 const BUNDLED_CONFIGS: [&str; 3] = [
     "/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig",
     "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig",
@@ -48,7 +48,7 @@ pub fn credential_config(
     repository_helpers: RepositoryHelpers,
 ) -> Result<CredentialConfig, Error> {
     let remote = Url::parse(remote_url)
-        .map_err(|_| Error::Validation { reason: INVALID_REMOTE_URL.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::INVALID_REMOTE_URL.to_owned() })?;
     let repository = open_for_configuration(repository)?;
     let config = caller_config::load(repository.as_ref(), GitEnvironmentPolicy::HonourCaller)?;
     let mut selected = CredentialConfig {

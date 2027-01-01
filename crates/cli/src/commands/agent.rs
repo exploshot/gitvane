@@ -58,11 +58,7 @@ use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_lease_admin::repair_repository_lease;
 use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
 
-const AGENT_MODEL_ONLY: &str = "model accounts do not require a repository target";
 const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
-const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte offset";
-const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
-const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
 const WAITING_LABEL: &str = "\twaiting=";
@@ -78,9 +74,7 @@ const MAX_HUMAN_ROWS: usize = PAGE_LIMIT as usize;
 const MAX_HUMAN_OUTPUT_BYTES: usize = 1024;
 const MAX_JSON_RESULT_BYTES: usize = MAX_AGENT_RUN_RESULT_BYTES;
 const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
-const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 const RUN_CURSOR_SEPARATOR: char = ':';
-const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
 const JSON_VALUE: &str = "JSON";
 const STOP_HOST_ABOUT: &str =
     "End this repository's background agent run host and stop the runs it still has";
@@ -128,7 +122,6 @@ const AUTHOR_ISSUE_HELP: &str = "Start a Feature author run for this tracker iss
 const ACCOUNT_HELP: &str = "Run with this model account instead of the agent from the settings";
 const AUTHOR_ABOUT: &str =
     "Show the author artifact for a run, or start a Feature author run with --title and --task";
-const UNBORN_HEAD: &str = "the repository has no commits to author against";
 const PUBLISH_ABOUT: &str = "Publish a completed Author run as a local pull request";
 const PUBLISH_REPLACE_HELP: &str =
     "Replace the result this run published before under the agent's name";
@@ -591,7 +584,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         AgentCommand::Bus { .. }
         | AgentCommand::Model { .. }
         | AgentCommand::LaunchProfile { .. } => {
-            return Err(Error::Validation { reason: AGENT_MODEL_ONLY.to_owned() }.into());
+            return Err(Error::Validation { reason: copy::AGENT_MODEL_ONLY.to_owned() }.into());
         }
     };
     let Target::Local(local) = target else {
@@ -880,7 +873,7 @@ async fn run_remote(
                 .await?
                 .into_status()?
                 .head_sha
-                .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::UNBORN_HEAD.to_owned() })?;
             (
                 AUTHOR_START_COMMAND,
                 AgentRunOperation::StartAuthor { head, title, instructions, account },
@@ -1374,7 +1367,9 @@ pub async fn run_with_services(
         RunCommand::Start { request, model, .. } => {
             let request = parse_run_request(&request, model)?;
             if request.repository_path != repository {
-                return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());
+                return Err(
+                    Error::Validation { reason: copy::REPOSITORY_MISMATCH.to_owned() }.into()
+                );
             }
             let run = gitvane_core::agent_run_setup::submit_agent_run(services, request).await?;
             run_output(START_COMMAND, &run)
@@ -1656,7 +1651,7 @@ fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, F
     crate::commands::json_payload::parse(
         payload,
         label,
-        Some((MAX_JSON_INPUT_BYTES, INPUT_TOO_LARGE)),
+        Some((MAX_JSON_INPUT_BYTES, copy::INPUT_TOO_LARGE)),
     )
     .map_err(Failure::from)
 }
@@ -1756,12 +1751,18 @@ fn artifact_text<'a>(
 }
 
 fn artifact_continuation_invalid() -> Failure {
-    Error::Validation { reason: ARTIFACT_CONTINUATION_INVALID.to_owned() }.into()
+    Error::Validation { reason: copy::ARTIFACT_CONTINUATION_INVALID.to_owned() }.into()
 }
 
 fn artifact_not_utf8(chunk: &AgentArtifactChunk, valid_up_to: usize) -> Failure {
     let position = chunk.offset.saturating_add(valid_up_to as u64);
-    Error::Validation { reason: format!("{ARTIFACT_NOT_UTF8} {position}") }.into()
+    Error::Validation {
+        reason: format!(
+            "{ARTIFACT_NOT_UTF8} {position}",
+            ARTIFACT_NOT_UTF8 = copy::ARTIFACT_NOT_UTF8
+        ),
+    }
+    .into()
 }
 
 fn artifact_output(
@@ -1915,7 +1916,7 @@ fn serialized_result_size<T: Serialize>(value: &T) -> Result<usize, Failure> {
 }
 
 fn result_too_large() -> Failure {
-    Error::Validation { reason: RESULT_TOO_LARGE.to_owned() }.into()
+    Error::Validation { reason: copy::RESULT_TOO_LARGE.to_owned() }.into()
 }
 
 fn bounded_output<T: Serialize>(

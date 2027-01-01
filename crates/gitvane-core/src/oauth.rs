@@ -4,6 +4,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderScopeProfile};
+use text_sources::copy;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
@@ -58,9 +59,6 @@ pub const SESSION_SOCKET_NAME: &str = "oauth-session-v2.sock";
 pub const SESSION_REQUEST_LIMIT: u64 = 4096;
 pub const SESSION_REPLY_LIMIT: u64 = 8192;
 
-const SESSION_PROTOCOL: &str = "provider sign-in session response is invalid";
-const SESSION_REQUEST_TOO_LARGE: &str = "provider sign-in session request is too large";
-
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
 pub enum SessionRequest {
@@ -89,13 +87,13 @@ pub enum SessionValidationReason {
 
 impl SessionValidationReason {
     const MESSAGES: [(Self, &'static str); 7] = [
-        (Self::InvalidAttempt, attempt::INVALID_ATTEMPT_ID),
-        (Self::UnknownAttempt, attempt::UNKNOWN_ATTEMPT),
-        (Self::NotDeviceCode, attempt::ATTEMPT_NOT_DEVICE_CODE),
-        (Self::Finished, attempt::ATTEMPT_ALREADY_TERMINAL),
-        (Self::NoVerification, attempt::ATTEMPT_NO_VERIFICATION_URL),
-        (Self::RejectedCallback, providers::oauth::code::REJECTED_CALLBACK),
-        (Self::Cancelled, attempt::MESSAGE_CANCELLED),
+        (Self::InvalidAttempt, copy::INVALID_ATTEMPT_ID),
+        (Self::UnknownAttempt, copy::UNKNOWN_ATTEMPT),
+        (Self::NotDeviceCode, copy::ATTEMPT_NOT_DEVICE_CODE),
+        (Self::Finished, copy::ATTEMPT_ALREADY_TERMINAL),
+        (Self::NoVerification, copy::ATTEMPT_NO_VERIFICATION_URL),
+        (Self::RejectedCallback, copy::REJECTED_CALLBACK),
+        (Self::Cancelled, copy::MESSAGE_CANCELLED),
     ];
 }
 
@@ -187,7 +185,7 @@ pub fn session_unavailable() -> Error {
 }
 
 pub fn session_protocol() -> Error {
-    Error::Validation { reason: SESSION_PROTOCOL.to_owned() }
+    Error::Validation { reason: copy::SESSION_PROTOCOL.to_owned() }
 }
 
 pub async fn exchange_session(
@@ -200,7 +198,7 @@ pub async fn exchange_session(
             .map_err(|_| session_unavailable())?;
         let body = serde_json::to_vec(request).map_err(|_| session_protocol())?;
         if body.len() as u64 > SESSION_REQUEST_LIMIT {
-            return Err(Error::Validation { reason: SESSION_REQUEST_TOO_LARGE.to_owned() });
+            return Err(Error::Validation { reason: copy::SESSION_REQUEST_TOO_LARGE.to_owned() });
         }
         stream.write_all(&body).await.map_err(|_| session_unavailable())?;
         stream.shutdown().await.map_err(|_| session_unavailable())?;

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use git2::{Commit, ErrorCode, Oid, Repository};
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::{ref_transaction, repository::git_err, validation::repository_zero_oid};
 
@@ -15,7 +16,6 @@ const BRANCH_POINT: &str = "branch-point";
 const LABEL_LIMIT: usize = 233;
 const NOTHING_TO_DO: &str = "noop\n";
 const HEX_OID_LENGTHS: [usize; 2] = [40, 64];
-const UNLABELLED: &str = "a commit of the rebase has no label";
 
 pub(super) struct Request<'a> {
     pub repo: &'a Repository,
@@ -216,7 +216,7 @@ impl Labels {
         self.of
             .get(&oid)
             .map(String::as_str)
-            .ok_or_else(|| Error::Validation { reason: UNLABELLED.to_owned() })
+            .ok_or_else(|| Error::Validation { reason: copy::UNLABELLED.to_owned() })
     }
 
     fn assign(&mut self, commit: &Commit<'_>, text: &str) -> Result<String, Error> {

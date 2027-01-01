@@ -40,12 +40,10 @@ const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
 const CLAP_ERROR_PREFIX: &str = "error: ";
 const MISSING_REQUIRED_ARGUMENTS: &str = "missing required arguments";
-const MISSING_REQUIRED_ARGUMENT_CONTEXT: &str = "missing required arguments have no names";
 const REMOTE_GIT_OPERATION: &str = "remote_git";
 const TRUNCATED_GIT_STDOUT_MARKER: &str = "[git stdout truncated: bytes omitted]";
 const TRUNCATED_GIT_STDERR_MARKER: &str = "[git stderr truncated: bytes omitted]";
 pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
-const INCOMPLETE_MESSAGE: &str = "command did not complete";
 const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
 const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
 const CLONE_FAILURE_CODE: &str = "remote_clone";
@@ -317,7 +315,7 @@ impl Failure {
         } else if error.kind() == ErrorKind::MissingRequiredArgument {
             let arguments = match error.get(ContextKind::InvalidArg) {
                 Some(ContextValue::Strings(arguments)) if !arguments.is_empty() => arguments,
-                _ => return Err(clap_context_error(MISSING_REQUIRED_ARGUMENT_CONTEXT)),
+                _ => return Err(clap_context_error(copy::MISSING_REQUIRED_ARGUMENT_CONTEXT)),
             };
             format!("{MISSING_REQUIRED_ARGUMENTS}: {}", arguments.join(", "))
         } else {
@@ -843,7 +841,7 @@ impl Reply {
                 schema_version: SCHEMA_VERSION,
                 code: INCOMPLETE_CODE,
                 class: class.as_str(),
-                message: INCOMPLETE_MESSAGE,
+                message: copy::INCOMPLETE_MESSAGE,
                 command: output.command,
                 result: output.result.clone(),
                 warning: output.warning.clone(),

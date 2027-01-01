@@ -1,13 +1,11 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 pub const SERVER_CONNECT_TIMEOUT_MILLISECONDS: i32 = 30_000;
 pub const SERVER_TIMEOUT_MILLISECONDS: i32 = 60_000;
 pub const MAX_SERVER_TIMEOUT_MILLISECONDS: i32 = 1_800_000;
 pub const CONNECT_TIMEOUT_ENV: &str = "GITVANE_GIT_CONNECT_TIMEOUT_MS";
 pub const SERVER_TIMEOUT_ENV: &str = "GITVANE_GIT_SERVER_TIMEOUT_MS";
-const INVALID_TIMEOUT: &str =
-    "Git network timeout must be a positive millisecond value within the supported limit";
-const TIMEOUT_CONFIGURATION_FAILED: &str = "Git network timeout configuration failed";
 const _: () = assert!(SERVER_TIMEOUT_MILLISECONDS <= MAX_SERVER_TIMEOUT_MILLISECONDS);
 const _: () = assert!(SERVER_CONNECT_TIMEOUT_MILLISECONDS <= MAX_SERVER_TIMEOUT_MILLISECONDS);
 
@@ -36,7 +34,7 @@ fn timeout(value: Option<&str>, default: i32) -> Result<i32> {
 }
 
 fn invalid_timeout() -> Error {
-    Error::Validation { reason: INVALID_TIMEOUT.to_owned() }
+    Error::Validation { reason: copy::INVALID_TIMEOUT.to_owned() }
 }
 
 fn environment(name: &str) -> Result<Option<String>> {
@@ -56,7 +54,7 @@ pub unsafe fn configure_network_timeouts() -> Result<()> {
     unsafe {
         git2::opts::set_server_connect_timeout_in_milliseconds(timeouts.connect_milliseconds)
     }
-    .map_err(|_| Error::Validation { reason: TIMEOUT_CONFIGURATION_FAILED.to_owned() })?;
+    .map_err(|_| Error::Validation { reason: copy::TIMEOUT_CONFIGURATION_FAILED.to_owned() })?;
     unsafe { git2::opts::set_server_timeout_in_milliseconds(timeouts.server_milliseconds) }
-        .map_err(|_| Error::Validation { reason: TIMEOUT_CONFIGURATION_FAILED.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::TIMEOUT_CONFIGURATION_FAILED.to_owned() })
 }

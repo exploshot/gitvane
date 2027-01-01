@@ -1,11 +1,11 @@
 use git2::{Commit, Diff, Patch, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::repository::git_err;
 
 const OPERATION: &str = "change_identity";
-const MISSING_DELTA: &str = "diff entry is missing";
 const LINE_ORIGINS: [char; 3] = ['+', '-', ' '];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,7 +22,7 @@ pub(crate) fn change_id(diff: &Diff<'_>) -> Result<Option<ChangeId>, Error> {
         let patch = Patch::from_diff(diff, index).map_err(failed)?;
         let delta = diff
             .get_delta(index)
-            .ok_or_else(|| Error::Validation { reason: MISSING_DELTA.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::MISSING_DELTA.to_owned() })?;
         for path in [delta.old_file().path_bytes(), delta.new_file().path_bytes()] {
             if let Some(path) = path {
                 hash.update(path);

@@ -61,13 +61,8 @@ const FLOW_RUN_REJECT: &str = "flow.run.reject";
 const FLOW_RUN_RESUME: &str = "flow.run.resume";
 const FLOW_RUN_STOP: &str = "flow.run.stop";
 const FLOW_RUN_RELEASE: &str = "flow.run.release";
-const PACKAGE_INVALID: &str = "flow execution package is invalid";
-const PACKAGE_TOO_LARGE: &str = "flow execution package exceeds the size limit";
 const MAX_PACKAGE_JSON_BYTES: usize = 8 * 1024 * 1024;
 const REMOTE_FLOW_POLL_INTERVAL: Duration = Duration::from_millis(200);
-const REMOTE_FLOW_ARGUMENTS: &str =
-    "remote flows require --remote and --grant without --repo or --daemon";
-const REMOTE_FLOW_COMMAND: &str = "flow command is unavailable for remote repositories";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct FlowFileArgs {
@@ -437,10 +432,11 @@ fn apply_edit(definition: &mut FlowDefinition, command: FlowEditCommand) -> Resu
 
 fn parse_package(value: &str) -> Result<FlowPackage, Error> {
     if value.len() > MAX_PACKAGE_JSON_BYTES {
-        return Err(Error::Validation { reason: PACKAGE_TOO_LARGE.to_owned() });
+        return Err(Error::Validation { reason: copy::PACKAGE_TOO_LARGE.to_owned() });
     }
-    serde_json::from_str(value)
-        .map_err(|error| Error::Validation { reason: format!("{PACKAGE_INVALID}: {error}") })
+    serde_json::from_str(value).map_err(|error| Error::Validation {
+        reason: format!("{PACKAGE_INVALID}: {error}", PACKAGE_INVALID = copy::PACKAGE_INVALID),
+    })
 }
 
 pub(super) fn execution_output(
@@ -954,7 +950,7 @@ async fn run_remote(command: FlowCommand, global: &GlobalArgs) -> Result<Output,
         FlowCommand::Approve(args) => FlowRunCommand::Approve(args),
         FlowCommand::Reject(args) => FlowRunCommand::Reject(args),
         FlowCommand::Stop(args) => FlowRunCommand::Stop(args),
-        _ => return Err(Error::Validation { reason: REMOTE_FLOW_COMMAND.to_owned() }.into()),
+        _ => return Err(Error::Validation { reason: copy::REMOTE_FLOW_COMMAND.to_owned() }.into()),
     };
     run_remote_execution(execution, global).await
 }
@@ -966,12 +962,12 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             || global.repo.is_some()
             || global.daemon.is_some()
         {
-            return Err(Error::Validation { reason: REMOTE_FLOW_ARGUMENTS.to_owned() }.into());
+            return Err(Error::Validation { reason: copy::REMOTE_FLOW_ARGUMENTS.to_owned() }.into());
         }
         return run_remote(command, global).await;
     }
     if global.daemon.is_some() {
-        return Err(Error::Validation { reason: REMOTE_FLOW_ARGUMENTS.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::REMOTE_FLOW_ARGUMENTS.to_owned() }.into());
     }
     let command = match command {
         FlowCommand::Validate(FlowFileArgs { path }) => {

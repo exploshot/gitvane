@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use git2::{ObjectType, Repository, Tree};
 use shared_errors::Error;
 use tempfile::{Builder, TempDir};
+use text_sources::copy;
 
 use crate::repository::{git_err, open_repository};
 
@@ -14,9 +15,6 @@ pub const PREVIEW_SNAPSHOT_ROOT: &str = "gitvane-preview-snapshots-v1";
 const SNAPSHOT_PREFIX: &str = "revision-";
 const MAX_SNAPSHOT_NAME_BYTES: usize = 64;
 const MATERIALIZE_OPERATION: &str = "materialize_preview_revision";
-const INVALID_REVISION: &str = "preview revision cannot be materialized";
-const UNSUPPORTED_CONTENT: &str = "preview revision contains unsupported content";
-const SNAPSHOT_LIMIT: &str = "preview revision exceeds materialization limits";
 const MAX_FILE_COUNT: usize = 20_000;
 const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_TREE_DEPTH: usize = 64;
@@ -42,7 +40,7 @@ impl PreviewSnapshot {
         self.directory.close().map_err(|_| Error::Repo {
             operation: MATERIALIZE_OPERATION,
             path: Some(path),
-            detail: INVALID_REVISION.to_owned(),
+            detail: copy::INVALID_REVISION.to_owned(),
         })
     }
 
@@ -56,7 +54,7 @@ fn invalid(reason: &'static str) -> Error {
 }
 
 fn io_error() -> Error {
-    invalid(INVALID_REVISION)
+    invalid(copy::INVALID_REVISION)
 }
 
 fn snapshot_root() -> Result<PathBuf, Error> {
@@ -70,7 +68,7 @@ pub fn materialize_preview_revision_with_record(
 ) -> Result<PreviewSnapshot, Error> {
     let repository = open_repository(repo_path)?;
     let oid = crate::validation::parse_repository_oid(&repository, revision)
-        .map_err(|_| invalid(INVALID_REVISION))?;
+        .map_err(|_| invalid(copy::INVALID_REVISION))?;
     let commit =
         repository.find_commit(oid).map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;
     let tree = commit.tree().map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;
@@ -102,7 +100,7 @@ pub fn materialize_preview_revision_with_record(
         return Err(cleanup_failed_materialization(directory, error));
     }
     if budget.files == 0 {
-        return Err(cleanup_failed_materialization(directory, invalid(UNSUPPORTED_CONTENT)));
+        return Err(cleanup_failed_materialization(directory, invalid(copy::UNSUPPORTED_CONTENT)));
     }
     Ok(PreviewSnapshot { directory })
 }
@@ -116,7 +114,7 @@ fn cleanup_failed_materialization(directory: TempDir, error: Error) -> Error {
             cleanup: Box::new(Error::Repo {
                 operation: MATERIALIZE_OPERATION,
                 path: Some(path),
-                detail: INVALID_REVISION.to_owned(),
+                detail: copy::INVALID_REVISION.to_owned(),
             }),
         },
     }
@@ -135,7 +133,7 @@ fn write_tree(
     budget: &mut MaterializationBudget,
 ) -> Result<(), Error> {
     if depth > MAX_TREE_DEPTH {
-        return Err(invalid(SNAPSHOT_LIMIT));
+        return Err(invalid(copy::SNAPSHOT_LIMIT));
     }
     for entry in tree {
         let name = entry.name_bytes();
@@ -146,7 +144,7 @@ fn write_tree(
             || name.contains(&b'/')
             || name.contains(&0)
         {
-            return Err(invalid(UNSUPPORTED_CONTENT));
+            return Err(invalid(copy::UNSUPPORTED_CONTENT));
         }
         let target = destination.join(std::ffi::OsStr::from_bytes(name));
         match (entry.kind(), entry.filemode()) {
@@ -162,16 +160,18 @@ fn write_tree(
                     .find_blob(entry.id())
                     .map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;
                 if crate::lfs_pointer::is_lfs_pointer(blob.content()) {
-                    return Err(invalid(UNSUPPORTED_CONTENT));
+                    return Err(invalid(copy::UNSUPPORTED_CONTENT));
                 }
                 budget.files =
-                    budget.files.checked_add(1).ok_or_else(|| invalid(SNAPSHOT_LIMIT))?;
+                    budget.files.checked_add(1).ok_or_else(|| invalid(copy::SNAPSHOT_LIMIT))?;
                 budget.bytes = budget
                     .bytes
-                    .checked_add(u64::try_from(blob.size()).map_err(|_| invalid(SNAPSHOT_LIMIT))?)
-                    .ok_or_else(|| invalid(SNAPSHOT_LIMIT))?;
+                    .checked_add(
+                        u64::try_from(blob.size()).map_err(|_| invalid(copy::SNAPSHOT_LIMIT))?,
+                    )
+                    .ok_or_else(|| invalid(copy::SNAPSHOT_LIMIT))?;
                 if budget.files > MAX_FILE_COUNT || budget.bytes > MAX_TOTAL_BYTES {
-                    return Err(invalid(SNAPSHOT_LIMIT));
+                    return Err(invalid(copy::SNAPSHOT_LIMIT));
                 }
                 let mut file = OpenOptions::new()
                     .write(true)
@@ -186,7 +186,7 @@ fn write_tree(
                 };
                 file.set_permissions(fs::Permissions::from_mode(mode)).map_err(|_| io_error())?;
             }
-            _ => return Err(invalid(UNSUPPORTED_CONTENT)),
+            _ => return Err(invalid(copy::UNSUPPORTED_CONTENT)),
         }
     }
     Ok(())

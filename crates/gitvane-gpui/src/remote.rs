@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::copy;
 use gitvane_core::agent_run_setup::resolve_daemon_resource_directory;
 use gitvane_core::live_jobs::connection_failure;
 use gitvane_core::remote_connections::{
@@ -44,10 +45,8 @@ use workspace_runtime::recent_repositories::RemoteRecentLocation;
 
 use crate::runtime::{RuntimeFuture, run_on};
 
-const PREPARE_TICKETS_UNAVAILABLE: &str = "consent prepare tickets unavailable";
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(150);
 const SSH_CONFIG_TASK_FAILED: &str = "ssh config listing task failed";
-const SHUTDOWN_TIMED_OUT: &str = "remote session shutdown exceeded its budget";
 
 fn preview_failure(failure: ConsentPreviewFailure) -> Error {
     match failure {
@@ -354,7 +353,7 @@ impl RemoteRuntime {
             let request = consent.prepare(target, &environment).await.map_err(preview_failure)?;
             latest_tickets
                 .lock()
-                .map_err(|_| Error::Ipc { detail: PREPARE_TICKETS_UNAVAILABLE.to_owned() })?
+                .map_err(|_| Error::Ipc { detail: copy::PREPARE_TICKETS_UNAVAILABLE.to_owned() })?
                 .insert(request.consent_key(), ticket);
             Ok(request)
         });
@@ -371,9 +370,9 @@ impl RemoteRuntime {
         let key = request.consent_key();
         run_on(&self.handle, async move {
             let owns_preview = {
-                let mut tickets = latest_tickets
-                    .lock()
-                    .map_err(|_| Error::Ipc { detail: PREPARE_TICKETS_UNAVAILABLE.to_owned() })?;
+                let mut tickets = latest_tickets.lock().map_err(|_| Error::Ipc {
+                    detail: copy::PREPARE_TICKETS_UNAVAILABLE.to_owned(),
+                })?;
                 let owns = tickets.get(&key) == Some(&ticket);
                 if owns {
                     tickets.remove(&key);
@@ -434,7 +433,9 @@ impl RemoteRuntime {
                 Ok(outcome) => {
                     outcome.map_err(|error| Error::RemoteConnection { message: error.to_string() })
                 }
-                Err(_) => Err(Error::RemoteConnection { message: SHUTDOWN_TIMED_OUT.to_owned() }),
+                Err(_) => {
+                    Err(Error::RemoteConnection { message: copy::SHUTDOWN_TIMED_OUT.to_owned() })
+                }
             }
         })
     }

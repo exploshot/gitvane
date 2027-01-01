@@ -6,21 +6,9 @@ use shared_types::{
     DependencyPolicy, DependencyPolicyState, EXTEND_DAYS, Ecosystem, MAX_POLICY_HORIZON_DAYS,
     MAX_POLICY_REASON_BYTES, PolicyKind, PolicyScope, WAIVER_MAX_DAYS, waiver_cap,
 };
+use text_sources::copy;
 
-const VERSION_UNREADABLE: &str = "dependency version cannot be read";
-const REASON_REQUIRED: &str = "a dependency policy needs a reason";
-const REASON_TOO_LONG: &str = "dependency policy reason exceeds its byte limit";
-const TARGET_REQUIRED: &str = "a dependency policy needs a package and a version";
-const EXPIRY_REQUIRED: &str = "this dependency policy needs a future expiry";
-const EXPIRY_PAST: &str = "dependency policy expiry must be in the future";
-const WAIVER_ADVISORY_REQUIRED: &str = "an advisory waiver names its advisory";
-const WAIVER_ACKNOWLEDGEMENT_REQUIRED: &str = "an advisory waiver needs an acknowledgement";
-const WAIVER_TOO_LONG: &str = "advisory waivers expire within 30 days";
 const EXTEND_WITHOUT_EXPIRY: &str = "a policy without expiry cannot be extended";
-const EXTEND_PAST_CAP: &str = "extension would pass the advisory waiver maximum";
-const DAY_OVERFLOW: &str = "dependency policy day arithmetic overflowed";
-const EXPIRY_TOO_FAR: &str = "dependency policy expiry is too far ahead";
-const MANIFEST_SCOPE: &str = "manifest scope needs a manifest path and repository scope has none";
 const EMPTY_GROUP: &str = "dependency policy group is empty";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +60,7 @@ pub enum UpdateKind {
 }
 
 pub fn parse_version(ecosystem: Ecosystem, text: &str) -> Result<PackageVersion> {
-    ecosystem.version(text.trim_start_matches('v')).ok_or_else(|| invalid(VERSION_UNREADABLE))
+    ecosystem.version(text.trim_start_matches('v')).ok_or_else(|| invalid(copy::VERSION_UNREADABLE))
 }
 
 pub fn comparable(left: &str, right: &str) -> Option<(PackageVersion, PackageVersion)> {
@@ -113,7 +101,7 @@ fn invalid(reason: &str) -> Error {
 }
 
 fn overflow() -> Error {
-    invalid(DAY_OVERFLOW)
+    invalid(copy::DAY_OVERFLOW)
 }
 
 fn days_between(later: i64, earlier: i64) -> Result<i64> {
@@ -277,41 +265,41 @@ pub fn risk_group(status: &UpdateStatus, update: Option<UpdateKind>) -> RiskGrou
 
 pub fn validate_policy(policy: &DependencyPolicy, acknowledged: bool, today: i64) -> Result<()> {
     if policy.reason.trim().is_empty() {
-        return Err(invalid(REASON_REQUIRED));
+        return Err(invalid(copy::REASON_REQUIRED));
     }
     if policy.reason.len() > MAX_POLICY_REASON_BYTES {
-        return Err(invalid(REASON_TOO_LONG));
+        return Err(invalid(copy::REASON_TOO_LONG));
     }
     if policy.package.trim().is_empty() || policy.version.trim().is_empty() {
-        return Err(invalid(TARGET_REQUIRED));
+        return Err(invalid(copy::TARGET_REQUIRED_DEPENDENCY_INSIGHTS));
     }
     let manifest_valid = match policy.scope {
         PolicyScope::Repository => policy.manifest.is_none(),
         PolicyScope::Manifest => policy.manifest.as_deref().is_some_and(|m| !m.trim().is_empty()),
     };
     if !manifest_valid {
-        return Err(invalid(MANIFEST_SCOPE));
+        return Err(invalid(copy::MANIFEST_SCOPE));
     }
     let until_required = matches!(policy.kind, PolicyKind::Defer | PolicyKind::Waiver);
     let horizon = match policy.until_day {
-        None if until_required => return Err(invalid(EXPIRY_REQUIRED)),
+        None if until_required => return Err(invalid(copy::EXPIRY_REQUIRED)),
         Some(until) => Some(days_between(until, today)?),
         None => None,
     };
     match horizon {
-        Some(days) if days <= 0 => return Err(invalid(EXPIRY_PAST)),
-        Some(days) if days > MAX_POLICY_HORIZON_DAYS => return Err(invalid(EXPIRY_TOO_FAR)),
+        Some(days) if days <= 0 => return Err(invalid(copy::EXPIRY_PAST)),
+        Some(days) if days > MAX_POLICY_HORIZON_DAYS => return Err(invalid(copy::EXPIRY_TOO_FAR)),
         _ => {}
     }
     if policy.kind == PolicyKind::Waiver {
         if policy.advisory.as_deref().is_none_or(|advisory| advisory.trim().is_empty()) {
-            return Err(invalid(WAIVER_ADVISORY_REQUIRED));
+            return Err(invalid(copy::WAIVER_ADVISORY_REQUIRED));
         }
         if !acknowledged {
-            return Err(invalid(WAIVER_ACKNOWLEDGEMENT_REQUIRED));
+            return Err(invalid(copy::WAIVER_ACKNOWLEDGEMENT_REQUIRED));
         }
         if horizon.is_some_and(|days| days > WAIVER_MAX_DAYS) {
-            return Err(invalid(WAIVER_TOO_LONG));
+            return Err(invalid(copy::WAIVER_TOO_LONG));
         }
     }
     Ok(())
@@ -324,11 +312,11 @@ pub fn extended_until(group: &[&DependencyPolicy], today: i64) -> Result<i64> {
     };
     let extended = until.max(today).checked_add(EXTEND_DAYS).ok_or_else(overflow)?;
     if days_between(extended, today)? > MAX_POLICY_HORIZON_DAYS {
-        return Err(invalid(EXPIRY_TOO_FAR));
+        return Err(invalid(copy::EXPIRY_TOO_FAR));
     }
     let cap = waiver_cap(group.iter().copied());
     if cap.is_some_and(|cap| extended > cap) {
-        return Err(invalid(EXTEND_PAST_CAP));
+        return Err(invalid(copy::EXTEND_PAST_CAP));
     }
     Ok(extended)
 }

@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use reqwest::Method;
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::{
     contract::time::Sleeper,
@@ -23,8 +24,6 @@ pub const MAX_CALL_DEADLINE: Duration = Duration::from_secs(MAX_CALL_DEADLINE_SE
 
 const BACKOFF_MULTIPLIER: u32 = 2;
 const MAX_BACKOFF_EXPONENT: u32 = 16;
-const UNSUPPORTED_POLICY: &str = "provider backoff policy is outside its supported bounds";
-const UNTRUSTED_JITTER: &str = "provider retry jitter exceeded its full-jitter ceiling";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryStop {
@@ -195,7 +194,7 @@ impl BackoffPolicy {
         let ceiling_millis = millis(self.ceiling_for(state.retries))?;
         let drawn_millis = jitter.millis_upto(ceiling_millis)?;
         if drawn_millis > ceiling_millis {
-            return Err(Error::Validation { reason: UNTRUSTED_JITTER.to_owned() });
+            return Err(Error::Validation { reason: copy::UNTRUSTED_JITTER.to_owned() });
         }
         let after = Duration::from_millis(drawn_millis)
             .max(advised(context.advice))
@@ -239,5 +238,5 @@ fn advised(advice: RetryAdvice) -> Duration {
 
 fn millis(duration: Duration) -> Result<u64> {
     u64::try_from(duration.as_millis())
-        .map_err(|_| Error::Validation { reason: UNSUPPORTED_POLICY.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::UNSUPPORTED_POLICY.to_owned() })
 }

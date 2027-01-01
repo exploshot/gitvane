@@ -28,11 +28,6 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::views;
 
-const INVALID_CONFIGURATION: &str = "choose --service local --address or --service account --account, and --model or all three function models";
-const CONSENT_NEEDS_TERMINAL: &str =
-    "without a terminal, pass --allow with the address of the service and --model, or --decline";
-const CONSENT_ID_UNKNOWN: &str = "no saved choice has this ID; gv ai status lists them";
-
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
@@ -343,7 +338,7 @@ fn require_named_service(
 }
 
 async fn asked_consent(question: &AiHelpConsentQuestion) -> Result<bool, Failure> {
-    history::require_terminal(CONSENT_NEEDS_TERMINAL)?;
+    history::require_terminal(copy::CONSENT_NEEDS_TERMINAL)?;
     eprint!(
         "{}\n{}{}{}\n{} ",
         copy::ASK_AI_CONSENT,
@@ -420,14 +415,14 @@ impl SetArgs {
                 account: AccountId::try_from(account)
                     .map_err(|reason| Error::AccountRegistry { reason })?,
             },
-            _ => return Err(invalid(INVALID_CONFIGURATION)),
+            _ => return Err(invalid(copy::INVALID_CONFIGURATION)),
         };
         let models = match (self.model, self.message_model, self.explain_model, self.split_model) {
             (Some(model), None, None, None) => AiHelpModelAssignment::Shared { model },
             (None, Some(message), Some(explain), Some(split)) => {
                 AiHelpModelAssignment::PerFunction { message, explain, split }
             }
-            _ => return Err(invalid(INVALID_CONFIGURATION)),
+            _ => return Err(invalid(copy::INVALID_CONFIGURATION)),
         };
         Ok(AiHelpSettings { service, models })
     }
@@ -509,7 +504,7 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
         AiCommand::Consent(args) => consent(store, args).await,
         AiCommand::Forget { id } => {
             if !withdraw_ai_help_consent(store, saved_answers()?, id.clone()).await? {
-                return Err(invalid(CONSENT_ID_UNKNOWN).into());
+                return Err(invalid(copy::CONSENT_ID_UNKNOWN).into());
             }
             let text = format!("{}\n", copy::ai_forgot(&id));
             Output::new("ai.forget", &ForgottenConsent { forgotten: &id }, text)

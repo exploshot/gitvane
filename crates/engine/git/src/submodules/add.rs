@@ -9,6 +9,7 @@ use git2::{
 use shared_errors::{Error, is_git_name};
 use shared_types::remote_clone::CloneUrl;
 use shared_types::{SubmoduleAddRequest, is_relative_address};
+use text_sources::copy;
 
 use super::address::{pinned, typed_address};
 use super::{
@@ -34,18 +35,7 @@ const BRANCH_PREFIX: &str = "refs/heads/";
 const WORKTREE_KEY: &str = "core.worktree";
 const MODULES_DEPTH: usize = 2;
 const STORE_CONFIG: &str = "config";
-const FOLDER_REFUSED: &str = "this folder name cannot hold a submodule";
-const FOLDER_LINKED: &str = "the way to the folder holds a symbolic link or a file";
-const FOLDER_NESTED: &str = "the folder lies inside another repository";
-const FOLDER_USED: &str = "the folder exists and is not empty";
-const FOLDER_IGNORED: &str = "the folder is ignored; change the ignore rules first";
-const FOLDER_TRACKED: &str = "the repository already tracks files at this folder";
-const NAME_TAKEN: &str = "a submodule of this name already exists";
-const STORE_TAKEN: &str =
-    "a repository of this name is already stored under .git/modules; move it away first";
 const DECLARATIONS_UNREADABLE: &str = ".gitmodules cannot be read; repair it first";
-const BRANCH_REFUSED: &str = "this is not a branch name";
-const SOURCE_EMPTY: &str = "the source repository has no commit";
 const LEFT_BEHIND: &str = "and the unfinished submodule could not be removed";
 const DECLARATIONS_UNSTAGED: &str =
     ".gitmodules has changes that are not staged; stage or undo them first";
@@ -106,13 +96,13 @@ fn refused(reason: &str) -> Error {
 }
 
 fn folder_name(raw: &str) -> Result<String, Error> {
-    let path = normalized_path(raw).ok_or_else(|| refused(FOLDER_REFUSED))?;
+    let path = normalized_path(raw).ok_or_else(|| refused(copy::FOLDER_REFUSED))?;
     let hostile = path.contains(BACKSLASH)
         || path
             .split('/')
             .any(|component| component.starts_with(OPTION_PREFIX) || is_git_name(component));
     if hostile {
-        return Err(refused(FOLDER_REFUSED));
+        return Err(refused(copy::FOLDER_REFUSED));
     }
     Ok(path)
 }
@@ -130,7 +120,7 @@ fn plan_add(repository: &Repository, request: &SubmoduleAddRequest) -> Result<Pl
         && (branch.starts_with(OPTION_PREFIX)
             || !git2::Reference::is_valid_name(&format!("{BRANCH_PREFIX}{branch}")))
     {
-        return Err(refused(BRANCH_REFUSED));
+        return Err(refused(copy::BRANCH_REFUSED));
     }
     let workdir = canonical_workdir(repository)?;
     require_free_folder(&workdir, &path)?;
@@ -164,17 +154,17 @@ fn require_free_folder(workdir: &Path, path: &str) -> Result<(), Error> {
             return Ok(());
         };
         if !metadata.is_dir() {
-            return Err(refused(FOLDER_LINKED));
+            return Err(refused(copy::FOLDER_LINKED));
         }
         if current != folder && entry_at(&current.join(GIT_DIRECTORY))?.is_some() {
-            return Err(refused(FOLDER_NESTED));
+            return Err(refused(copy::FOLDER_NESTED));
         }
     }
     let mut entries =
         std::fs::read_dir(&folder).map_err(|error| repository_directory_error(&folder, error))?;
     match entries.next() {
         None => Ok(()),
-        Some(Ok(_)) => Err(refused(FOLDER_USED)),
+        Some(Ok(_)) => Err(refused(copy::FOLDER_USED)),
         Some(Err(error)) => Err(repository_directory_error(&folder, error)),
     }
 }
@@ -218,7 +208,7 @@ fn configured_in(repository: &Repository, path: &str, ignore_case: bool) -> Resu
 fn require_free_name(repository: &Repository, workdir: &Path, path: &str) -> Result<(), Error> {
     let failed = |error| git_err(ADD_OPERATION, error);
     if repository.is_path_ignored(format!("{path}/")).map_err(failed)? {
-        return Err(refused(FOLDER_IGNORED));
+        return Err(refused(copy::FOLDER_IGNORED));
     }
     let config = repository.config().map_err(failed)?;
     let ignore_case =
@@ -231,7 +221,7 @@ fn require_free_name(repository: &Repository, workdir: &Path, path: &str) -> Res
         .iter()
         .any(|(declared, configured)| same(declared) || same(&configured.name));
     if declared || configured_in(repository, path, ignore_case)? {
-        return Err(refused(NAME_TAKEN));
+        return Err(refused(copy::NAME_TAKEN));
     }
     let index = repository.index().map_err(failed)?;
     let inside = [wanted.as_slice(), b"/"].concat();
@@ -242,17 +232,17 @@ fn require_free_name(repository: &Repository, workdir: &Path, path: &str) -> Res
             || inside.starts_with(&[entry.as_slice(), b"/"].concat())
     });
     if tracked {
-        return Err(refused(FOLDER_TRACKED));
+        return Err(refused(copy::FOLDER_TRACKED));
     }
     let modules = repository.path().join(SUBMODULE_MODULES_DIR);
     if entry_at(&modules.join(path))?.is_some() {
-        return Err(refused(STORE_TAKEN));
+        return Err(refused(copy::STORE_TAKEN));
     }
     for parent in Path::new(path).ancestors().skip(1) {
         if !parent.as_os_str().is_empty()
             && entry_at(&modules.join(parent).join(STORE_CONFIG))?.is_some()
         {
-            return Err(refused(STORE_TAKEN));
+            return Err(refused(copy::STORE_TAKEN));
         }
     }
     Ok(())
@@ -532,7 +522,9 @@ fn clone_into(
     session.authenticated()?;
     let head = match child.head() {
         Ok(head) => head.peel_to_commit().map_err(failed)?,
-        Err(error) if error.code() == ErrorCode::UnbornBranch => return Err(refused(SOURCE_EMPTY)),
+        Err(error) if error.code() == ErrorCode::UnbornBranch => {
+            return Err(refused(copy::SOURCE_EMPTY));
+        }
         Err(error) => return Err(failed(error)),
     };
     materialize_commit(&child, &head, plan.isolated)?;
@@ -655,7 +647,7 @@ pub fn set_submodule_url(
 ) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
-    let exact = normalized_path(path).ok_or_else(|| refused(FOLDER_REFUSED))?;
+    let exact = normalized_path(path).ok_or_else(|| refused(copy::FOLDER_REFUSED))?;
     let name = {
         let discovery = declarations(&repository, &workdir)?;
         configured_entry(&discovery, &exact)?.name.clone()

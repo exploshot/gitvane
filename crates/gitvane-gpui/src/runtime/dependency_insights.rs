@@ -1,3 +1,4 @@
+use crate::copy;
 use std::ops::RangeInclusive;
 
 use super::*;
@@ -209,7 +210,7 @@ impl RepositoryRuntime {
                         Err(Error::JobCancelled {
                             query_key: DEPENDENCY_RELEASE_OPERATION.to_owned(),
                             sequence: 0,
-                            reason: DEPENDENCY_RELEASE_SUPERSEDED.to_owned(),
+                            reason: copy::DEPENDENCY_RELEASE_SUPERSEDED.to_owned(),
                             cause: JobCancellationCause::SupersededByNewerRequest,
                         })
                     }

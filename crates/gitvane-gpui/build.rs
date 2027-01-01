@@ -12,6 +12,7 @@ const LOCALES_FOLDER: &str = "locales";
 const TEXTS_FILE: &str = "texts.rs";
 
 fn main() -> Result<(), Error> {
+    texts::build_sentences(&folder(MANIFEST_VARIABLE)?.join("locales/sentences"))?;
     let bridge = std::env::var_os(FEATURE_VARIABLE).is_some();
     let release = std::env::var(PROFILE_VARIABLE).is_ok_and(|profile| profile == RELEASE_PROFILE);
     if bridge && release {

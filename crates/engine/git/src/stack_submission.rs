@@ -6,6 +6,7 @@ use shared_types::{
     StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
     StackSubmissionPreview, StackSubmissionRemoteTip,
 };
+use text_sources::copy;
 
 use crate::{
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
@@ -16,11 +17,7 @@ use crate::{
     validation::{canonical_oid, validated_oid},
 };
 
-const MISSING_REMOTE_TIP: &str = "submission preview has no observation for a stack branch";
-const DUPLICATE_REMOTE_TIP: &str = "submission preview has duplicate remote observations";
 const INVALID_REMOTE_TIP: &str = "submission preview remote tip is not a canonical object ID";
-const MISSING_PROJECTED_BASE: &str = "submission sync step has no projected base";
-const MISSING_PROJECTED_CHAIN: &str = "submission sync step has no projected native chain";
 
 #[derive(Clone)]
 pub struct SubmissionCreateTarget {
@@ -54,7 +51,7 @@ pub fn plan_stack_subtree_submission_for_creation(
     let tips: BTreeMap<&str, &StackSubmissionRemoteTip> =
         remote_tips.iter().map(|entry| (entry.branch_name.as_str(), &entry.tip)).collect();
     if tips.len() != remote_tips.len() {
-        return Err(Error::Validation { reason: DUPLICATE_REMOTE_TIP.to_string() });
+        return Err(Error::Validation { reason: copy::DUPLICATE_REMOTE_TIP.to_string() });
     }
     for tip in tips.values() {
         if let StackSubmissionRemoteTip::AtOid { oid } = tip {
@@ -74,7 +71,7 @@ pub fn plan_stack_subtree_submission_for_creation(
     for layer in &layers_bottom_to_top {
         let lease_fence = tips
             .get(layer.branch_name.as_str())
-            .ok_or_else(|| Error::Validation { reason: MISSING_REMOTE_TIP.to_string() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::MISSING_REMOTE_TIP.to_string() })?;
         if *lease_fence != &(StackSubmissionRemoteTip::AtOid { oid: layer.tip_oid.clone() }) {
             planned_actions.push(StackSubmissionAction::LeasePush {
                 layer: layer.clone(),
@@ -229,7 +226,9 @@ fn scoped_action(
                 return Ok(None);
             }
             let StackProviderSyncStep::CreateNativeStack { repository, .. } = step else {
-                return Err(Error::Validation { reason: MISSING_PROJECTED_CHAIN.to_string() });
+                return Err(Error::Validation {
+                    reason: copy::MISSING_PROJECTED_CHAIN.to_string(),
+                });
             };
             let pull_requests_bottom_to_top =
                 included.iter().map(|(_, binding)| binding.change_request_number).collect();
@@ -286,7 +285,9 @@ fn map_step(
                 .change_request_bases
                 .iter()
                 .find(|base| base.branch_name == branch && base.target_branch == *target_branch)
-                .ok_or_else(|| Error::Validation { reason: MISSING_PROJECTED_BASE.to_string() })?;
+                .ok_or_else(|| Error::Validation {
+                    reason: copy::MISSING_PROJECTED_BASE.to_string(),
+                })?;
             Ok(StackSubmissionAction::RetargetBase {
                 branch_name: branch,
                 binding,
@@ -308,7 +309,9 @@ fn map_step(
                 .native_chains
                 .iter()
                 .find(|chain| chain.bottom_to_top_branches.contains(&branch))
-                .ok_or_else(|| Error::Validation { reason: MISSING_PROJECTED_CHAIN.to_string() })?;
+                .ok_or_else(|| Error::Validation {
+                    reason: copy::MISSING_PROJECTED_CHAIN.to_string(),
+                })?;
             Ok(StackSubmissionAction::AddToNativeStack {
                 branch_name: branch,
                 binding,
@@ -328,7 +331,9 @@ fn map_step(
                 .native_chains
                 .iter()
                 .find(|chain| chain.bottom_to_top_branches == branches)
-                .ok_or_else(|| Error::Validation { reason: MISSING_PROJECTED_CHAIN.to_string() })?;
+                .ok_or_else(|| Error::Validation {
+                    reason: copy::MISSING_PROJECTED_CHAIN.to_string(),
+                })?;
             Ok(StackSubmissionAction::CreateNativeStack {
                 projected_chain: chain.clone(),
                 bindings,

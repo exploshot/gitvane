@@ -11,14 +11,12 @@ use rustix::fs::{
     AtFlags, Dir, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat,
 };
 use shared_errors::Error;
+use text_sources::copy;
 
 use super::refs::OPERATION;
 use crate::repository::{LinkedWorktreeWriteGuard, git_err};
 
 const STAGING_PREFIX: &str = ".gitvane-stack-checkout-";
-const CHECKOUT_PATH_INVALID: &str = "checkout contains an invalid path";
-const CHECKOUT_WORKDIR_REQUIRED: &str = "checkout refresh requires a working repository";
-const CHECKOUT_DIRECTORY_BLOCKED: &str = "checkout target directory contains untracked entries";
 const CHECKOUT_DIRECTORY_MODE: Mode = Mode::RWXU.union(Mode::RWXG).union(Mode::RWXO);
 const GITLINK_MODE: u32 = 0o160000;
 
@@ -30,7 +28,7 @@ pub(super) fn checkout_head(
 ) -> Result<(), Error> {
     repository
         .workdir()
-        .ok_or_else(|| Error::Validation { reason: CHECKOUT_WORKDIR_REQUIRED.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::CHECKOUT_WORKDIR_REQUIRED.to_owned() })?;
     guard.verify()?;
     let checkout_path = guard.checkout_path()?;
     let staging = tempfile::Builder::new()
@@ -99,7 +97,7 @@ pub(super) fn checkout_head(
     for path in &files {
         guard.verify()?;
         let (parent, name) = checkout_parent(guard.workdir_pin(), path, true)?
-            .ok_or_else(|| Error::Validation { reason: CHECKOUT_PATH_INVALID.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::CHECKOUT_PATH_INVALID.to_owned() })?;
         renameat(&stage_pin, path, &parent, &name).map_err(|error| checkout_io(path, error))?;
     }
     guard.verify()
@@ -150,7 +148,7 @@ fn check_tracked_directory(
             );
             check_tracked_directory(&nested, &child, tracked)?;
         } else if !tracked.contains(&child) {
-            return Err(Error::Validation { reason: CHECKOUT_DIRECTORY_BLOCKED.to_owned() });
+            return Err(Error::Validation { reason: copy::CHECKOUT_DIRECTORY_BLOCKED.to_owned() });
         }
     }
     Ok(())
@@ -175,7 +173,7 @@ fn collect_staged(
         } else if kind.is_file() || kind.is_symlink() {
             files.push(path);
         } else {
-            return Err(Error::Validation { reason: CHECKOUT_PATH_INVALID.to_owned() });
+            return Err(Error::Validation { reason: copy::CHECKOUT_PATH_INVALID.to_owned() });
         }
     }
     Ok(())
@@ -188,7 +186,7 @@ fn validate_path(path: &Path) -> Result<(), Error> {
             _ => false,
         });
     if !valid {
-        return Err(Error::Validation { reason: CHECKOUT_PATH_INVALID.to_owned() });
+        return Err(Error::Validation { reason: copy::CHECKOUT_PATH_INVALID.to_owned() });
     }
     Ok(())
 }
@@ -204,7 +202,7 @@ fn checkout_parent(
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     while let Some(component) = components.next() {
         let Component::Normal(name) = component else {
-            return Err(Error::Validation { reason: CHECKOUT_PATH_INVALID.to_owned() });
+            return Err(Error::Validation { reason: copy::CHECKOUT_PATH_INVALID.to_owned() });
         };
         if components.peek().is_none() {
             return Ok(Some((parent, name.to_os_string())));
@@ -223,7 +221,7 @@ fn checkout_parent(
             Err(error) => return Err(checkout_io(path, error)),
         };
     }
-    Err(Error::Validation { reason: CHECKOUT_PATH_INVALID.to_owned() })
+    Err(Error::Validation { reason: copy::CHECKOUT_PATH_INVALID.to_owned() })
 }
 
 fn remove_old_file(root: &File, path: &Path) -> Result<(), Error> {
@@ -248,7 +246,7 @@ fn remove_empty_directory(root: &File, path: &Path) -> Result<(), Error> {
 
 fn create_directory(root: &File, path: &Path) -> Result<(), Error> {
     let (parent, name) = checkout_parent(root, path, true)?
-        .ok_or_else(|| Error::Validation { reason: CHECKOUT_PATH_INVALID.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::CHECKOUT_PATH_INVALID.to_owned() })?;
     match mkdirat(&parent, &name, CHECKOUT_DIRECTORY_MODE) {
         Ok(()) | Err(rustix::io::Errno::EXIST) => {}
         Err(error) => return Err(checkout_io(path, error)),

@@ -20,7 +20,6 @@ use workspace_runtime::reads::ReadOperation;
 const COMMAND: &str = "graph";
 const INITIAL_COMMAND: &str = "graph.initial";
 const INITIAL_ABOUT: &str = "Read the initial commit graph and pinned layout";
-const INVALID_SEED_FILTER: &str = "invalid graph seed filter";
 const INDEX_STATUS_COMMAND: &str = "graph.index-status";
 const INDEX_PROGRESS_COMMAND: &str = "graph.index-progress";
 const RANGE_COMMAND: &str = "graph.range";
@@ -35,8 +34,6 @@ const HEAT_RANGE_COMMAND: &str = "graph.heat-range";
 const DATE_MAP_ABOUT: &str = "Read the repository history date minimap";
 const DATE_SELECTION_ABOUT: &str = "Map a date interval to indexed history positions";
 const HEAT_RANGE_ABOUT: &str = "Read commit churn or changed-file counts from indexed history";
-const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
-    "graph page options cannot be used with graph subcommands";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 
@@ -268,7 +265,12 @@ async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Output
             let seed_filter = seed_filter
                 .map(|value| {
                     serde_json::from_str::<GraphSeedFilter>(&value).map_err(|error| {
-                        Error::Validation { reason: format!("{INVALID_SEED_FILTER}: {error}") }
+                        Error::Validation {
+                            reason: format!(
+                                "{INVALID_SEED_FILTER}: {error}",
+                                INVALID_SEED_FILTER = copy::INVALID_SEED_FILTER
+                            ),
+                        }
                     })
                 })
                 .transpose()?;
@@ -416,9 +418,10 @@ pub async fn dispatch(target: &Target, args: GraphArgs) -> Result<Output, Failur
             || !hidden_ref.is_empty()
             || pinned.is_some()
         {
-            return Err(
-                Error::Validation { reason: GRAPH_SUBCOMMAND_OPTIONS_ERROR.to_owned() }.into()
-            );
+            return Err(Error::Validation {
+                reason: copy::GRAPH_SUBCOMMAND_OPTIONS_ERROR.to_owned(),
+            }
+            .into());
         }
         return run_subcommand(target, command).await;
     }

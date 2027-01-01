@@ -2,10 +2,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::{CommitOutcome, Signature};
-
-pub const UNKNOWN_SPLIT_BLOCK: &str = "unknown split block number";
 
 pub const MAX_SPLIT_BLOCKS: usize = 500;
 pub const MAX_SPLIT_BYTES: usize = 32 * 1024 * 1024;
@@ -93,7 +92,7 @@ impl SplitPlan {
             }
             for number in &commit.blocks {
                 if *number == 0 || *number as usize > MAX_SPLIT_BLOCKS {
-                    return Err(invalid(UNKNOWN_SPLIT_BLOCK));
+                    return Err(invalid(copy::UNKNOWN_SPLIT_BLOCK));
                 }
                 if !assigned.insert(*number) {
                     return Err(invalid("split block number appears twice"));

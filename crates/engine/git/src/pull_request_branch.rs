@@ -5,6 +5,7 @@ use shared_types::remote_clone::CloneUrl;
 use shared_types::{
     BranchFastForwardRequest, PullRequestBranch, PullRequestBranchRequest, PullRequestHeadSource,
 };
+use text_sources::copy;
 
 use crate::git_environment::{config_values, optional_config};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
@@ -22,8 +23,6 @@ const ANY_VALUE: &str = ".*";
 const GIT_SUFFIX: &str = ".git";
 const WEB_SCHEME_PREFIX: &str = "http";
 const REMOTE_TAKEN: &str = "is a remote GitVane did not finish or did not add; rename or remove it";
-const INVALID_HEAD: &str = "the pull request head cannot be checked out";
-const BRANCH_DIVERGED: &str = "local branches for this pull request are already taken";
 
 pub fn prepare_pull_request_branch(
     path: &str,
@@ -70,7 +69,8 @@ pub fn prepare_pull_request_branch(
         }
         return Ok(PullRequestBranch { branch_name: name, local_commits: tip != head && !behind });
     }
-    let name = free.ok_or_else(|| Error::Validation { reason: BRANCH_DIVERGED.to_owned() })?;
+    let name =
+        free.ok_or_else(|| Error::Validation { reason: copy::BRANCH_DIVERGED.to_owned() })?;
     let mut config = local_config(&repo)?;
     let mut set = |key: &str, value: &str| {
         config.set_str(&format!("branch.{name}.{key}"), value).map_err(failure)
@@ -79,7 +79,7 @@ pub fn prepare_pull_request_branch(
         Some((remote, branch)) => {
             let merge = format!("{LOCAL_BRANCH_REF_PREFIX}{branch}");
             if !Reference::is_valid_name(&merge) {
-                return Err(Error::Validation { reason: INVALID_HEAD.to_owned() });
+                return Err(Error::Validation { reason: copy::INVALID_HEAD_GIT_ENGINE.to_owned() });
             }
             set_tracking_ref(&repo, remote, branch, head)?;
             set("remote", remote)?;

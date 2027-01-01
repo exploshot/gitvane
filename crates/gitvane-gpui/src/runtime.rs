@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Context, Poll};
 
+use crate::copy;
 use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
@@ -300,7 +301,6 @@ mod team_document;
 
 const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
-const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a new path";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const RUN_HOST_OPERATION: &str = "run_host";
@@ -322,30 +322,16 @@ const FLOW_ISOLATION_OPERATION: &str = "flow_isolation_preflight";
 const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
-const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const COMMENT_PAGES_QUERY_KEY: &str = "review-comment-pages";
-const COMMENT_PAGES_CLOSED: &str = "review comment pages are no longer awaited";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed";
-const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
-const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
-const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
 
-const CLONE_UNAVAILABLE: &str = "local clones are not configured";
-const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
-const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configured";
-const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
-const GRAPH_POSITION_UNRESOLVED: &str =
-    "the selected date range has no commit at its first position";
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
 const LAST_STATUS_OPERATION: &str = "last_status";
 const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
-const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
-const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";
-const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
 pub type CacheFaults = mpsc::UnboundedSender<(&'static str, Error)>;
 
@@ -419,7 +405,7 @@ fn comment_pages_closed() -> Error {
     Error::JobCancelled {
         query_key: COMMENT_PAGES_QUERY_KEY.to_owned(),
         sequence: 0,
-        reason: COMMENT_PAGES_CLOSED.to_owned(),
+        reason: copy::COMMENT_PAGES_CLOSED.to_owned(),
         cause: JobCancellationCause::RequestedByUser,
     }
 }
@@ -430,7 +416,8 @@ fn repository_text(path: &Path) -> Result<&str> {
 }
 
 pub(crate) fn path_text(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_TEXT.to_owned() })
+    path.to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_UNREADABLE.to_owned() })
 }
 
 fn saved_view_state(
@@ -448,7 +435,7 @@ fn saved_view_state(
 fn review_analysis_page_absent() -> Error {
     Error::RecordNotFound {
         table: REVIEW_ANALYSIS_TABLE,
-        detail: REVIEW_ANALYSIS_PAGE_ABSENT.to_owned(),
+        detail: copy::REVIEW_ANALYSIS_PAGE_ABSENT.to_owned(),
     }
 }
 
@@ -915,7 +902,7 @@ impl CloneProgressPublisher for CloneUpdateSink {
     fn publish(&self, _: RemoteCloneJobId, update: CloneJobUpdate) -> Result<()> {
         self.0
             .send(update)
-            .map_err(|_| Error::Ipc { detail: CLONE_PROGRESS_DELIVERY_FAILED.to_owned() })
+            .map_err(|_| Error::Ipc { detail: copy::PROGRESS_DELIVERY_FAILED.to_owned() })
     }
 }
 
@@ -1039,7 +1026,7 @@ impl DashboardRuntime {
         let clones = self.clones.clone();
         self.run(async move {
             clones
-                .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
+                .ok_or_else(|| Error::Validation { reason: copy::CLONE_UNAVAILABLE.to_owned() })?
                 .start(request, account.as_deref())
         })
     }
@@ -1047,8 +1034,8 @@ impl DashboardRuntime {
     pub fn confirm_lore_host(&self, host: String) -> RuntimeFuture<()> {
         let clones = self.clones.clone();
         self.run(async move {
-            let clones =
-                clones.ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?;
+            let clones = clones
+                .ok_or_else(|| Error::Validation { reason: copy::CLONE_UNAVAILABLE.to_owned() })?;
             confirm_lore_host(Arc::clone(&clones.store), host).await
         })
     }
@@ -1057,7 +1044,7 @@ impl DashboardRuntime {
         let clones = self.clones.clone();
         self.run(async move {
             clones
-                .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
+                .ok_or_else(|| Error::Validation { reason: copy::CLONE_UNAVAILABLE.to_owned() })?
                 .cancel(&job_id)
         })
     }
@@ -1367,7 +1354,7 @@ async fn summary_context(
     source: Option<Arc<DependencySource>>,
 ) -> Result<(Arc<DependencySource>, DependencyInsightSettings)> {
     let source =
-        source.ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+        source.ok_or_else(|| Error::Ipc { detail: copy::DEPENDENCY_SOURCE_MISSING.to_owned() })?;
     let store = Arc::clone(&source.store);
     let settings = run_blocking(DEPENDENCY_OPERATION, move || configured_settings(&store)).await?;
     Ok((source, settings))
@@ -1996,13 +1983,13 @@ impl RepositoryRuntime {
     fn providers(&self) -> Result<RepositoryProviders> {
         self.providers
             .clone()
-            .ok_or_else(|| Error::Validation { reason: PROVIDERS_UNAVAILABLE.to_owned() })
+            .ok_or_else(|| Error::Validation { reason: copy::PROVIDERS_UNAVAILABLE.to_owned() })
     }
 
     fn dependency_source(&self) -> Result<Arc<DependencySource>> {
         self.dependencies
             .clone()
-            .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })
+            .ok_or_else(|| Error::Ipc { detail: copy::DEPENDENCY_SOURCE_MISSING.to_owned() })
     }
 
     fn on_providers<T, Fut>(
@@ -2584,7 +2571,7 @@ impl RepositoryRuntime {
                 .await?
                 .into_commit_range()?;
             let node = range.nodes.into_iter().next().ok_or_else(|| Error::Validation {
-                reason: GRAPH_POSITION_UNRESOLVED.to_owned(),
+                reason: copy::GRAPH_POSITION_UNRESOLVED.to_owned(),
             })?;
             Ok((selection, Some(node.sha)))
         })

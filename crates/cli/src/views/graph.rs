@@ -4,7 +4,6 @@ use shared_errors::Error;
 use shared_types::{BranchRef, CommitNode, GraphLayoutRow};
 use std::collections::HashMap;
 
-const INVALID_LAYOUT: &str = "graph layout contains an invalid lane index";
 const LANE_SPACING: usize = 2;
 
 pub type GraphRefIndex<'a> = HashMap<&'a str, Vec<&'a str>>;
@@ -31,7 +30,7 @@ pub fn render(
         .try_fold(opening_rails.len(), |count, row| {
             count.checked_add(1)?.checked_add(row.edges.len())
         })
-        .ok_or_else(|| Error::Validation { reason: INVALID_LAYOUT.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::INVALID_LAYOUT.to_owned() })?;
     let lane_count = match layout
         .iter()
         .flat_map(|row| {
@@ -42,12 +41,12 @@ pub fn render(
         .map(|lane| lane.checked_add(1))
     {
         Some(Some(count)) if count <= lane_bound => count,
-        Some(_) => return Err(Error::Validation { reason: INVALID_LAYOUT.to_owned() }),
+        Some(_) => return Err(Error::Validation { reason: copy::INVALID_LAYOUT.to_owned() }),
         None => return Ok(format!("{}\n", copy::LOG_NONE)),
     };
     let buffer_len = lane_count
         .checked_mul(LANE_SPACING)
-        .ok_or_else(|| Error::Validation { reason: INVALID_LAYOUT.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::INVALID_LAYOUT.to_owned() })?;
     let mut output = String::new();
     let mut rail_end = opening_rails.to_vec();
     rail_end.resize(lane_count, None);

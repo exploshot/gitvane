@@ -14,7 +14,6 @@ const PATH_HELP: &str = "Directory for the new repository";
 const FORMAT_HELP: &str = "Object hash algorithm";
 const BRANCH_HELP: &str = "Initial branch name";
 const BARE_HELP: &str = "Create a repository without a working directory";
-const LOCAL_ONLY: &str = "init requires a local destination without --remote or --daemon";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ObjectFormatArg {
@@ -36,7 +35,7 @@ pub struct InitArgs {
 
 pub async fn run(args: InitArgs, global: &GlobalArgs) -> Result<Output, Failure> {
     if global.remote.is_some() || global.daemon.is_some() {
-        return Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::LOCAL_ONLY.to_owned() }.into());
     }
     let options = InitRepositoryOptions {
         object_format: match args.object_format {

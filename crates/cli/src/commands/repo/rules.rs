@@ -2,7 +2,7 @@ use crate::commands::history::require_terminal;
 use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
+use crate::target::Target;
 use clap::{Args, Subcommand};
 use shared_errors::Error;
 use std::io::{self, BufRead, Read, Write};
@@ -26,14 +26,8 @@ const SERVERS_SET: &str = "repo.servers.set";
 const SERVERS_ON: &str = "repo.servers.on";
 const SERVERS_OFF: &str = "repo.servers.off";
 const SERVERS_REMOVE: &str = "repo.servers.remove";
-const UNKNOWN_SERVER: &str = "no server with that name can be switched on";
 const CONFIRM_WORD: &str = "yes";
 const CONFIRM_MAX_BYTES: u64 = 1024;
-const NOT_CONFIRMED: &str = "not confirmed; nothing was switched on";
-const NEEDS_TERMINAL: &str =
-    "agents cannot change what they are told; changing rules or skills needs a terminal";
-const NOTHING_TO_SET: &str = "name a new --text or --enabled";
-const UNKNOWN_SKILL: &str = "no skill file with that name can be switched on";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RulesCommand {
@@ -135,7 +129,7 @@ pub enum ServersCommand {
 }
 
 fn confirmed(shown: &str) -> Result<(), Failure> {
-    require_terminal(NEEDS_TERMINAL)?;
+    require_terminal(copy::NEEDS_TERMINAL)?;
     let failed = |error: io::Error| Error::Validation { reason: error.to_string() };
     let mut stderr = io::stderr().lock();
     writeln!(stderr, "{shown}").map_err(failed)?;
@@ -144,7 +138,7 @@ fn confirmed(shown: &str) -> Result<(), Failure> {
     let mut answer = String::new();
     io::stdin().lock().take(CONFIRM_MAX_BYTES).read_line(&mut answer).map_err(failed)?;
     if answer.trim() != CONFIRM_WORD {
-        return Err(Error::Validation { reason: NOT_CONFIRMED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::NOT_CONFIRMED.to_owned() }.into());
     }
     Ok(())
 }
@@ -158,9 +152,9 @@ struct Repository {
 impl Repository {
     fn open(target: &Target) -> Result<Self, Failure> {
         let root = engine_git::discover_repository_root(target.local()?.path(), false)?;
-        let path = root
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        let path = root.to_str().ok_or_else(|| Error::Validation {
+            reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
+        })?;
         let metadata = engine_git::repository_metadata(path)?;
         let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
         Ok(Self { store, metadata, root })
@@ -171,7 +165,7 @@ impl Repository {
     }
 
     fn change(&self, change: &InstructionsChange) -> Result<(), Failure> {
-        require_terminal(NEEDS_TERMINAL)?;
+        require_terminal(copy::NEEDS_TERMINAL)?;
         Ok(repository_instructions::apply(&self.store, self.metadata.common(), &self.root, change)?)
     }
 }
@@ -234,7 +228,7 @@ pub fn run_rules(command: RulesCommand, target: &Target) -> Result<Output, Failu
         }
         RulesCommand::Set { id, text, enabled } => {
             if text.is_none() && enabled.is_none() {
-                return Err(Error::Validation { reason: NOTHING_TO_SET.to_owned() }.into());
+                return Err(Error::Validation { reason: copy::NOTHING_TO_SET.to_owned() }.into());
             }
             (RULES_SET, Some(InstructionsChange::SetRule { id, value: text, enabled }))
         }
@@ -256,11 +250,11 @@ pub fn run_skills(command: SkillsCommand, target: &Target) -> Result<Output, Fai
                 .skills
                 .into_iter()
                 .find(|skill| skill.id == id)
-                .ok_or_else(|| Error::Validation { reason: UNKNOWN_SKILL.to_owned() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::UNKNOWN_SKILL.to_owned() })?;
             return Output::new(SKILLS_SHOW, &skill.content, skill.content.clone());
         }
         SkillsCommand::On { id } => {
-            let unknown = || Error::Validation { reason: UNKNOWN_SKILL.to_owned() };
+            let unknown = || Error::Validation { reason: copy::UNKNOWN_SKILL.to_owned() };
             let skill = repository
                 .read()?
                 .skills
@@ -320,7 +314,7 @@ pub fn run_servers(command: ServersCommand, target: &Target) -> Result<Output, F
             (SERVERS_SET, Some(InstructionsChange::SetServer { name, launch: launch.into() }))
         }
         ServersCommand::On { name } => {
-            let unknown = || Error::Validation { reason: UNKNOWN_SERVER.to_owned() };
+            let unknown = || Error::Validation { reason: copy::UNKNOWN_SERVER.to_owned() };
             let server = repository
                 .read()?
                 .servers

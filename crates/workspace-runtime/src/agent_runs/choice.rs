@@ -1,6 +1,7 @@
 use crate::agent_run_accounts::{account_usable, unattended_key_account};
 use shared_types::automatic_review::{AutomaticReviewSettings, ReviewSkip};
 use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
+use text_sources::copy;
 
 use crate::agent_author::planned_run_commit;
 use crate::agent_notes::{set_agent_notes_allowed, show_agent_notes_allowed};
@@ -344,8 +345,6 @@ pub(crate) fn admit_agent_commit(
     }
 }
 
-const FORK_COMMIT_NOT_FULL_OID: &str = "fork commit id must be a full hexadecimal object id";
-
 pub fn show_repository_choice(
     store: &SqlStore,
     common: &Path,
@@ -367,7 +366,7 @@ pub fn set_repository_choice(
 
 pub fn confirm_fork_commit(store: &SqlStore, common: &Path, head_commit: &str) -> Result<()> {
     if !engine_git::is_full_oid_hex(head_commit) {
-        return Err(Error::Validation { reason: FORK_COMMIT_NOT_FULL_OID.to_owned() });
+        return Err(Error::Validation { reason: copy::FORK_COMMIT_NOT_FULL_OID.to_owned() });
     }
     let identity = repository_identity_from_directory(common)?;
     let repository_id = repository_id(common)?;

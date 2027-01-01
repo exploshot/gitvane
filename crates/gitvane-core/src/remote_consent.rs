@@ -13,13 +13,12 @@ use shared_types::remote_consent::{
     RemoteDeploymentConsentGrant, RemoteDeploymentConsentList, RemoteDeploymentConsentRequest,
     RemoteDeploymentTarget, ResourceBundleStatus,
 };
+use text_sources::copy;
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 const PREVIEW_TTL: Duration = Duration::from_secs(300);
 const MAX_PENDING_PREVIEWS: usize = 16;
-const PREVIEW_UNAVAILABLE: &str = "remote deployment consent preview unavailable";
-const PREVIEW_MISMATCH: &str = "remote deployment consent preview mismatch";
 const PREVIEW_STATE_UNAVAILABLE: &str = "remote deployment consent preview state unavailable";
 const CONSENT_MUTATION_STATE_UNAVAILABLE: &str =
     "remote deployment consent mutation state unavailable";
@@ -176,7 +175,7 @@ impl DeploymentConsentService {
     ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
         let permit = Arc::clone(&self.preview_capacity)
             .try_acquire_owned()
-            .map_err(|_| Error::Validation { reason: PREVIEW_UNAVAILABLE.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::PREVIEW_UNAVAILABLE_CORE.to_owned() })?;
         let artifacts = self.artifacts.clone();
         let rejected = self.rejected_artifacts.clone();
         let search = self.artifact_search.clone();
@@ -216,7 +215,7 @@ impl DeploymentConsentService {
                 }
             })
             .await
-            .map_err(|_| Error::Ipc { detail: PREVIEW_UNAVAILABLE.to_owned() })?
+            .map_err(|_| Error::Ipc { detail: copy::PREVIEW_UNAVAILABLE_CORE.to_owned() })?
         } else {
             (ResourceBundleStatus::Missing, None)
         };
@@ -243,7 +242,7 @@ impl DeploymentConsentService {
             )
             .await?;
         if fresh_request != approved_request {
-            return Err(Error::Validation { reason: PREVIEW_MISMATCH.to_owned() }.into());
+            return Err(Error::Validation { reason: copy::PREVIEW_MISMATCH.to_owned() }.into());
         }
         let _mutation = self
             .consent_mutations
@@ -266,7 +265,7 @@ impl DeploymentConsentService {
         previews.retain(|_, preview| now.duration_since(preview.created_at) < PREVIEW_TTL);
         let key = request.consent_key();
         if !previews.contains_key(&key) && previews.len() >= MAX_PENDING_PREVIEWS {
-            return Err(Error::Validation { reason: PREVIEW_UNAVAILABLE.to_owned() });
+            return Err(Error::Validation { reason: copy::PREVIEW_UNAVAILABLE_CORE.to_owned() });
         }
         previews.insert(key, PendingPreview { request, created_at: now });
         Ok(())
@@ -288,11 +287,11 @@ impl DeploymentConsentService {
             let now = Instant::now();
             previews.retain(|_, preview| now.duration_since(preview.created_at) < PREVIEW_TTL);
             let key = approved_request.consent_key();
-            let preview = previews
-                .get(&key)
-                .ok_or_else(|| Error::Validation { reason: PREVIEW_UNAVAILABLE.to_owned() })?;
+            let preview = previews.get(&key).ok_or_else(|| Error::Validation {
+                reason: copy::PREVIEW_UNAVAILABLE_CORE.to_owned(),
+            })?;
             if preview.request != approved_request {
-                return Err(Error::Validation { reason: PREVIEW_MISMATCH.to_owned() });
+                return Err(Error::Validation { reason: copy::PREVIEW_MISMATCH.to_owned() });
             }
             previews
                 .remove(&key)

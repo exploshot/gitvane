@@ -20,6 +20,7 @@ use shared_types::{
     ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, RunLocalChecksOutcome,
     RunLocalChecksRequest,
 };
+use text_sources::copy;
 
 use crate::agent_deliveries::{UNSETTLED_DELIVERIES, settle_local_deliveries};
 use crate::flow_execution::FlowProgress;
@@ -34,13 +35,10 @@ use crate::mutations::{
 use crate::reads::{ReadOperation, ReadResult};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 
-const INVALID_PATH: &str = "local review repository path is not UTF-8";
-const INVALID_CLOCK: &str = "local review timestamp is unavailable";
-const REVISION_EXHAUSTED: &str = "Local pull request revision counter is exhausted";
-const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
-
 fn path_str(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| Error::Validation { reason: INVALID_PATH.to_owned() })
+    path.to_str().ok_or_else(|| Error::Validation {
+        reason: copy::INVALID_PATH_WORKSPACE_RUNTIME.to_owned(),
+    })
 }
 
 fn identity(path: &Path) -> Result<LocalRepositoryIdentity> {
@@ -48,11 +46,11 @@ fn identity(path: &Path) -> Result<LocalRepositoryIdentity> {
 }
 
 pub(crate) fn timestamp() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: INVALID_CLOCK.to_owned() })?;
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| Error::Validation {
+        reason: copy::INVALID_CLOCK_WORKSPACE_RUNTIME.to_owned(),
+    })?;
     i64::try_from(elapsed.as_secs())
-        .map_err(|_| Error::Validation { reason: INVALID_CLOCK.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::INVALID_CLOCK_WORKSPACE_RUNTIME.to_owned() })
 }
 
 pub fn source(source: LocalPullRequestSource) -> String {
@@ -144,7 +142,7 @@ pub fn advance(
                 Engine::Busy => LocalPullRequestAdvanceRefusal::Busy,
                 Engine::Missing => LocalPullRequestAdvanceRefusal::Missing,
                 Engine::RevisionExhausted => {
-                    return Err(Error::Validation { reason: REVISION_EXHAUSTED.to_owned() });
+                    return Err(Error::Validation { reason: copy::REVISION_EXHAUSTED.to_owned() });
                 }
                 Engine::Corrupt(cause) => {
                     LocalPullRequestAdvanceRefusal::Corrupt { cause: corruption_cause(cause) }
@@ -498,7 +496,7 @@ pub fn local_check_refusal(
     match refusal {
         Refusal::NamespaceLimit { .. } => Ok(LocalCheckRunRefusal::NotOpen),
         Refusal::Corrupt(_) => {
-            Err(Error::Validation { reason: CORRUPT_LOCAL_PULL_REQUEST.to_owned() })
+            Err(Error::Validation { reason: copy::CORRUPT_LOCAL_PULL_REQUEST.to_owned() })
         }
     }
 }

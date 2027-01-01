@@ -11,6 +11,7 @@ path = "src/lib.rs"
 test = false
 
 [dependencies]
+text-sources = { workspace = true }
 uuid = { workspace = true }
 agents = { workspace = true }
 node-semver = { workspace = true }

@@ -6,6 +6,7 @@ use shared_types::{
     StackMergeBaseCollapse, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
     StackSyntheticAnchorVerdict,
 };
+use text_sources::copy;
 
 use super::replay::{FIRST_PARENT, RestackLine, SINGLE_PARENT, line_commits, missing_line};
 use crate::repository::git_err;
@@ -13,8 +14,6 @@ use crate::stack_graph::rejected;
 use crate::stack_merge_detection::StackMergeDetector;
 
 const OPERATION: &str = "stack_restack_synthetic_anchor";
-const TRANSPORT_EMPTY: &str = "synthetic anchor transport carries no anchor tree";
-const TRANSPORT_OUT_OF_RANGE: &str = "synthetic anchor transport ran past the replayed commits";
 const ANCHOR_SLOTS: usize = 1;
 const NEXT_COMMIT: usize = 1;
 
@@ -238,11 +237,10 @@ impl<'c> Transport<'c> {
             let current = *self
                 .trees
                 .last()
-                .ok_or_else(|| Error::Validation { reason: TRANSPORT_EMPTY.to_string() })?;
-            let picked = self
-                .commits
-                .get(self.trees.len() - ANCHOR_SLOTS)
-                .ok_or_else(|| Error::Validation { reason: TRANSPORT_OUT_OF_RANGE.to_string() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::TRANSPORT_EMPTY.to_string() })?;
+            let picked = self.commits.get(self.trees.len() - ANCHOR_SLOTS).ok_or_else(|| {
+                Error::Validation { reason: copy::TRANSPORT_OUT_OF_RANGE.to_string() }
+            })?;
             match transport_commit(repository, *picked, current)? {
                 Some(tree) => self.trees.push(tree),
                 None => self.diverged = true,

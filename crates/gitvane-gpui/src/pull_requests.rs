@@ -102,7 +102,6 @@ const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
 const POLL_RETRY_MAX_SECONDS: u64 = 60;
 const POLL_RETRY_FACTOR: u32 = 2;
 const SHARED_ANALYSIS_OPERATION: &str = "shared_programme_analysis";
-const REFRESH_CHANNEL_CLOSED: &str = "pull request refresh channel closed";
 
 pub const PROGRAMME_ANALYSIS_LIMIT: usize = 20;
 pub const PROGRAMME_SUMMARY_RETRY_LIMIT: usize = 3;
@@ -152,7 +151,9 @@ pub fn now_seconds() -> Result<i64> {
 
 fn forward_fact_refreshes(events: UnboundedSender<PrFactRefreshEvent>) -> FactRefreshEmitter {
     Arc::new(move |event| {
-        events.send(event).map_err(|_| Error::Ipc { detail: REFRESH_CHANNEL_CLOSED.to_owned() })
+        events
+            .send(event)
+            .map_err(|_| Error::Ipc { detail: copy::REFRESH_CHANNEL_CLOSED.to_owned() })
     })
 }
 

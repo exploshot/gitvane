@@ -3,6 +3,7 @@ use serde_json::Value;
 use shared_errors::TerminalError;
 use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use std::borrow::Cow;
+use text_sources::copy;
 
 const LINE_BYTES: usize = 16 * 1024;
 const LONG_VALUE_BYTES: usize = 2 * 1024;
@@ -10,7 +11,6 @@ const CHUNK_BYTES: usize = 32 * 1024;
 const RETAINED_BYTES: usize = 256 * 1024;
 const MAX_RETAINED_LOGS: usize = 32;
 const TAIL_LINES: usize = 200;
-const CURSOR_INVALID: &str = "agent run log cursor is past the end of the log";
 
 pub fn output_tail_start(text: &str) -> usize {
     let earliest = text.len().saturating_sub(CHUNK_BYTES);
@@ -171,7 +171,9 @@ impl LiveLog {
         let unread = usize::try_from(from - state.start)
             .ok()
             .and_then(|start| state.text.get(start..))
-            .ok_or_else(|| Error::Validation { reason: CURSOR_INVALID.to_owned() })?;
+            .ok_or_else(|| Error::Validation {
+                reason: copy::CURSOR_INVALID_WORKSPACE_RUNTIME.to_owned(),
+            })?;
         let chunk = &unread[..unread.floor_char_boundary(CHUNK_BYTES)];
         let lines = chunk.rfind('\n').map_or(chunk.len(), |end| end + 1);
         let text = chunk[..lines].to_owned();

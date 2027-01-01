@@ -4,6 +4,7 @@ use shared_errors::Error;
 use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::{ProviderCommentKind, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
+use text_sources::copy;
 
 use crate::pull_request_snapshot::{
     SnapshotFuture, pin_pull_request_snapshot, unpin_pull_request_snapshot,
@@ -11,9 +12,7 @@ use crate::pull_request_snapshot::{
 
 const REPOSITORY_NOT_CACHED: &str = "repository is not in the local cache";
 const PULL_REQUEST_NOT_CACHED: &str = "pull request is not in the local cache";
-const NUMBER_INVALID: &str = "pull request number is not representable";
 const COMMENT_TIME_INVALID: &str = "stored review comment has an invalid timestamp";
-const EMPTY_SELECTION: &str = "no pull requests selected for offline review";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OfflinePullRequestRef {
@@ -138,8 +137,9 @@ pub async fn resolve_offline_key(
                 )
                 .await?
                 .ok_or_else(|| not_cached(store::PULL_REQUEST_TABLE, PULL_REQUEST_NOT_CACHED))?;
-            u64::try_from(record.number)
-                .map_err(|_| Error::Validation { reason: NUMBER_INVALID.to_owned() })?
+            u64::try_from(record.number).map_err(|_| Error::Validation {
+                reason: copy::PULL_REQUEST_NUMBER_INVALID_GITVANE_CORE.to_owned(),
+            })?
         }
     };
     Ok(PullRequestSnapshotKey { provider_repository_id: repository.id.as_str().to_owned(), number })
@@ -157,8 +157,9 @@ pub async fn repository_offline_selections(
         .await?
         .into_iter()
         .map(|number| {
-            let number = u64::try_from(number)
-                .map_err(|_| Error::Validation { reason: NUMBER_INVALID.to_owned() })?;
+            let number = u64::try_from(number).map_err(|_| Error::Validation {
+                reason: copy::PULL_REQUEST_NUMBER_INVALID_GITVANE_CORE.to_owned(),
+            })?;
             Ok(OfflineSelection {
                 provider_account_id: provider_account_id.to_owned(),
                 repository_remote_id: repository_remote_id.to_owned(),
@@ -182,7 +183,7 @@ async fn pin_and_sync(
 
 fn require_selection(selections: &[OfflineSelection]) -> Result<(), Error> {
     if selections.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_SELECTION.to_owned() });
+        return Err(Error::Validation { reason: copy::EMPTY_SELECTION.to_owned() });
     }
     Ok(())
 }

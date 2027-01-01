@@ -33,6 +33,7 @@ name = "lfs_checkout"
 path = "tests/lfs_checkout.rs"
 
 [dependencies]
+text-sources = { workspace = true }
 base64 = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }

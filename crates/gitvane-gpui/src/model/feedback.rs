@@ -13,7 +13,6 @@ use shared_types::{
 use crate::copy;
 
 const EMAIL_SEPARATOR: char = '@';
-const ATTACHMENT_COUNT_REASON: &str = "file count";
 
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,7 +255,7 @@ impl FeedbackForm {
         thumbnail: Option<Arc<RenderImage>>,
     ) -> Result<()> {
         if self.attachments.len() >= FEEDBACK_MAX_ATTACHMENTS {
-            return Err(Error::FeedbackAttachmentLimit { reason: ATTACHMENT_COUNT_REASON });
+            return Err(Error::FeedbackAttachmentLimit { reason: copy::ATTACHMENT_COUNT_REASON });
         }
         self.attachments.push(attachment);
         if let Err(error) = validate_attachments(&self.attachments) {

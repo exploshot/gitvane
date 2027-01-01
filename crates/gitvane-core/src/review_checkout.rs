@@ -18,6 +18,7 @@ use store::{
     DiffSide, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE, RecordId,
     SqlStore, StoredProviderKind,
 };
+use text_sources::copy;
 use workspace_runtime::automatic_review::running_reviews;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -41,17 +42,11 @@ use crate::review_drafts::{
 use crate::stack_journal::block_on;
 use crate::stack_submission_session::session_credentials;
 
-pub const PR_CHECKOUT_NO_REMOTE: &str =
-    "This repository has no remote to fetch the pull request from";
-const PR_CHECKOUT_ADDRESS: &str =
-    "The provider reports no address GitVane can fetch this pull request from";
 const GIT_SUFFIX: &str = ".git";
 const HIDDEN_REPOSITORY_STATUS: [u16; 2] = [403, 404];
 const WEB_SCHEME_PREFIX: &str = "http";
 const BRANCH_SOURCE_PREFIX: &str = "+refs/heads/";
 const REVIEW_BRANCHES: &str = "review branches";
-const PR_NUMBER_UNREPRESENTABLE: &str =
-    "stored pull request number is not representable as an unsigned index";
 const REVIEW_SIDES: [&str; 2] = ["source", "target"];
 
 pub async fn fetch_pull_request(
@@ -91,7 +86,7 @@ pub async fn plan_pull_request_fetch(
     let remotes =
         session.read(path.to_path_buf(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
     let remote_name = default_remote_name(&remotes, None)
-        .ok_or_else(|| Error::Validation { reason: PR_CHECKOUT_NO_REMOTE.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_NO_REMOTE.to_owned() })?
         .to_owned();
     plan_pull_request_checkout(PullRequestCheckoutInput {
         provider,
@@ -193,14 +188,14 @@ pub fn base_remote<'a>(remotes: &'a [RemoteEntry], web_url: &str) -> Option<&'a 
 fn web_clone_url(web_url: &str) -> Result<String> {
     let url = CloneUrl::try_from(format!("{web_url}{GIT_SUFFIX}"))?;
     if url.transport() != CloneTransport::Https {
-        return Err(Error::Validation { reason: PR_CHECKOUT_ADDRESS.to_owned() });
+        return Err(Error::Validation { reason: copy::PR_CHECKOUT_ADDRESS.to_owned() });
     }
     Ok(url.into())
 }
 
 fn fork_web_url(base_web_url: &str, base_path: &str, fork_path: &str) -> Result<String> {
     let sibling = sibling_repository_url(base_web_url, base_path, fork_path)
-        .ok_or_else(|| Error::Validation { reason: PR_CHECKOUT_ADDRESS.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_ADDRESS.to_owned() })?;
     web_clone_url(&sibling)
 }
 
@@ -260,7 +255,7 @@ pub async fn fetch_recorded_base(
         .await?
         .ok_or_else(|| missing(PROVIDER_ACCOUNT_TABLE))?;
     let number = u64::try_from(record.number)
-        .map_err(|_| Error::Validation { reason: PR_NUMBER_UNREPRESENTABLE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::PR_NUMBER_UNREPRESENTABLE.to_owned() })?;
     fetch_review_branches(
         session,
         &path,

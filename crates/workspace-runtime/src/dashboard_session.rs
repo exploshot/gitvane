@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use text_sources::copy;
 
 use agents::{LeaseService, SystemLeaseClock};
 use engine_git::{CredentialSource, GitEnvironmentPolicy};
@@ -75,8 +76,6 @@ pub const GRANT_RESTORE_TIMEOUT: Duration = Duration::from_secs(30);
 const NAMED_STATUS_OPERATION: &str = "read_named_status";
 const MUTATION_LEASE_CAPACITY: usize = 16;
 const SESSION_OPERATION: &str = "dashboard_session";
-const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
-const UNIX_CLOCK_UNAVAILABLE: &str = "wall clock is before the unix epoch";
 const GRANT_ROLLBACK_FAILED: &str = "repository grant rollback failed";
 
 pub type GrantRestorer = Arc<
@@ -158,7 +157,8 @@ fn remote_endpoint(path: &Path) -> Option<String> {
 }
 
 fn utf8_path(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })
+    path.to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_owned() })
 }
 
 async fn open_tracked(
@@ -1156,7 +1156,7 @@ impl DashboardSession {
 
     async fn record_front(&self, entry: RecentRepositoryEntry) -> Result<Option<String>> {
         let opened_at = unix_millis::now()
-            .map_err(|_| Error::Validation { reason: UNIX_CLOCK_UNAVAILABLE.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::UNIX_CLOCK_UNAVAILABLE.to_owned() })?;
         let identity = recent_repositories::remote_endpoint_identity(&entry.path)?;
         self.store
             .record_recent_repository(

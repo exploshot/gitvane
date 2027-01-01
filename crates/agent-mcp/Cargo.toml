@@ -9,6 +9,7 @@ license.workspace = true
 test = false
 
 [dependencies]
+text-sources = { workspace = true }
 rmcp = { workspace = true }
 agents = { workspace = true }
 shared-errors = { workspace = true }

@@ -16,6 +16,7 @@ use shared_types::{
     DEPENDENCY_ECOSYSTEMS, DependencyInsightSettings, Ecosystem, EcosystemCorpusStatus,
     MAX_ADVISORY_BUNDLE_BYTES, SyncAdvisoryCorpusRequest,
 };
+use text_sources::copy;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::dependency_local::now_millis as now;
@@ -25,7 +26,6 @@ const SECONDS_PER_HOUR: u64 = 3_600;
 const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
     Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
 const ADVISORY_IDLE_RECHECK_INTERVAL: Duration = Duration::from_secs(60);
-const SCHEDULER_SNAPSHOT_INVALID: &str = "scheduled advisory corpus snapshot is invalid";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -50,9 +50,9 @@ pub fn read_scheduled_snapshot<E: DeserializeOwned>(
         return Ok(None);
     };
     let snapshot: ScheduledCorpusSnapshot<E> =
-        serde_json::from_value(value).map_err(|_| invalid(SCHEDULER_SNAPSHOT_INVALID))?;
+        serde_json::from_value(value).map_err(|_| invalid(copy::SCHEDULER_SNAPSHOT_INVALID))?;
     if snapshot.generation == 0 || snapshot.outcome.is_some() == snapshot.error.is_some() {
-        return Err(invalid(SCHEDULER_SNAPSHOT_INVALID));
+        return Err(invalid(copy::SCHEDULER_SNAPSHOT_INVALID));
     }
     Ok(Some(snapshot))
 }
@@ -163,8 +163,6 @@ pub async fn run_corpus_refresh<L, LF, T, A, P>(
 const INSTALL_WORKER: &str = "advisory installation worker failed";
 const SYNC_LOCK_FILE: &str = "advisory-corpus-sync.lock";
 const SYNC_LOCK_OPERATION: &str = "advisory_corpus_sync_lock";
-const EMPTY_SYNC: &str = "advisory sync requires a bounded ecosystem selection";
-const INVALID_INSTALL: &str = "advisory sync has no valid revision or timestamp";
 const SYNC_FAILURE_MESSAGE: &str = "advisory corpus sync failed";
 const MAX_SYNC_FAILURE_MESSAGE_BYTES: usize = shared_types::MAX_ADVISORY_SUMMARY_BYTES;
 
@@ -314,7 +312,7 @@ impl AdvisoryCorpusSync {
         lock: Arc<AdvisorySyncLock>,
     ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
         if request.ecosystems.is_empty() || request.ecosystems.len() > DEPENDENCY_ECOSYSTEMS.len() {
-            return Err(invalid(EMPTY_SYNC));
+            return Err(invalid(copy::EMPTY_SYNC));
         }
         DependencyInsightSettings {
             enabled_ecosystems: request.ecosystems.clone(),
@@ -381,15 +379,16 @@ impl AdvisoryCorpusSync {
                     let mut corpus =
                         store::advisory::AdvisoryStore::open_with_budget(&root, budget)?;
                     if staged.provenance.freshness != AdvisoryFreshness::Fresh {
-                        return Err(invalid(INVALID_INSTALL));
+                        return Err(invalid(copy::INVALID_INSTALL));
                     }
                     let provenance = staged.provenance.clone();
                     let revision = provenance
                         .bundle_revision_sha256
                         .as_deref()
-                        .ok_or_else(|| invalid(INVALID_INSTALL))?;
-                    let fetched =
-                        provenance.fetched_at_millis.ok_or_else(|| invalid(INVALID_INSTALL))?;
+                        .ok_or_else(|| invalid(copy::INVALID_INSTALL))?;
+                    let fetched = provenance
+                        .fetched_at_millis
+                        .ok_or_else(|| invalid(copy::INVALID_INSTALL))?;
                     let markers = staged.inspection.rejected_packages.clone();
                     corpus.replace_ecosystem(
                         ecosystem,

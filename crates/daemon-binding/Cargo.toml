@@ -8,6 +8,7 @@ license.workspace = true
 test = false
 
 [dependencies]
+text-sources = { workspace = true }
 agents = { workspace = true }
 engine-git = { workspace = true }
 gitvane-core = { workspace = true }

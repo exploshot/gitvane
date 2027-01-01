@@ -9,6 +9,7 @@ use git2::{
     build::CheckoutBuilder,
 };
 use shared_errors::{BranchIntegrationRejection, Error};
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::checkout_filters::{
@@ -27,12 +28,8 @@ use crate::worktree_update::{SetAside, with_occupants_removed};
 
 const OPERATION: &str = "tree_switch";
 const MAX_REPORTED_COLLISION_PATHS: usize = 50;
-const NO_WORKDIR: &str = "repository has no working directory";
 const RESET_REFLOG_PREFIX: &str = "reset: moving to ";
 const DETACHED_HEAD_NAME: &str = "HEAD";
-const UNBORN_HEAD_UNSUPPORTED: &str = "reset requires HEAD to resolve to a commit";
-const INDEX_DIVERGED: &str = "index entry no longer matches either tree";
-const SYMBOLIC_HEAD_UPDATE: &str = "expected a direct reference or an absent reference";
 const STAGE_SHIFT: u16 = 12;
 const INDEX_STAGE_MASK: u16 = 0x3000;
 pub(crate) const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
@@ -519,7 +516,7 @@ pub(crate) fn require_index_matches(repo: &Repository, tree: Oid) -> Result<(), 
         .diff_tree_to_index(Some(&target_tree), Some(&index), None)
         .map_err(|error| git_err(OPERATION, error))?;
     if diff.deltas().next().is_some() {
-        return Err(Error::Validation { reason: INDEX_DIVERGED.to_owned() });
+        return Err(Error::Validation { reason: copy::INDEX_DIVERGED.to_owned() });
     }
     Ok(())
 }
@@ -546,11 +543,11 @@ fn find_tree(repo: &Repository, oid: Oid) -> Result<Tree<'_>, Error> {
 
 pub(crate) fn workdir_path(repo: &Repository) -> Result<String, Error> {
     let workdir =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
+        repo.workdir().ok_or_else(|| Error::Validation { reason: copy::NO_WORKDIR.to_owned() })?;
     workdir
         .to_str()
         .map(ToOwned::to_owned)
-        .ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::NO_WORKDIR.to_owned() })
 }
 
 pub(crate) fn tree_diff_paths(
@@ -1231,7 +1228,7 @@ fn head_reference_name(repo: &Repository) -> Result<String, Error> {
                     .map_err(|error| git_err(OPERATION, error))?
                     .map(ToOwned::to_owned)
                     .ok_or_else(|| Error::Validation {
-                        reason: UNBORN_HEAD_UNSUPPORTED.to_owned(),
+                        reason: copy::UNBORN_HEAD_UNSUPPORTED.to_owned(),
                     }),
                 Err(error) => Err(git_err(OPERATION, error)),
             }
@@ -1265,7 +1262,7 @@ fn move_head_reference(
         Ok(reference) if reference.kind() == Some(git2::ReferenceType::Direct) => {
             reference.target()
         }
-        Ok(_) => return Err(Error::Validation { reason: SYMBOLIC_HEAD_UPDATE.to_owned() }),
+        Ok(_) => return Err(Error::Validation { reason: copy::SYMBOLIC_UPDATE.to_owned() }),
         Err(error) if error.code() == ErrorCode::NotFound => None,
         Err(error) => return Err(git_err(OPERATION, error)),
     };

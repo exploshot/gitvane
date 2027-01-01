@@ -3,13 +3,12 @@ use std::time::{Duration, UNIX_EPOCH};
 use reqwest::header::HeaderMap;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_inbox::MAX_CONDITIONAL_VALIDATOR_BYTES;
+use text_sources::copy;
 
 use crate::contract::time::Timestamp;
 use crate::retry_after::{ParsedRetryAfter, RetryAfterParseError, parse_retry_after};
 
 pub const MAX_HEADER_DIGITS: usize = 18;
-const MALFORMED_RETRY_AFTER_DATE: &str = "provider retry-after date is malformed";
-const MALFORMED_SERVER_DATE: &str = "provider date header is malformed";
 pub const DATE_HEADER: &str = "date";
 pub const RATE_LIMIT_LIMIT_HEADERS: [&str; 2] = ["x-ratelimit-limit", "ratelimit-limit"];
 pub const RATE_LIMIT_REMAINING_HEADERS: [&str; 2] =
@@ -28,8 +27,6 @@ pub const MAX_POLL_INTERVAL_SECONDS: u64 = 3_600;
 
 const DECIMAL_RADIX: u64 = 10;
 const ASCII_ZERO: u8 = b'0';
-pub const MALFORMED_NUMERIC_HEADER: &str = "provider numeric header is malformed";
-const MALFORMED_POLL_INTERVAL: &str = "provider poll interval header is malformed";
 const WEAK_ETAG_PREFIX: &[u8] = b"W/";
 const ETAG_QUOTE: u8 = b'"';
 const HEADER_SPACE: u8 = b' ';
@@ -91,7 +88,7 @@ fn resolved(reading: HeaderReading) -> Result<Option<u64>> {
         HeaderReading::Absent => Ok(None),
         HeaderReading::Value(value) => Ok(Some(value)),
         HeaderReading::Malformed => {
-            Err(Error::Validation { reason: MALFORMED_NUMERIC_HEADER.to_owned() })
+            Err(Error::Validation { reason: copy::MALFORMED_NUMERIC_HEADER.to_owned() })
         }
     }
 }
@@ -116,14 +113,14 @@ pub fn retry_after_date_seconds(raw: &[u8], now: &Timestamp) -> Result<u64> {
 }
 
 fn malformed_retry_after_date() -> Error {
-    Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() }
+    Error::Validation { reason: copy::MALFORMED_RETRY_AFTER_DATE.to_owned() }
 }
 
 pub fn server_date_seconds(headers: &HeaderMap) -> Result<Option<i64>> {
     let Some(value) = headers.get(DATE_HEADER) else {
         return Ok(None);
     };
-    let malformed = || Error::Validation { reason: MALFORMED_SERVER_DATE.to_owned() };
+    let malformed = || Error::Validation { reason: copy::MALFORMED_SERVER_DATE.to_owned() };
     if value.len() > crate::retry_after::MAX_RETRY_AFTER_BYTES {
         return Err(malformed());
     }
@@ -205,13 +202,13 @@ pub fn clamp_poll_interval(seconds: u64) -> Duration {
 
 pub fn poll_interval(headers: &HeaderMap) -> Result<Option<Duration>> {
     if headers.get_all(POLL_INTERVAL_HEADER).iter().count() > 1 {
-        return Err(Error::Validation { reason: MALFORMED_POLL_INTERVAL.to_owned() });
+        return Err(Error::Validation { reason: copy::MALFORMED_POLL_INTERVAL.to_owned() });
     }
     match read_numeric_header(headers, POLL_INTERVAL_HEADER) {
         HeaderReading::Absent => Ok(None),
         HeaderReading::Value(seconds) => Ok(Some(clamp_poll_interval(seconds))),
         HeaderReading::Malformed => {
-            Err(Error::Validation { reason: MALFORMED_POLL_INTERVAL.to_owned() })
+            Err(Error::Validation { reason: copy::MALFORMED_POLL_INTERVAL.to_owned() })
         }
     }
 }

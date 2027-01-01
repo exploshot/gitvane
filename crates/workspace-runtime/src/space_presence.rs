@@ -10,13 +10,13 @@ use team_docs::{
     Anchor, AnchoredPoint, DeviceId, KeyVault, LivePresence, PresenceFrame, RelayedPresence,
     SpaceId, SpaceIdentity, SpaceKeys, refuse,
 };
+use text_sources::copy;
 use tokio::sync::{Notify, OnceCell};
 use tokio::time::{Instant, sleep_until};
 
 use crate::live_spaces::space_identity;
 use crate::multiplan::now_ms;
 use crate::operational_settings::app_settings;
-use crate::presence::PRESENCE_LOCK_POISONED;
 use crate::relay_presence::RelayLink;
 use crate::space_programmes::{
     ProgrammeAuthor, ProgrammeChannel, is_in_a_space, programme_channels,
@@ -247,7 +247,7 @@ impl SpacePresence {
     fn room(&self) -> Result<MutexGuard<'_, Room>> {
         self.room
             .lock()
-            .map_err(|_| Error::Validation { reason: PRESENCE_LOCK_POISONED.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::PRESENCE_LOCK_POISONED.to_owned() })
     }
 
     pub fn follow(&self, programme: Option<&str>) -> Result<Followed> {

@@ -2,9 +2,9 @@ use providers::contract::time::Timestamp;
 use shared_errors::{Error, Result};
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::provider::ProviderCheck;
+use text_sources::copy;
 
 const CHECK_COMPLETED_STATUS: &str = "completed";
-const CHECK_TIME_FIELD: &str = "check completion time";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,8 +35,8 @@ pub fn ci_finished<'a>(
         let completed = check
             .completed_at
             .as_deref()
-            .ok_or_else(|| Error::Validation { reason: CHECK_TIME_FIELD.to_owned() })?;
-        latest = latest.max(Some(Timestamp::parse(completed, CHECK_TIME_FIELD)?));
+            .ok_or_else(|| Error::Validation { reason: copy::CHECK_TIME_FIELD.to_owned() })?;
+        latest = latest.max(Some(Timestamp::parse(completed, copy::CHECK_TIME_FIELD)?));
         outcome = match (outcome, CheckOutcome::of_check(check)) {
             (CheckOutcome::Failed, _) | (_, CheckOutcome::Failed) => CheckOutcome::Failed,
             (CheckOutcome::Cancelled, _) | (_, CheckOutcome::Cancelled) => CheckOutcome::Cancelled,

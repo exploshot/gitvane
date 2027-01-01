@@ -20,6 +20,7 @@ use shared_types::{
     StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
     StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
 };
+use text_sources::copy;
 
 use crate::provider_adapter::Adapter;
 use crate::provider_commands::ProviderFuture;
@@ -33,16 +34,12 @@ pub const CONFIRM_COMMAND: &str = "confirm_stack_submission";
 pub const STACK_NOT_FOUND: &str = "stack is not present in the local store; stacks from before the \
      storage-engine migration (S5) were not carried over";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
-const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
-const OPEN_REQUEST_PAGE_LIMIT: &str = "the repository has too many open change requests to match";
 const MAX_OPEN_REQUEST_PAGES: usize = 100;
 const PREFERRED_REMOTE: &str = "origin";
 const CLOCK_OPERATION: &str = "stack_submission_clock";
-const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 pub const SUBMISSION_REJECTED: &str = "stack submission stopped on a rejected write";
 pub const SUBMISSION_UNCERTAIN: &str = "stack submission write delivery is uncertain";
 const SUBMISSION_INTERRUPTED: &str = "stack submission was interrupted while dispatching";
-pub const STEP_MISMATCH: &str = "submission action does not match its observed provider step";
 const PROVIDER_CLIENT_ERROR_MIN: u16 = 400;
 const PROVIDER_CLIENT_ERROR_MAX: u16 = 499;
 pub const PROVIDER_REQUEST_TIMEOUT: u16 = 408;
@@ -87,7 +84,7 @@ pub(crate) fn now_unix_ms_for(operation: &'static str) -> shared_errors::Result<
             Error::Validation { reason: format!("{operation}: {error}") }
         }
         workspace_runtime::unix_millis::UnixMillisError::Overflow(_) => {
-            Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() }
+            Error::Validation { reason: copy::UNREPRESENTABLE_TIMESTAMP.to_string() }
         }
     })
 }
@@ -174,7 +171,7 @@ pub async fn bound_repositories(
             .await?
             .ok_or_else(|| Error::RecordNotFound {
                 table: store::PROVIDER_REPOSITORY_TABLE,
-                detail: REPOSITORY_NOT_CACHED.to_string(),
+                detail: copy::REPOSITORY_NOT_CACHED_3.to_string(),
             })?;
         let identity = RepositoryIdentity::new(
             connection.adapter().scope().clone(),
@@ -248,7 +245,7 @@ pub fn bound_for<'a>(
 }
 
 pub fn step_mismatch() -> Error {
-    Error::Validation { reason: STEP_MISMATCH.to_string() }
+    Error::Validation { reason: copy::STEP_MISMATCH.to_string() }
         .with_dispatch_phase(DispatchPhase::PreSend)
 }
 
@@ -380,7 +377,7 @@ pub(crate) async fn open_requests(
             None => return Ok(requests),
         }
     }
-    Err(Error::Validation { reason: OPEN_REQUEST_PAGE_LIMIT.to_owned() })
+    Err(Error::Validation { reason: copy::OPEN_REQUEST_PAGE_LIMIT.to_owned() })
 }
 
 pub(crate) fn is_open_request_of(

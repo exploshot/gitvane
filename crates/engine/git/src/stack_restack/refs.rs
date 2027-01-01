@@ -8,6 +8,7 @@ use git2::build::CheckoutBuilder;
 use git2::{DiffOptions, ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
+use text_sources::copy;
 
 use crate::checkout::folded_names_replaced;
 #[cfg(not(target_os = "macos"))]
@@ -43,15 +44,6 @@ pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
 pub(super) const OPERATION: &str = "stack_restack_refs";
 const REFLOG_MESSAGE: &str = "gitvane: stack restack";
-const OPERATION_ID_INVALID: &str =
-    "stack operation id must be 1-64 ASCII letters, digits, '-' or '_'";
-const BACKUP_ALREADY_PRESENT: &str = "stack operation already holds a backup ref for this branch";
-const REF_NAME_INVALID: &str = "derived stack restack ref name is invalid";
-const RESTORE_REF_MALFORMED: &str = "stack restore ref name is not a scoped branch path";
-const PROVISIONAL_REF_MALFORMED: &str = "stack provisional ref name is not a scoped branch path";
-const RESTORE_REF_SYMBOLIC: &str = "stack restore ref does not resolve to a commit";
-const CHECKOUT_WORKDIR_REQUIRED: &str = "checkout refresh requires a working repository";
-const CHECKOUT_PATH_NON_UTF8: &str = "checkout path is not UTF-8";
 const ABORT_RESIDUE_REF_PREFIXES: [&str; 13] = [
     STACK_RESTACK_BACKUP_REF_PREFIX,
     STACK_RESTACK_PICK_REF_PREFIX,
@@ -93,7 +85,7 @@ pub(crate) fn validate_operation_id(operation_id: &StackOperationId) -> Result<(
         && value.len() <= STACK_OPERATION_ID_MAX_BYTES
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
     if !well_formed {
-        return Err(Error::Validation { reason: OPERATION_ID_INVALID.to_string() });
+        return Err(Error::Validation { reason: copy::OPERATION_ID_INVALID.to_string() });
     }
     Ok(())
 }
@@ -119,7 +111,7 @@ pub(super) fn provisional_targets(
         .into_iter()
         .map(|(name, tip)| {
             let branch_name = name.strip_prefix(&scope).ok_or_else(|| Error::Validation {
-                reason: PROVISIONAL_REF_MALFORMED.to_string(),
+                reason: copy::PROVISIONAL_REF_MALFORMED.to_string(),
             })?;
             Ok((branch_name.to_string(), tip))
         })
@@ -223,7 +215,7 @@ pub(super) fn write_backups(
     let transaction = transaction(repository, &targets)?;
     for (name, _) in &targets {
         if ref_tip(repository, name)?.is_some() {
-            return Err(Error::Validation { reason: BACKUP_ALREADY_PRESENT.to_string() });
+            return Err(Error::Validation { reason: copy::BACKUP_ALREADY_PRESENT.to_string() });
         }
     }
     transaction.finish()
@@ -622,7 +614,9 @@ pub(super) fn require_no_stale_checkouts(
 
 fn canonical_workdir(workdir: &Path) -> Result<PathBuf, Error> {
     canonical_input_path(
-        workdir.to_str().ok_or(Error::Validation { reason: CHECKOUT_PATH_NON_UTF8.to_string() })?,
+        workdir
+            .to_str()
+            .ok_or(Error::Validation { reason: copy::CHECKOUT_PATH_NON_UTF8.to_string() })?,
     )
 }
 
@@ -677,7 +671,7 @@ pub(super) fn refresh_stale_checkouts(
 ) -> Result<(), Error> {
     let caller_workdir = caller
         .workdir()
-        .ok_or(Error::Validation { reason: CHECKOUT_WORKDIR_REQUIRED.to_string() })?;
+        .ok_or(Error::Validation { reason: copy::CHECKOUT_WORKDIR_REQUIRED.to_string() })?;
     let caller_path = canonical_workdir(caller_workdir)?;
     let mut repositories = Vec::with_capacity(stale.len());
     for checkout in stale {
@@ -695,7 +689,7 @@ pub(super) fn refresh_stale_checkouts(
         )?;
         let canonical_path = target_path
             .to_str()
-            .ok_or(Error::Validation { reason: CHECKOUT_PATH_NON_UTF8.to_string() })?
+            .ok_or(Error::Validation { reason: copy::CHECKOUT_PATH_NON_UTF8.to_string() })?
             .to_string();
         repositories.push((checkout, repository, canonical_path, guard));
     }
@@ -869,7 +863,7 @@ fn head_commit(repository: &Repository) -> Result<Oid, Error> {
 
 fn checked_ref_name(ref_name: String) -> Result<String, Error> {
     if !git2::Reference::is_valid_name(&ref_name) {
-        return Err(Error::Validation { reason: REF_NAME_INVALID.to_string() });
+        return Err(Error::Validation { reason: copy::REF_NAME_INVALID.to_string() });
     }
     Ok(ref_name)
 }
@@ -901,7 +895,7 @@ pub(super) fn restore_point(
     for (ref_name, oid) in refs_under(repository, &scope)? {
         let branch_name = ref_name
             .strip_prefix(&scope)
-            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::RESTORE_REF_MALFORMED.to_string() })?;
         recorded.insert(branch_name.to_string(), oid);
     }
     Ok(recorded)
@@ -915,10 +909,10 @@ fn refs_under(repository: &Repository, prefix: &str) -> Result<Vec<(String, Oid)
         let reference = reference.map_err(|err| git_err(OPERATION, err))?;
         let ref_name = reference
             .name()
-            .map_err(|_| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
+            .map_err(|_| Error::Validation { reason: copy::RESTORE_REF_MALFORMED.to_string() })?;
         let oid = reference
             .target()
-            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_SYMBOLIC.to_string() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::RESTORE_REF_SYMBOLIC.to_string() })?;
         found.push((ref_name.to_string(), oid));
     }
     Ok(found)

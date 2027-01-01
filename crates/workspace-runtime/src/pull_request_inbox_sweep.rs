@@ -12,13 +12,12 @@ use store::{
     PullRequestInboxObservation, PullRequestInboxState, PullRequestInboxSweepOutcome,
     PullRequestSyncFailure, RecordId, SqlStore,
 };
+use text_sources::copy;
 use tokio::sync::Mutex;
 
 pub const PR_INBOX_BUCKETS: [PrInboxBucket; 2] =
     [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested];
 pub const PR_INBOX_RECENT_SWEEP_SECONDS: i64 = 900;
-const MISSING_POLL_SCHEDULE: &str = "inbox account poll schedule is missing";
-const POLL_DELAY_UNREPRESENTABLE: &str = "inbox account poll delay is unrepresentable";
 const INBOX_LOCK_TASK_FAILED: &str = "inbox account lock task failed";
 const INBOX_LOCK_OPERATION: &str = "pull_request_inbox_lock";
 const INBOX_LOCK_TABLE: &str = "pull_request_inbox_state";
@@ -147,12 +146,13 @@ impl PullRequestInboxGate {
         let next_polls = self.next_polls.lock().await;
         let mut earliest = None;
         for connection_id in connection_ids {
-            let (next_poll, _) = next_polls
-                .get(connection_id)
-                .ok_or_else(|| Error::Validation { reason: MISSING_POLL_SCHEDULE.to_owned() })?;
+            let (next_poll, _) = next_polls.get(connection_id).ok_or_else(|| {
+                Error::Validation { reason: copy::MISSING_POLL_SCHEDULE.to_owned() }
+            })?;
             let remaining = next_poll.saturating_sub(now).max(0);
-            let remaining = u32::try_from(remaining)
-                .map_err(|_| Error::Validation { reason: POLL_DELAY_UNREPRESENTABLE.to_owned() })?;
+            let remaining = u32::try_from(remaining).map_err(|_| Error::Validation {
+                reason: copy::POLL_DELAY_UNREPRESENTABLE.to_owned(),
+            })?;
             earliest = Some(earliest.map_or(remaining, |current: u32| current.min(remaining)));
         }
         Ok(earliest)

@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use text_sources::copy;
 
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -42,11 +43,6 @@ const NONINTERACTIVE_FILL_TIMEOUT: Duration = Duration::from_secs(120);
 const UNATTENDED_FILL_TIMEOUT: Duration = Duration::from_secs(15);
 const SHELL_NOT_STARTED: [i32; 2] = [126, 127];
 const HELPER_OUTPUT_WAIT: Duration = Duration::from_millis(100);
-const HELPER_INVALID: &str = "git credential helper returned an invalid credential";
-const HELPER_OUTPUT_LIMIT: &str = "git credential helper output exceeded the limit";
-const HELPER_IO: &str = "git credential helper could not be executed";
-const HELPER_STATE: &str = "git credential helper state is unavailable";
-const HELPER_CANCELLED: &str = "git credential operation was cancelled";
 const GIT_TERMINAL_PROMPT_ENV: &str = "GIT_TERMINAL_PROMPT";
 const TERMINAL_PROMPT_DISABLED: &str = "0";
 const DISABLED_VALUES: [&str; 5] = [TERMINAL_PROMPT_DISABLED, "false", "no", "off", ""];
@@ -471,7 +467,7 @@ impl GitConfigCredentialSource {
                     ChildCaptureError::Cancelled => Err(cancelled()),
                     ChildCaptureError::TimedOut => Ok(Err(CredentialHelperFailure::TimedOut)),
                     ChildCaptureError::OutputLimit => {
-                        Err(Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() })
+                        Err(Error::Validation { reason: copy::HELPER_OUTPUT_LIMIT.to_owned() })
                     }
                     ChildCaptureError::DrainExpired | ChildCaptureError::Io(_) => {
                         Ok(Err(CredentialHelperFailure::Failed))
@@ -773,17 +769,17 @@ pub(crate) fn missing(request: &CredentialRequest) -> Error {
 }
 
 fn invalid() -> Error {
-    Error::Validation { reason: HELPER_INVALID.to_owned() }
+    Error::Validation { reason: copy::HELPER_INVALID.to_owned() }
 }
 
 fn cancelled() -> Error {
-    Error::Validation { reason: HELPER_CANCELLED.to_owned() }
+    Error::Validation { reason: copy::HELPER_CANCELLED.to_owned() }
 }
 
 fn helper_io() -> Error {
-    Error::Validation { reason: HELPER_IO.to_owned() }
+    Error::Validation { reason: copy::HELPER_IO.to_owned() }
 }
 
 fn state_error() -> Error {
-    Error::Validation { reason: HELPER_STATE.to_owned() }
+    Error::Validation { reason: copy::HELPER_STATE.to_owned() }
 }

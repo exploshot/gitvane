@@ -16,6 +16,7 @@ use shared_types::agent_run_changes::{
 };
 use shared_types::text_safety::escape_control;
 use shared_types::{DiffFileStats, DiffTarget, LfsBlobStatus};
+use text_sources::copy;
 
 use crate::diff::{
     file_status, live_diff, live_diff_restricted, live_diff_with_untracked, tree_diff,
@@ -29,14 +30,10 @@ pub const MAX_STATS_PATHS: usize = 32;
 const MISSING_SELECTED_FILE: &str = "The selected changed file is no longer available";
 const AMBIGUOUS_SELECTED_FILE: &str =
     "The selected changed file is no longer available. Refresh the file list.";
-const COUNT_OVERFLOW: &str = "Diff line counts exceed the supported range";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const STATS_COUNT_OVERFLOW: &str = "Diff file count exceeds the supported range";
 const OP_DIFF_OBJECT_SIZE: &str = "diff_count_object_size";
 const OP_DIFF_WORKDIR_SIZE: &str = "diff_count_workdir_size";
-const NON_RELATIVE_STATS_PATH: &str = "Diff path is not relative to the repository root";
-const INVALID_STATS_ANCESTOR: &str =
-    "Diff path has a symlinked or non-directory working directory ancestor";
 const WORKDIR_SIZE_OVERFLOW: &str = "Diff working directory size exceeds the supported range";
 const OP_DIFF_CONFIG: &str = "diff_count_config";
 const DIFF_ATTRIBUTE: &str = "diff";
@@ -132,20 +129,20 @@ fn workdir_entry_parent(
     relative: &Path,
 ) -> Result<(std::os::fd::OwnedFd, std::path::PathBuf), Error> {
     if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
-        return Err(Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() });
+        return Err(Error::Validation { reason: copy::NON_RELATIVE_STATS_PATH.to_string() });
     }
     let root = repo.workdir().ok_or_else(|| Error::Diff {
         detail: shared_errors::BARE_REPOSITORY_SENTENCE.to_string(),
     })?;
     if !root.is_absolute() {
-        return Err(Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_STATS_ANCESTOR.to_string() });
     }
     let file_name = relative
         .file_name()
-        .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NON_RELATIVE_STATS_PATH.to_string() })?;
     let parent = relative
         .parent()
-        .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NON_RELATIVE_STATS_PATH.to_string() })?;
     let directory_flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY;
     let mut path = std::path::PathBuf::from("/");
     let mut directory =
@@ -163,14 +160,14 @@ fn workdir_entry_parent(
             continue;
         }
         let Component::Normal(name) = component else {
-            return Err(Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() });
+            return Err(Error::Validation { reason: copy::INVALID_STATS_ANCESTOR.to_string() });
         };
         path.push(name);
         directory =
             openat(&directory, name, directory_flags, Mode::empty()).map_err(
                 |error| match error {
                     Errno::LOOP | Errno::NOTDIR if in_root => {
-                        Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() }
+                        Error::Validation { reason: copy::INVALID_STATS_ANCESTOR.to_string() }
                     }
                     Errno::LOOP | Errno::NOTDIR | Errno::NOENT if !in_root => {
                         entry_replaced(relative)
@@ -191,7 +188,7 @@ fn workdir_entry_metadata(repo: &Repository, relative: &Path) -> Result<Stat, Er
     let (directory, path) = workdir_entry_parent(repo, relative)?;
     let file_name = relative
         .file_name()
-        .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NON_RELATIVE_STATS_PATH.to_string() })?;
     statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW)
         .map_err(|error| entry_errno(relative, &path, error))
 }
@@ -206,7 +203,7 @@ fn workdir_entry_content(
     let (directory, path) = workdir_entry_parent(repo, relative)?;
     let file_name = relative
         .file_name()
-        .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NON_RELATIVE_STATS_PATH.to_string() })?;
     let replaced = || entry_replaced(relative);
     if expected_symlink && core_symlinks {
         let metadata = statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW)
@@ -550,8 +547,8 @@ fn file_bytes(
     }
     let (bytes, _) =
         odb.read_header(file.id()).map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
-    let bytes =
-        u64::try_from(bytes).map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_string() })?;
+    let bytes = u64::try_from(bytes)
+        .map_err(|_| Error::Diff { detail: copy::COUNT_OVERFLOW_GIT_ENGINE.to_string() })?;
     Ok(bytes)
 }
 
@@ -667,9 +664,9 @@ fn stat_for_delta(
     Ok(DiffFileStats::Ready {
         path,
         additions: u32::try_from(additions)
-            .map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_string() })?,
+            .map_err(|_| Error::Diff { detail: copy::COUNT_OVERFLOW_GIT_ENGINE.to_string() })?,
         deletions: u32::try_from(deletions)
-            .map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_string() })?,
+            .map_err(|_| Error::Diff { detail: copy::COUNT_OVERFLOW_GIT_ENGINE.to_string() })?,
         binary,
         old_bytes,
         new_bytes,

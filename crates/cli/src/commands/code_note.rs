@@ -10,8 +10,6 @@ const LIST_COMMAND: &str = "code-note.list";
 const ADD_COMMAND: &str = "code-note.add";
 const EDIT_COMMAND: &str = "code-note.edit";
 const REMOVE_COMMAND: &str = "code-note.remove";
-const NEED_TERMINAL: &str =
-    "agents cannot write notes through gv; adding, changing or removing a note needs a terminal";
 const PATH_HELP: &str = "Repository-relative file path";
 const ID_HELP: &str = "Note identifier";
 const TEXT_HELP: &str = "Note text";
@@ -88,7 +86,7 @@ fn changed(
 
 pub async fn run(command: CodeNoteCommand, target: &Target) -> Result<Output, Failure> {
     if !matches!(command, CodeNoteCommand::List { .. }) {
-        super::history::require_terminal(NEED_TERMINAL)?;
+        super::history::require_terminal(copy::NEED_TERMINAL)?;
     }
     let local = target.local()?;
     local.admission()?;

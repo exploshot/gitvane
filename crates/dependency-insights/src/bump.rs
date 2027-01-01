@@ -3,15 +3,12 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::{DependencyBumpPlan, LockRewriteBlocker};
 use shared_types::dependency_insights::DependencyInsight;
 use shared_types::{Ecosystem, ProjectFileWrite};
+use text_sources::copy;
 
 const OPERATOR_PREFIXES: [char; 3] = ['^', '~', '='];
 const NPM_WILDCARDS: [&str; 2] = ["x", "X"];
 const VERSION_PUNCTUATION: [char; 3] = ['.', '+', '-'];
 const PNPM_LOCKFILE: &str = "pnpm-lock.yaml";
-const SPAN_MISSING: &str = "the declaration has no manifest span";
-const SPAN_MISMATCH: &str = "the manifest span no longer holds the declared requirement";
-const REQUIREMENT_UNSUPPORTED: &str = "only single-comparator requirements can be bumped";
-const TARGET_INVALID: &str = "the target version is not a plain version";
 const ECOSYSTEM_READ_ONLY: &str = "versions in this ecosystem cannot be changed";
 const TRANSITIVE_REASON: &str = "transitive packages are bumped by the resolver";
 
@@ -54,7 +51,7 @@ fn single_comparator(declared: &str) -> Result<(&str, &str)> {
         _ => ("", declared),
     };
     if !plain_version(rest) {
-        return Err(invalid(REQUIREMENT_UNSUPPORTED));
+        return Err(invalid(copy::REQUIREMENT_UNSUPPORTED));
     }
     Ok((operator, rest))
 }
@@ -73,7 +70,7 @@ fn requirement(declared: &str, ecosystem: Ecosystem, to: &str) -> Result<String>
         operator = npm_partial_operator(rest);
     }
     if !plain_version(to) {
-        return Err(invalid(TARGET_INVALID));
+        return Err(invalid(copy::TARGET_INVALID));
     }
     Ok(format!("{operator}{to}"))
 }
@@ -123,15 +120,15 @@ pub fn plan_bump(
     }
     let from = installed(row);
     refuse_not_newer(row, &from, to)?;
-    let span = row.declared.span.ok_or_else(|| invalid(SPAN_MISSING))?;
+    let span = row.declared.span.ok_or_else(|| invalid(copy::SPAN_MISSING))?;
     let (start, end) = (span.byte_start as usize, span.byte_end as usize);
-    let quoted = manifest_text.get(start..end).ok_or_else(|| invalid(SPAN_MISMATCH))?;
+    let quoted = manifest_text.get(start..end).ok_or_else(|| invalid(copy::SPAN_MISMATCH))?;
     let quote = quoted.chars().next().filter(|quote| matches!(quote, '"' | '\''));
     let inner = quote
         .and_then(|quote| quoted.strip_prefix(quote)?.strip_suffix(quote))
-        .ok_or_else(|| invalid(SPAN_MISMATCH))?;
+        .ok_or_else(|| invalid(copy::SPAN_MISMATCH))?;
     if inner != row.declared.raw {
-        return Err(invalid(SPAN_MISMATCH));
+        return Err(invalid(copy::SPAN_MISMATCH));
     }
     let replacement = requirement(inner, row.identity.ecosystem, to)?;
     let mut content = String::with_capacity(manifest_text.len() + replacement.len());

@@ -13,6 +13,7 @@ const HELP_EXTENSION: &str = "ftl";
 const HELP_FILE: &str = "help_de.ftl";
 
 fn main() -> Result<(), Error> {
+    texts::build_sentences(&folder(MANIFEST_VARIABLE)?.join("locales/sentences"))?;
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={LOCALES_FOLDER}");
     let locales = folder(MANIFEST_VARIABLE)?.join(LOCALES_FOLDER);

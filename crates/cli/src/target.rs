@@ -1,5 +1,6 @@
 use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::interrupted;
 use crate::reply::{Failure, expect_read, result_mismatch};
@@ -84,20 +85,13 @@ const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const FORWARDED_START_REFUSED: &str = "gv starts an agent over a forwarded --remote socket only with a consent for that computer: grant it with `gv remote-host consent grant` and pass --ssh-host [USER@]HOST[:PORT]";
-const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
-const LOCAL_ONLY: &str = "this command runs only against a local repository";
-const LFS_SSH_HOST_REQUIRED: &str =
-    "Git LFS downloads for a repository on another computer require --ssh-host";
 const THIS_COMPUTER: &str = "localhost";
-const SSH_HOST_REQUIRED: &str = "issue tracker commands on a remote repository require --ssh-host";
 const SSH_USER_SEPARATOR: char = '@';
 const SSH_HOST_INVALID: &str = "--ssh-host takes a host with an optional user and port";
 const HOST_ONLY_PATH: &str = "/";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
-const REMOTE_INVALIDATION_STATE: &str = "remote invalidation state is unavailable";
 const REMOTE_RECOVERY_TIMEOUT: Duration = Duration::from_secs(1);
-const REMOTE_RECOVERY_TIMED_OUT: &str = "remote invalidation snapshot timed out";
 const REMOTE_RECOVERY_WARNING: &str = "warning: remote invalidation recovery failed";
 const REMOTE_RECOVERY_CLOSE_WARNING: &str = "warning: remote recovery connection cleanup failed";
 const SETTINGS_COMMAND: &str = "repo.settings";
@@ -110,35 +104,19 @@ const CONFLICT_DISPATCH_COMMAND: &str = "agent conflict dispatch";
 const JOB_PROGRESS_COMMAND: &str = "job.progress";
 const JOB_NOT_FOUND_CODE: &str = "job_not_found";
 const JOB_CANCEL_COMMAND: &str = "job.cancel";
-const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const LOCAL_REMOTE: &str = ".";
 const DEFAULT_FETCH_REMOTE: &str = "origin";
-const FETCH_REMOTE_UNSUPPORTED: &str = "fetch without REMOTE requires a local gv process";
-const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
-pub(crate) const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
-const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
-const PATH_ARGUMENT_HOLDS_SEVERAL: &str =
-    "path argument contains whitespace and cannot be read; pass each path as its own argument";
-const PATH_CONTAINS_NUL: &str = "path must not contain NUL";
 const CURRENT_DIRECTORY_PATHSPEC: &str = ".";
 const CURRENT_DIRECTORY_PREFIX: &str = "./";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
-const HISTORY_SNAPSHOT_CHANGED: &str =
-    "history snapshot no longer matches the repository and filter";
-const HISTORY_FILTER_UNSUPPORTED: &str =
-    "remote history snapshot reads do not support --solo-ref or --hidden-ref";
-const HISTORY_SERVICE_MISSING: &str = "local history index service is unavailable";
 const HISTORY_SHUTDOWN_OPERATION: &str = "cli_history_shutdown";
 const HISTORY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 const DIFF_PROGRESS_POLL: Duration = Duration::from_millis(25);
 const DIFF_QUERY_OPERATION: &str = "get_diff";
-const DIFF_PROGRESS_LABEL: &str = "Diff progress";
 const HISTORY_INDEX_STATE: &str = "commit index progress";
 const UNTRUSTED_GUI_HOST: &str = "a GitVane GUI host in a directory that is not private";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
 const UNTRUSTED_DAEMON_RUNTIME: &str = "a gitvane-daemon runtime that is not private";
-const RUN_HOST_WAITING: &str =
-    "Waiting for the older agent run host to end; press Ctrl-C to stop waiting.";
 const UNREADABLE_DAEMON: &str = "a gitvane-daemon that did not answer";
 const REPOSITORY_LEASE_COMMAND: &str = "agent.lease.repository";
 const JOB_STATE: &str = "live job registry";
@@ -161,7 +139,12 @@ fn print_diff_progress(displayed: &mut Option<(u32, u32)>, progress: &JobProgres
     {
         let current = (progress.completed_units, total);
         if *displayed != Some(current) {
-            eprintln!("{DIFF_PROGRESS_LABEL}: {}/{}", current.0, current.1);
+            eprintln!(
+                "{DIFF_PROGRESS_LABEL}: {}/{}",
+                current.0,
+                current.1,
+                DIFF_PROGRESS_LABEL = copy::DIFF_PROGRESS_LABEL
+            );
             *displayed = Some(current);
         }
     }
@@ -235,7 +218,9 @@ impl PathDisplay {
             .take_while(|(left, right)| left == right)
             .count();
         if common == 0 {
-            return Err(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() }.into());
+            return Err(
+                Error::Validation { reason: copy::PATH_OUTSIDE_REPOSITORY.to_owned() }.into()
+            );
         }
         let mut relative = PathBuf::new();
         for _ in &directory_components[common..] {
@@ -277,7 +262,7 @@ macro_rules! remote_operation {
     ) => {
         pub async fn $name(&self, $operation: $operation_type) -> Result<$result_type, Failure> {
             let Self::Remote($remote) = self else {
-                return Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into());
+                return Err(Error::Validation { reason: copy::LOCAL_ONLY_CLI.to_owned() }.into());
             };
             match $remote.request(RepositoryOperation::$variant($request)).await? {
                 RepositoryResult::$variant($result) if $valid => Ok($result),
@@ -358,7 +343,7 @@ impl Target {
     ) -> Result<Self, Failure> {
         match (&global.remote, &global.grant, lease) {
             (Some(_), Some(_), Some(_)) => {
-                Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into())
+                Err(Error::Validation { reason: copy::LOCAL_ONLY_CLI.to_owned() }.into())
             }
             (Some(runtime), Some(label), None) => {
                 let mut remote =
@@ -387,7 +372,9 @@ impl Target {
     pub fn local(&self) -> Result<&Local, Failure> {
         match self {
             Self::Local(local) => Ok(local),
-            Self::Remote(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+            Self::Remote(_) => {
+                Err(Error::Validation { reason: copy::LOCAL_ONLY_CLI.to_owned() }.into())
+            }
         }
     }
 
@@ -402,8 +389,9 @@ impl Target {
         match self {
             Self::Local(local) => Ok(local.repository_path()?.to_owned()),
             Self::Remote(remote) => {
-                let ssh_host = ssh_host
-                    .ok_or_else(|| Error::Validation { reason: SSH_HOST_REQUIRED.to_owned() })?;
+                let ssh_host = ssh_host.ok_or_else(|| Error::Validation {
+                    reason: copy::SSH_HOST_REQUIRED.to_owned(),
+                })?;
                 let (_, host) = split_ssh_user(ssh_host);
                 Ok(remote_tracker_repository(host, &remote.repository_path)?)
             }
@@ -425,7 +413,7 @@ impl Target {
             Origin::ThisComputer => THIS_COMPUTER,
             Origin::Forwarded { ssh_host } => {
                 let ssh_host = ssh_host.as_deref().ok_or_else(|| Error::Validation {
-                    reason: LFS_SSH_HOST_REQUIRED.to_owned(),
+                    reason: copy::LFS_SSH_HOST_REQUIRED.to_owned(),
                 })?;
                 split_ssh_user(ssh_host).1
             }
@@ -457,7 +445,7 @@ impl Target {
                 while let Some(component) = components.next() {
                     current.push(component.as_os_str());
                     let path = current.to_str().ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                        reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?;
                     let is_leaf = components.peek().is_none();
                     let requires_directory = !is_leaf || value.ends_with('/');
@@ -789,9 +777,10 @@ impl Target {
         let local = match self {
             Self::Local(local) => local,
             Self::Remote(_) if seed_filter.is_some() => {
-                return Err(
-                    Error::Validation { reason: HISTORY_FILTER_UNSUPPORTED.to_owned() }.into()
-                );
+                return Err(Error::Validation {
+                    reason: copy::HISTORY_FILTER_UNSUPPORTED.to_owned(),
+                }
+                .into());
             }
             Self::Remote(_) => return self.read(operation).await,
         };
@@ -818,7 +807,9 @@ impl Target {
             .await?;
         expect_read!(started, CommitIndexStatus(started), READ_COMMAND);
         if started.snapshot != *snapshot {
-            return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
+            return Err(
+                Error::Validation { reason: copy::HISTORY_SNAPSHOT_CHANGED.to_owned() }.into()
+            );
         }
         self.wait_history(snapshot).await?;
         self.read(operation).await
@@ -1031,7 +1022,7 @@ impl Target {
         &self,
         remote_name: &str,
     ) -> Result<Option<engine_git::RemoteIdentity>, Failure> {
-        let path = self.local_path(TOKEN_REMOTE_UNSUPPORTED)?;
+        let path = self.local_path(copy::TOKEN_REMOTE_UNSUPPORTED)?;
         Ok(engine_git::configured_remote_credential_identity(
             path,
             remote_name,
@@ -1041,7 +1032,7 @@ impl Target {
     }
 
     pub fn configured_fetch_remote(&self) -> Result<String, Failure> {
-        let path = self.local_path(FETCH_REMOTE_UNSUPPORTED)?;
+        let path = self.local_path(copy::FETCH_REMOTE_UNSUPPORTED)?;
         let remote = pull_remote(path)?;
         Ok(match remote {
             Some(remote) if remote != LOCAL_REMOTE => remote,
@@ -1059,9 +1050,10 @@ impl Target {
             Self::Local(local) => local.transport(operation, token).await,
             Self::Remote(remote) => {
                 if token.selected() {
-                    return Err(
-                        Error::Validation { reason: TOKEN_REMOTE_UNSUPPORTED.to_owned() }.into()
-                    );
+                    return Err(Error::Validation {
+                        reason: copy::TOKEN_REMOTE_UNSUPPORTED.to_owned(),
+                    }
+                    .into());
                 }
                 match remote.request(RepositoryOperation::Transport(operation)).await? {
                     RepositoryResult::Transport(result) => {
@@ -1081,7 +1073,7 @@ impl Target {
         model_id: String,
     ) -> Result<AgentRun, Failure> {
         let Self::Remote(remote) = self else {
-            return Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into());
+            return Err(Error::Validation { reason: copy::LOCAL_ONLY_CLI.to_owned() }.into());
         };
         remote.conflict_dispatch(operation_id, branch_name, account_id, model_id).await
     }
@@ -1205,9 +1197,9 @@ async fn running_app() -> Result<Option<HostClient>, Failure> {
 }
 
 fn owned_path_string(path: &Path) -> Result<String, Failure> {
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into())
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
+    })
 }
 
 fn normalized_remote_pathspec(value: &str) -> String {
@@ -1235,13 +1227,13 @@ pub fn remote_tracker_repository(ssh_host: &str, path: &str) -> shared_errors::R
 
 fn lexical_repository_path(root: &Path, value: &str) -> Result<String, Failure> {
     if value.contains('\0') {
-        return Err(Error::Validation { reason: PATH_CONTAINS_NUL.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::PATH_CONTAINS_NUL.to_owned() }.into());
     }
     let supplied = Path::new(value);
     let relative = if supplied.is_absolute() {
         supplied
             .strip_prefix(root)
-            .map_err(|_| Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })?
+            .map_err(|_| Error::Validation { reason: copy::PATH_OUTSIDE_REPOSITORY.to_owned() })?
     } else {
         supplied
     };
@@ -1252,7 +1244,9 @@ fn lexical_repository_path(root: &Path, value: &str) -> Result<String, Failure> 
             Component::ParentDir if normalized.pop() => {}
             Component::Normal(segment) => normalized.push(segment),
             _ => {
-                return Err(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() }.into());
+                return Err(
+                    Error::Validation { reason: copy::PATH_OUTSIDE_REPOSITORY.to_owned() }.into()
+                );
             }
         }
     }
@@ -1399,9 +1393,9 @@ impl Local {
     }
 
     pub fn repository_path(&self) -> Result<&str, Failure> {
-        self.path
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into())
+        self.path.to_str().ok_or_else(|| {
+            Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
+        })
     }
 
     pub fn common_directory(&self) -> &Path {
@@ -1429,7 +1423,7 @@ impl Local {
         })?;
         let relative = canonical
             .strip_prefix(&self.path)
-            .map_err(|_| Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::PATH_OUTSIDE_REPOSITORY.to_owned() })?;
         owned_path_string(relative)
     }
 
@@ -1446,12 +1440,16 @@ impl Local {
         let argument = if supplied.is_absolute() {
             supplied
                 .strip_prefix(&self.path)
-                .map_err(|_| Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })?
+                .map_err(|_| Error::Validation {
+                    reason: copy::PATH_OUTSIDE_REPOSITORY.to_owned(),
+                })?
                 .to_path_buf()
         } else {
             self.invocation_directory
                 .strip_prefix(&self.path)
-                .map_err(|_| Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })?
+                .map_err(|_| Error::Validation {
+                    reason: copy::PATH_OUTSIDE_REPOSITORY.to_owned(),
+                })?
                 .join(supplied)
         };
         let relative =
@@ -1574,7 +1572,7 @@ impl Local {
         self.services
             .history_index
             .as_ref()
-            .ok_or_else(|| Error::Ipc { detail: HISTORY_SERVICE_MISSING.to_owned() })
+            .ok_or_else(|| Error::Ipc { detail: copy::HISTORY_SERVICE_MISSING.to_owned() })
     }
 
     async fn host_index_progress(
@@ -1593,7 +1591,9 @@ impl Local {
             })
         })?;
         if captured.identity() != snapshot {
-            return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
+            return Err(
+                Error::Validation { reason: copy::HISTORY_SNAPSHOT_CHANGED.to_owned() }.into()
+            );
         }
         let data_dir = data_dir::app_data_dir()?;
         let host = HostClient::discover(data_dir)
@@ -1723,10 +1723,9 @@ impl Local {
         operation: &TransportOperation,
         token: &TokenArgs,
     ) -> Result<Option<Arc<dyn engine_git::CredentialSource>>, Failure> {
-        let path = self
-            .path
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        let path = self.path.to_str().ok_or_else(|| Error::Validation {
+            reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
+        })?;
         let (name, intent) = match operation {
             TransportOperation::Fetch { request } | TransportOperation::Unshallow { request } => {
                 (Some(request.remote_name.clone()), engine_git::RemoteIntent::Fetch)
@@ -1795,7 +1794,9 @@ impl Local {
             }
         };
         let Some(name) = name else {
-            return Err(Error::Validation { reason: TOKEN_UPSTREAM_MISSING.to_owned() }.into());
+            return Err(
+                Error::Validation { reason: copy::TOKEN_UPSTREAM_MISSING.to_owned() }.into()
+            );
         };
         match engine_git::configured_remote_credential_identity(
             path,
@@ -1831,7 +1832,7 @@ fn history_progress_unavailable() -> Failure {
 
 fn path_argument_failure(name: &str, path: PathBuf, error: &std::io::Error) -> Failure {
     if error.kind() == ErrorKind::InvalidFilename && name.contains(char::is_whitespace) {
-        return Error::Validation { reason: PATH_ARGUMENT_HOLDS_SEVERAL.to_owned() }.into();
+        return Error::Validation { reason: copy::PATH_ARGUMENT_HOLDS_SEVERAL.to_owned() }.into();
     }
     Error::Repo { operation: PATH_ARGUMENT_OPERATION, path: Some(path), detail: error.to_string() }
         .into()
@@ -1843,7 +1844,7 @@ pub(crate) fn path_inside(root: &Path, directory: &Path, value: &str) -> Result<
         if supplied.is_absolute() { supplied.to_path_buf() } else { directory.join(supplied) };
     let canonical = canonicalize_argument_path(&absolute)?;
     let relative = canonical.strip_prefix(root).map_err(|_| {
-        Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
+        Failure::Local(Error::Validation { reason: copy::PATH_OUTSIDE_REPOSITORY.to_owned() })
     })?;
     owned_path_string(relative)
 }
@@ -2106,9 +2107,9 @@ impl Remote {
         run_hosts: &[PathBuf],
         wait: bool,
     ) -> Result<Option<Self>, Failure> {
-        let path = repository
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        let path = repository.to_str().ok_or_else(|| Error::Validation {
+            reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
+        })?;
         let metadata = engine_git::repository_metadata(path)?;
         if !run_hosts.contains(&run_host_directory(metadata.common())) {
             return Ok(None);
@@ -2131,7 +2132,8 @@ impl Remote {
         let host = run_host::ensure_after_outdated(common, |outdated| {
             eprintln!(
                 "{}\n{RUN_HOST_WAITING}",
-                crate::output::terminal_safe_field(&outdated.to_string())
+                crate::output::terminal_safe_field(&outdated.to_string()),
+                RUN_HOST_WAITING = copy::RUN_HOST_WAITING
             );
         });
         host.await?.map(Self::from_run_host).transpose()
@@ -2181,7 +2183,7 @@ impl Remote {
     ) -> Result<Self, Failure> {
         let invalidations = client
             .take_invalidations()
-            .ok_or_else(|| Error::Ipc { detail: REMOTE_INVALIDATION_STATE.to_owned() })?;
+            .ok_or_else(|| Error::Ipc { detail: copy::REMOTE_INVALIDATION_STATE.to_owned() })?;
         Ok(Self {
             client,
             invalidations: Mutex::new(invalidations),
@@ -2198,7 +2200,7 @@ impl Remote {
         let pending = self
             .invalidations
             .lock()
-            .map_err(|_| Error::Ipc { detail: REMOTE_INVALIDATION_STATE.to_owned() })?
+            .map_err(|_| Error::Ipc { detail: copy::REMOTE_INVALIDATION_STATE.to_owned() })?
             .take_pending()?;
         if pending.iter().any(|event| {
             event.grant_id == self.grant
@@ -2227,7 +2229,9 @@ impl Remote {
             match tokio::time::timeout(REMOTE_RECOVERY_TIMEOUT, self.recover_invalidations()).await
             {
                 Ok(result) => result,
-                Err(_) => Err(Error::RemoteTransport { reason: REMOTE_RECOVERY_TIMED_OUT }.into()),
+                Err(_) => {
+                    Err(Error::RemoteTransport { reason: copy::REMOTE_RECOVERY_TIMED_OUT }.into())
+                }
             };
         if let Err(error) = recovered {
             self.recovery_failed.store(true, Ordering::Release);
@@ -2311,7 +2315,7 @@ impl Remote {
     ) -> Result<RepositoryResult, Failure> {
         let response = response.map_err(|error| match error {
             Error::RemoteProtocol { reason: RemoteProtocolRefusal::FrameTooLarge } => {
-                Error::Validation { reason: REMOTE_REQUEST_EXCEEDS_LIMIT.to_owned() }
+                Error::Validation { reason: copy::REMOTE_REQUEST_EXCEEDS_LIMIT.to_owned() }
             }
             error => error,
         })?;

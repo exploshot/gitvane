@@ -8,9 +8,10 @@ use git2::{Delta, DiffFindOptions, DiffOptions, FileMode, Index, Oid, Patch, Rep
 use shared_errors::{Error, Result};
 use shared_types::split_changes::{
     MAX_SPLIT_BLOCKS, MAX_SPLIT_BYTES, SplitBlock, SplitBlockKind, SplitBlocks, SplitCommitRequest,
-    SplitOutcome, SplitPlan, SplitStop, UNKNOWN_SPLIT_BLOCK,
+    SplitOutcome, SplitPlan, SplitStop,
 };
 use shared_types::{CommitRequest, remote_protocol::RpcTypedFailure};
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::external_filter::{FilterUse, with_filters};
@@ -19,29 +20,13 @@ use crate::repository::{git_err, open_repository};
 use crate::undo::SplitLedger;
 
 const OPERATION: &str = "split_changes";
-const LIMIT: &str = "split changes supports at most 500 blocks and 32 MiB of changed content";
-const ACTIVE: &str =
-    "split changes requires no active merge, rebase, cherry-pick or bisect and no index conflicts";
-const STALE: &str = "split changes fingerprint differs; list blocks again";
-const INVARIANT: &str = "split changes tree verification failed; finished commits retained; recovery entry preserves original HEAD and index";
-const UNSUPPORTED: &str = "split changes requires regular files or symlinks, with safe paths";
-const HOOK_CHANGED_TREE: &str =
-    "a commit hook changed the planned tree or HEAD; finished commits retained";
-const HOOK_CHANGED_FILES: &str =
-    "a commit hook changed working files; finished commits retained; hook file edits remain";
 const MEMORY_OBJECT_PRIORITY: i32 = 10;
 const MAX_CHANGED_PATHS: usize = MAX_SPLIT_BLOCKS * 2;
 const SPLIT_CONTEXT_LINES: usize = 3;
 const HEAD_REF: &str = "HEAD";
 const BISECT_START: &str = "BISECT_START";
-const INDEX_MOVED: &str = "the index changed while splitting";
 const INDEX_LEFT: &str =
     "The staged changes were left as they are. To undo the split, unstage everything first.";
-const FILE_DIRECTORY: &str =
-    "a file replaces a directory or the reverse; commit the removal first or together";
-const INVALID_SIGNATURE: &str = "split commit signature is malformed";
-const UNBORN: &str = "split changes requires an existing HEAD commit";
-const UNREPRESENTABLE: &str = "split changes cannot reproduce the original tree; no changes made";
 
 struct Edit {
     number: u32,
@@ -188,15 +173,15 @@ pub fn split_trees(
 
 fn planned_trees(repo: &Repository, snapshot: &Snapshot, plan: &SplitPlan) -> Result<Vec<Oid>> {
     if plan.fingerprint != snapshot.listing.fingerprint {
-        return Err(invalid(STALE));
+        return Err(invalid(copy::STALE_GIT_ENGINE));
     }
     let population = snapshot.listing.blocks.len();
     if plan.commits.iter().flat_map(|commit| &commit.blocks).any(|n| *n as usize > population) {
-        return Err(invalid(UNKNOWN_SPLIT_BLOCK));
+        return Err(invalid(copy::UNKNOWN_SPLIT_BLOCK));
     }
     let all = snapshot.listing.blocks.iter().map(|block| block.number).collect();
     if selected_tree(repo, snapshot, &all)? != snapshot.full {
-        return Err(invalid(UNREPRESENTABLE));
+        return Err(invalid(copy::UNREPRESENTABLE));
     }
     let mut selected = BTreeSet::new();
     let mut planned = Vec::new();
@@ -215,7 +200,7 @@ pub fn create_split_commits(
 ) -> Result<SplitOutcome> {
     request.plan.validate()?;
     if !crate::commit::signature_fields_are_valid(&request.author) {
-        return Err(invalid(INVALID_SIGNATURE));
+        return Err(invalid(copy::INVALID_SIGNATURE_GIT_ENGINE));
     }
     let repo = open_repository(repo_path)?;
     let snapshot = capture(&repo, checkpoint)?;
@@ -225,7 +210,7 @@ pub fn create_split_commits(
         || IndexBackup::read(&repo)?.entries != snapshot.index.entries
         || !head_matches(&repo, &snapshot, snapshot.head)?
     {
-        return Err(invalid(STALE));
+        return Err(invalid(copy::STALE_GIT_ENGINE));
     }
     let staged = crate::commit::staged_tree(&repo, failed)?.id();
     let mut trees = planned.clone();
@@ -302,13 +287,13 @@ fn run_commits(
         let attempted = (|| {
             checkpoint()?;
             if !head_matches(repo, snapshot, progress.expected_head)? {
-                return Err(invalid(HOOK_CHANGED_TREE));
+                return Err(invalid(copy::HOOK_CHANGED_TREE));
             }
             let mut selected = progress.selected.clone();
             selected.extend(&commit.blocks);
             let expected = &mut progress.expected_index;
             if !publish_index(repo, environment, planned, snapshot, expected)? {
-                return Err(invalid(INDEX_MOVED));
+                return Err(invalid(copy::INDEX_MOVED));
             }
             let committed = crate::commit::create_recorded_commit(
                 path,
@@ -354,10 +339,10 @@ fn run_commits(
                 && head.parent_id(0).map_err(failed)? == progress.expected_head;
             progress.expected_head = head.id();
             if !matches {
-                return Err(invalid(HOOK_CHANGED_TREE));
+                return Err(invalid(copy::HOOK_CHANGED_TREE));
             }
             if progress.outcome.hook_changed_files {
-                return Err(invalid(HOOK_CHANGED_FILES));
+                return Err(invalid(copy::HOOK_CHANGED_FILES));
             }
             Ok(())
         })();
@@ -385,8 +370,8 @@ fn run_commits(
     if progress.outcome.stopped.is_none() {
         let all = remaining_tree(repo, snapshot, &progress.selected, head, &|_| Ok(true))?;
         let broken = match (published, all == snapshot.full) {
-            (false, _) => Some(INDEX_MOVED),
-            (true, false) => Some(INVARIANT),
+            (false, _) => Some(copy::INDEX_MOVED),
+            (true, false) => Some(copy::INVARIANT),
             (true, true) => None,
         };
         if let Some(detail) = broken {
@@ -422,7 +407,7 @@ fn capture_in_memory(repo: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> 
         || repo.index().map_err(failed)?.has_conflicts()
         || repo.path().join(BISECT_START).try_exists().map_err(io_error)?
     {
-        return Err(invalid(ACTIVE));
+        return Err(invalid(copy::ACTIVE));
     }
     let head = match repo.head().and_then(|head| head.peel_to_commit()) {
         Ok(head) => head,
@@ -432,7 +417,7 @@ fn capture_in_memory(repo: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> 
                 git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
             ) =>
         {
-            return Err(invalid(UNBORN));
+            return Err(invalid(copy::UNBORN));
         }
         Err(error) => return Err(failed(error)),
     };
@@ -467,7 +452,7 @@ fn capture_in_memory(repo: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> 
     let mut bytes = 0usize;
     for (position, delta) in diff.deltas().enumerate() {
         if listing.blocks.len() >= MAX_SPLIT_BLOCKS {
-            return Err(invalid(LIMIT));
+            return Err(invalid(copy::LIMIT));
         }
         let old_path = delta.old_file().path().map(Path::to_path_buf);
         let new_path = delta.new_file().path().map(Path::to_path_buf);
@@ -491,7 +476,7 @@ fn capture_in_memory(repo: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> 
         || IndexBackup::read(repo)?.entries != index_backup.entries
         || repo.refname_to_id(HEAD_REF).map_err(failed)? != head.id()
     {
-        return Err(invalid(STALE));
+        return Err(invalid(copy::STALE_GIT_ENGINE));
     }
     let head_reference = repo
         .find_reference(HEAD_REF)
@@ -524,7 +509,8 @@ fn block_kind(
         Delta::Renamed => SplitBlockKind::Rename,
         Delta::Deleted => SplitBlockKind::Delete,
         Delta::Added => {
-            let path = delta.new_file().path().ok_or_else(|| invalid(UNSUPPORTED))?;
+            let path =
+                delta.new_file().path().ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?;
             if index.get_path(path, 0).is_none() {
                 SplitBlockKind::Untracked
             } else {
@@ -552,7 +538,7 @@ fn add_blocks(
         .new_path
         .as_ref()
         .or(change.old_path.as_ref())
-        .ok_or_else(|| invalid(UNSUPPORTED))?;
+        .ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?;
     let path = crate::path_identity::encode(path.as_os_str().as_bytes());
     let old_path = change
         .old_path
@@ -570,7 +556,7 @@ fn add_blocks(
         new_start: 0,
     };
     if kind == SplitBlockKind::Hunk {
-        let patch = patch.ok_or_else(|| invalid(UNSUPPORTED))?;
+        let patch = patch.ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?;
         let old_offsets = line_offsets(&change.before);
         let new_offsets = line_offsets(&change.after);
         for position in 0..patch.num_hunks() {
@@ -591,7 +577,7 @@ fn add_blocks(
             });
         }
         if change.edits.is_empty() {
-            return Err(invalid(UNSUPPORTED));
+            return Err(invalid(copy::UNSUPPORTED_GIT_ENGINE));
         }
     } else {
         let (additions, deletions) = match patch {
@@ -605,8 +591,8 @@ fn add_blocks(
         change.whole = Some(number);
         listing.blocks.push(SplitBlock {
             number,
-            additions: u32::try_from(additions).map_err(|_| invalid(LIMIT))?,
-            deletions: u32::try_from(deletions).map_err(|_| invalid(LIMIT))?,
+            additions: u32::try_from(additions).map_err(|_| invalid(copy::LIMIT))?,
+            deletions: u32::try_from(deletions).map_err(|_| invalid(copy::LIMIT))?,
             ..template
         });
     }
@@ -615,9 +601,9 @@ fn add_blocks(
 
 fn next_number(listing: &SplitBlocks) -> Result<u32> {
     if listing.blocks.len() >= MAX_SPLIT_BLOCKS {
-        return Err(invalid(LIMIT));
+        return Err(invalid(copy::LIMIT));
     }
-    u32::try_from(listing.blocks.len() + 1).map_err(|_| invalid(LIMIT))
+    u32::try_from(listing.blocks.len() + 1).map_err(|_| invalid(copy::LIMIT))
 }
 
 fn line_offsets(content: &[u8]) -> Vec<usize> {
@@ -634,11 +620,15 @@ fn line_offsets(content: &[u8]) -> Vec<usize> {
 }
 
 fn byte_range(offsets: &[usize], start: u32, count: u32) -> Result<Range<usize>> {
-    let first =
-        if count == 0 { start } else { start.checked_sub(1).ok_or_else(|| invalid(UNSUPPORTED))? }
-            as usize;
-    let begin = *offsets.get(first).ok_or_else(|| invalid(UNSUPPORTED))?;
-    let end = *offsets.get(first + count as usize).ok_or_else(|| invalid(UNSUPPORTED))?;
+    let first = if count == 0 {
+        start
+    } else {
+        start.checked_sub(1).ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?
+    } as usize;
+    let begin = *offsets.get(first).ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?;
+    let end = *offsets
+        .get(first + count as usize)
+        .ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?;
     Ok(begin..end)
 }
 
@@ -672,21 +662,25 @@ fn selected_tree(repo: &Repository, snapshot: &Snapshot, selected: &BTreeSet<u32
                         change
                             .before
                             .get(offset..edit.old.start)
-                            .ok_or_else(|| invalid(UNSUPPORTED))?,
+                            .ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?,
                     );
                     content.extend_from_slice(
-                        change.after.get(edit.new.clone()).ok_or_else(|| invalid(UNSUPPORTED))?,
+                        change
+                            .after
+                            .get(edit.new.clone())
+                            .ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?,
                     );
                     offset = edit.old.end;
                 }
             }
             content.extend_from_slice(
-                change.before.get(offset..).ok_or_else(|| invalid(UNSUPPORTED))?,
+                change.before.get(offset..).ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?,
             );
             content
         };
         if change.mode != 0 {
-            let path = change.new_path.as_ref().ok_or_else(|| invalid(UNSUPPORTED))?;
+            let path =
+                change.new_path.as_ref().ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?;
             let oid = repo.blob(&content).map_err(failed)?;
             index
                 .add(&crate::discard::index_entry(
@@ -717,7 +711,7 @@ fn refuse_file_directory(snapshot: &Snapshot, selected: &BTreeSet<u32>) -> Resul
             !holds(removed, selected)
                 && removed.old_path.as_deref().is_some_and(|old| clashes(path, old))
         }) {
-            return Err(invalid(FILE_DIRECTORY));
+            return Err(invalid(copy::FILE_DIRECTORY));
         }
     }
     Ok(())
@@ -775,7 +769,7 @@ fn remaining_tree(
             continue;
         }
         if change.whole.is_none() {
-            let path = change.new_path.as_ref().ok_or_else(|| invalid(INVARIANT))?;
+            let path = change.new_path.as_ref().ok_or_else(|| invalid(copy::INVARIANT))?;
             let Some(current) = index.get_path(path, 0) else {
                 continue;
             };
@@ -917,7 +911,7 @@ fn worktree_tree(
     let mut index = repo.index().map_err(failed)?;
     index.read_tree(base).map_err(failed)?;
     if paths.len() > MAX_CHANGED_PATHS {
-        return Err(invalid(LIMIT));
+        return Err(invalid(copy::LIMIT));
     }
     let mut bytes = 0usize;
     with_filters(repo, GitEnvironmentPolicy::ScrubInherited, FilterUse::Capture, checkpoint, || {
@@ -950,16 +944,21 @@ fn worktree_tree(
                 return Err(invalid(&format!("split changes cannot include a {kind}: {encoded}")));
             }
             if !metadata.is_file() && !metadata.is_symlink() {
-                return Err(invalid(&format!("{UNSUPPORTED}: {encoded}")));
+                return Err(invalid(&format!(
+                    "{UNSUPPORTED}: {encoded}",
+                    UNSUPPORTED = copy::UNSUPPORTED_GIT_ENGINE
+                )));
             }
             bytes = bytes
-                .checked_add(usize::try_from(metadata.len()).map_err(|_| invalid(LIMIT))?)
-                .ok_or_else(|| invalid(LIMIT))?;
+                .checked_add(usize::try_from(metadata.len()).map_err(|_| invalid(copy::LIMIT))?)
+                .ok_or_else(|| invalid(copy::LIMIT))?;
             if bytes > MAX_SPLIT_BYTES {
-                return Err(invalid(LIMIT));
+                return Err(invalid(copy::LIMIT));
             }
             index.add_path(&relative).map_err(|error| invalid(&format!("{encoded}: {error}")))?;
-            let entry = index.get_path(&relative, 0).ok_or_else(|| invalid(UNSUPPORTED))?;
+            let entry = index
+                .get_path(&relative, 0)
+                .ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?;
             if entry.mode == u32::from(FileMode::Commit) {
                 return Err(invalid(&format!(
                     "split changes cannot include a submodule: {encoded}"
@@ -967,7 +966,7 @@ fn worktree_tree(
             }
             let (size, _) = repo.odb().and_then(|odb| odb.read_header(entry.id)).map_err(failed)?;
             if size > MAX_SPLIT_BYTES {
-                return Err(invalid(LIMIT));
+                return Err(invalid(copy::LIMIT));
             }
         }
         index.write_tree_to(repo).map_err(failed)
@@ -993,7 +992,7 @@ fn refuse_partly_staged(
         .deltas()
     {
         let file = delta.new_file();
-        let path = file.path().ok_or_else(|| invalid(UNSUPPORTED))?;
+        let path = file.path().ok_or_else(|| invalid(copy::UNSUPPORTED_GIT_ENGINE))?;
         let working = tree_file(full, path)?;
         let selected = if file.exists() { Some((file.id(), file.mode().into())) } else { None };
         if working != selected {
@@ -1011,12 +1010,12 @@ fn blob_bytes(repo: &Repository, oid: Oid, total: &mut usize) -> Result<Vec<u8>>
         return Ok(Vec::new());
     }
     let (size, kind) = repo.odb().and_then(|odb| odb.read_header(oid)).map_err(failed)?;
-    *total = total.checked_add(size).ok_or_else(|| invalid(LIMIT))?;
+    *total = total.checked_add(size).ok_or_else(|| invalid(copy::LIMIT))?;
     if *total > MAX_SPLIT_BYTES {
-        return Err(invalid(LIMIT));
+        return Err(invalid(copy::LIMIT));
     }
     if kind != git2::ObjectType::Blob {
-        return Err(invalid(UNSUPPORTED));
+        return Err(invalid(copy::UNSUPPORTED_GIT_ENGINE));
     }
     Ok(repo.find_blob(oid).map_err(failed)?.content().to_vec())
 }

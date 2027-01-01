@@ -6,6 +6,7 @@ use std::sync::Arc;
 use git2::{Object, ObjectType, Oid, Reference, Repository};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::git_environment::{optional_config, readable_repo_config};
 use crate::history_topology::{CommitGraphFile, ReplaceMap, Topology};
@@ -28,10 +29,6 @@ const MAX_CANDIDATES: u32 = 27;
 pub const DEFAULT_DIRTY_MARK: &str = "-dirty";
 const MIN_ABBREVIATION: usize = 4;
 const GLOB: WildOptions = WildOptions { path_name: false, fold_case: false };
-const NO_NAMES: &str = "No names found, cannot describe anything.";
-const LONG_WITHOUT_ABBREVIATION: &str = "options '--long' and '--abbrev=0' cannot be used together";
-const DIRTY_WITH_REVISION: &str = "option '--dirty' and commit-ishes cannot be used together";
-const BROKEN_WITH_REVISION: &str = "option '--broken' and commit-ishes cannot be used together";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DescribeSpec {
@@ -131,14 +128,14 @@ pub fn describe(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<DescribeOutcome, Error> {
     if spec.long && spec.abbrev == Some(0) {
-        return Ok(refused(LONG_WITHOUT_ABBREVIATION));
+        return Ok(refused(copy::LONG_WITHOUT_ABBREVIATION));
     }
     if spec.revision.is_some() {
         if spec.dirty.is_some() {
-            return Ok(refused(DIRTY_WITH_REVISION));
+            return Ok(refused(copy::DIRTY_WITH_REVISION));
         }
         if spec.broken.is_some() {
-            return Ok(refused(BROKEN_WITH_REVISION));
+            return Ok(refused(copy::BROKEN_WITH_REVISION));
         }
     }
     let repo = open_repository(repo_path)?;
@@ -288,7 +285,7 @@ pub(crate) fn name_commit(
 ) -> Result<DescribeOutcome, Error> {
     let names = names_by_commit(tags, spec);
     if names.is_empty() && !spec.always {
-        return Ok(refused(NO_NAMES));
+        return Ok(refused(copy::NO_NAMES));
     }
     let length = match spec.abbrev {
         Some(0) => 0,

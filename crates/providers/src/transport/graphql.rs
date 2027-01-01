@@ -1,6 +1,6 @@
 use super::*;
+use text_sources::copy;
 
-const MALFORMED_GRAPHQL_ENVELOPE: &str = "the provider GraphQL response envelope is malformed";
 const GRAPHQL_ERRORS: &str = "the provider returned GraphQL errors for the query";
 const GRAPHQL_ERROR_DIAGNOSTICS_LIMIT: usize = 3;
 const GRAPHQL_ERROR_PATH_SEGMENTS_LIMIT: usize = 5;
@@ -61,9 +61,6 @@ const OPEN_INBOX_STATE_QUALIFIER: &str = "is:open";
 const RECENT_INBOX_STATE_QUALIFIER: &str = "is:closed";
 const OPEN_INBOX_SORT: &str = "created-desc";
 const RECENT_INBOX_SORT: &str = "updated-desc";
-const INVALID_OWNER: &str = "invalid repository owner";
-const INVALID_NAME: &str = "invalid repository name";
-const INVALID_SYNC_CURSOR: &str = "invalid sync cursor";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubSyncRequest {
@@ -155,7 +152,7 @@ fn checked_cursor(cursor: &str) -> Result<String> {
         || !cursor.is_ascii()
         || cursor.chars().any(char::is_control)
     {
-        return Err(invalid(INVALID_SYNC_CURSOR));
+        return Err(invalid(copy::INVALID_SYNC_CURSOR));
     }
     Ok(cursor.to_owned())
 }
@@ -192,10 +189,10 @@ impl GitHubSyncRequest {
     ) -> Result<Self> {
         let max_segment = crate::contract::identity::MAX_LOCATOR_SEGMENT_BYTES;
         if owner.is_empty() || owner.len() > max_segment || owner.chars().any(char::is_control) {
-            return Err(invalid(INVALID_OWNER));
+            return Err(invalid(copy::INVALID_OWNER));
         }
         if name.is_empty() || name.len() > max_segment || name.chars().any(char::is_control) {
-            return Err(invalid(INVALID_NAME));
+            return Err(invalid(copy::INVALID_NAME));
         }
         let cursor = cursor.map(checked_cursor).transpose()?;
         Ok(Self {
@@ -353,12 +350,12 @@ impl GitHubGraphQlRequest {
                 },
             )),
         };
-        encoded.map_err(|_| invalid(REQUEST_NOT_ENCODABLE))
+        encoded.map_err(|_| invalid(copy::REQUEST_NOT_ENCODABLE))
     }
 }
 
 fn to_graphql_int(value: usize) -> Result<i64> {
-    i64::try_from(value).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))
+    i64::try_from(value).map_err(|_| invalid(copy::REQUEST_NOT_ENCODABLE))
 }
 
 const GITHUB_GRAPHQL_REQUESTS_PER_POINT: usize = 100;
@@ -555,7 +552,8 @@ impl ApiClient {
     ) -> Result<(Url, Value, &'static str)> {
         let url = self.github_graphql_url()?;
         let body = Q::build_query(variables);
-        let payload = serde_json::to_value(&body).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
+        let payload =
+            serde_json::to_value(&body).map_err(|_| invalid(copy::REQUEST_NOT_ENCODABLE))?;
         Ok((url, payload, body.operation_name))
     }
 
@@ -696,10 +694,11 @@ pub(super) fn validate_graphql_envelope(
     header_reset: impl FnOnce() -> Result<Option<i64>>,
 ) -> Result<()> {
     if !value.is_object() {
-        return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
+        return Err(invalid(copy::MALFORMED_GRAPHQL_ENVELOPE));
     }
     if let Some(errors) = value.get("errors") {
-        let errors_array = errors.as_array().ok_or_else(|| invalid(MALFORMED_GRAPHQL_ENVELOPE))?;
+        let errors_array =
+            errors.as_array().ok_or_else(|| invalid(copy::MALFORMED_GRAPHQL_ENVELOPE))?;
         if !errors_array.is_empty() {
             if errors_array
                 .iter()
@@ -729,9 +728,9 @@ pub(super) fn validate_graphql_envelope(
             });
         }
     }
-    let data = value.get("data").ok_or_else(|| invalid(MALFORMED_GRAPHQL_ENVELOPE))?;
+    let data = value.get("data").ok_or_else(|| invalid(copy::MALFORMED_GRAPHQL_ENVELOPE))?;
     if !data.is_object() {
-        return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
+        return Err(invalid(copy::MALFORMED_GRAPHQL_ENVELOPE));
     }
     Ok(())
 }

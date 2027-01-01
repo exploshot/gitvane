@@ -3,19 +3,13 @@ use std::path::PathBuf;
 
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
+use text_sources::copy;
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotUsage, SnapshotEvictionReport,
 };
 
-const ACCOUNT_NOT_CACHED: &str = "Pinned snapshot provider account is not present in the cache";
-const REPOSITORY_NOT_CACHED: &str =
-    "Pinned snapshot provider repository is not present in the cache";
 const ACCOUNT_TABLE: &str = "provider_account";
 const REPOSITORY_TABLE: &str = "provider_repository";
-const SHARING_MISSING: &str = "snapshot repository is missing from the sharing count";
-const SNAPSHOT_NOT_CACHED: &str = "pull request snapshot is not cached";
-const SNAPSHOT_ALREADY_EVICTED: &str = "pull request snapshot was already evicted";
-const PLANNED_SNAPSHOT_MISSING: &str = "planned eviction is missing from the footprints";
 
 async fn managed_key(
     store: &store::SqlStore,
@@ -26,14 +20,14 @@ async fn managed_key(
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: ACCOUNT_TABLE,
-            detail: ACCOUNT_NOT_CACHED.to_owned(),
+            detail: copy::ACCOUNT_NOT_CACHED.to_owned(),
         })?;
     let repository = store
         .find_provider_repository(store::RecordId::parse(&manifest.key.provider_repository_id)?)
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: REPOSITORY_TABLE,
-            detail: REPOSITORY_NOT_CACHED.to_owned(),
+            detail: copy::REPOSITORY_NOT_CACHED_GITVANE_CORE.to_owned(),
         })?;
     let origin = providers::transport::origin::InstanceOrigin::parse(&account.origin)?;
     engine_git::ManagedReviewKey::parse_with_port(
@@ -167,7 +161,7 @@ pub fn plan_eviction(
         eviction.snapshots.push(footprint.key.clone());
         let count = sharing
             .get_mut(&footprint.repository)
-            .ok_or_else(|| Error::Validation { reason: SHARING_MISSING.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::SHARING_MISSING.to_owned() })?;
         *count -= 1;
         if *count == 0 {
             if let Some(bytes) = sandbox_bytes.get(&footprint.repository) {
@@ -261,7 +255,7 @@ pub async fn evict_snapshot(
     let target = footprints.iter().find(|footprint| footprint.key == key).ok_or_else(|| {
         Error::RecordNotFound {
             table: store::PULL_REQUEST_SNAPSHOT_TABLE,
-            detail: SNAPSHOT_NOT_CACHED.to_owned(),
+            detail: copy::SNAPSHOT_NOT_CACHED.to_owned(),
         }
     })?;
     if target.pinned {
@@ -288,7 +282,7 @@ pub fn eviction_refusal(number: u64, current: Option<&PullRequestSnapshotManifes
     match current {
         None => Error::RecordNotFound {
             table: store::PULL_REQUEST_SNAPSHOT_TABLE,
-            detail: SNAPSHOT_ALREADY_EVICTED.to_owned(),
+            detail: copy::SNAPSHOT_ALREADY_EVICTED.to_owned(),
         },
         Some(manifest) if manifest.pinned => Error::SnapshotPinned { number },
         Some(_) => Error::SnapshotOpen { number },
@@ -339,9 +333,9 @@ pub async fn apply_eviction(
         SnapshotEviction { remaining_bytes: planned.remaining_bytes, ..Default::default() };
     let mut retained = BTreeSet::new();
     for key in planned.snapshots {
-        let footprint = by_key
-            .get(&key)
-            .ok_or_else(|| Error::Validation { reason: PLANNED_SNAPSHOT_MISSING.to_owned() })?;
+        let footprint = by_key.get(&key).ok_or_else(|| Error::Validation {
+            reason: copy::PLANNED_SNAPSHOT_MISSING.to_owned(),
+        })?;
         match store.evict_pull_request_snapshot(key.clone(), footprint.opened_at).await? {
             store::SnapshotEvictionOutcome::Protected => {
                 applied.remaining_bytes =

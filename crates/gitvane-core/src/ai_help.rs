@@ -27,6 +27,7 @@ use shared_types::{
     CommitNode, DiffFile, DiffFileStatus, DiffLineOrigin, GraphPageRequest, GraphSeedFilter,
 };
 use store::{SavedAiHelpConsent, SqlStore};
+use text_sources::copy;
 use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::blocking::run_blocking;
@@ -37,7 +38,6 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const AI_HELP_BLOCKING_OPERATION: &str = "ai_help";
 const MATERIAL_BOUNDARY_BYTES: usize = 32;
 const PROMPT_SEPARATOR: &str = "\n\n";
-const INVALID_MODEL: &str = "choose a nonempty model for every AI help function";
 const INVALID_DIRECTORY: &str = "AI help repository path must be UTF-8";
 const BYTES_PER_ESTIMATED_TOKEN: usize = 4;
 const BOUNDARY_UNAVAILABLE: &str = "AI help material boundary unavailable";
@@ -46,7 +46,6 @@ const GENERATED_MARKERS: [&str; 2] = ["@generated", "DO NOT EDIT"];
 const GENERATED_MARKER_SCAN_LINES: usize = 5;
 pub(crate) const BINARY_MARKER: [u8; 1] = [0];
 const RENAME_ARROW: &str = " -> ";
-const UNREADABLE_PATH: &str = "its name is not UTF-8";
 const NOTE_MARK: char = '/';
 const LEAVE_OUT_IGNORED: &str = "leave_out_ignored_material";
 const LOCK_FILE_NAMES: [&str; 8] = [
@@ -115,7 +114,7 @@ pub fn everything_left_out(included: &[String]) -> bool {
 
 fn path_omission(reader: &CodeIndexReader, path: &str) -> Result<Option<MaterialOmission>> {
     if is_raw_path_identity(path)? {
-        return Ok(Some(MaterialOmission::Unreadable { detail: UNREADABLE_PATH.to_owned() }));
+        return Ok(Some(MaterialOmission::Unreadable { detail: copy::UNREADABLE_PATH.to_owned() }));
     }
     Ok(reader.is_ignored(path)?.then_some(MaterialOmission::Ignored))
 }
@@ -127,7 +126,7 @@ fn leave_out_ignored_or_unreadable(
 ) -> Result<()> {
     let repository = repository
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: UNREADABLE_PATH.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::UNREADABLE_PATH.to_owned() })?;
     let reader = CodeIndexReader::open(repository)?;
     for candidate in material {
         if candidate.omission.is_some() || is_note_path(&candidate.path) {
@@ -380,7 +379,7 @@ pub async fn set_ai_help_settings(store: Arc<SqlStore>, settings: AiHelpSettings
             .iter()
             .any(|function| settings.models.model_for(*function).trim().is_empty())
     {
-        return Err(Error::Validation { reason: INVALID_MODEL.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_MODEL.to_owned() });
     }
     blocking(move || {
         if !matches!(settings.service, AiHelpService::Off) {

@@ -1,4 +1,5 @@
 use super::*;
+use text_sources::copy;
 
 impl DaemonReadBinding {
     pub(super) fn lease_control(
@@ -140,7 +141,7 @@ impl DaemonReadBinding {
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
         let worktree = gate.admit_worktree(bound.admission())?;
         let runtime =
-            tokio::runtime::Handle::try_current().map_err(|_| refusal(SESSION_REFUSED))?;
+            tokio::runtime::Handle::try_current().map_err(|_| refusal(copy::SESSION_REFUSED))?;
         let owner = worker_owner(&bound.session, &grant_id);
         let mut workers = lock(&bound.session.workers)?;
         launch_checkpoint(&bound, &abort, &stop)?;
@@ -148,10 +149,10 @@ impl DaemonReadBinding {
             return Err(stop.cancelled());
         }
         if workers.active.len() + workers.pending.len() >= MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION {
-            return Err(refusal(WORKER_CAPACITY));
+            return Err(refusal(copy::WORKER_CAPACITY_DAEMON_BINDING));
         }
         if workers.active.contains_key(&key) || workers.pending.contains_key(&key) {
-            return Err(refusal(DUPLICATE_JOB));
+            return Err(refusal(copy::DUPLICATE_JOB));
         }
         workers
             .pending

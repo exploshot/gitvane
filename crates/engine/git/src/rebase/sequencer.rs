@@ -1,6 +1,6 @@
 use super::*;
+use text_sources::copy;
 
-const INVALID_SEQUENCER_DIRECTORY_DETAIL: &str = "the retained sequencer directory is invalid";
 #[cfg(unix)]
 const SEQUENCER_TOKEN_BYTES: usize = SEQUENCER_RANDOM_BYTES * 2;
 #[cfg(unix)]
@@ -447,7 +447,7 @@ pub(crate) fn open_sequencer_repository(
 }
 
 pub(super) fn invalid_sequencer_path() -> Error {
-    Error::Validation { reason: INVALID_SEQUENCER_DIRECTORY_DETAIL.to_string() }
+    Error::Validation { reason: copy::INVALID_SEQUENCER_DIRECTORY_DETAIL.to_string() }
 }
 
 pub(super) fn canonical_repository_path(repository: &Repository) -> Result<PathBuf, Error> {

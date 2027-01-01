@@ -1,3 +1,4 @@
+use crate::copy;
 use clap::Subcommand;
 
 use crate::GlobalArgs;
@@ -20,7 +21,6 @@ const IDENTITY_ABOUT: &str = "Show this device's team-document identity";
 const TRUST_ABOUT: &str = "Trust a device so its signed team changes are accepted";
 const UNTRUST_ABOUT: &str = "Stop accepting signed team changes from a device";
 const LIST_ABOUT: &str = "List trusted devices";
-const SCOPED_ONLY: &str = "device command requires a repository";
 const DEVICE_HELP: &str = "Device identity as 64 hex characters";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -127,7 +127,7 @@ fn run_unscoped(command: DeviceCommand) -> Result<Output, Failure> {
             Output::line(REVERT_COMMAND, &reverted, &reverted.id)
         }
         DeviceCommand::List | DeviceCommand::Trust { .. } | DeviceCommand::Untrust { .. } => {
-            Err(shared_errors::Error::Validation { reason: SCOPED_ONLY.to_owned() }.into())
+            Err(shared_errors::Error::Validation { reason: copy::SCOPED_ONLY.to_owned() }.into())
         }
     }
 }

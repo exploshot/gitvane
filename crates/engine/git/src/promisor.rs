@@ -11,6 +11,7 @@ use git2::{
     RepositoryInitOptions, Tree, TreeWalkMode,
 };
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::credentials::{
@@ -39,11 +40,7 @@ const MAX_WANTED_OBJECTS: usize = 4096;
 const NOT_REQUESTED: &str = "it was not requested, because this operation does not use the network";
 const NOT_SENT: &str = "the remote did not send it";
 const STATE_UNAVAILABLE: &str = "the state of the object request is unavailable";
-const CREDENTIALS_ALREADY_SET: &str = "the credentials for missing objects are already set";
-const UNNAMED_PACK: &str = "a fetched pack has no name";
 const PATH_SEPARATOR: u8 = b'/';
-const DISK_FULL: &str = "the disk is full";
-const CANCELLED: &str = "the request for missing files was cancelled";
 
 pub(crate) struct Demand<'a> {
     pub(crate) source: &'a dyn CredentialSource,
@@ -54,7 +51,7 @@ pub(crate) struct Demand<'a> {
 impl Demand<'_> {
     pub(crate) fn check(&self) -> Result<(), Error> {
         if (self.cancelled)() {
-            return Err(Error::Git { operation: OPERATION, detail: CANCELLED.to_owned() });
+            return Err(Error::Git { operation: OPERATION, detail: copy::CANCELLED_4.to_owned() });
         }
         Ok(())
     }
@@ -71,7 +68,7 @@ pub fn configure_promisor_credentials(
 ) -> Result<(), Error> {
     CREDENTIALS
         .set(credentials)
-        .map_err(|_| Error::Validation { reason: CREDENTIALS_ALREADY_SET.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::CREDENTIALS_ALREADY_SET.to_owned() })
 }
 
 fn failed(error: git2::Error) -> Error {
@@ -529,7 +526,7 @@ impl Promisor {
 }
 
 fn disk_full() -> Error {
-    Error::Validation { reason: DISK_FULL.to_owned() }
+    Error::Validation { reason: copy::DISK_FULL.to_owned() }
 }
 
 fn keep_packs(fetched: &Path, kept: &Path) -> Result<(), Error> {
@@ -541,7 +538,7 @@ fn keep_packs(fetched: &Path, kept: &Path) -> Result<(), Error> {
         }
         let name = pack
             .file_name()
-            .ok_or_else(|| Error::Validation { reason: UNNAMED_PACK.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::UNNAMED_PACK.to_owned() })?;
         let target = kept.join(name);
         let promise = target.with_extension(PROMISOR_EXTENSION);
         if !promise.try_exists().map_err(|error| file_error(&promise, error))? {

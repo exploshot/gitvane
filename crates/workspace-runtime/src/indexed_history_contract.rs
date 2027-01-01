@@ -11,6 +11,7 @@ use shared_types::{
     DependencyOriginOutcome, HistoryIndexStatus, MAX_DEPENDENCY_INSIGHTS,
     MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
+use text_sources::copy;
 
 const ACTIVITY_DAYS_PER_WEEK: usize = 7;
 const ACTIVITY_HOURS_PER_DAY: usize = 24;
@@ -43,8 +44,6 @@ const REF_PREFIX: &str = "refs/";
 const LOCAL_REF_PREFIX: &str = "refs/heads/";
 const REMOTE_REF_PREFIX: &str = "refs/remotes/";
 const TAG_REF_PREFIX: &str = "refs/tags/";
-const INVALID_REQUEST: &str = "indexed history request is invalid";
-const INVALID_RESPONSE: &str = "indexed history response is invalid";
 
 fn file_path(path: &str) -> bool {
     !path.is_empty()
@@ -474,7 +473,7 @@ impl ReadOperation {
                     && !revision.chars().any(char::is_control)
             }
         };
-        if valid { Ok(()) } else { Err(invalid(INVALID_REQUEST)) }
+        if valid { Ok(()) } else { Err(invalid(copy::INVALID_REQUEST)) }
     }
 }
 fn dependency_identity(identity: &shared_types::DependencyIdentity) -> bool {
@@ -506,7 +505,7 @@ impl ReadResult {
     pub fn validate_indexed_history(&self, request: &ReadOperation) -> Result<()> {
         request.validate_indexed_history()?;
         if !self.matches(request) {
-            return Err(invalid(INVALID_RESPONSE));
+            return Err(invalid(copy::INVALID_RESPONSE));
         }
         let valid = match (self, request) {
             (Self::MessageInsights(_), ReadOperation::MessageInsights { .. }) => true,
@@ -735,7 +734,7 @@ impl ReadResult {
             (Self::GraphDateMap(value), ReadOperation::GraphDateMap { snapshot }) => {
                 let layout =
                     store::GraphDateBins::new(value.earliest_timestamp, value.latest_timestamp)
-                        .map_err(|_| invalid(INVALID_RESPONSE))?;
+                        .map_err(|_| invalid(copy::INVALID_RESPONSE))?;
                 value.snapshot == *snapshot
                     && value.bins.len() <= DATE_BIN_COUNT
                     && (value.indexed_count == 0) == value.bins.is_empty()
@@ -1027,6 +1026,6 @@ impl ReadResult {
             ) => true,
             _ => false,
         };
-        if valid { Ok(()) } else { Err(invalid(INVALID_RESPONSE)) }
+        if valid { Ok(()) } else { Err(invalid(copy::INVALID_RESPONSE)) }
     }
 }

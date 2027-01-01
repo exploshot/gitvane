@@ -1,8 +1,7 @@
 use crate::record_seed::SeedStore;
 
 use gitvane_core::repository_provider_links::{
-    ProviderEndpoint, REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK,
-    REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery, ReviewFuture,
+    ProviderEndpoint, REVIEW_TAB_NO_LOCAL_LINK, RepositoryLinkDiscovery, ReviewFuture,
     ReviewTabRepositoryAdmission, link_review_tab_repository_impl, persist_review_tab_link,
     repository_link_discovery,
     resolve_review_tab_repository_impl as resolve_review_tab_repository_core,
@@ -17,6 +16,7 @@ use store::{
     open_app_sql_store,
 };
 use tempfile::TempDir;
+use text_sources::copy;
 
 const HOST: &str = "github.com";
 const FULL_PATH: &str = "exploshot/gitvane";
@@ -316,7 +316,7 @@ async fn manual_selection_of_a_different_repository_writes_no_link() {
         link_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, discovery)
             .await
             .expect_err("mismatched selection refused");
-    assert!(error.to_string().contains(REVIEW_TAB_SELECTED_REMOTE_MISMATCH));
+    assert!(error.to_string().contains(copy::REVIEW_TAB_SELECTED_REMOTE_MISMATCH));
     assert!(
         store
             .find_repository_provider_link_by_provider_repository(provider_id)
@@ -349,7 +349,7 @@ async fn leaves_multiple_matching_clones_for_manual_selection() {
     )
     .await
     .expect_err("ambiguous matching remotes");
-    assert!(error.to_string().contains(REVIEW_TAB_AMBIGUOUS_LOCAL_LINK));
+    assert!(error.to_string().contains(copy::REVIEW_TAB_AMBIGUOUS_LOCAL_LINK));
     assert!(
         store
             .find_repository_provider_link_by_provider_repository(provider_id)

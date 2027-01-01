@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use shared_errors::Error;
 use shared_types::{CommitGraph, CommitNode};
-
-const INVALID_PINNED_SHA: &str = "pinned commit is not an object id";
+use text_sources::copy;
 
 pub fn valid_pinned_sha(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
@@ -12,7 +11,7 @@ pub fn valid_pinned_sha(value: &str) -> bool {
 
 pub fn validate_pinned_sha(pinned_sha: Option<&str>) -> Result<(), Error> {
     if pinned_sha.is_some_and(|sha| !valid_pinned_sha(sha)) {
-        return Err(Error::Validation { reason: INVALID_PINNED_SHA.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_PINNED_SHA.to_owned() });
     }
     Ok(())
 }

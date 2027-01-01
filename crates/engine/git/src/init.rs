@@ -2,9 +2,9 @@ use crate::validation::local_branch_name_is_valid;
 use git2::{ErrorCode, ObjectFormat, Repository, RepositoryInitOptions, RepositoryOpenFlags};
 use shared_errors::{Error, Result};
 use std::path::{Path, PathBuf};
+use text_sources::copy;
 
 pub const INIT_OPERATION: &str = "init_repository";
-const INVALID_BRANCH: &str = "initial branch must be a valid local branch name";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryObjectFormat {
@@ -34,7 +34,7 @@ pub fn init_repository(path: &Path, options: &InitRepositoryOptions) -> Result<P
     );
     if let Some(branch) = &options.initial_branch {
         if !local_branch_name_is_valid(branch).map_err(init_error)? {
-            return Err(Error::Validation { reason: INVALID_BRANCH.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_BRANCH_3.to_owned() });
         }
         init.initial_head(branch).map_err(init_error)?;
     }

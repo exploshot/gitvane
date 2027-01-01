@@ -1,17 +1,17 @@
 use std::path::Path;
 
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::repository_scope::repository_identity_from_directory;
 
 const CLONE_IDENTITY_OPERATION: &str = "clone_identity";
-const CLONE_ROOT_NOT_UTF8: &str = "repository path is not UTF-8";
 const IDENTITY_SEPARATOR: char = '|';
 
 pub fn clone_identity(root: &Path) -> Result<Option<String>> {
     let path = root
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: CLONE_ROOT_NOT_UTF8.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
     let metadata = engine_git::repository_metadata(path)?;
     let Some(created) = created_at(metadata.gitdir())? else { return Ok(None) };
     let root = repository_identity_from_directory(root)?;

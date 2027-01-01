@@ -12,6 +12,7 @@ use git2::{DiffFormat, DiffOptions, ErrorCode, Index, Oid, Repository};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{StashEntry, StashListing};
+use text_sources::copy;
 
 use crate::repository::{git_err, open_repository};
 
@@ -27,7 +28,6 @@ const SHOW_STAT_KEY: &str = "stash.showStat";
 const SHOW_PATCH_KEY: &str = "stash.showPatch";
 const SHOW_UNTRACKED_KEY: &str = "stash.showIncludeUntracked";
 const PATCH_LINE_ORIGINS: [char; 3] = ['+', '-', ' '];
-const MISSING_BASE_FOR_UNTRACKED: &str = "untracked stash display requires a base commit";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StashShowConfig {
@@ -64,7 +64,7 @@ pub fn stash_show_patch(
     let diff = match untracked_sha {
         Some(untracked_sha) => {
             let old_sha = old_sha.ok_or_else(|| Error::Validation {
-                reason: MISSING_BASE_FOR_UNTRACKED.to_owned(),
+                reason: copy::MISSING_BASE_FOR_UNTRACKED.to_owned(),
             })?;
             let old_tree = crate::diff::resolve_tree(&repository, old_sha)?;
             let new_tree = crate::diff::resolve_tree(&repository, new_sha)?;

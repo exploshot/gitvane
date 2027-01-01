@@ -5,6 +5,7 @@ use git2::{
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use std::path::Path;
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::conflict_leftovers::marker_lines;
@@ -18,12 +19,6 @@ use crate::worktree_update::read_stat;
 const OPENING_MARKER: &[u8] = b"<";
 const OPERATION: &str = "stack_restack_structural";
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const NO_WORKTREE: &str = "structural conflicts need a worktree";
-const NON_UTF8_PATH: &str = "structural conflict path is not valid UTF-8";
-const STRUCTURAL_FILE_TOO_LARGE: &str = "structural result exceeds index entry size";
-const STRUCTURAL_INDEX_INCOMPLETE: &str = "structural result left unresolved index entries";
-const STRUCTURAL_ENTITY_ANALYSIS_FAILED: &str =
-    "structural result could not be inspected for dropped entities";
 const ENTITY_NAME_SEPARATOR: &str = "::";
 const MAX_STRUCTURAL_RESULT_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_STRUCTURAL_STEP_BYTES: usize = 32 * 1024 * 1024;
@@ -54,8 +49,9 @@ pub(crate) fn record_stop_files(
     if !index.has_conflicts() {
         return Ok(());
     }
-    let workdir =
-        repository.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
+    let workdir = repository
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: copy::NO_WORKTREE.to_owned() })?;
     let mut written =
         Index::new_ext(repository.object_format()).map_err(|error| git_err(OPERATION, error))?;
     for entry in index.iter().filter(|entry| entry.flags & INDEX_STAGE_MASK == 0) {
@@ -169,8 +165,9 @@ fn resolve_merge_conflicts_with_checkout(
     checkout.force().disable_pathspec_match(true);
     for (path, mut entry, bytes) in resolutions {
         entry.id = repository.blob(&bytes).map_err(|error| git_err(OPERATION, error))?;
-        entry.file_size = u32::try_from(bytes.len())
-            .map_err(|_| Error::Validation { reason: STRUCTURAL_FILE_TOO_LARGE.to_string() })?;
+        entry.file_size = u32::try_from(bytes.len()).map_err(|_| Error::Validation {
+            reason: copy::STRUCTURAL_FILE_TOO_LARGE.to_string(),
+        })?;
         entry.flags &= !INDEX_STAGE_MASK;
         checkout.path(path.as_str()).map_err(|error| git_err(OPERATION, error))?;
         entries.push(entry);
@@ -202,8 +199,9 @@ fn record_written_times(
     paths: &[String],
     entries: &mut [IndexEntry],
 ) -> Result<()> {
-    let workdir =
-        repository.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
+    let workdir = repository
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: copy::NO_WORKTREE.to_owned() })?;
     for (path, entry) in paths.iter().zip(entries) {
         let file = workdir.join(path);
         let metadata = std::fs::symlink_metadata(&file).map_err(|error| Error::Repo {
@@ -271,10 +269,9 @@ fn entity_text<'a>(
     let Some(region) = index.entity(key, base)? else {
         return Ok(None);
     };
-    source
-        .get(region.byte_span().range())
-        .map(Some)
-        .ok_or_else(|| Error::Validation { reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string() })
+    source.get(region.byte_span().range()).map(Some).ok_or_else(|| Error::Validation {
+        reason: copy::STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
+    })
 }
 
 pub fn inspect_dropped_entities(
@@ -322,7 +319,9 @@ pub(crate) fn inspect_dropped_entities_with_absence<F: Fn() -> bool>(
         cancelled,
     )?
     else {
-        return Err(Error::Validation { reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string() });
+        return Err(Error::Validation {
+            reason: copy::STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
+        });
     };
     let StructuralParseOutcome::Parsed(result) = parse_structural_triplet_with_cancel(
         path,
@@ -332,7 +331,9 @@ pub(crate) fn inspect_dropped_entities_with_absence<F: Fn() -> bool>(
         cancelled,
     )?
     else {
-        return Err(Error::Validation { reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string() });
+        return Err(Error::Validation {
+            reason: copy::STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
+        });
     };
     let originals = index_triplet(path, &original)?;
     let results = index_triplet(path, &result)?;
@@ -343,7 +344,7 @@ pub(crate) fn inspect_dropped_entities_with_absence<F: Fn() -> bool>(
         };
         let Some(upstream_text) = ours.get(region.byte_span().range()) else {
             return Err(Error::Validation {
-                reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
+                reason: copy::STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
             });
         };
         let base_text = match base {
@@ -359,7 +360,7 @@ pub(crate) fn inspect_dropped_entities_with_absence<F: Fn() -> bool>(
         }
         let dropped_text = std::str::from_utf8(upstream_text)
             .map_err(|_| Error::Validation {
-                reason: STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
+                reason: copy::STRUCTURAL_ENTITY_ANALYSIS_FAILED.to_string(),
             })?
             .to_string();
         let qualified_name = key
@@ -435,7 +436,7 @@ pub(crate) fn attempt(
             StructuralResolution::Resolved(bytes) => {
                 if bytes.len() > MAX_STRUCTURAL_RESULT_BYTES {
                     return Err(Error::Validation {
-                        reason: STRUCTURAL_FILE_TOO_LARGE.to_string(),
+                        reason: copy::STRUCTURAL_FILE_TOO_LARGE.to_string(),
                     });
                 }
                 dropped.extend(inspect_dropped_entities(
@@ -456,19 +457,20 @@ pub(crate) fn attempt(
     replacements.sort_by(|left, right| left.0.cmp(&right.0));
     for (path, mut entry, bytes) in replacements {
         entry.id = repository.blob(&bytes).map_err(|error| git_err(OPERATION, error))?;
-        entry.file_size = u32::try_from(bytes.len())
-            .map_err(|_| Error::Validation { reason: STRUCTURAL_FILE_TOO_LARGE.to_string() })?;
+        entry.file_size = u32::try_from(bytes.len()).map_err(|_| Error::Validation {
+            reason: copy::STRUCTURAL_FILE_TOO_LARGE.to_string(),
+        })?;
         entry.flags &= !INDEX_STAGE_MASK;
         index
             .conflict_remove(std::path::Path::new(
                 std::str::from_utf8(&path)
-                    .map_err(|_| Error::Validation { reason: NON_UTF8_PATH.to_string() })?,
+                    .map_err(|_| Error::Validation { reason: copy::NON_UTF8_PATH_4.to_string() })?,
             ))
             .map_err(|error| git_err(OPERATION, error))?;
         index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
     }
     if index.has_conflicts() {
-        return Err(Error::Validation { reason: STRUCTURAL_INDEX_INCOMPLETE.to_string() });
+        return Err(Error::Validation { reason: copy::STRUCTURAL_INDEX_INCOMPLETE.to_string() });
     }
     let tree = index.write_tree_to(repository).map_err(|error| git_err(OPERATION, error))?;
     Ok(Some(StructuralReplayOutcome { tree, dropped_entities: dropped }))

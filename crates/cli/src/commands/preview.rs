@@ -64,8 +64,6 @@ const BACKEND_HELP: &str = "Test backend the page calls: https, or http on local
 const BACKEND_ENV_HELP: &str = "Variable that hands the test backend to the start command";
 const CONFIG_EXPORT: &str = "preview.export";
 const EXPORT_ABOUT: &str = "Export review preview configuration into this repository";
-const INVALID_PR: &str =
-    "a preview needs the id of a pull request from a connected account, see `gv pr list`";
 const DEPLOYED: &str = "preview.deployed";
 const DEPLOYED_ABOUT: &str = "Show the address the provider deployed for a pull request";
 const IDENTITY: &str = "preview.identity";
@@ -88,13 +86,10 @@ const SETUP_SAVE_HELP: &str =
 const INVALID_IMAGE_DOCKERFILE: &str = "write the image and its Dockerfile as IMAGE=PATH";
 const NOT_SET: &str = "-";
 const INVALID_COMMAND_LINE: &str = "the command is empty, too long or has an open quote";
-const INVALID_ROUTE: &str = "invalid preview route";
 const IMAGES: &str = "preview.images";
 const IMAGES_ABOUT: &str = "Show, approve and download the images of the compose services";
 const APPROVE_IMAGES_HELP: &str =
     "Allow the listed images and registry hosts, named by the digest shown with them";
-const INVALID_UNAVAILABLE_CAUSE: &str = "preview unavailable cause must be a string";
-const INVALID_IDENTITY: &str = "identity must be a PreviewIdentity JSON object";
 const INVALID_LAYERS: &str = "layers must be a PreviewProposalLayer JSON array";
 const INVALID_CONTEXT: &str = "context must be a ResolutionContext JSON object";
 const INVALID_AUTHORIZATION: &str = "authorization must be a PreviewLocalAuthorization JSON object";
@@ -103,8 +98,6 @@ const MACOS_BUNDLE_RESOURCES: &str = "../Resources";
 const LINUX_BUNDLE_RESOURCES: &str = "../lib/GitVane";
 const RUNNING_EVENT: &str = "running";
 const LOG_EVENT: &str = "log";
-const SESSION_ID_MISSING: &str = "preview VM session id is unavailable";
-const LOG_POSITION_UNAVAILABLE: &str = "preview log position is unavailable";
 const PREVIEW_STREAM_INTERVAL: Duration = Duration::from_secs(1);
 const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -163,15 +156,15 @@ struct LogEvent<'a> {
 
 pub fn new_preview_log_bytes(session: &PreviewSession, seen: u64) -> Result<(&[u8], u64), Error> {
     let start = usize::try_from(seen.saturating_sub(session.dropped_log_bytes))
-        .map_err(|_| Error::Ipc { detail: LOG_POSITION_UNAVAILABLE.to_owned() })?
+        .map_err(|_| Error::Ipc { detail: copy::LOG_POSITION_UNAVAILABLE.to_owned() })?
         .min(session.logs.len());
     let next = session
         .dropped_log_bytes
         .checked_add(
             u64::try_from(session.logs.len())
-                .map_err(|_| Error::Ipc { detail: LOG_POSITION_UNAVAILABLE.to_owned() })?,
+                .map_err(|_| Error::Ipc { detail: copy::LOG_POSITION_UNAVAILABLE.to_owned() })?,
         )
-        .ok_or_else(|| Error::Ipc { detail: LOG_POSITION_UNAVAILABLE.to_owned() })?;
+        .ok_or_else(|| Error::Ipc { detail: copy::LOG_POSITION_UNAVAILABLE.to_owned() })?;
     Ok((&session.logs[start..], next))
 }
 
@@ -222,7 +215,7 @@ pub async fn run_foreground_start(
     global: &GlobalArgs,
     mut emit: impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
-    let identity: PreviewIdentity = parse(identity_text, INVALID_IDENTITY)?;
+    let identity: PreviewIdentity = parse(identity_text, copy::INVALID_IDENTITY)?;
     let repository_path = match location_or_unavailable(
         selected_repository(global, &identity),
         START,
@@ -275,7 +268,7 @@ pub async fn run_foreground_start(
         Some(session_id) => session_id,
         None => {
             service.stop(identity, session.generation)?;
-            return Err(Error::Ipc { detail: SESSION_ID_MISSING.to_owned() }.into());
+            return Err(Error::Ipc { detail: copy::SESSION_ID_MISSING.to_owned() }.into());
         }
     };
     let generation = session.generation;
@@ -557,7 +550,9 @@ fn selected_repository(
     global: &GlobalArgs,
     identity: &PreviewIdentity,
 ) -> Result<Option<String>, Failure> {
-    identity.validate().map_err(|_| Error::Validation { reason: INVALID_IDENTITY.to_owned() })?;
+    identity
+        .validate()
+        .map_err(|_| Error::Validation { reason: copy::INVALID_IDENTITY.to_owned() })?;
     let Some((path, common)) = repository_location(global)? else {
         return Ok(None);
     };
@@ -596,7 +591,7 @@ fn repository_location(global: &GlobalArgs) -> Result<Option<(String, PathBuf)>,
     let path = path.canonicalize().map_err(|error| Error::Ipc { detail: error.to_string() })?;
     let path = path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: INVALID_IDENTITY.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::INVALID_IDENTITY.to_owned() })?
         .to_owned();
     let identity = repository_identity_from_directory(Path::new(&path))?;
     let scope = RepositoryScope::default();
@@ -716,7 +711,7 @@ fn unavailable<T: serde::Serialize>(
         &copy::preview_unavailable_line(
             crate::reply::to_value(&reason)?
                 .as_str()
-                .ok_or_else(|| Error::Ipc { detail: INVALID_UNAVAILABLE_CAUSE.to_owned() })?,
+                .ok_or_else(|| Error::Ipc { detail: copy::INVALID_UNAVAILABLE_CAUSE.to_owned() })?,
         ),
     )?
     .with_exit_class(ErrorClass::Unavailable))
@@ -757,8 +752,8 @@ async fn pull_request_preview(
     let directory = crate::data_dir::app_data_dir()?;
     let sql = Arc::new(store::open_peer_sql_store(&directory)?);
     let service = local_service(&sql, &directory)?.with_repository_scope(scoped_repository(path)?);
-    let id =
-        RecordId::parse(pr).map_err(|_| Error::Validation { reason: INVALID_PR.to_owned() })?;
+    let id = RecordId::parse(pr)
+        .map_err(|_| Error::Validation { reason: copy::INVALID_PR.to_owned() })?;
     let Some(record) = sql.find_pull_request(id).await? else {
         return Ok((Err(PreviewUnavailable::PullRequest), None));
     };
@@ -1122,7 +1117,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             return unavailable_for(CONFIG_EXPORT, PreviewUnavailable::Configuration);
         }
     };
-    let identity: PreviewIdentity = parse(identity_text, INVALID_IDENTITY)?;
+    let identity: PreviewIdentity = parse(identity_text, copy::INVALID_IDENTITY)?;
     let repository_path = match location_or_unavailable(
         selected_repository(global, &identity),
         name,
@@ -2001,7 +1996,7 @@ async fn run_route(
     other: Option<&str>,
 ) -> Result<Output, Failure> {
     validate_preview_route(path)
-        .map_err(|_| Error::Validation { reason: INVALID_ROUTE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::INVALID_ROUTE.to_owned() })?;
     let session_ids = match other {
         Some(other) => vec![session_id, other],
         None => vec![session_id],
@@ -2090,7 +2085,7 @@ async fn run_stop_pair(
                 unavailable |= output.exit_code() != crate::reply::EXIT_SUCCESS;
                 causes.extend(output.warning().map(str::to_owned));
                 serde_json::from_value(output.result)
-                    .map_err(|_| Error::Ipc { detail: SESSION_ID_MISSING.to_owned() })?
+                    .map_err(|_| Error::Ipc { detail: copy::SESSION_ID_MISSING.to_owned() })?
             }
             Err(error) => {
                 unavailable = true;

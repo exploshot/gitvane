@@ -7,6 +7,7 @@ use shared_types::WorkingFileRead;
 use shared_types::provider::ProviderKind;
 use shared_types::repository_insights::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
 use shared_types::repository_insights::{OwnershipGapDirectory, OwnershipGapFile, OwnershipGaps};
+use text_sources::copy;
 
 use crate::file_hotspots::{FileHotspot, FileHotspots};
 
@@ -26,9 +27,6 @@ const UNAVAILABLE_CODEOWNERS: &str = "CODEOWNERS cannot be read";
 const CODEOWNERS_TOO_LARGE: &str = "CODEOWNERS exceeds the analysis limit";
 const CODEOWNERS_RULE_LIMIT: &str = "CODEOWNERS has too many rules";
 const CODEOWNERS_PATTERN_LIMIT: &str = "CODEOWNERS pattern has too many globstars";
-const OWNER_GAP_COUNT_OVERFLOW: &str = "ownership gap directory count overflowed";
-const OWNER_GAP_CACHE_KEY_INVALID: &str = "ownership gap cache key cannot be encoded";
-const INVALID_HOTSPOT_PATH: &str = "hotspot file path is invalid";
 const GITHUB_USERNAME_MAX_LENGTH: usize = 39;
 const GITHUB_MANAGED_USER_SEPARATOR: char = '_';
 const GITHUB_SHORTCODE_LENGTH: std::ops::RangeInclusive<usize> = 3..=8;
@@ -396,7 +394,8 @@ fn cache_key(
         digest.update(source.path.as_bytes());
         digest.update(source.content.as_bytes());
     }
-    digest.update(serde_json::to_vec(files).map_err(|_| invalid(OWNER_GAP_CACHE_KEY_INVALID))?);
+    digest
+        .update(serde_json::to_vec(files).map_err(|_| invalid(copy::OWNER_GAP_CACHE_KEY_INVALID))?);
     let mut key = vec![CACHE_KEY_VERSION];
     key.extend_from_slice(&digest.finalize());
     Ok(key)
@@ -420,7 +419,7 @@ fn compute(
             .split(DIRECTORY_SEPARATOR)
             .any(|part| part.is_empty() || part == "." || part == "..")
         {
-            return Err(invalid(INVALID_HOTSPOT_PATH));
+            return Err(invalid(copy::INVALID_HOTSPOT_PATH));
         }
         if codeowners.as_ref().is_some_and(|rules| rules.covers(&file.path)) {
             continue;
@@ -428,7 +427,7 @@ fn compute(
         for (index, _) in file.path.match_indices(DIRECTORY_SEPARATOR) {
             let directory = file.path[..=index].to_owned();
             let count = directories.entry(directory).or_default();
-            *count = count.checked_add(1).ok_or_else(|| invalid(OWNER_GAP_COUNT_OVERFLOW))?;
+            *count = count.checked_add(1).ok_or_else(|| invalid(copy::OWNER_GAP_COUNT_OVERFLOW))?;
         }
         uncovered.push(OwnershipGapFile {
             path: file.path.clone(),

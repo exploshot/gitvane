@@ -6,11 +6,11 @@ use shared_types::{
     DeleteRemoteBranchRequest, DiffTarget, FetchRequest, MissingContents, PullRequest, PushRequest,
     SubmoduleAddRequest, SubtreeAddRequest, SubtreePullRequest, SubtreePushRequest,
 };
+use text_sources::copy;
 
 const MAX_NAME_BYTES: usize = 255;
 const MAX_REFSPEC_BYTES: usize = 1024;
 const MAX_REFSPECS: usize = 256;
-const INVALID_REQUEST: &str = "repository transport request exceeds its text or refspec bounds";
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", content = "parameters", rename_all = "camelCase", deny_unknown_fields)]
@@ -142,7 +142,7 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
         }
     };
     if !valid {
-        return Err(Error::Validation { reason: INVALID_REQUEST.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_REQUEST_3.to_owned() });
     }
     Ok(())
 }

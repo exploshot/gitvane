@@ -10,6 +10,7 @@ path = "src/lib.rs"
 test = false
 
 [dependencies]
+text-sources = { workspace = true }
 futures-util = { workspace = true }
 jj-lib = { workspace = true }
 pollster = { workspace = true }

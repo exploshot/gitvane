@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::{
     pr_query::{PrQuery, PrQueryState},
@@ -16,12 +17,6 @@ pub const MAX_CONDITIONAL_REQUEST_KEY_BYTES: usize = 2_048;
 pub const MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES: usize = 1_024;
 pub const MAX_CONDITIONAL_VALIDATOR_BYTES: usize = 256;
 pub const MAX_CONDITIONAL_VALIDATORS: usize = 64;
-
-const INVALID_ACCOUNT_SCOPE: &str = "conditional validator account scope is invalid";
-const INVALID_REQUEST_KEY: &str = "conditional validator request key is invalid";
-const INVALID_ETAG: &str = "conditional validator etag is invalid";
-const INVALID_LAST_MODIFIED: &str = "conditional validator last-modified is invalid";
-const MISSING_VALIDATOR: &str = "conditional validator record carries no validator";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -274,27 +269,27 @@ impl TryFrom<WireConditionalValidatorRecord> for ConditionalValidatorRecord {
 
     fn try_from(wire: WireConditionalValidatorRecord) -> Result<Self> {
         if !printable_ascii(&wire.account_scope, MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES) {
-            return Err(invalid(INVALID_ACCOUNT_SCOPE));
+            return Err(invalid(copy::INVALID_ACCOUNT_SCOPE));
         }
         if !visible_ascii(&wire.request_key, MAX_CONDITIONAL_REQUEST_KEY_BYTES) {
-            return Err(invalid(INVALID_REQUEST_KEY));
+            return Err(invalid(copy::INVALID_REQUEST_KEY_SHARED_TYPES));
         }
         if wire.etag.is_none() && wire.last_modified.is_none() {
-            return Err(invalid(MISSING_VALIDATOR));
+            return Err(invalid(copy::MISSING_VALIDATOR));
         }
         if wire
             .etag
             .as_deref()
             .is_some_and(|etag| !visible_ascii(etag, MAX_CONDITIONAL_VALIDATOR_BYTES))
         {
-            return Err(invalid(INVALID_ETAG));
+            return Err(invalid(copy::INVALID_ETAG));
         }
         if wire
             .last_modified
             .as_deref()
             .is_some_and(|value| !printable_ascii(value, MAX_CONDITIONAL_VALIDATOR_BYTES))
         {
-            return Err(invalid(INVALID_LAST_MODIFIED));
+            return Err(invalid(copy::INVALID_LAST_MODIFIED));
         }
         Ok(Self {
             account_scope: wire.account_scope,

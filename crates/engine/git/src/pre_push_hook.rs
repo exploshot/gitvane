@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::PushWarning;
+use text_sources::copy;
 
 use crate::{
     command_failure::{bounded_failure_detail, printable},
@@ -11,7 +12,6 @@ use crate::{
 
 const LFS_CALLS: [&str; 2] = ["git lfs", "git-lfs"];
 const HOOK_NAME: &str = "pre-push";
-const NOTHING_TO_PUSH: &str = "the push names neither a local nor a remote object";
 const HOOK_DETAIL_CHARS: usize = 2048;
 const DELETE_REF: &str = "(delete)";
 const ABSENT_OBJECT_DIGIT: &str = "0";
@@ -44,7 +44,7 @@ pub(crate) fn run(
         };
         let object_name = local_oid
             .or(remote_oid)
-            .ok_or_else(|| Error::Validation { reason: NOTHING_TO_PUSH.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::NOTHING_TO_PUSH.to_owned() })?;
         let absent_oid = ABSENT_OBJECT_DIGIT.repeat(object_name.to_string().len());
         let source_oid = match local_oid {
             Some(oid) => oid.to_string(),

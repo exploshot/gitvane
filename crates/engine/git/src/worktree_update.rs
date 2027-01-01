@@ -11,6 +11,7 @@ use git2::{
     Repository, Tree,
 };
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::checkout::CHECKOUT_REFUSED;
@@ -33,7 +34,6 @@ const OPERATION: &str = "worktree_update";
 const ATTRIBUTES_FILE: &str = ".gitattributes";
 const GIT_ENTRY: &str = ".git";
 const IGNORE_CASE_KEY: &str = "core.ignoreCase";
-const NO_WORKTREE: &str = "the checkout has no working directory";
 const STAGED: &str = "the path is staged differently";
 const EDITED: &str = "the path has changes that are not staged";
 const UNTRACKED: &str = "an untracked path is in the way";
@@ -469,7 +469,7 @@ pub(crate) fn is_gitlink(version: Option<Version>) -> bool {
 }
 
 fn worktree(repo: &Repository) -> Result<&Path, Error> {
-    repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })
+    repo.workdir().ok_or_else(|| Error::Validation { reason: copy::NO_WORKTREE_3.to_owned() })
 }
 
 pub(crate) fn changes(diff: &Diff<'_>) -> Result<Changes, Error> {

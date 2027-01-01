@@ -1,5 +1,6 @@
 use shared_errors::{Error, Result};
 use shared_types::pull_request_inbox::ConditionalValidatorRecord;
+use text_sources::copy;
 
 use crate::contract::inbox::InboxSignal;
 use crate::github::GithubAdapter;
@@ -10,7 +11,6 @@ const PARTICIPATING_PARAMETER: &str = "participating";
 const PARTICIPATING_ONLY: &str = "true";
 const PER_PAGE_PARAMETER: &str = "per_page";
 const SIGNAL_PAGE_SIZE: &str = "1";
-const MALFORMED_NOTIFICATIONS: &str = "the provider notifications response is not a list";
 
 impl GithubAdapter {
     // Participating notifications as a cheap conditional signal.
@@ -27,7 +27,9 @@ impl GithubAdapter {
             }),
             ConditionalOutcome::Modified { value, poll_interval, validator, .. } => {
                 if !value.is_array() {
-                    return Err(Error::Validation { reason: MALFORMED_NOTIFICATIONS.to_owned() });
+                    return Err(Error::Validation {
+                        reason: copy::MALFORMED_NOTIFICATIONS.to_owned(),
+                    });
                 }
                 self.force_inbox_probes().await;
                 Ok(InboxSignalPoll {

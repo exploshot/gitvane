@@ -5,6 +5,7 @@ use std::time::Duration;
 use iroh::endpoint::{Connection, VarInt};
 use shared_errors::{Error, Result};
 use team_docs::{DeviceId, PRESENCE_FRAME_BYTES, PresenceExchange};
+use text_sources::copy;
 use tokio::time::{Instant, sleep};
 
 const FRAME_WINDOW: Duration = Duration::from_secs(1);
@@ -18,7 +19,6 @@ const CLOSE_FLOODING: u32 = 2;
 const REASON_LEFT: &[u8] = b"left";
 const REASON_REFUSED: &[u8] = b"not here";
 const REASON_FLOODING: &[u8] = b"too many frames";
-const LINKS_LOCK_POISONED: &str = "presence link lock poisoned";
 const FRAME_REFUSED: &str = "a presence frame was refused";
 const FRAME_NOT_SENT: &str = "a presence frame was not sent";
 const MEMBER_FLOODING: &str = "a member sent too many presence frames";
@@ -76,7 +76,9 @@ impl PresenceLinks {
     }
 
     fn held(&self) -> Result<MutexGuard<'_, HashMap<DeviceId, Link>>> {
-        self.held.lock().map_err(|_| Error::Validation { reason: LINKS_LOCK_POISONED.to_owned() })
+        self.held
+            .lock()
+            .map_err(|_| Error::Validation { reason: copy::LINKS_LOCK_POISONED.to_owned() })
     }
 
     pub fn linked(&self) -> Result<HashSet<DeviceId>> {

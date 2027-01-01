@@ -31,13 +31,10 @@ const LOG_COMMAND: &str = "submodule.log";
 const CHECKOUT_COMMAND: &str = "submodule.checkout";
 const REMOVE_COMMAND: &str = "submodule.remove";
 const CHECKED_OUT_FIELD: &str = "checkedOut";
-const LISTING_TRUNCATED: &str = "the submodule list is cut off; update them by path";
 const UPDATE_PATH_HELP: &str = "Submodule path; every submodule without it";
 const UPDATE_INIT_HELP: &str = "Initialize before updating";
 const INIT_ARGUMENT: &str = "init";
 const UPDATE_TARGET_GROUP: &str = "submodule_update_target";
-const HEAD_UNAVAILABLE: &str = "submodule has no checked-out head";
-const TOKEN_MCP_UNSUPPORTED: &str = "token flags are unavailable for MCP submodule updates";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -249,7 +246,7 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
                 .await?;
             expect_read!(&inspected, SubmoduleInspection(inspection), LOG_COMMAND);
             let Some(head) = inspection.checkout.head_oid() else {
-                return Err(Error::Validation { reason: HEAD_UNAVAILABLE.to_owned() }.into());
+                return Err(Error::Validation { reason: copy::HEAD_UNAVAILABLE.to_owned() }.into());
             };
             let operation =
                 ReadOperation::SubmoduleHistory { submodule_path, head: head.to_owned(), limit };
@@ -307,7 +304,7 @@ async fn list(
 async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result<Output, Failure> {
     let SubmoduleUpdateArgs { path, init, token } = args;
     if mcp && token.selected() {
-        return Err(Error::Validation { reason: TOKEN_MCP_UNSUPPORTED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::TOKEN_MCP_UNSUPPORTED.to_owned() }.into());
     }
     if let Some(path) = path {
         let submodule_path = target.subproject_path_argument(&path)?;
@@ -349,7 +346,7 @@ async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result
     }
     let listing = addressed_listing(target, UPDATE_COMMAND).await?;
     if listing.truncation.is_some() {
-        return Err(Error::Validation { reason: LISTING_TRUNCATED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::LISTING_TRUNCATED.to_owned() }.into());
     }
     let mut data = Vec::new();
     let mut human = String::new();

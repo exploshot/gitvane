@@ -6,6 +6,7 @@ use store::SqlStore;
 use team_docs::{
     CommentMeta, ReviewThread, ReviewThreadComment, ReviewThreadDocument, ThreadAnchor, Threads,
 };
+use text_sources::copy;
 
 use crate::branch_review::{ReviewScope, load_scoped, persist_scoped};
 use crate::local_review_quality::thread;
@@ -14,7 +15,6 @@ use crate::local_review_threads::{keep_own_at, preferred_anchor};
 const PERSON_AUTHOR: &str = "person";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
 const MIGRATION_OPERATION: &str = "migrate_local_pull_request_manifest";
-const REVIEW_MISSING: &str = "local pull request was not found";
 
 pub(crate) struct ImportedThreads {
     pub record: engine_git::LocalPullRequest,
@@ -66,7 +66,7 @@ pub(crate) fn import(
         engine_git::OpenLocalPullRequestOutcome::Missing => {
             return Err(Error::RecordNotFound {
                 table: REVIEW_REF_TABLE,
-                detail: REVIEW_MISSING.to_owned(),
+                detail: copy::REVIEW_MISSING_WORKSPACE_RUNTIME.to_owned(),
             });
         }
         engine_git::OpenLocalPullRequestOutcome::Refused(reason) => {

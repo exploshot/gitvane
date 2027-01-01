@@ -63,12 +63,7 @@ const WAITING_COMMAND: &str = "agent.tool.waiting";
 const ANSWER_COMMAND: &str = "agent.tool.answer";
 const NOTHING_WAITS: &str =
     "no tool call waits on a run host; the app answers calls of its own runs";
-const ANSWER_NEEDS_TERMINAL: &str =
-    "agents cannot answer their own calls; answering a tool call needs a terminal";
 const MAX_HUMAN_ARGUMENT_CHARS: usize = 2000;
-const TOOL_LIST_INVALID: &str = "tool list must be a JSON array of known tools";
-const TOOL_LIST_TOO_LARGE: &str = "tool list exceeds the input size limit";
-const TOOL_RESULT_TOO_LARGE: &str = "tool result exceeds the output size limit";
 const MAX_TOOL_LIST_INPUT_BYTES: usize = 1024;
 const MAX_TOOL_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HUMAN_ROWS: usize = 100;
@@ -290,7 +285,7 @@ pub async fn run_with_service(
             output(WAITING_COMMAND, &calls, text)
         }
         ToolCommand::Answer { call_id, decision } => {
-            history::require_terminal(ANSWER_NEEDS_TERMINAL)?;
+            history::require_terminal(copy::ANSWER_NEEDS_TERMINAL)?;
             let held = waiting_calls(repository_path)
                 .await?
                 .into_iter()
@@ -318,12 +313,14 @@ async fn allowed_once(call: &WaitingToolCall) -> Result<bool, Error> {
 
 fn parse_tools(value: &str) -> Result<Vec<GitVaneTool>, Failure> {
     if value.len() > MAX_TOOL_LIST_INPUT_BYTES {
-        return Err(Error::Validation { reason: TOOL_LIST_TOO_LARGE.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::TOOL_LIST_TOO_LARGE.to_owned() }.into());
     }
     let mut deserializer = serde_json::Deserializer::from_str(value);
     let tools: Vec<GitVaneTool> = serde::Deserialize::deserialize(&mut deserializer)
-        .map_err(|_| Error::Validation { reason: TOOL_LIST_INVALID.to_owned() })?;
-    deserializer.end().map_err(|_| Error::Validation { reason: TOOL_LIST_INVALID.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::TOOL_LIST_INVALID.to_owned() })?;
+    deserializer
+        .end()
+        .map_err(|_| Error::Validation { reason: copy::TOOL_LIST_INVALID.to_owned() })?;
     Ok(tools)
 }
 
@@ -336,7 +333,7 @@ fn output<T: Serialize>(command: &'static str, value: &T, text: String) -> Resul
     let encoded = serde_json::to_vec(&output.result)
         .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })?;
     if encoded.len() > MAX_TOOL_RESULT_BYTES {
-        return Err(Error::Validation { reason: TOOL_RESULT_TOO_LARGE.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::TOOL_RESULT_TOO_LARGE.to_owned() }.into());
     }
     Ok(output)
 }

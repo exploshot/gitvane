@@ -2,6 +2,7 @@ use crate::commands::diff::{all_files, stat_entries};
 use crate::commands::pretty::{self, Pretty};
 use crate::commands::revision::resolve_revision;
 use crate::commands::uasset;
+use crate::copy;
 use crate::reply::{Failure, OperationResult, Output, expect_read};
 use crate::target::Target;
 use crate::views;
@@ -18,11 +19,9 @@ const COMMAND: &str = "show";
 const THUMBNAIL_HELP: &str = "Write the thumbnail of the Unreal asset at REV:PATH to this new file";
 const NOT_A_UASSET: &str = "--thumbnail-output needs REV:PATH of an Unreal asset";
 const COMMIT_PREFIX: &str = "commit ";
-const BINARY_FILE: &str = "binary file cannot be displayed";
 const STAT_REQUIRES_REVISION: &str = "--stat cannot be combined with REV:PATH";
 const FORMAT_REQUIRES_REVISION: &str = "--format cannot be combined with REV:PATH";
 const TEMPLATE_ONLY: &str = "--date needs a format template";
-const INVALID_TREE_PATH: &str = "revision path must be relative and contain no '..' or NUL";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct ShowArgs {
@@ -201,7 +200,7 @@ async fn file_at_revision(
         || path.contains('\0')
         || candidate.components().any(|component| matches!(component, Component::ParentDir))
     {
-        return Err(Error::Validation { reason: INVALID_TREE_PATH.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::INVALID_TREE_PATH.to_owned() }.into());
     }
     let sha = resolve_revision(target, COMMAND, revision).await?;
     if let Some((side, thumbnail)) = uasset::at_revision(target, &sha, path).await? {
@@ -220,8 +219,10 @@ async fn file_at_revision(
         .read(ReadOperation::FileAtRevision { path: path.clone(), revision: sha.clone() })
         .await?;
     expect_read!(result, FileAtRevision(bytes), COMMAND);
-    let content = String::from_utf8(bytes)
-        .map_err(|_| Error::FileInspectionRefused { path: path.clone(), reason: BINARY_FILE })?;
+    let content = String::from_utf8(bytes).map_err(|_| Error::FileInspectionRefused {
+        path: path.clone(),
+        reason: copy::BINARY_FILE,
+    })?;
     Output::new(
         COMMAND,
         &OperationResult {

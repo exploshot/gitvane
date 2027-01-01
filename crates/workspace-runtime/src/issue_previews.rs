@@ -1,7 +1,6 @@
 use shared_errors::{Error, Result};
 use shared_types::TrackerIssueOutcome;
-
-const UNEXPECTED_PREVIEW_RESULT: &str = "issue preview operation returned an unexpected result";
+use text_sources::copy;
 
 #[derive(Debug)]
 pub enum TrackerPreviewOperation {
@@ -44,21 +43,21 @@ impl TrackerPreviewResult {
     pub fn into_preview(self) -> Result<TrackerIssueOutcome> {
         match self {
             Self::Preview(outcome) => Ok(outcome),
-            _ => Err(Error::Validation { reason: UNEXPECTED_PREVIEW_RESULT.to_owned() }),
+            _ => Err(Error::Validation { reason: copy::UNEXPECTED_PREVIEW_RESULT.to_owned() }),
         }
     }
 
     pub fn into_warmed(self) -> Result<Vec<TrackerIssueOutcome>> {
         match self {
             Self::Warmed(outcomes) => Ok(outcomes),
-            _ => Err(Error::Validation { reason: UNEXPECTED_PREVIEW_RESULT.to_owned() }),
+            _ => Err(Error::Validation { reason: copy::UNEXPECTED_PREVIEW_RESULT.to_owned() }),
         }
     }
 
     pub fn into_sourced(self) -> Result<Vec<TrackerIssueOutcome>> {
         match self {
             Self::Sourced(outcomes) => Ok(outcomes),
-            _ => Err(Error::Validation { reason: UNEXPECTED_PREVIEW_RESULT.to_owned() }),
+            _ => Err(Error::Validation { reason: copy::UNEXPECTED_PREVIEW_RESULT.to_owned() }),
         }
     }
 }

@@ -14,21 +14,19 @@ use shared_types::agent_tooling::{
 use shared_types::{DiffTarget, RepositoryStatus};
 use std::sync::Arc;
 use store::StoredBusRunPrincipal;
+use text_sources::copy;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::tool_patch::file_patch;
 use workspace_runtime::waiting_tool_calls::ToolCallPermit;
 
-const NO_HEAD: &str = "repository has no HEAD commit";
-const STALE_BASE: &str = "proposal base differs from HEAD";
-
 fn head_oid(status: &RepositoryStatus) -> Result<&str> {
-    status.head_sha.as_deref().ok_or_else(|| Error::Validation { reason: NO_HEAD.to_owned() })
+    status.head_sha.as_deref().ok_or_else(|| Error::Validation { reason: copy::NO_HEAD.to_owned() })
 }
 
 fn check_base(status: &RepositoryStatus, expected_base_oid: &str) -> Result<()> {
     if head_oid(status)? != expected_base_oid {
-        return Err(Error::Validation { reason: STALE_BASE.to_owned() });
+        return Err(Error::Validation { reason: copy::STALE_BASE.to_owned() });
     }
     Ok(())
 }

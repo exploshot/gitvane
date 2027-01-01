@@ -45,6 +45,7 @@ pub use commands::Command;
 pub use reply::{Failure, Output, Reply};
 pub use target::Target;
 
+use crate::copy;
 use clap::{Args, Parser};
 use shared_errors::Error;
 use std::ffi::OsString;
@@ -87,7 +88,6 @@ const LOG_COMMAND: &str = "log";
 const LIMIT_FLAG: &str = "--limit";
 const ARGUMENT_SEPARATOR: &str = "--";
 const VALUE_FLAGS: [&str; 5] = ["--repo", "--remote", "--daemon", "--grant", "--ssh-host"];
-const EMPTY_ARGUMENT: &str = "argument must not be empty";
 
 #[derive(Debug, Parser, PartialEq, Eq)]
 #[command(name = "gv", version = VERSION_LABEL.as_str(), about = ABOUT, color = clap::ColorChoice::Never)]
@@ -200,7 +200,7 @@ pub fn parse_path(value: &str) -> Result<PathBuf, Error> {
 
 pub fn parse_text(value: &str) -> Result<String, Error> {
     if value.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_ARGUMENT.to_owned() });
+        return Err(Error::Validation { reason: copy::EMPTY_ARGUMENT.to_owned() });
     }
     Ok(value.to_owned())
 }

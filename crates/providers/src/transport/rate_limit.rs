@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use reqwest::{StatusCode, header::HeaderMap};
 use shared_errors::{Error, RateLimitKind, Result};
+use text_sources::copy;
 
 use crate::{
     contract::{identity::AccountScope, time::Timestamp},
@@ -38,10 +39,6 @@ const _: () = assert!(MIN_RATE_LIMIT_COOLOFF_SECONDS <= MAX_RETRY_AFTER_SECONDS)
 
 const NEGATIVE_SIGN: u8 = b'-';
 const EXHAUSTED_BUDGET: u64 = 0;
-const UNREPRESENTABLE_RESET: &str = "provider rate limit reset is outside the supported range";
-const POISONED_LEDGER: &str = "provider rate limit ledger is unavailable";
-const OVERSIZED_LEDGER: &str = "provider rate limit ledger exceeds its tracked account ceiling";
-const FULL_LEDGER: &str = "provider rate limit ledger is full of active cooldowns";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryAdvice {
@@ -100,7 +97,7 @@ pub fn bounded_reset(reset: u64, now: &Timestamp) -> Result<i64> {
     let earliest = now.seconds_since_epoch();
     let latest = now.plus_seconds(MAX_RATE_LIMIT_RESET_HORIZON_SECONDS)?.seconds_since_epoch();
     let bounded = reset.max(earliest).min(latest);
-    i64::try_from(bounded).map_err(|_| invalid(UNREPRESENTABLE_RESET))
+    i64::try_from(bounded).map_err(|_| invalid(copy::UNREPRESENTABLE_RESET))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,13 +253,15 @@ impl RateLimitLedger {
 
     pub fn with_capacity(capacity: usize) -> Result<Self> {
         if capacity > MAX_TRACKED_RATE_LIMIT_ACCOUNTS {
-            return Err(Error::Validation { reason: OVERSIZED_LEDGER.to_owned() });
+            return Err(Error::Validation { reason: copy::OVERSIZED_LEDGER.to_owned() });
         }
         Ok(Self { accounts: Mutex::new(BoundedFifoMap::new(capacity)?) })
     }
 
     fn locked(&self) -> Result<MutexGuard<'_, BoundedFifoMap<RateLimitState>>> {
-        self.accounts.lock().map_err(|_| Error::Validation { reason: POISONED_LEDGER.to_owned() })
+        self.accounts
+            .lock()
+            .map_err(|_| Error::Validation { reason: copy::POISONED_LEDGER.to_owned() })
     }
 
     pub fn observe(
@@ -414,7 +413,7 @@ impl RateLimitLedger {
             header_faults: header_faults.clone(),
         };
         if !accounts.insert_evicting_expired(key, state, |existing| existing.is_expired(now)) {
-            return Err(Error::Validation { reason: FULL_LEDGER.to_owned() });
+            return Err(Error::Validation { reason: copy::FULL_LEDGER.to_owned() });
         }
         drop(accounts);
         Ok(RateLimitVerdict {

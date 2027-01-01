@@ -26,6 +26,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+use text_sources::copy;
 
 use engine_git::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
@@ -51,18 +52,14 @@ use shared_types::MessageInsights;
 const STARTUP_TARGET: &str = "gitvane::startup";
 const RANGE_READ_EVENT: &str = "history_range_read";
 const MILLIS_PER_SECOND: f64 = 1000.0;
-const SUBMODULE_NOT_CHECKED_OUT: &str = "submodule is not checked out";
-const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
 const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for this read";
 static DIFF_STATS_CACHE: LazyLock<DiffStatsCache> = LazyLock::new(DiffStatsCache::default);
 static DEPENDENCY_INDEX: LazyLock<DependencyIndex> = LazyLock::new(DependencyIndex::default);
 const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
-const READ_PROGRESS_TOO_LARGE: &str = "read progress exceeds supported units";
 const REVIEW_STORE_UNAVAILABLE: &str = "review thread store is unavailable for this read";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
 const CODE_INDEX_UNAVAILABLE: &str = "code index service is unavailable for this read";
-const RESULT_MISMATCH: &str = "repository read response does not match its operation";
 const METADATA_REFRESH_RETRIES: usize = 3;
 const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
 
@@ -958,7 +955,7 @@ impl ReadOperation {
 }
 
 impl ReadResult {
-    crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+    crate::result_accessors::result_accessors!(copy::RESULT_MISMATCH_WORKSPACE_RUNTIME;
         into_ownership_gaps => OwnershipGaps: shared_types::repository_insights::OwnershipGaps,
         into_message_insights => MessageInsights: MessageInsights,
         into_file_hotspots => FileHotspots: crate::file_hotspots::FileHotspots,
@@ -1082,7 +1079,9 @@ impl ReadResult {
     pub fn into_log_page(self) -> Result<shared_types::GraphPage, Error> {
         match self {
             Self::LogPage { page, .. } => Ok(page),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() }),
+            _ => Err(Error::Validation {
+                reason: copy::RESULT_MISMATCH_WORKSPACE_RUNTIME.to_owned(),
+            }),
         }
     }
 
@@ -1091,12 +1090,16 @@ impl ReadResult {
         paths: &[String],
     ) -> Result<shared_types::repository_insights::CouplingReport, Error> {
         if !matches!(&self, Self::Coupling(_)) {
-            return Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::RESULT_MISMATCH_WORKSPACE_RUNTIME.to_owned(),
+            });
         }
         self.validate_indexed_history(&ReadOperation::Coupling { paths: paths.to_vec() })?;
         match self {
             Self::Coupling(sample) => Ok(sample.report(paths)),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() }),
+            _ => Err(Error::Validation {
+                reason: copy::RESULT_MISMATCH_WORKSPACE_RUNTIME.to_owned(),
+            }),
         }
     }
 
@@ -1308,7 +1311,7 @@ impl ReadAuthority {
         self.admission
             .canonical()
             .to_str()
-            .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })
+            .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_string() })
     }
     fn history_admission(&self) -> HistoryAdmission {
         HistoryAdmission::already_validated(
@@ -1547,7 +1550,7 @@ fn submodule_workdir(
     let shared_types::SubmoduleCheckout::Available { workdir_path, .. } =
         engine_git::inspect_submodule(path, submodule_path, checkpoint)?.checkout
     else {
-        return Err(Error::Validation { reason: SUBMODULE_NOT_CHECKED_OUT.to_owned() });
+        return Err(Error::Validation { reason: copy::SUBMODULE_NOT_CHECKED_OUT.to_owned() });
     };
     Ok(workdir_path)
 }
@@ -1615,10 +1618,9 @@ fn dispatch_read(
     let completed_units = Cell::new(0_u32);
     let progress_checkpoint = || {
         checkpoint()?;
-        let next = completed_units
-            .get()
-            .checked_add(1)
-            .ok_or_else(|| Error::Validation { reason: READ_PROGRESS_TOO_LARGE.to_owned() })?;
+        let next = completed_units.get().checked_add(1).ok_or_else(|| Error::Validation {
+            reason: copy::READ_PROGRESS_TOO_LARGE.to_owned(),
+        })?;
         completed_units.set(next);
         progress(next, None)
     };
@@ -1989,8 +1991,9 @@ fn dispatch_read(
             Ok(ReadResult::WorktreeState(state))
         }
         ReadOperation::WorktreeStates { paths } => {
-            let total = u32::try_from(paths.len())
-                .map_err(|_| Error::Validation { reason: READ_PROGRESS_TOO_LARGE.to_owned() })?;
+            let total = u32::try_from(paths.len()).map_err(|_| Error::Validation {
+                reason: copy::READ_PROGRESS_TOO_LARGE.to_owned(),
+            })?;
             let rows_started = Cell::new(0_u32);
             let mut states = engine_git::get_worktree_states_with_hook(
                 path,

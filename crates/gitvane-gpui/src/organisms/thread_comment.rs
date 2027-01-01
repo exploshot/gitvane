@@ -225,29 +225,36 @@ impl ThreadFace<'_> {
         use ThreadControl::{
             Apply, Delete, DismissReview, Edit, Hide, Minimize, OpenAgentThread, SendToAgent,
         };
-        use copy::{
-            COMMON_DELETE as DELETE, COMMON_EDIT as EDIT, COMMON_HIDE as HIDE,
-            THREAD_APPLY_SUGGESTION as APPLY, THREAD_DISMISS_REVIEW as DISMISS,
-            THREAD_MINIMIZE as MINIMIZE,
-        };
         let at = self.reference(index);
         let ask = |kind| ThreadIntent::Ask(at, kind);
         let icon =
             |name, glyph, label, intent| self.icon_control(index, name, glyph, label, intent);
         let apply = self.thread.suggestion_range(comment).is_some();
         let controls = [
-            (comment.can_edit(), Edit, Pencil, EDIT, ThreadIntent::Edit(at)),
-            (apply, Apply, Check, APPLY, ThreadIntent::ApplySuggestion(at)),
+            (comment.can_edit(), Edit, Pencil, copy::COMMON_EDIT, ThreadIntent::Edit(at)),
+            (apply, Apply, Check, copy::THREAD_APPLY_SUGGESTION, ThreadIntent::ApplySuggestion(at)),
             (
                 comment.can_minimize(),
                 Minimize,
                 Minimize2,
-                MINIMIZE,
+                copy::THREAD_MINIMIZE,
                 ask(CommentPromptKind::Minimize),
             ),
-            (comment.can_delete(), Delete, Trash, DELETE, ask(CommentPromptKind::Delete)),
-            (comment.can_dismiss(), DismissReview, X, DISMISS, ThreadIntent::DismissReview(at)),
-            (comment.is_minimized(), Hide, EyeOff, HIDE, ThreadIntent::Expand(at)),
+            (
+                comment.can_delete(),
+                Delete,
+                Trash,
+                copy::COMMON_DELETE,
+                ask(CommentPromptKind::Delete),
+            ),
+            (
+                comment.can_dismiss(),
+                DismissReview,
+                X,
+                copy::THREAD_DISMISS_REVIEW,
+                ThreadIntent::DismissReview(at),
+            ),
+            (comment.is_minimized(), Hide, EyeOff, copy::COMMON_HIDE, ThreadIntent::Expand(at)),
         ];
         let bridge = comment.node_id.as_ref().and_then(|id| self.display.agent_threads.get(id));
         let open = bridge.and_then(|bridge| bridge.receiving_run).map(|_| {

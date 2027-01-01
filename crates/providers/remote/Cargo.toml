@@ -45,6 +45,7 @@ name = "ssh_tunnel"
 path = "tests/ssh_tunnel.rs"
 
 [dependencies]
+text-sources = { workspace = true }
 agents = { workspace = true }
 engine-git = { workspace = true }
 sha2 = { workspace = true }

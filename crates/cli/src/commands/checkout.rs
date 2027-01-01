@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
@@ -11,7 +12,6 @@ const REVISION_HELP: &str = "Branch or revision to check out";
 const COMMIT_HELP: &str = "Exact commit OID to check out with detached HEAD";
 const EDIT_HELP: &str =
     "Work on this commit itself instead of a new one on top; Jujutsu repositories only";
-const TARGET_REQUIRED: &str = "checkout requires a revision, --commit or --edit";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 #[command(group(ArgGroup::new("checkout_target").required(true).multiple(false).args(["revision", "commit", "edit"])))]
@@ -31,7 +31,7 @@ pub async fn run(target: &Target, args: CheckoutArgs) -> Result<Output, Failure>
             MutationOperation::Checkout { request: CheckoutRequest { target: revision } }
         }
         (None, Some(commit_oid), None) => MutationOperation::CheckoutCommit { commit_oid },
-        _ => return Err(Error::Validation { reason: TARGET_REQUIRED.to_owned() }.into()),
+        _ => return Err(Error::Validation { reason: copy::TARGET_REQUIRED.to_owned() }.into()),
     };
     let result = target.mutate(operation).await?;
     let outcome = match &result {

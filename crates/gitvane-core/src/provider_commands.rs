@@ -14,11 +14,11 @@ use providers::transport::{
 use shared_errors::{Error, MessageAudience};
 use shared_types::provider::*;
 use shared_types::{MappedProviderRepository, StaleRemoteUrl};
+use text_sources::copy;
 
 use crate::provider_adapter::{ProviderCommentWrite, review_verdict};
 
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
-const PROFILE_IDENTITY_CHANGED: &str = "Provider profile identity changed";
 const TOKEN_WRITE_SCOPE_MISSING: &str =
     "Token scope: the credential cannot write (GitLab scope api is required)";
 const TOKEN_WRITE_SCOPE_UNVERIFIABLE: &str = "Token scope: this server does not expose token introspection, so write access could not be verified";
@@ -46,7 +46,7 @@ pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope
         identity::AccountId::new(&profile.account.account_id)?,
     );
     if scope.id() != profile.account.connection_id {
-        return Err(Error::Validation { reason: PROFILE_IDENTITY_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::PROFILE_IDENTITY_CHANGED.to_owned() });
     }
     Ok(scope)
 }
@@ -115,9 +115,9 @@ pub trait ProviderCommandConnection: Send + Sync {
         _number: u64,
         _transition: ProviderIssueTransition,
     ) -> ProviderFuture<'a, ProviderIssue> {
-        Box::pin(
-            async move { Err(Error::Validation { reason: ISSUE_TRANSITION_UNKNOWN.to_owned() }) },
-        )
+        Box::pin(async move {
+            Err(Error::Validation { reason: copy::ISSUE_TRANSITION_UNKNOWN.to_owned() })
+        })
     }
     fn request<'a>(
         &'a self,
@@ -269,30 +269,12 @@ impl<T: ProviderCommandSource + ?Sized> ProviderIssueBrowserSource for T {
     }
 }
 
-pub const BROWSER_REVIEW_TARGET_NOT_CACHED: &str = "Pull request repository is not cached";
 const MIN_BROWSER_REVIEW_NUMBER: u64 = 1;
-const BROWSER_REVIEW_NUMBER_INVALID: &str = "Pull request number must be positive";
-const BROWSER_REVIEW_URL_INVALID: &str = "Pull request browser URL is invalid";
-const REVIEW_DETAIL_NUMBER_INVALID: &str = "Pull request detail number is invalid";
-const PROVIDER_REPOSITORY_PATH_CHANGED: &str = "Provider returned a different repository";
-const REVIEW_PAGE_NUMBER_INVALID: &str = "Pull request page number is invalid";
-const LINKED_REMOTE_ID_UNKNOWN: &str = "Linked provider repository is not cached";
-const LINKED_REMOTE_ID_NOT_LINKED: &str = "Provider repository is not linked to a local repository";
-const REVIEW_REPOSITORY_IDENTITY_CHANGED: &str = "Provider review repository identity changed";
 const ISSUE_PATH: &str = "issues";
-const MERGE_REQUEST_REFERENCE_UNSUPPORTED: &str =
-    "Merge request references need a GitLab repository";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
 const GITLAB_PROJECT_ID_INVALID: &str = "GitLab project id must be numeric";
-const PROVIDER_REFERENCE_NUMBER_INVALID: &str = "Provider reference number must be positive";
-const PROVIDER_REFERENCE_KIND_CHANGED: &str = "Provider reference kind changed";
-const ISSUE_TRANSITION_UNKNOWN: &str = "issue transition is not offered by this provider";
-const PROVIDER_ISSUE_NUMBER_CHANGED: &str = "Provider issue number changed";
-const PROVIDER_REQUEST_NUMBER_CHANGED: &str = "Provider pull request number changed";
-const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires GitLab";
 const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the page limit";
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
-const PROVIDER_CHECK_ID_INVALID: &str = "Provider check id must be numeric";
 const MAX_PROVIDER_PAGES: usize = 20;
 const COMMENT_PAGE_LIMIT: &str = "Provider comments exceed the page limit";
 const COMMENT_CURSOR_REPEATED: &str = "Provider comments repeated a page";
@@ -356,14 +338,14 @@ pub async fn resolve_current_provider_repository(
     .await
     .map_err(|error| match error {
         Error::ProviderRepositoryIdentityChanged { .. } => {
-            invalid(REVIEW_REPOSITORY_IDENTITY_CHANGED)
+            invalid(copy::REVIEW_REPOSITORY_IDENTITY_CHANGED)
         }
         other => other,
     })?;
     if identified.stale_remote_url.is_none()
         && !identified.summary.full_path.eq_ignore_ascii_case(&repository.full_path)
     {
-        return Err(invalid(REVIEW_REPOSITORY_IDENTITY_CHANGED));
+        return Err(invalid(copy::REVIEW_REPOSITORY_IDENTITY_CHANGED));
     }
     Ok((connection, repository_dto(&repository.connection_id, identified.summary)))
 }
@@ -393,7 +375,7 @@ pub fn mapped_repository(
     summary: domain::RepositorySummary,
 ) -> Result<ProviderRepository, Error> {
     if !summary.full_path.eq_ignore_ascii_case(&locator.full_path()) {
-        return Err(invalid(PROVIDER_REPOSITORY_PATH_CHANGED));
+        return Err(invalid(copy::PROVIDER_REPOSITORY_PATH_CHANGED));
     }
     Ok(repository_dto(connection_id, summary))
 }
@@ -698,12 +680,12 @@ async fn linked_cached_remote_id(
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: store::PROVIDER_REPOSITORY_TABLE,
-            detail: LINKED_REMOTE_ID_UNKNOWN.to_owned(),
+            detail: copy::LINKED_REMOTE_ID_UNKNOWN.to_owned(),
         })?;
     sql.find_repository_provider_link_by_provider_repository(record.id).await?.ok_or_else(
         || Error::RecordNotFound {
             table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-            detail: LINKED_REMOTE_ID_NOT_LINKED.to_owned(),
+            detail: copy::LINKED_REMOTE_ID_NOT_LINKED.to_owned(),
         },
     )?;
     Ok(Some(record.remote_repository_id))
@@ -764,7 +746,9 @@ pub async fn transition_provider_issue_impl(
     let identity = repository_identity(connection.scope(), &repository)?;
     let transition =
         ProviderIssueTransition::resolve(connection.scope().instance().kind(), transition_id)
-            .ok_or_else(|| Error::Validation { reason: ISSUE_TRANSITION_UNKNOWN.to_owned() })?;
+            .ok_or_else(|| Error::Validation {
+                reason: copy::ISSUE_TRANSITION_UNKNOWN.to_owned(),
+            })?;
     connection.transition_issue(&identity, number, transition).await
 }
 
@@ -775,28 +759,28 @@ pub async fn get_provider_reference_impl(
     merge_request: bool,
 ) -> Result<ProviderReferenceOutcome, Error> {
     if number == 0 {
-        return Err(invalid(PROVIDER_REFERENCE_NUMBER_INVALID));
+        return Err(invalid(copy::PROVIDER_REFERENCE_NUMBER_INVALID));
     }
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
     if merge_request && connection.scope().instance().kind() != identity::ProviderKind::GitLab {
-        return Err(invalid(MERGE_REQUEST_REQUIRES_GITLAB));
+        return Err(invalid(copy::MERGE_REQUEST_REQUIRES_GITLAB));
     }
     if !merge_request {
         match connection.reference_issue(&identity, number).await? {
             Some(issue) => {
                 if issue.number != number {
-                    return Err(invalid(PROVIDER_ISSUE_NUMBER_CHANGED));
+                    return Err(invalid(copy::PROVIDER_ISSUE_NUMBER_CHANGED));
                 }
                 return Ok(ProviderReferenceOutcome::Issue { issue: Box::new(issue) });
             }
             None if connection.scope().instance().kind() != identity::ProviderKind::GitLab => {}
-            None => return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED)),
+            None => return Err(invalid(copy::PROVIDER_REFERENCE_KIND_CHANGED)),
         }
     }
     let request = connection.request(&identity, number).await?;
     if request.number != number {
-        return Err(invalid(PROVIDER_REQUEST_NUMBER_CHANGED));
+        return Err(invalid(copy::PROVIDER_REQUEST_NUMBER_CHANGED));
     }
     let (checks, statuses, review_decision) = tokio::join!(
         reference_checks(&*connection, &identity, &request, false),
@@ -927,7 +911,7 @@ fn latest_by<K: Eq + Hash>(
             Entry::Occupied(place) => {
                 let kept = latest
                     .get_mut(*place.get())
-                    .ok_or_else(|| invalid(PROVIDER_CHECK_ID_INVALID))?;
+                    .ok_or_else(|| invalid(copy::PROVIDER_CHECK_ID_INVALID))?;
                 if numeric_check_id(&item)? > numeric_check_id(kept)? {
                     *kept = item;
                 }
@@ -938,7 +922,7 @@ fn latest_by<K: Eq + Hash>(
 }
 
 fn numeric_check_id(check: &ProviderCheck) -> Result<u64, Error> {
-    check.id.parse::<u64>().map_err(|_| invalid(PROVIDER_CHECK_ID_INVALID))
+    check.id.parse::<u64>().map_err(|_| invalid(copy::PROVIDER_CHECK_ID_INVALID))
 }
 
 pub async fn provider_issue_browser_url_impl(
@@ -962,9 +946,9 @@ pub fn validate_change_request_browser_url(
         || raw.len() > providers::transport::origin::MAX_REQUEST_URL_BYTES
         || raw.chars().any(char::is_control)
     {
-        return Err(invalid(BROWSER_REVIEW_URL_INVALID));
+        return Err(invalid(copy::BROWSER_REVIEW_URL_INVALID));
     }
-    let url = url::Url::parse(raw).map_err(|_| invalid(BROWSER_REVIEW_URL_INVALID))?;
+    let url = url::Url::parse(raw).map_err(|_| invalid(copy::BROWSER_REVIEW_URL_INVALID))?;
     Ok(origin.accept(&url)?.to_string())
 }
 
@@ -1011,7 +995,7 @@ impl ReferenceUrls {
 
     pub fn merge_request(&self, number: u64) -> Result<String, Error> {
         if self.kind != ProviderKind::GitLab {
-            return Err(invalid(MERGE_REQUEST_REFERENCE_UNSUPPORTED));
+            return Err(invalid(copy::MERGE_REQUEST_REFERENCE_UNSUPPORTED));
         }
         self.change_request(number)
     }
@@ -1022,7 +1006,7 @@ impl ReferenceUrls {
 
     fn resolve(&self, tail: &[&str], number: u64) -> Result<String, Error> {
         if number < MIN_BROWSER_REVIEW_NUMBER {
-            return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
+            return Err(invalid(copy::BROWSER_REVIEW_NUMBER_INVALID));
         }
         let origin = InstanceOrigin::parse(&self.repository_web_url)?;
         let number = number.to_string();
@@ -1039,7 +1023,7 @@ fn change_request_origin_url(
     number: u64,
 ) -> Result<String, Error> {
     if number < MIN_BROWSER_REVIEW_NUMBER {
-        return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
+        return Err(invalid(copy::BROWSER_REVIEW_NUMBER_INVALID));
     }
     let mut segments = repository_segments(locator);
     if kind != ProviderKind::GitLab {
@@ -1058,7 +1042,7 @@ pub async fn change_request_browser_url_impl(
     number: u64,
 ) -> Result<String, Error> {
     if number < MIN_BROWSER_REVIEW_NUMBER {
-        return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
+        return Err(invalid(copy::BROWSER_REVIEW_NUMBER_INVALID));
     }
     let remote_id = identity::RemoteRepositoryId::new(&remote_id)?;
     let connection = source.connection(&connection_id).await?;
@@ -1072,7 +1056,7 @@ pub async fn change_request_browser_url_impl(
     );
     let request = connection.request(&repository, number).await?;
     if request.number != number {
-        return Err(invalid(BROWSER_REVIEW_URL_INVALID));
+        return Err(invalid(copy::BROWSER_REVIEW_URL_INVALID));
     }
     let url =
         change_request_browser_url(connection.scope().instance(), repository.locator(), number)?;
@@ -1207,7 +1191,7 @@ pub async fn get_provider_review_status_impl(
 }
 
 fn ensure_review_request_number(request: &domain::ChangeRequest, number: u64) -> Result<(), Error> {
-    if request.number == number { Ok(()) } else { Err(invalid(REVIEW_DETAIL_NUMBER_INVALID)) }
+    if request.number == number { Ok(()) } else { Err(invalid(copy::REVIEW_DETAIL_NUMBER_INVALID)) }
 }
 
 pub(crate) fn empty_check_page() -> ProviderCheckPage {
@@ -1340,7 +1324,7 @@ pub async fn open_provider_review_impl(
     let (connection, repository) = resolve_provider_review_read_target(source, repository).await?;
     let request = connection.request(&repository, number).await?;
     if request.number != number {
-        return Err(invalid(REVIEW_PAGE_NUMBER_INVALID));
+        return Err(invalid(copy::REVIEW_PAGE_NUMBER_INVALID));
     }
     if request.head_oid != expected_head {
         return Err(invalid("The review head changed. Refresh before loading more."));

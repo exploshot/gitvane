@@ -3,6 +3,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::{Error, HistoryIndexRetry};
 use shared_types::{CommitNode, GraphSeedFilter};
+use text_sources::copy;
 
 use crate::commit_graph::{
     capture_commit_graph_refs, capture_commit_graph_refs_filtered,
@@ -19,11 +20,7 @@ const ID_VERSION: &str = "gitvane-history-kahn-v1";
 const MAX_BATCH_NODES: usize = 10_000;
 const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
 const MAX_BATCH_BYTES: usize = 8 * 1024 * 1024;
-const INVALID_BATCH: &str = "history batch size is outside the allowed range";
-const INVALID_ORDER: &str = "history topology could not be ordered completely";
-const INVALID_COMMITTER: &str = "history commit has an invalid committer timestamp";
 const UNDATED_TIMESTAMP: i64 = 0;
-const OVERSIZED_COMMIT: &str = "history commit exceeds the bounded batch payload";
 const MAX_TIP_REACHABILITY_CHECKS: usize = 4_096;
 const MAX_REF_CAPTURE_ATTEMPTS: usize = 4;
 const FIRST_WINDOW_ROWS: usize = 600;
@@ -318,7 +315,7 @@ where
     E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
 {
     if batch_size == 0 || batch_size > MAX_BATCH_NODES {
-        return Err(invalid(INVALID_BATCH));
+        return Err(invalid(copy::INVALID_BATCH));
     }
     let cached_nodes = cached_nodes.filter(|nodes| !nodes.is_empty());
     let opening = std::time::Instant::now();
@@ -373,7 +370,7 @@ where
                     let (bytes, kind) =
                         odb.read_header(oid).map_err(|error| git_err(OPERATION, error))?;
                     if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
-                        return Err(invalid(OVERSIZED_COMMIT));
+                        return Err(invalid(copy::OVERSIZED_COMMIT));
                     }
                     let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
                     let timestamp = immutable_timestamp(object.data())?;
@@ -393,8 +390,10 @@ where
                             children: 0,
                             expected_parents: None,
                         });
-                        entry.children =
-                            entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+                        entry.children = entry
+                            .children
+                            .checked_add(1)
+                            .ok_or_else(|| invalid(copy::INVALID_ORDER))?;
                         if entry.timestamp.is_none() {
                             pending.push(parent);
                         }
@@ -403,8 +402,10 @@ where
                 for parent in boundary_parents {
                     checkpoint()?;
                     if let Some(entry) = metadata.get_mut(&parent) {
-                        entry.children =
-                            entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+                        entry.children = entry
+                            .children
+                            .checked_add(1)
+                            .ok_or_else(|| invalid(copy::INVALID_ORDER))?;
                     }
                 }
                 metadata
@@ -423,21 +424,22 @@ where
         checkpoint()?;
         let oid = crate::validation::parse_repository_oid(&repository, &node.sha)
             .map_err(|error| git_err(OPERATION, error))?;
-        if metadata.get(&oid).ok_or_else(|| invalid(INVALID_ORDER))?.children != 0 {
-            return Err(invalid(INVALID_ORDER));
+        if metadata.get(&oid).ok_or_else(|| invalid(copy::INVALID_ORDER))?.children != 0 {
+            return Err(invalid(copy::INVALID_ORDER));
         }
         popped.insert(oid);
         for parent in &node.parents {
             let parent = crate::validation::parse_repository_oid(&repository, parent)
                 .map_err(|error| git_err(OPERATION, error))?;
-            let entry = metadata.get_mut(&parent).ok_or_else(|| invalid(INVALID_ORDER))?;
-            entry.children = entry.children.checked_sub(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+            let entry = metadata.get_mut(&parent).ok_or_else(|| invalid(copy::INVALID_ORDER))?;
+            entry.children =
+                entry.children.checked_sub(1).ok_or_else(|| invalid(copy::INVALID_ORDER))?;
         }
     }
     let mut ready = BinaryHeap::new();
     for (oid, entry) in &metadata {
         checkpoint()?;
-        let timestamp = entry.timestamp.ok_or_else(|| invalid(INVALID_ORDER))?;
+        let timestamp = entry.timestamp.ok_or_else(|| invalid(copy::INVALID_ORDER))?;
         if entry.children == 0 && !popped.contains(oid) {
             ready.push((timestamp, *oid));
         }
@@ -453,7 +455,7 @@ where
                 let mut node = commit_node(&repository, oid)?;
                 let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
                 if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
-                    return Err(invalid(OVERSIZED_COMMIT));
+                    return Err(invalid(copy::OVERSIZED_COMMIT));
                 }
                 let parents = parents_from_bytes(&repository, object.data())?;
                 if let Some(entry) = metadata.get(&oid)
@@ -475,7 +477,7 @@ where
         let encoded_size =
             serde_json::to_vec(&node).map_err(|error| invalid(&error.to_string()))?.len();
         if encoded_size > MAX_NODE_JSON_BYTES {
-            return Err(invalid(OVERSIZED_COMMIT));
+            return Err(invalid(copy::OVERSIZED_COMMIT));
         }
         if !batch.is_empty()
             && (batch.len() == batch_size || batch_bytes + encoded_size > MAX_BATCH_BYTES)
@@ -483,8 +485,9 @@ where
             checkpoint()?;
             let contains = |sha: &str| contains_metadata(&metadata, sha);
             emit(emitted, &batch, &contains)?;
-            emitted =
-                emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
+            emitted = emitted
+                .checked_add(batch.len() as u64)
+                .ok_or_else(|| invalid(copy::INVALID_ORDER))?;
             batch.clear();
             batch_bytes = 0;
             checkpoint()?;
@@ -494,9 +497,12 @@ where
                 .map_err(|error| git_err(OPERATION, error))?;
             if let Some(entry) = metadata.get_mut(&parent) {
                 entry.children =
-                    entry.children.checked_sub(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+                    entry.children.checked_sub(1).ok_or_else(|| invalid(copy::INVALID_ORDER))?;
                 if entry.children == 0 {
-                    ready.push((entry.timestamp.ok_or_else(|| invalid(INVALID_ORDER))?, parent));
+                    ready.push((
+                        entry.timestamp.ok_or_else(|| invalid(copy::INVALID_ORDER))?,
+                        parent,
+                    ));
                 }
             }
         }
@@ -507,10 +513,11 @@ where
     if !batch.is_empty() {
         let contains = |sha: &str| contains_metadata(&metadata, sha);
         emit(emitted, &batch, &contains)?;
-        emitted = emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
+        emitted =
+            emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(copy::INVALID_ORDER))?;
     }
     if emitted != population as u64 {
-        return Err(invalid(INVALID_ORDER));
+        return Err(invalid(copy::INVALID_ORDER));
     }
     checkpoint()?;
     Ok(emitted)
@@ -553,11 +560,11 @@ where
                 let (bytes, kind) =
                     odb.read_header(oid).map_err(|error| git_err(OPERATION, error))?;
                 if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
-                    return Err(invalid(OVERSIZED_COMMIT));
+                    return Err(invalid(copy::OVERSIZED_COMMIT));
                 }
                 let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
                 if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
-                    return Err(invalid(OVERSIZED_COMMIT));
+                    return Err(invalid(copy::OVERSIZED_COMMIT));
                 }
                 let timestamp = immutable_timestamp(object.data())?;
                 let node = commit_node(repository, oid)?;
@@ -580,7 +587,8 @@ where
                 children: 0,
                 expected_parents: None,
             });
-            entry.children = entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+            entry.children =
+                entry.children.checked_add(1).ok_or_else(|| invalid(copy::INVALID_ORDER))?;
             if entry.timestamp.is_none() {
                 pending.push(parent);
             }
@@ -590,7 +598,8 @@ where
     for parent in boundary_parents {
         checkpoint()?;
         if let Some(entry) = metadata.get_mut(&parent) {
-            entry.children = entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+            entry.children =
+                entry.children.checked_add(1).ok_or_else(|| invalid(copy::INVALID_ORDER))?;
         }
     }
     Ok((metadata, nodes))
@@ -624,7 +633,7 @@ pub fn capture_first_window_preview(
     let mut nodes = Vec::with_capacity(PREVIEW_WINDOW_ROWS);
     while nodes.len() < PREVIEW_WINDOW_ROWS {
         let Some((_, oid)) = frontier.pop() else { break };
-        let commit = pending.remove(&oid).ok_or_else(|| invalid(INVALID_ORDER))?;
+        let commit = pending.remove(&oid).ok_or_else(|| invalid(copy::INVALID_ORDER))?;
         let parent_ids = commit.parent_ids().collect::<Vec<_>>();
         let second = commit.time().seconds();
         if parent_ids.iter().any(|parent| emitted.get(parent).is_some_and(|time| *time > second)) {
@@ -654,7 +663,7 @@ fn enqueue_preview_commit<'repo>(
         .and_then(|odb| odb.read_header(oid))
         .map_err(|error| git_err(PREVIEW_OPERATION, error))?;
     if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
-        return Err(invalid(OVERSIZED_COMMIT));
+        return Err(invalid(copy::OVERSIZED_COMMIT));
     }
     let commit = repository.find_commit(oid).map_err(|error| git_err(PREVIEW_OPERATION, error))?;
     frontier.push((commit.time().seconds(), oid));
@@ -702,13 +711,13 @@ where
     while let Some((oid, _, parents)) = walker.next_record(checkpoint)? {
         let (bytes, kind) = odb.read_header(oid).map_err(|error| git_err(OPERATION, error))?;
         if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
-            return Err(invalid(OVERSIZED_COMMIT));
+            return Err(invalid(copy::OVERSIZED_COMMIT));
         }
         let node = commit_node(repository, oid)?;
         if node.parents != parents.iter().map(Oid::to_string).collect::<Vec<_>>()
             || parents.iter().any(|parent| seen.contains(parent))
         {
-            return Err(invalid(INVALID_ORDER));
+            return Err(invalid(copy::INVALID_ORDER));
         }
         seen.insert(oid);
         nodes.push(node);
@@ -755,9 +764,9 @@ where
     for entry in topology.values() {
         checkpoint()?;
         for parent in &entry.parents {
-            let parent = metadata.get_mut(parent).ok_or_else(|| invalid(INVALID_ORDER))?;
+            let parent = metadata.get_mut(parent).ok_or_else(|| invalid(copy::INVALID_ORDER))?;
             parent.children =
-                parent.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+                parent.children.checked_add(1).ok_or_else(|| invalid(copy::INVALID_ORDER))?;
         }
     }
     Ok(Some(metadata))
@@ -790,11 +799,11 @@ fn immutable_timestamp(data: &[u8]) -> Result<i64, Error> {
         .split(|byte| *byte == b'\n')
         .take_while(|line| !line.is_empty())
         .find_map(|line| line.strip_prefix(b"committer "))
-        .ok_or_else(|| invalid(INVALID_COMMITTER))?;
+        .ok_or_else(|| invalid(copy::INVALID_COMMITTER))?;
     let email_end = committer
         .iter()
         .rposition(|byte| *byte == b'>')
-        .ok_or_else(|| invalid(INVALID_COMMITTER))?;
+        .ok_or_else(|| invalid(copy::INVALID_COMMITTER))?;
     let Some(time) = committer.get(email_end + 2..) else {
         return Ok(UNDATED_TIMESTAMP);
     };
@@ -807,10 +816,10 @@ fn immutable_timestamp(data: &[u8]) -> Result<i64, Error> {
     let digits_start = usize::from(matches!(time.first(), Some(b'+' | b'-')));
     let digits = time[digits_start..].iter().take_while(|byte| byte.is_ascii_digit()).count();
     if digits == 0 {
-        return Err(invalid(INVALID_COMMITTER));
+        return Err(invalid(copy::INVALID_COMMITTER));
     }
     std::str::from_utf8(&time[..digits_start + digits])
         .map_err(|error| invalid(&error.to_string()))?
         .parse()
-        .map_err(|_| invalid(INVALID_COMMITTER))
+        .map_err(|_| invalid(copy::INVALID_COMMITTER))
 }

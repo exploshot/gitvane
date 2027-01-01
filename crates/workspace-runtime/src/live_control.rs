@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use store::engine::RecordVersion;
+use text_sources::copy;
 use tokio::sync::watch;
 
 pub const MAX_LIVE_EVENTS: usize = 64;
@@ -29,7 +30,6 @@ const ENGINE_COMMIT_UNAVAILABLE: &str = "engine commit publisher is unavailable"
 const OUTPUT_FULL: &str = "live worker output capacity reached";
 const OUTPUT_SCOPE: &str = "worker output lease does not match the subscription";
 const OUTPUT_TERMINAL: &str = "worker output already completed";
-const ACK_OUT_OF_RANGE: &str = "worker output acknowledgement is out of range";
 
 #[derive(Default)]
 pub struct LiveCapacity {
@@ -340,7 +340,7 @@ impl LiveWorkerSubscription {
 
     pub fn acknowledge(&mut self, delivered: u64) -> Result<()> {
         if delivered < self.acknowledged || delivered > self.sent {
-            return Err(Error::Validation { reason: ACK_OUT_OF_RANGE.to_owned() });
+            return Err(Error::Validation { reason: copy::ACK_OUT_OF_RANGE.to_owned() });
         }
         let count = (delivered - self.acknowledged) as usize;
         for _ in 0..count {

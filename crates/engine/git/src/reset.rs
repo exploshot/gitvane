@@ -12,6 +12,7 @@ use shared_types::{
     CommitNode, CommitOutcome, DestructiveOperation, DiscardCaptureOutcome, DiscardOperation,
     OperationConsequence, ResetMode, ResetOutcome, ResetRequest,
 };
+use text_sources::copy;
 
 use crate::{
     branch_integration::{DirtyScope, blocking_dirty_paths},
@@ -31,15 +32,12 @@ use crate::{
 
 const RESET: &str = "reset_branch";
 const RESET_CONSEQUENCE: &str = "reset_hard_consequence";
-const INVALID_BRANCH: &str = "reset requires a local branch name";
-const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const DETACHED_HEAD: &str = "HEAD is detached; reset moves the checked-out branch only";
 const NOT_CHECKED_OUT: &str =
     "branch is not checked out here; reset moves the checked-out branch only";
 const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree; pass --expected-oid <current tip> to reset it there";
 const AMBIGUOUS_HOLDER: &str = "branch is checked out in more than one worktree";
 const LOCKED_HOLDER: &str = "worktree holding the branch is locked";
-const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
 const RESET_TARGET_CHANGED: &str = "reset target no longer resolves to the requested commit";
 const HEAD_REF: &str = "HEAD";
@@ -347,7 +345,7 @@ pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool),
         let old_path = delta.old_file().path_bytes();
         let new_path = delta.new_file().path_bytes();
         if old_path.is_none() && new_path.is_none() {
-            return Err(Error::Diff { detail: MISSING_DELTA_PATH.to_string() });
+            return Err(Error::Diff { detail: copy::MISSING_DELTA_PATH_GIT_ENGINE.to_string() });
         }
         for path in old_path.into_iter().chain(new_path) {
             paths.insert(crate::path_identity::encode(path));
@@ -402,7 +400,7 @@ pub(crate) fn bounded_commits(
 
 fn validate_branch_name(branch_name: &str, target_oid: &str) -> Result<(), Error> {
     if !local_branch_name_is_valid(branch_name).map_err(|err| git_err(RESET, err))? {
-        return Err(refused(branch_name, target_oid, INVALID_BRANCH.to_string()));
+        return Err(refused(branch_name, target_oid, copy::INVALID_BRANCH_4.to_string()));
     }
     Ok(())
 }
@@ -422,7 +420,7 @@ fn require_clean_operation(
             error => error,
         })?;
     if repository_operation_in_progress(repo)? {
-        return Err(refused(branch_name, target_oid, ACTIVE_OPERATION.to_string()));
+        return Err(refused(branch_name, target_oid, copy::ACTIVE_OPERATION.to_string()));
     }
     Ok(())
 }

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use git2::{Config, ErrorCode, FileMode, Oid, Repository};
 use shared_errors::{Error, LfsDownloadRefusal};
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::external_filter::quoted;
@@ -43,7 +44,6 @@ const WAIT_STEP: Duration = Duration::from_millis(20);
 const NO_SOURCE: &str = "no Git LFS download is configured";
 const SOURCE_CONFIGURED: &str = "the Git LFS download is configured already";
 const SOURCE_FAILED: &str = "the Git LFS download ended unexpectedly";
-const NOT_UTF8: &str = "the repository path is not valid UTF-8";
 const INVALID_EXTENSION: &str = "is not a usable Git LFS extension";
 const INVALID_PRIORITY: &str = "has a priority that is not a number from 0";
 const SHARED_PRIORITY: &str = "has the priority of another Git LFS extension";
@@ -490,7 +490,8 @@ impl LfsFetches {
         if let Some(server) = &self.server {
             return Ok(Arc::clone(server));
         }
-        let path = repository_root(repo).to_str().ok_or_else(|| failed(NOT_UTF8))?;
+        let path =
+            repository_root(repo).to_str().ok_or_else(|| failed(copy::NOT_UTF8_GIT_ENGINE))?;
         let tracked = self.rules.as_ref().and_then(|rules| rules.tracked.as_ref());
         let server =
             LfsServer::resolve(repo, path, config, tracked, self.permission.clone(), environment)?;

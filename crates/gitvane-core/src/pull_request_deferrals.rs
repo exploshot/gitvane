@@ -1,15 +1,14 @@
 use shared_errors::{Error, Result};
 use store::{SqlStore, StoredPullRequestDeferral};
+use text_sources::copy;
 
 use crate::cli_provider::LinkedAccount;
 
 pub const MAX_DEFER_MINUTES: u64 = 366 * 24 * 60;
 const MILLIS_PER_MINUTE: i64 = 60_000;
-const INVALID_DURATION: &str = "Enter a whole number followed by m, h, d or w, up to one year";
 const DURATION_UNITS: [(char, u64); 4] = [('w', 10_080), ('d', 1_440), ('h', 60), ('m', 1)];
 const MINUTE_UNIT: (char, u64) = ('m', 1);
 const MILLIS_PER_MINUTE_UNSIGNED: u64 = 60_000;
-const PULL_REQUEST_NOT_CACHED: &str = "pull request is not in the local cache";
 
 pub type PullRequestDeferral = StoredPullRequestDeferral;
 
@@ -23,13 +22,13 @@ pub fn deferral_until(
     minutes: u64,
 ) -> Result<PullRequestDeferral> {
     if minutes == 0 || minutes > MAX_DEFER_MINUTES {
-        return Err(Error::Validation { reason: INVALID_DURATION.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_DURATION.to_owned() });
     }
     let span = i64::try_from(minutes)
         .ok()
         .and_then(|minutes| minutes.checked_mul(MILLIS_PER_MINUTE))
         .and_then(|span| now_ms.checked_add(span))
-        .ok_or_else(|| Error::Validation { reason: INVALID_DURATION.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::INVALID_DURATION.to_owned() })?;
     Ok(PullRequestDeferral {
         pull_request_key: pull_request_key.to_owned(),
         deferred_at_ms: now_ms,
@@ -71,19 +70,19 @@ pub async fn linked_pull_request_key(
 ) -> Result<String> {
     let repository = linked.cached_repository(store).await?;
     let number = i32::try_from(number)
-        .map_err(|_| Error::Validation { reason: PULL_REQUEST_NOT_CACHED.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::PULL_REQUEST_NOT_CACHED.to_owned() })?;
     let record = store
         .find_pull_request_by_provider_repository_and_number(repository.id, number)
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: store::PULL_REQUEST_TABLE,
-            detail: PULL_REQUEST_NOT_CACHED.to_owned(),
+            detail: copy::PULL_REQUEST_NOT_CACHED.to_owned(),
         })?;
     Ok(pull_request_key(&linked.profile.account.connection_id, record.id.as_str()))
 }
 
 pub fn parse_defer_minutes(text: &str) -> Result<u64> {
-    let invalid = || Error::Validation { reason: INVALID_DURATION.to_owned() };
+    let invalid = || Error::Validation { reason: copy::INVALID_DURATION.to_owned() };
     let trimmed = text.trim().to_lowercase();
     let unit_start = trimmed.find(|c: char| !c.is_ascii_digit()).ok_or_else(invalid)?;
     let (digits, unit) = trimmed.split_at(unit_start);

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use super::secret::OAuthSecret;
 
@@ -10,7 +11,6 @@ pub const MAX_SCOPE_BYTES: usize = 64;
 pub const MAX_LIFETIME_SECONDS: u64 = 60 * 60 * 24 * 365;
 
 const SCOPE_SEPARATORS: [char; 2] = [' ', ','];
-const REJECTED_TOKEN: &str = "provider OAuth token response is malformed";
 
 #[derive(Debug)]
 pub struct GrantedToken {
@@ -22,7 +22,7 @@ pub struct GrantedToken {
 
 impl GrantedToken {
     pub fn parse(value: &Value) -> Result<Self> {
-        let malformed = || Error::Validation { reason: REJECTED_TOKEN.to_owned() };
+        let malformed = || Error::Validation { reason: copy::REJECTED_TOKEN.to_owned() };
         let access = value.get("access_token").and_then(Value::as_str).ok_or_else(malformed)?;
         let refresh = match value.get("refresh_token") {
             None | Some(Value::Null) => None,
@@ -53,7 +53,7 @@ impl GrantedToken {
 }
 
 pub fn parse_scopes(raw: &str) -> Result<Vec<String>> {
-    let malformed = || Error::Validation { reason: REJECTED_TOKEN.to_owned() };
+    let malformed = || Error::Validation { reason: copy::REJECTED_TOKEN.to_owned() };
     let mut scopes = Vec::new();
     let mut seen = HashSet::with_capacity(MAX_SCOPE_COUNT);
     for scope in raw.split(SCOPE_SEPARATORS).filter(|scope| !scope.is_empty()) {

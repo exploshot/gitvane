@@ -3,6 +3,7 @@ use shared_types::provider::{
     ProviderOAuthAvailability, ProviderOAuthGrant, ProviderOAuthProviderAvailability,
     ProviderScopeProfile,
 };
+use text_sources::copy;
 
 use crate::contract::auth::cloud_oauth_grant;
 use crate::contract::identity::ProviderKind;
@@ -38,10 +39,8 @@ pub const GITLAB_READ_ONLY_SCOPES: [&str; 1] = ["read_api"];
 
 pub const MAX_CLIENT_ID_BYTES: usize = 255;
 
-pub const UNSUPPORTED_SIGN_IN: &str = "this provider is connected with an access token";
 const NO_CLIENT_ID_VARIABLE: &str = "";
 const NO_CLIENT_ID: &str = "";
-const INVALID_CLIENT_ID: &str = "provider OAuth client identifier is invalid";
 
 const BUILD_GITHUB_CLIENT_ID: Option<&str> = option_env!("GITVANE_GITHUB_CLIENT_ID");
 const BUILD_GITLAB_CLIENT_ID: Option<&str> = option_env!("GITVANE_GITLAB_CLIENT_ID");
@@ -65,7 +64,7 @@ impl OAuthClientConfig {
             && client_id.len() <= MAX_CLIENT_ID_BYTES
             && client_id.chars().all(|character| character.is_ascii_graphic());
         if !acceptable {
-            return Err(Error::Validation { reason: INVALID_CLIENT_ID.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_CLIENT_ID.to_owned() });
         }
         Ok(Self { kind, client_id: client_id.to_owned() })
     }
@@ -88,7 +87,7 @@ impl OAuthClientConfig {
 }
 
 pub fn unsupported_sign_in() -> Error {
-    Error::Validation { reason: UNSUPPORTED_SIGN_IN.to_owned() }
+    Error::Validation { reason: copy::UNSUPPORTED_SIGN_IN.to_owned() }
 }
 
 pub fn scopes_for(kind: ProviderKind, profile: ProviderScopeProfile) -> Vec<String> {
@@ -117,7 +116,7 @@ pub fn availability() -> ProviderOAuthAvailability {
                 let configured = OAuthClientConfig::resolve(kind);
                 let (configured, configuration_error) = match configured {
                     Ok(_) => (true, None),
-                    Err(_) => (false, Some(INVALID_CLIENT_ID.to_owned())),
+                    Err(_) => (false, Some(copy::INVALID_CLIENT_ID.to_owned())),
                 };
                 ProviderOAuthProviderAvailability {
                     kind,
@@ -156,10 +155,10 @@ pub fn resolve_client_id(
 ) -> Result<OAuthClientConfig> {
     let runtime_value = match runtime {
         Ok(value) if !value.trim().is_empty() => Some(value),
-        Ok(_) => return Err(Error::Validation { reason: INVALID_CLIENT_ID.to_owned() }),
+        Ok(_) => return Err(Error::Validation { reason: copy::INVALID_CLIENT_ID.to_owned() }),
         Err(std::env::VarError::NotPresent) => None,
         Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(Error::Validation { reason: INVALID_CLIENT_ID.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_CLIENT_ID.to_owned() });
         }
     };
     if let Some(raw) = runtime_value {

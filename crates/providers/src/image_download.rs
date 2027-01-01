@@ -3,6 +3,7 @@ use std::io::Cursor;
 use image::{ImageFormat, ImageReader, Limits};
 use reqwest::{Response, StatusCode, header::CONTENT_TYPE};
 use shared_errors::{Error, Result};
+use text_sources::copy;
 use tokio::sync::Semaphore;
 
 use crate::transport::MAX_RESPONSE_BYTES;
@@ -16,8 +17,6 @@ const JPEG_CONTENT_TYPE: &str = "image/jpeg";
 const MAX_DIMENSION: u32 = 8_192;
 const MAX_ALLOCATION: u64 = 32 * 1024 * 1024;
 const MAX_CONCURRENT_DECODES: usize = 2;
-const INVALID_IMAGE: &str = "Description image is not a supported or decodable image";
-const DECODE_UNFINISHED: &str = "Description image decoding did not complete";
 
 static DECODE_PERMITS: Semaphore = Semaphore::const_new(MAX_CONCURRENT_DECODES);
 
@@ -90,25 +89,26 @@ pub(crate) async fn bounded_body(
 }
 
 pub(crate) async fn description_png(bytes: Vec<u8>) -> Result<Vec<u8>> {
-    let permit = DECODE_PERMITS.acquire().await.map_err(|_| wire::invalid(DECODE_UNFINISHED))?;
+    let permit =
+        DECODE_PERMITS.acquire().await.map_err(|_| wire::invalid(copy::DECODE_UNFINISHED))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         normalize(&bytes)
     })
     .await
-    .map_err(|_| wire::invalid(DECODE_UNFINISHED))?
+    .map_err(|_| wire::invalid(copy::DECODE_UNFINISHED))?
 }
 
 fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
     if bytes.len() > MAX_RESPONSE_BYTES {
-        return Err(wire::invalid(INVALID_IMAGE));
+        return Err(wire::invalid(copy::INVALID_IMAGE));
     }
     let format = image::guess_format(bytes).map_err(undecodable)?;
     if !matches!(
         format,
         ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
     ) {
-        return Err(wire::invalid(INVALID_IMAGE));
+        return Err(wire::invalid(copy::INVALID_IMAGE));
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
@@ -123,5 +123,5 @@ fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn undecodable(error: image::ImageError) -> Error {
-    wire::invalid(&format!("{INVALID_IMAGE}: {error}"))
+    wire::invalid(&format!("{INVALID_IMAGE}: {error}", INVALID_IMAGE = copy::INVALID_IMAGE))
 }

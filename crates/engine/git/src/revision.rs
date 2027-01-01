@@ -1,5 +1,6 @@
 use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::repository::{git_err, open_repository};
 
@@ -7,9 +8,7 @@ const RESOLVE_REVISION: &str = "resolve_revision";
 const MAX_REVISION_BYTES: usize = 4096;
 const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
 const IS_ANCESTOR: &str = "is_ancestor";
-const MISSING_COMMIT_SUMMARY: &str = "commit has no summary";
 const FIRST_PARENT_ROOT: &str = "first_parent_root";
-const SHALLOW_ROOT: &str = "shallow repository has no stable root commit";
 const FIRST_PARENT_WALK: &str = "first_parent_window";
 const FIRST_PARENT_SUMMARY_CHARS: usize = 1_024;
 
@@ -77,7 +76,7 @@ pub fn is_shallow_repository(repo_path: &str) -> Result<bool, Error> {
 pub fn first_parent_root(repo_path: &str, revision: &str) -> Result<String, Error> {
     let repo = open_repository(repo_path)?;
     if repo.is_shallow() {
-        return Err(Error::Validation { reason: SHALLOW_ROOT.to_owned() });
+        return Err(Error::Validation { reason: copy::SHALLOW_ROOT.to_owned() });
     }
     let tip = revparse_peeled(&repo, revision, ObjectType::Commit)?.id();
     let root = first_parent_walk(&repo, tip, FIRST_PARENT_ROOT)?
@@ -130,11 +129,9 @@ pub fn first_parent_window(
         let commit = repo.find_commit(id).map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
         commits.push(FirstParentCommit {
             sha: id.to_string(),
-            summary: String::from_utf8_lossy(
-                commit.summary_bytes().ok_or_else(|| Error::Validation {
-                    reason: MISSING_COMMIT_SUMMARY.to_owned(),
-                })?,
-            )
+            summary: String::from_utf8_lossy(commit.summary_bytes().ok_or_else(|| {
+                Error::Validation { reason: copy::MISSING_COMMIT_SUMMARY.to_owned() }
+            })?)
             .chars()
             .take(FIRST_PARENT_SUMMARY_CHARS)
             .collect(),

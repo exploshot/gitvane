@@ -6,6 +6,7 @@ use std::sync::{
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use text_sources::copy;
 use tokio::sync::watch;
 
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
@@ -42,16 +43,12 @@ const HISTORY_CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(25);
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
 const MAX_PIN_LAYOUT_WORKERS: usize = 16;
-const PIN_LAYOUT_WORKER_CAPACITY: &str = "pinned layout worker capacity reached";
 const BATCH_SIZE: usize = 256;
 const LINE_BATCH_SIZE: u32 = 1_024;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
-const HISTORY_WORKER_PANICKED: &str = "history worker panicked";
-const PIN_WORKER_PANICKED: &str = "pinned layout worker panicked";
 const FAILURE_SEPARATOR: &str = "; ";
 const OWNER_BYTES: usize = 512;
 const LOCAL_OWNER: &str = "gitvane:in-process";
-const OWNER_INVALID: &str = "history index owner is invalid";
 const OWNER_SCOPE_SEPARATOR: char = ':';
 const MAX_RETIREMENT_FAILURES: usize = 256;
 
@@ -76,7 +73,7 @@ pub struct HistoryOwner(Arc<str>);
 impl HistoryOwner {
     pub fn new(key: String) -> Result<Self> {
         if key.is_empty() || key.len() > OWNER_BYTES || key.chars().any(char::is_control) {
-            return Err(invalid(OWNER_INVALID));
+            return Err(invalid(copy::OWNER_INVALID));
         }
         Ok(Self(Arc::from(key.as_str())))
     }
@@ -138,7 +135,7 @@ where
     }
     match runtime.block_on(runtime.spawn(operation)) {
         Ok(outcome) => Some(outcome),
-        Err(joined) if joined.is_panic() => Some(Err(invalid(HISTORY_WORKER_PANICKED))),
+        Err(joined) if joined.is_panic() => Some(Err(invalid(copy::HISTORY_WORKER_PANICKED))),
         Err(_) => None,
     }
 }
@@ -418,7 +415,7 @@ fn join_pin_worker(handle: JoinHandle<Result<()>>, failures: &mut Vec<Error>) {
         Ok(Ok(())) => {}
         Ok(Err(Error::HistoryIndexCancelled)) => {}
         Ok(Err(error)) => failures.push(error),
-        Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
+        Err(_) => failures.push(invalid(copy::PIN_WORKER_PANICKED)),
     }
 }
 
@@ -2031,7 +2028,7 @@ impl HistoryIndexService {
                         Ok(Some(Ok(()))) => None,
                         Ok(Some(Err(error))) => Some(error),
                         Ok(None) => return,
-                        Err(_) => Some(invalid(HISTORY_WORKER_PANICKED)),
+                        Err(_) => Some(invalid(copy::HISTORY_WORKER_PANICKED)),
                     };
                     if error.is_some()
                         && let Err(validation_error) = validated_layouts
@@ -2435,7 +2432,7 @@ impl HistoryIndexService {
                         && !entry.finished.load(Ordering::Acquire);
                     if !shared_pin_worker && !entry.pin_workers.contains_key(pin) {
                         if live_pin_workers >= MAX_PIN_LAYOUT_WORKERS {
-                            return Err(invalid(PIN_LAYOUT_WORKER_CAPACITY));
+                            return Err(invalid(copy::PIN_LAYOUT_WORKER_CAPACITY));
                         }
                         let pin_cancel = Arc::new(AtomicBool::new(false));
                         let job = PinLayoutJob {

@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::history_purge::{KeptContent, KeptPlace, PurgeFinalized};
 use tempfile::{TempDir, TempPath};
+use text_sources::copy;
 
 use crate::atomic_write::sync_file;
 use crate::git_environment::optional_config;
@@ -131,9 +132,6 @@ const INDEX_EXTENDED_EXTRA_BYTES: usize = 2;
 const INDEX_PAD_ALIGN: usize = 8;
 const EXTENSION_HEADER_BYTES: usize = 8;
 const HEX_DIGITS_PER_BYTE: usize = 2;
-const TRUNCATED: &str = "the file is truncated";
-const CHANGED: &str = "purged content became reachable while finalize ran; run finalize again";
-const WRITER_STOPPED: &str = "the pack writer stopped without a result";
 
 fn refused(reason: impl Into<String>) -> Error {
     Error::HistoryPurgeRefused { reason: reason.into() }
@@ -390,7 +388,11 @@ impl PackIndex {
             .and_then(|length| length.checked_add(names))
             .is_some_and(|end| end <= bytes.len());
         if !is_whole {
-            return Err(refused(format!("{}: {TRUNCATED}", path.display())));
+            return Err(refused(format!(
+                "{}: {TRUNCATED}",
+                path.display(),
+                TRUNCATED = copy::TRUNCATED
+            )));
         }
         Ok(Self { path, bytes, first_name: names + offset_bytes, stride, count })
     }
@@ -1023,12 +1025,12 @@ fn oid_byte_len(repo: &Repository) -> Result<usize, Error> {
 }
 
 fn read_u16_be(bytes: &[u8], offset: usize) -> Result<u16, Error> {
-    let slice = bytes.get(offset..offset + 2).ok_or_else(|| refused(TRUNCATED))?;
+    let slice = bytes.get(offset..offset + 2).ok_or_else(|| refused(copy::TRUNCATED))?;
     Ok(u16::from_be_bytes([slice[0], slice[1]]))
 }
 
 fn read_u32_be(bytes: &[u8], offset: usize) -> Result<u32, Error> {
-    let slice = bytes.get(offset..offset + 4).ok_or_else(|| refused(TRUNCATED))?;
+    let slice = bytes.get(offset..offset + 4).ok_or_else(|| refused(copy::TRUNCATED))?;
     Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
@@ -1054,7 +1056,7 @@ fn skip_index_entry(
     if version >= 4 {
         let mut offset = name_start;
         loop {
-            let byte = *bytes.get(offset).ok_or_else(|| refused(TRUNCATED))?;
+            let byte = *bytes.get(offset).ok_or_else(|| refused(copy::TRUNCATED))?;
             offset += 1;
             if byte & 0x80 == 0 {
                 break;
@@ -1230,8 +1232,8 @@ fn index_file_roots(
     while cursor + EXTENSION_HEADER_BYTES + oid_len <= bytes.len() {
         let size = read_u32_be(&bytes, cursor + WORD_BYTES)? as usize;
         let start = cursor + EXTENSION_HEADER_BYTES;
-        let end = start.checked_add(size).ok_or_else(|| refused(TRUNCATED))?;
-        let body = bytes.get(start..end).ok_or_else(|| refused(TRUNCATED))?;
+        let end = start.checked_add(size).ok_or_else(|| refused(copy::TRUNCATED))?;
+        let body = bytes.get(start..end).ok_or_else(|| refused(copy::TRUNCATED))?;
         if bytes[cursor..].starts_with(REUC_SIGNATURE) {
             collect_reuc_oids(body, oid_len, rule, &mut roots)?;
         }
@@ -1247,7 +1249,7 @@ fn read_oid(bytes: &[u8], start: usize, oid_len: usize) -> Result<Oid, Error> {
     let raw = start
         .checked_add(oid_len)
         .and_then(|end| bytes.get(start..end))
-        .ok_or_else(|| refused(TRUNCATED))?;
+        .ok_or_else(|| refused(copy::TRUNCATED))?;
     Oid::from_bytes(raw).map_err(|error| git_err(OPERATION, error))
 }
 
@@ -1828,7 +1830,7 @@ fn holder_of(
             }
         }
     }
-    Ok(refused(CHANGED))
+    Ok(refused(copy::CHANGED))
 }
 
 pub(crate) struct RepackPlan<'repo> {
@@ -2072,7 +2074,7 @@ impl RepackPlan<'_> {
         let directory = objects_directory(self.repo).join(PACK_DIR);
         for index in &mut self.written {
             let Some(name) = index.path.file_name() else {
-                return Err(refused(WRITER_STOPPED));
+                return Err(refused(copy::WRITER_STOPPED));
             };
             let installed = directory.join(name);
             for extension in [INDEX_EXTENSION, PACK_EXTENSION] {
@@ -2145,7 +2147,7 @@ fn build_pack(
         loop {
             match receiver.recv_timeout(PACK_POLL) {
                 Ok(written) => return written,
-                Err(RecvTimeoutError::Disconnected) => return Err(refused(WRITER_STOPPED)),
+                Err(RecvTimeoutError::Disconnected) => return Err(refused(copy::WRITER_STOPPED)),
                 Err(RecvTimeoutError::Timeout) => {
                     if let Err(error) = report(packed.load(Relaxed)) {
                         stopped.store(true, Relaxed);

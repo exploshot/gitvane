@@ -1,5 +1,6 @@
 use super::PullRequestTextAccess;
 use super::*;
+use crate::copy;
 use gitvane_core::new_pull_request::{
     HeadChoice, PullRequestOffer, PullRequestRequests, PullRequestSubmission, offer_pull_request,
     request_on_provider, submit_pull_request,
@@ -17,7 +18,7 @@ impl RepositoryRuntime {
     pub fn issue_intake(&self) -> Result<Arc<IssueIntake>> {
         self.issues
             .clone()
-            .ok_or_else(|| Error::Validation { reason: ISSUE_INTAKE_UNAVAILABLE.to_owned() })
+            .ok_or_else(|| Error::Validation { reason: copy::ISSUE_INTAKE_UNAVAILABLE.to_owned() })
     }
 
     pub(super) fn on_issue_intake<T, Fut>(

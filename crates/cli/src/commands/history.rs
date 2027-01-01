@@ -19,13 +19,9 @@ const PROMPT_OPERATION: &str = "history_confirmation";
 const REPLACE_TEXT_OPERATION: &str = "history_replace_text";
 const CONFIRM_WORD: &str = "yes";
 const CONFIRM_REQUIRED: &str = "non-interactive history purge requires --yes";
-const CONFIRM_REFUSED: &str = "history purge was not confirmed";
-const CONFIRM_TOO_LONG: &str = "history confirmation exceeds the input limit";
-const PREVIEW_FINGERPRINT_MISSING: &str = "preview omitted its plan fingerprint";
 pub const CONFIRMATION_MAX_BYTES: usize = 1024;
 const REPLACE_REGEX_PREFIX: &[u8] = b"regex:";
 const REPLACE_TEXT_MAX_BYTES: u64 = 1_048_576;
-const REPLACE_TEXT_TOO_LARGE: &str = "history replace-text file exceeds the 1 MiB limit";
 const REF_SELECTION_HELP: &str = "Select this ref; repeat to select several refs";
 
 #[derive(Debug, Clone, Args, PartialEq, Eq)]
@@ -108,7 +104,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
                 confirm(&views::history_report(&report, true))?;
                 request.expected_plan_fingerprint =
                     Some(report.plan_fingerprint.ok_or_else(|| Error::HistoryPurgeRefused {
-                        reason: PREVIEW_FINGERPRINT_MISSING.to_owned(),
+                        reason: copy::PREVIEW_FINGERPRINT_MISSING.to_owned(),
                     })?);
             }
             let result = target.mutate(MutationOperation::PurgeHistory { request }).await?;
@@ -165,7 +161,7 @@ fn matcher(path: &Path) -> Result<PathMatcher, Failure> {
 }
 
 fn replace_text_too_large() -> Failure {
-    Error::Validation { reason: REPLACE_TEXT_TOO_LARGE.to_owned() }.into()
+    Error::Validation { reason: copy::REPLACE_TEXT_TOO_LARGE.to_owned() }.into()
 }
 
 fn patterns(path: &Path) -> Result<Vec<SecretPattern>, Failure> {
@@ -214,12 +210,12 @@ pub fn read_confirmation<R: BufRead>(reader: R) -> Result<(), Failure> {
         .read_until(b'\n', &mut answer)
         .map_err(prompt_error)?;
     if answer.len() > CONFIRMATION_MAX_BYTES {
-        return Err(Error::Validation { reason: CONFIRM_TOO_LONG.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::CONFIRM_TOO_LONG.to_owned() }.into());
     }
     let answer = std::str::from_utf8(&answer)
         .map_err(|error| prompt_error(io::Error::new(io::ErrorKind::InvalidData, error)))?;
     if answer.trim() != CONFIRM_WORD {
-        return Err(Error::Validation { reason: CONFIRM_REFUSED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::CONFIRM_REFUSED.to_owned() }.into());
     }
     Ok(())
 }

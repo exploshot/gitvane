@@ -1,12 +1,12 @@
 use providers::contract::identity::{RemoteRepositoryId, RepositoryIdentity, RepositoryLocator};
 use providers::github_blob;
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::{
     issue_intake::IssueIntake, provider_adapter::Adapter, provider_service::ProviderService,
 };
 
-const UNSUPPORTED_CONNECTION: &str = "This connection cannot load description images";
 const NOT_A_BARE_NAME: [char; 3] = ['/', '\\', ':'];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -72,5 +72,5 @@ impl DescriptionImageScope {
 }
 
 fn unsupported() -> Error {
-    Error::Validation { reason: UNSUPPORTED_CONNECTION.to_owned() }
+    Error::Validation { reason: copy::UNSUPPORTED_CONNECTION.to_owned() }
 }

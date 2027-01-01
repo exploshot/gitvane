@@ -1,4 +1,5 @@
 use super::*;
+use text_sources::copy;
 
 pub(super) fn operation_holds_branch(
     repo: &mut Repository,
@@ -93,7 +94,7 @@ pub(crate) fn linked_worktree_has_changes(
 }
 
 fn checkout_directory(linked: &Repository) -> Result<&Path, Error> {
-    linked.workdir().ok_or_else(|| Error::Validation { reason: CHECKOUT_REQUIRED.to_owned() })
+    linked.workdir().ok_or_else(|| Error::Validation { reason: copy::CHECKOUT_REQUIRED.to_owned() })
 }
 
 fn checkout_has_changes(

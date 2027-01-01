@@ -46,7 +46,6 @@ const TRACKER_ISSUES_TABLE: &str = "issue tracker issues";
 const TRACKER_ASSETS_TABLE: &str = "issue tracker assets";
 const MAX_INLINE_TRACKER_ASSETS: usize = 8;
 const MAX_INLINE_TRACKER_BYTES: usize = 32 * 1024;
-const INLINE_ASSET_LIMIT_REACHED: &str = "inline asset limit reached";
 const TRACKER_CONNECT_PARTIAL_CODE: &str = "tracker_connect_partial";
 const JIRA_TRANSITIONS_COMMAND: &str = "issue.jira.transitions";
 const JIRA_TRANSITION_COMMAND: &str = "issue.jira.transition";
@@ -516,7 +515,7 @@ where
             {
                 unavailable_assets.push(InlineTrackerAssetUnavailable {
                     asset_id,
-                    reason: INLINE_ASSET_LIMIT_REACHED.to_owned(),
+                    reason: copy::INLINE_ASSET_LIMIT_REACHED.to_owned(),
                 });
                 continue;
             }
@@ -539,7 +538,7 @@ where
                 }
                 Ok(_) => unavailable_assets.push(InlineTrackerAssetUnavailable {
                     asset_id,
-                    reason: INLINE_ASSET_LIMIT_REACHED.to_owned(),
+                    reason: copy::INLINE_ASSET_LIMIT_REACHED.to_owned(),
                 }),
                 Err(error) => unavailable_assets
                     .push(InlineTrackerAssetUnavailable { asset_id, reason: error.to_string() }),

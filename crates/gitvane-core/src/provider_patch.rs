@@ -1,6 +1,7 @@
 use review_analysis::parse_hunk_header;
 use shared_errors::{Error, Result};
 use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
+use text_sources::copy;
 
 const HUNK_HEADER_PREFIX: &str = "@@ ";
 const NO_NEWLINE_MARKER: &str = "\\ No newline at end of file";
@@ -9,12 +10,6 @@ const ADDITION_MARKER: char = '+';
 const DELETION_MARKER: char = '-';
 const CONTEXT_MARKER: char = ' ';
 const MAX_LINE_NUMBER: u64 = u32::MAX as u64;
-const EMPTY_ROW: &str = "provider patch contains an empty row inside a hunk";
-const UNKNOWN_ROW: &str = "provider patch contains a row with an unknown prefix";
-const MISPLACED_MARKER: &str = "provider patch has a misplaced no-newline marker";
-const LINE_NUMBER_RANGE: &str = "provider patch line number is out of range";
-const MISSING_HUNK: &str = "provider patch has no hunk header";
-const UNEXPECTED_PREAMBLE: &str = "provider patch has text before its first hunk header";
 const FILE_HEADER_PREFIXES: [&str; 13] = [
     "diff --git",
     "index ",
@@ -30,7 +25,6 @@ const FILE_HEADER_PREFIXES: [&str; 13] = [
     "copy from",
     "copy to",
 ];
-const COUNT_MISMATCH: &str = "provider patch hunk lines do not match its header counts";
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
@@ -47,9 +41,9 @@ fn valid_range(start: u32, count: u32) -> bool {
 
 fn line_number(cursor: u64) -> Result<u32> {
     if cursor == 0 {
-        return Err(invalid(LINE_NUMBER_RANGE));
+        return Err(invalid(copy::LINE_NUMBER_RANGE));
     }
-    u32::try_from(cursor).map_err(|_| invalid(LINE_NUMBER_RANGE))
+    u32::try_from(cursor).map_err(|_| invalid(copy::LINE_NUMBER_RANGE))
 }
 
 fn diff_line(
@@ -78,12 +72,12 @@ struct Cursors {
 
 fn push_row(lines: &mut Vec<DiffLine>, cursors: &mut Cursors, row: &str) -> Result<()> {
     if row == NO_NEWLINE_MARKER {
-        let last = lines.last_mut().ok_or_else(|| invalid(MISPLACED_MARKER))?;
+        let last = lines.last_mut().ok_or_else(|| invalid(copy::MISPLACED_MARKER))?;
         strip_trailing_line_break(last);
         return Ok(());
     }
     let mut characters = row.chars();
-    let marker = characters.next().ok_or_else(|| invalid(EMPTY_ROW))?;
+    let marker = characters.next().ok_or_else(|| invalid(copy::EMPTY_ROW))?;
     let text = characters.as_str();
     match marker {
         ADDITION_MARKER => {
@@ -114,7 +108,7 @@ fn push_row(lines: &mut Vec<DiffLine>, cursors: &mut Cursors, row: &str) -> Resu
             cursors.old += 1;
             cursors.new += 1;
         }
-        _ => return Err(invalid(UNKNOWN_ROW)),
+        _ => return Err(invalid(copy::UNKNOWN_ROW)),
     }
     Ok(())
 }
@@ -122,7 +116,7 @@ fn push_row(lines: &mut Vec<DiffLine>, cursors: &mut Cursors, row: &str) -> Resu
 fn parse_hunk(header: &str, body: &[&str], final_row: bool) -> Result<DiffHunk> {
     let (old_start, old_lines, new_start, new_lines) = parse_hunk_header(header.as_bytes())?;
     if !valid_range(old_start, old_lines) || !valid_range(new_start, new_lines) {
-        return Err(invalid(LINE_NUMBER_RANGE));
+        return Err(invalid(copy::LINE_NUMBER_RANGE));
     }
     let mut cursors = Cursors { old: u64::from(old_start), new: u64::from(new_start) };
     let mut lines = Vec::new();
@@ -135,7 +129,7 @@ fn parse_hunk(header: &str, body: &[&str], final_row: bool) -> Result<DiffHunk> 
     let consumed_old = cursors.old - u64::from(old_start);
     let consumed_new = cursors.new - u64::from(new_start);
     if consumed_old != u64::from(old_lines) || consumed_new != u64::from(new_lines) {
-        return Err(invalid(COUNT_MISMATCH));
+        return Err(invalid(copy::COUNT_MISMATCH));
     }
     Ok(DiffHunk {
         selection: None,
@@ -155,12 +149,12 @@ pub fn parse_provider_patch(patch: Option<&str>) -> Result<Vec<DiffHunk>> {
     let rows: Vec<&str> = patch.split(LINE_BREAK).collect();
     let headers: Vec<usize> =
         rows.iter().enumerate().filter(|(_, row)| is_header(row)).map(|(index, _)| index).collect();
-    let first = *headers.first().ok_or_else(|| invalid(MISSING_HUNK))?;
+    let first = *headers.first().ok_or_else(|| invalid(copy::MISSING_HUNK))?;
     if !rows[..first]
         .iter()
         .all(|row| FILE_HEADER_PREFIXES.iter().any(|prefix| row.starts_with(prefix)))
     {
-        return Err(invalid(UNEXPECTED_PREAMBLE));
+        return Err(invalid(copy::UNEXPECTED_PREAMBLE));
     }
     let mut bounds = headers;
     bounds.push(rows.len());

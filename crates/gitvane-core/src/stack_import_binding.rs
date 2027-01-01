@@ -10,6 +10,7 @@ use shared_types::{
     StackImportVerificationIssue, StackImportVerificationReason, StackProviderBinding,
     default_remote_name,
 };
+use text_sources::copy;
 
 use crate::stack_commands::{STACK_IMPORT_MAX_PULL_REQUESTS, StackImportPlan};
 
@@ -22,7 +23,6 @@ pub struct StackImportProviderObservation {
     pub request: ChangeRequest,
 }
 
-const INVALID_IMPORT_HINTS: &str = "foreign import binding hints do not match the preview";
 const IMPORT_MISSING_REQUEST_STATUS: u16 = 404;
 const IMPORT_UNAUTHORIZED_STATUS: u16 = 401;
 const IMPORT_FORBIDDEN_STATUS: u16 = 403;
@@ -219,7 +219,7 @@ pub fn validate_import_preview_hints(
                     == 1
         });
     if !valid {
-        return Err(Error::Validation { reason: INVALID_IMPORT_HINTS.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_IMPORT_HINTS.to_string() });
     }
     Ok(())
 }

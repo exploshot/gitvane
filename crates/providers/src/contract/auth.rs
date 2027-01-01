@@ -6,6 +6,7 @@ use reqwest::{
 };
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderOAuthGrant;
+use text_sources::copy;
 
 use crate::{
     contract::identity::{AccountScope, Deployment, ProviderKind},
@@ -18,11 +19,6 @@ pub const GITLAB_PRIVATE_TOKEN_HEADER: &str = "private-token";
 
 const ERASED_BYTE: u8 = 0;
 const BEARER_PREFIX: &str = "Bearer ";
-pub(crate) const MALFORMED_TOKEN: &str = "provider API token is empty or malformed";
-const UNBINDABLE_TOKEN: &str = "provider API token cannot be encoded as a request header";
-const BEARER_REQUIRED: &str = "this provider requires bearer API authentication";
-const CROSS_ORIGIN_CREDENTIAL: &str =
-    "refusing to attach a provider credential to a url outside its bound origin";
 
 #[derive(Clone)]
 pub struct ApiToken(Vec<u8>);
@@ -34,7 +30,7 @@ impl ApiToken {
             && raw.is_ascii()
             && !raw.chars().any(|character| character.is_control() || character.is_whitespace());
         if !acceptable {
-            return Err(Error::Validation { reason: MALFORMED_TOKEN.to_owned() });
+            return Err(Error::Validation { reason: copy::MALFORMED_TOKEN.to_owned() });
         }
         Ok(Self(raw.as_bytes().to_vec()))
     }
@@ -48,7 +44,7 @@ impl ApiToken {
             });
         if !acceptable {
             bytes.fill(ERASED_BYTE);
-            return Err(Error::Validation { reason: MALFORMED_TOKEN.to_owned() });
+            return Err(Error::Validation { reason: copy::MALFORMED_TOKEN.to_owned() });
         }
         Ok(Self(bytes))
     }
@@ -68,7 +64,7 @@ impl ApiToken {
         let value = HeaderValue::from_bytes(&raw);
         raw.fill(ERASED_BYTE);
         let mut value =
-            value.map_err(|_| Error::Validation { reason: UNBINDABLE_TOKEN.to_owned() })?;
+            value.map_err(|_| Error::Validation { reason: copy::UNBINDABLE_TOKEN.to_owned() })?;
         value.set_sensitive(true);
         Ok(value)
     }
@@ -124,10 +120,10 @@ impl BoundCredential {
         token: ApiToken,
     ) -> Result<Self> {
         if scope.instance().kind() != ProviderKind::GitLab && scheme != AuthScheme::Bearer {
-            return Err(Error::Validation { reason: BEARER_REQUIRED.to_owned() });
+            return Err(Error::Validation { reason: copy::BEARER_REQUIRED.to_owned() });
         }
         if scope.instance().origin() != &origin {
-            return Err(Error::Validation { reason: CROSS_ORIGIN_CREDENTIAL.to_owned() });
+            return Err(Error::Validation { reason: copy::CROSS_ORIGIN_CREDENTIAL.to_owned() });
         }
         Ok(Self { scope, origin, scheme, token })
     }
@@ -173,7 +169,7 @@ impl BoundCredential {
 
     pub fn authorize_with(&self, url: &Url, token: &ApiToken) -> Result<(HeaderName, HeaderValue)> {
         if !self.origin.contains(url) && !self.is_provider_graphql_url(url)? {
-            return Err(Error::Validation { reason: CROSS_ORIGIN_CREDENTIAL.to_owned() });
+            return Err(Error::Validation { reason: copy::CROSS_ORIGIN_CREDENTIAL.to_owned() });
         }
         match self.scheme {
             AuthScheme::Bearer => Ok((AUTHORIZATION, token.header_value(BEARER_PREFIX)?)),

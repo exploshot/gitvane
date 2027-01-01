@@ -9,12 +9,9 @@ use shared_types::FeedbackDraft;
 use crate::copy;
 use crate::reply::{Failure, Output};
 
-const INVALID_DRAFT: &str = "feedback draft payload is invalid";
 const KINDS_COMMAND: &str = "feedback.kinds";
 const LOGS_COMMAND: &str = "feedback.logs";
 const SUBMIT_COMMAND: &str = "feedback.submit";
-const LOG_CONFIRMATION_REQUIRED: &str = "feedback logs require a terminal confirmation or --yes";
-const LOG_CONFIRMATION_DECLINED: &str = "feedback logs were not confirmed";
 const LOG_PREVIEW_OPERATION: &str = "feedback_log_preview";
 const SCREENSHOT_UNSUPPORTED: &str = "view screenshot requires the GUI";
 
@@ -43,7 +40,7 @@ fn confirm_logs(text: &str, yes: bool) -> Result<(), Error> {
     let failure = |error: io::Error| repo_error(LOG_PREVIEW_OPERATION, None, error);
     let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
     if !interactive && !yes {
-        return Err(Error::Validation { reason: LOG_CONFIRMATION_REQUIRED.to_owned() });
+        return Err(Error::Validation { reason: copy::LOG_CONFIRMATION_REQUIRED.to_owned() });
     }
     let mut stderr = io::stderr().lock();
     stderr.write_all(text.as_bytes()).map_err(failure)?;
@@ -57,7 +54,7 @@ fn confirm_logs(text: &str, yes: bool) -> Result<(), Error> {
     if answer.trim().eq_ignore_ascii_case("yes") || answer.trim().eq_ignore_ascii_case("y") {
         Ok(())
     } else {
-        Err(Error::Validation { reason: LOG_CONFIRMATION_DECLINED.to_owned() })
+        Err(Error::Validation { reason: copy::LOG_CONFIRMATION_DECLINED.to_owned() })
     }
 }
 
@@ -80,7 +77,7 @@ pub async fn run(command: FeedbackCommand) -> Result<Output, Failure> {
                 return Err(Error::FeedbackUnsupported { feature: SCREENSHOT_UNSUPPORTED }.into());
             }
             let mut draft: FeedbackDraft = serde_json::from_str(&draft)
-                .map_err(|_| Error::Validation { reason: INVALID_DRAFT.to_owned() })?;
+                .map_err(|_| Error::Validation { reason: copy::INVALID_DRAFT.to_owned() })?;
             if draft.attachments.len() + attach.len() + usize::from(logs)
                 > providers::feedback::FEEDBACK_MAX_ATTACHMENTS
             {

@@ -36,7 +36,7 @@ use crate::commands::transport::TokenArgs;
 use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
+use crate::target::Target;
 use crate::views;
 
 const DRAFT_COMMAND: &str = "review.draft";
@@ -223,9 +223,9 @@ impl AgentRuns {
     ) -> Self {
         let read = async {
             let root = engine_git::discover_repository_root(start, honor_environment)?;
-            let path = root
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+            let path = root.to_str().ok_or_else(|| Error::Validation {
+                reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
+            })?;
             Self::behind(sql, path, pull_request).await
         };
         match read.await {
@@ -278,7 +278,8 @@ enum LocalReviewResult {
 }
 
 fn review_path(path: &Path) -> Result<&str, Error> {
-    path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
+    path.to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })
 }
 
 fn local_record(path: &str, value: &engine_git::LocalPullRequest) -> LocalReviewRecord {

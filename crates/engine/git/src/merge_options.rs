@@ -1,7 +1,6 @@
 use git2::FileFavor;
 use shared_errors::Error;
-
-const OPERATION: &str = "rebase strategy option";
+use text_sources::copy;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum WhitespaceMode {
@@ -55,14 +54,14 @@ impl Default for MergeOptions {
 
 fn unknown(token: &str) -> Error {
     Error::Git {
-        operation: OPERATION,
+        operation: copy::OPERATION,
         detail: format!("unknown option for merge strategy: {token}"),
     }
 }
 
 fn malformed(token: &str) -> Error {
     Error::Git {
-        operation: OPERATION,
+        operation: copy::OPERATION,
         detail: format!("invalid value for merge strategy option: {token}"),
     }
 }
@@ -104,7 +103,7 @@ fn tokenize(raw: &str) -> Result<Vec<String>, Error> {
 
 pub(crate) fn parse_strategy_options(raw: &[u8]) -> Result<MergeOptions, Error> {
     let text = std::str::from_utf8(raw)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        .map_err(|error| Error::Git { operation: copy::OPERATION, detail: error.to_string() })?;
     let mut options = MergeOptions::default();
     for raw_token in tokenize(text)? {
         // strategy_opts holds a quoted bare name on one git and an unquoted

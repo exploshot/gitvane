@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use text_sources::copy;
 
 const CLOCK_SEPARATOR: char = ':';
 const CLOCK_FIELD_DIGITS: usize = 2;
@@ -7,7 +8,6 @@ const MINUTES_PER_HOUR: u16 = 60;
 const DEFAULT_QUIET_FROM: &str = "22:00";
 const DEFAULT_QUIET_UNTIL: &str = "07:00";
 const DEFAULT_NIGHT_SUMMARY_AT: &str = "08:00";
-const INVALID_CLOCK: &str = "a notification time must be written as HH:MM";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,7 +55,7 @@ impl Default for NotificationSettings {
 }
 
 pub fn minute_of_day(text: &str) -> shared_errors::Result<u16> {
-    let invalid = || shared_errors::Error::Validation { reason: INVALID_CLOCK.to_owned() };
+    let invalid = || shared_errors::Error::Validation { reason: copy::INVALID_CLOCK.to_owned() };
     let (hours, minutes) = text.split_once(CLOCK_SEPARATOR).ok_or_else(invalid)?;
     let field = |part: &str| -> shared_errors::Result<u16> {
         if part.len() != CLOCK_FIELD_DIGITS || !part.bytes().all(|byte| byte.is_ascii_digit()) {

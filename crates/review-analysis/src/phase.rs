@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 const PHASE_LOG_PREFIX: &str = "ngg-review-analysis";
-const PHASE_TOTAL_OVERFLOW: &str = "review analysis phase duration overflowed";
 
 fn log_phase(phase: &str, elapsed: Duration, units: usize) -> Duration {
     eprintln!("{PHASE_LOG_PREFIX} phase={phase} elapsed_ms={} units={units}", elapsed.as_millis());
@@ -37,7 +37,7 @@ impl PhaseTotal {
         self.elapsed = self
             .elapsed
             .checked_add(started.elapsed())
-            .ok_or_else(|| Error::Validation { reason: PHASE_TOTAL_OVERFLOW.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::PHASE_TOTAL_OVERFLOW.to_owned() })?;
         Ok(())
     }
 

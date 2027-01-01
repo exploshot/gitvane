@@ -23,6 +23,7 @@ use shared_types::{
     TrackerIssuePreview, TrackerLinkType, TrackerProject, TrackerProjectLookupFailure,
     TrackerSource,
 };
+use text_sources::copy;
 use tokio::sync::{Mutex, watch};
 use workspace_runtime::reads::IssuePrefixSources;
 pub use workspace_runtime::reads::MAX_ISSUE_PREFIX_REFS;
@@ -31,11 +32,6 @@ mod jira_queue;
 pub use jira_queue::JiraQueueRun;
 pub(crate) mod triage;
 
-const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this repository";
-const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configured";
-const STORAGE_TASK_FAILED: &str = "issue tracker storage task failed";
-const INVALID_ISSUE_KEY: &str = "invalid issue key";
-pub const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const TRACKER_CONNECTIONS_TABLE: &str = "issue tracker connections";
 const JIRA_TRACKER_NAME: &str = "Jira";
 const COMMENT_VERB: &str = "comments";
@@ -43,21 +39,13 @@ const FIELDS_VERB: &str = "field updates";
 const WORK_VERB: &str = "work logging";
 const LINK_VERB: &str = "issue links";
 const CREATE_VERB: &str = "issue creation";
-const JIRA_CONNECTION_REQUIRED: &str = "connection is not Jira Cloud";
 const JIRA_LIST_FILTER: &str = "AND statusCategory != Done ORDER BY updated DESC";
-const CONNECTION_ORIGIN_CHANGED: &str = "remove the connection before changing its base URL";
-const CONNECTION_ORIGIN_MISMATCH: &str = "issue tracker connection origin does not match";
-const CONNECTION_ALREADY_SAVED: &str = "issue tracker connection was saved after setup failed";
 const TRACKER_PROVIDER: &str = "YouTrack";
 const ISSUE_IMAGES_SIGN_IN: &str = "sign in to view issue images";
 const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
 const ISSUE_LIST_CACHE_AGE_SECONDS: u64 = 86_400;
-const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
-const ISSUE_LIST_REQUEST_VERSION_EXHAUSTED: &str =
-    "issue tracker list request version is exhausted";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
 const UNKNOWN_PROJECTS: &str = "the tracker has no such projects";
-const PROJECT_LIST_INVALIDATED: &str = "issue tracker project list request was invalidated";
 const PROJECT_LIST_RETRY_LIMIT: u32 = 1;
 const PROJECT_LIST_QUERY_KEY: &str = "issue-tracker-project-list";
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
@@ -70,7 +58,6 @@ pub const MAX_DETECTED_ISSUE_PREFIXES: usize = 256;
 pub const PREVIEW_REQUEST_CAPACITY: usize = 64;
 const PREVIEW_REQUEST_ID_CAPACITY: usize = 64;
 const PREVIEW_BINDING_MEMO_CAPACITY: usize = 128;
-const PREVIEW_BINDING_REVISION_EXHAUSTED: &str = "issue preview binding revision exhausted";
 
 pub type JiraPreviewFactory =
     dyn Fn(&TrackerConnection, JiraCredential) -> Result<JiraClient, Error> + Send + Sync;
@@ -186,7 +173,7 @@ impl IssueListCache {
         self.request_version
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |version| version.checked_add(1))
             .map(|version| version + 1)
-            .map_err(|_| invalid(ISSUE_LIST_REQUEST_VERSION_EXHAUSTED))
+            .map_err(|_| invalid(copy::ISSUE_LIST_REQUEST_VERSION_EXHAUSTED))
     }
 
     pub async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
@@ -898,7 +885,7 @@ impl TrackerService {
         let connection = self
             .connection_for_id(connection_id)
             .await?
-            .ok_or_else(|| invalid(CONNECTION_NOT_CONFIGURED))?;
+            .ok_or_else(|| invalid(copy::CONNECTION_NOT_CONFIGURED))?;
         if connection.source == TrackerSource::Jira {
             let validated = ValidatedTrackerConnection::new(&connection)?;
             return match usable(self.jira_credentials.load(&validated))? {
@@ -930,7 +917,7 @@ impl TrackerService {
                 outcome => return outcome,
             }
         }
-        Err(invalid(PROJECT_LIST_INVALIDATED))
+        Err(invalid(copy::PROJECT_LIST_INVALIDATED))
     }
 
     async fn verify_once(
@@ -1100,7 +1087,7 @@ impl TrackerService {
             bindings.revision = bindings
                 .revision
                 .checked_add(1)
-                .ok_or_else(|| invalid(PREVIEW_BINDING_REVISION_EXHAUSTED))?;
+                .ok_or_else(|| invalid(copy::PREVIEW_BINDING_REVISION_EXHAUSTED))?;
             connection_ids.extend(bindings.entries.keys().map(|key| key.1.clone()));
             bindings.entries.clear();
         }
@@ -1129,13 +1116,13 @@ impl TrackerService {
             binding.connection_id == connection_id
                 && binding.prefixes.iter().any(|key| key == prefix)
         }) {
-            return Err(invalid(PREFIX_NOT_CONFIGURED));
+            return Err(invalid(copy::PREFIX_NOT_CONFIGURED));
         }
         let store = Arc::clone(&self.store);
         let connection_id = connection_id.to_owned();
         blocking_store(move || store::get_tracker_connection(&store, &connection_id))
             .await?
-            .ok_or_else(|| invalid(CONNECTION_NOT_CONFIGURED))
+            .ok_or_else(|| invalid(copy::CONNECTION_NOT_CONFIGURED))
     }
 }
 
@@ -1143,7 +1130,7 @@ fn project_list_invalidated() -> Error {
     Error::JobCancelled {
         query_key: PROJECT_LIST_QUERY_KEY.to_owned(),
         sequence: 0,
-        reason: PROJECT_LIST_INVALIDATED.to_owned(),
+        reason: copy::PROJECT_LIST_INVALIDATED.to_owned(),
         cause: JobCancellationCause::SupersededByNewerRequest,
     }
 }
@@ -1186,7 +1173,7 @@ async fn blocking_store<T: Send + 'static>(
 ) -> Result<T, Error> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|_| Error::Ipc { detail: STORAGE_TASK_FAILED.to_owned() })?
+        .map_err(|_| Error::Ipc { detail: copy::STORAGE_TASK_FAILED_GITVANE_CORE.to_owned() })?
 }
 
 async fn previous_connection_at_origin(
@@ -1201,14 +1188,14 @@ async fn previous_connection_at_origin(
         .as_ref()
         .is_some_and(|old| old.base_url != connection.base_url || old.source != connection.source)
     {
-        return Err(invalid(CONNECTION_ORIGIN_CHANGED));
+        return Err(invalid(copy::CONNECTION_ORIGIN_CHANGED));
     }
     Ok(previous)
 }
 
 pub fn issue_prefix(issue_id: &str) -> Result<&str, Error> {
     issue_tracker::validate_issue_id(issue_id)?;
-    let (prefix, _) = issue_id.split_once('-').ok_or_else(|| invalid(INVALID_ISSUE_KEY))?;
+    let (prefix, _) = issue_id.split_once('-').ok_or_else(|| invalid(copy::INVALID_ISSUE_KEY))?;
     Ok(prefix)
 }
 
@@ -1366,7 +1353,7 @@ pub async fn update_connection_impl(
                 None => service
                     .credentials
                     .load(&validated)?
-                    .ok_or_else(|| invalid(CONNECTION_NOT_CONFIGURED))?,
+                    .ok_or_else(|| invalid(copy::CONNECTION_NOT_CONFIGURED))?,
             };
             connect_with_token(service, connection, token).await
         }
@@ -1375,12 +1362,12 @@ pub async fn update_connection_impl(
             let email = match (email, &stored) {
                 (Some(email), _) => email,
                 (None, Some(stored)) => stored.email().to_owned(),
-                (None, None) => return Err(invalid(CONNECTION_NOT_CONFIGURED)),
+                (None, None) => return Err(invalid(copy::CONNECTION_NOT_CONFIGURED)),
             };
             let token = match (token, stored) {
                 (Some(token), _) => ApiToken::new(&token)?,
                 (None, Some(stored)) => stored.token().clone(),
-                (None, None) => return Err(invalid(CONNECTION_NOT_CONFIGURED)),
+                (None, None) => return Err(invalid(copy::CONNECTION_NOT_CONFIGURED)),
             };
             connect_jira_with_credential(service, connection, JiraCredential::new(&email, token)?)
                 .await
@@ -1429,10 +1416,10 @@ async fn disconnect_connection(
         .as_ref()
         .is_some_and(|old| old.base_url != canonical.base_url || old.source != canonical.source)
     {
-        return Err(invalid(CONNECTION_ORIGIN_MISMATCH));
+        return Err(invalid(copy::CONNECTION_ORIGIN_MISMATCH));
     }
     if credentials_only && previous.is_some() {
-        return Err(invalid(CONNECTION_ALREADY_SAVED));
+        return Err(invalid(copy::CONNECTION_ALREADY_SAVED));
     }
     service.invalidate_connection(&canonical.connection_id).await?;
     let validated = ValidatedTrackerConnection::new(&canonical)?;
@@ -1729,7 +1716,7 @@ where
     let relevant =
         candidates.into_iter().filter(|binding| binding.connection_id == connection_id).collect();
     let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
-    let prefix = requested_prefixes.first().ok_or_else(|| invalid(INVALID_ISSUE_KEY))?;
+    let prefix = requested_prefixes.first().ok_or_else(|| invalid(copy::INVALID_ISSUE_KEY))?;
     let connection =
         service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
     if !service.preview_is_current(&connection_id, &context).await? {
@@ -1742,7 +1729,7 @@ where
         .flat_map(|binding| binding.prefixes)
         .collect();
     if !requested_prefixes.iter().all(|prefix| prefixes.contains(*prefix)) {
-        return Err(E::from(invalid(PREFIX_NOT_CONFIGURED)));
+        return Err(E::from(invalid(copy::PREFIX_NOT_CONFIGURED)));
     }
     let binding = PreviewBinding { connection, prefixes };
     let mut bindings = service.preview_bindings.lock().await;
@@ -1779,7 +1766,7 @@ pub(crate) fn bound_connections(
         .map(|binding| binding.connection_id.clone())
         .collect::<Vec<_>>();
     if connections.is_empty() {
-        return Err(invalid(PREFIX_UNBOUND));
+        return Err(invalid(copy::PREFIX_UNBOUND));
     }
     Ok(connections)
 }
@@ -2248,10 +2235,10 @@ async fn fetch_issue_list(
             };
             let fetched_at_millis = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .map_err(|_| invalid(ISSUE_LIST_CLOCK_FAILED))?
+                .map_err(|_| invalid(copy::ISSUE_LIST_CLOCK_FAILED))?
                 .as_millis();
-            let fetched_at_millis =
-                u64::try_from(fetched_at_millis).map_err(|_| invalid(ISSUE_LIST_CLOCK_FAILED))?;
+            let fetched_at_millis = u64::try_from(fetched_at_millis)
+                .map_err(|_| invalid(copy::ISSUE_LIST_CLOCK_FAILED))?;
             let cached = CachedIssueList {
                 issues: issues.clone(),
                 next_offset,
@@ -2423,7 +2410,7 @@ pub async fn jira_read_impl(
 ) -> Result<JiraIssueReadOutcome, Error> {
     let connection = require_connection_impl(service, connection_id).await?;
     if connection.source != TrackerSource::Jira {
-        return Err(invalid(JIRA_CONNECTION_REQUIRED));
+        return Err(invalid(copy::JIRA_CONNECTION_REQUIRED));
     }
     let client = JiraClient::from_keychain(&connection)?
         .ok_or(Error::MissingCredential { host: connection.base_url, username: None })?;
@@ -2477,7 +2464,7 @@ where
 
 fn jira_write_client(connection: &TrackerConnection) -> Result<JiraClient, Error> {
     if connection.source != TrackerSource::Jira {
-        return Err(invalid(JIRA_CONNECTION_REQUIRED));
+        return Err(invalid(copy::JIRA_CONNECTION_REQUIRED));
     }
     JiraClient::from_keychain(connection)?.ok_or_else(|| Error::MissingCredential {
         host: connection.base_url.clone(),

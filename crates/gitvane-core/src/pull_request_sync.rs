@@ -11,6 +11,7 @@ use providers::contract::{
     time::Clock,
 };
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::pr_fact_refresh::{FORBIDDEN_STATUS, UNAUTHORIZED_STATUS};
 pub use shared_errors::{PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE};
@@ -25,9 +26,6 @@ use store::{
 pub const MAX_SYNC_PAGE_COUNT: usize = MAX_SYNC_CURSOR_HISTORY;
 pub const MAX_SYNC_REVISION_RESTARTS: usize = 3;
 const PULL_REQUEST_SYNC_FAIL_OPERATION: &str = "fail_pull_request_refresh";
-const PR_NUMBER_OUT_OF_RANGE: &str = "pull request number must be positive and within i32 bounds";
-const PAGE_LIMIT_EXCEEDED: &str = "pull request sync exceeded maximum page limit";
-const INVALID_NEXT_CURSOR: &str = "pull request sync next cursor is missing a checkpoint";
 pub const UNCLASSIFIED_FAILURE_MESSAGE: &str =
     "pull request sync failed with an unclassified error";
 
@@ -94,7 +92,7 @@ pub fn map_reviewer(reviewer: ProviderReviewer) -> StoreReviewer {
 
 pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservation> {
     let number = i32::try_from(item.number)
-        .map_err(|_| Error::Validation { reason: PR_NUMBER_OUT_OF_RANGE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::PR_NUMBER_OUT_OF_RANGE.to_owned() })?;
     let head_oid = CommitOid::parse(&item.head_oid)?;
     let base_oid = item.base_oid.as_deref().map(CommitOid::parse).transpose()?;
     let state = map_pull_request_state(item.state);
@@ -409,7 +407,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
 
     loop {
         if page_count >= MAX_SYNC_PAGE_COUNT {
-            let original = Error::Validation { reason: PAGE_LIMIT_EXCEEDED.to_owned() };
+            let original = Error::Validation { reason: copy::PAGE_LIMIT_EXCEEDED.to_owned() };
             let failure = Some(PullRequestSyncFailure::PageCap);
             return Err(attempt
                 .fail(expected_revision, last_valid_timestamp, original, failure)
@@ -468,7 +466,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             Some(cursor) => match cursor.checkpoint() {
                 Some(checkpoint) => Some(checkpoint.to_owned()),
                 None => {
-                    let err = Error::Validation { reason: INVALID_NEXT_CURSOR.to_owned() };
+                    let err = Error::Validation { reason: copy::INVALID_NEXT_CURSOR.to_owned() };
                     return Err(attempt
                         .fail(expected_revision, last_valid_timestamp, err, None)
                         .await);

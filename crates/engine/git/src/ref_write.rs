@@ -2,6 +2,7 @@ use crate::ref_transaction::transaction;
 use git2::{ErrorCode, Oid, Reference, Repository};
 use shared_errors::Error;
 use shared_types::{RefDeleteRequest, RefSetRequest, RefWriteOutcome};
+use text_sources::copy;
 
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
@@ -15,9 +16,6 @@ const DELETE_REF: &str = "delete_ref";
 const READ_REF: &str = "read_ref";
 const HEAD_REF: &str = "HEAD";
 const PROTECTED_PREFIXES: [&str; 2] = [LOCAL_BRANCH_REF_PREFIX, "refs/tags/"];
-const INVALID_REF_NAME: &str = "reference name is not valid";
-const MISSING_REF: &str = "reference does not exist";
-const ZERO_NEW_OID: &str = "new object id must not be all zeros; delete the reference instead";
 const SET_REFLOG: &str = "gv ref set";
 
 pub fn set_ref(
@@ -28,7 +26,7 @@ pub fn set_ref(
     validated_ref_name(&request.ref_name, request.allow_protected)?;
     let new_oid = validated_oid(&request.new_oid)?;
     if new_oid.is_zero() {
-        return Err(Error::Validation { reason: ZERO_NEW_OID.to_owned() });
+        return Err(Error::Validation { reason: copy::ZERO_NEW_OID.to_owned() });
     }
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
     let repo = open_repository(repo_path)?;
@@ -67,7 +65,8 @@ pub fn delete_ref(
     transaction.lock_ref(&request.ref_name)?;
     let current = current_target(&repo, &request.ref_name)?;
     check_expected(&request.ref_name, expected, current)?;
-    let current = current.ok_or_else(|| Error::Validation { reason: MISSING_REF.to_owned() })?;
+    let current =
+        current.ok_or_else(|| Error::Validation { reason: copy::MISSING_REF.to_owned() })?;
     transaction.remove(&request.ref_name)?;
     let warnings = transaction.commit()?;
     Ok(RefWriteOutcome {
@@ -93,7 +92,7 @@ pub fn review_branches(repo_path: &str) -> Result<Vec<(String, String)>, Error> 
 pub(crate) fn validated_ref_name(ref_name: &str, allow_protected: bool) -> Result<(), Error> {
     let is_head = ref_name == HEAD_REF;
     if !is_head && !(ref_name.starts_with(REF_PREFIX) && Reference::is_valid_name(ref_name)) {
-        return Err(Error::Validation { reason: INVALID_REF_NAME.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_REF_NAME.to_owned() });
     }
     let protected = is_head
         || PROTECTED_PREFIXES

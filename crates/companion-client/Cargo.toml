@@ -10,6 +10,7 @@ path = "src/lib.rs"
 test = false
 
 [dependencies]
+text-sources = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 team-docs = { workspace = true }

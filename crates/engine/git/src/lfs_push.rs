@@ -5,6 +5,7 @@ use std::sync::Arc;
 use git2::{Config, DiffOptions, ErrorCode, Object, ObjectType, Oid, Repository, Tree};
 use shared_errors::{Error, LfsDownloadRefusal, PushRejection};
 use shared_types::{LfsAllowance, PushWarning};
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::command_failure::printable;
@@ -23,8 +24,6 @@ const MAX_PUSHED_OBJECTS: usize = 100_000;
 const MAX_NAMED_FILES: usize = 20;
 const SHORT_OID_CHARS: usize = 12;
 const MAX_LOCK_TEXT_CHARS: usize = 200;
-const NOT_UTF8: &str = "the repository path is not valid UTF-8";
-const TOO_MANY: &str = "the push holds more Git LFS files than one push can check";
 const UPLOAD_NOT_ACCEPTED: &str =
     "the server did not accept the Git LFS upload; it may not support Git LFS";
 const NEXT_TRANSFER: &str = "GitVane cannot upload with the configured Git LFS transfer; push with \
@@ -273,7 +272,7 @@ impl Found<'_> {
     fn named(&mut self, path: &Path) -> Result<(), Error> {
         self.paths.insert(path.to_path_buf());
         if self.pushed.len() > MAX_PUSHED_OBJECTS || self.paths.len() > MAX_PUSHED_OBJECTS {
-            return Err(invalid(TOO_MANY));
+            return Err(invalid(copy::TOO_MANY));
         }
         Ok(())
     }
@@ -296,7 +295,7 @@ fn local_destination(
 }
 
 fn repository_path(repo: &Repository) -> Result<&str, Error> {
-    repository_root(repo).to_str().ok_or_else(|| invalid(NOT_UTF8))
+    repository_root(repo).to_str().ok_or_else(|| invalid(copy::NOT_UTF8_GIT_ENGINE))
 }
 
 fn copied_to(

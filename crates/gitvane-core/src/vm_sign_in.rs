@@ -16,6 +16,7 @@ use shared_types::microvm::{GuestExit, SessionEvent};
 use shared_types::text_safety::needs_escape;
 use store::SqlStore;
 use store::account_disk::{AccountDisk, renewal_number, stored_numbers, unused_number};
+use text_sources::copy;
 use tokio::sync::{mpsc, oneshot, watch};
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle, keep_first};
 use workspace_runtime::agent_runs::run_name;
@@ -55,11 +56,9 @@ const ADDRESS_MARKER: char = '@';
 const DEVICE_CODE_SEPARATOR: char = '-';
 const DEVICE_CODE_PART: std::ops::RangeInclusive<usize> = 4..=8;
 const SESSION_CLOSED: &str = "the virtual machine closed before the sign-in finished";
-const SIGN_IN_CODE_INVALID: &str = "paste the code that the page shows after you sign in";
 const OLD_COPY: &str = ".gitvane-auth.json";
 const OLD_COPIES: [&str; 5] =
     [OLD_COPY, ".gitvane-auth.lock", ".gitvane-staging-", ".gitvane-quarantine-", ".credential-"];
-const SIGN_INS_FULL: &str = "this account already has the largest number of sign-ins";
 
 struct SignInTool {
     vendor: &'static str,
@@ -146,7 +145,7 @@ pub fn checked_code(tool: AccountToolKind, code: &str) -> Result<String> {
         || code.len() > SignInTool::of(tool).code_limit
         || !code.bytes().all(|byte| byte.is_ascii_graphic())
     {
-        return Err(Error::Validation { reason: SIGN_IN_CODE_INVALID.to_owned() });
+        return Err(Error::Validation { reason: copy::SIGN_IN_CODE_INVALID.to_owned() });
     }
     Ok(format!("{code}\n"))
 }
@@ -369,7 +368,7 @@ impl SignIn {
         let launcher = verified_layer_disk(data_dir, layer).await?;
         let number = if another {
             unused_number(directory, tool)?
-                .ok_or_else(|| Error::Validation { reason: SIGN_INS_FULL.to_owned() })?
+                .ok_or_else(|| Error::Validation { reason: copy::SIGN_INS_FULL.to_owned() })?
         } else {
             renewal_number(directory, tool)?
         };

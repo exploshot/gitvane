@@ -1,19 +1,13 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use std::collections::HashSet;
+use text_sources::copy;
 
 pub const MAX_NAME_BYTES: usize = 64;
 const SHA256_HEX_BYTES: usize = 64;
 const MAX_PACKAGE_BYTES: usize = 128;
 const MAX_PACKAGES: usize = 64;
 const PINNED_FLAKE_PREFIX: &str = "nixpkgs#";
-const INVALID_USER_LAYER_REQUEST: &str = "invalid user guest layer request";
-const NAME_REASON: &str = "layer name must start with a lowercase letter and use only lowercase letters, digits and hyphens, at most 64 bytes";
-const SOURCE_REASON: &str =
-    "give either Nixpkgs attributes or a flake reference, not both and not neither";
-const PACKAGE_COUNT_REASON: &str = "too many Nixpkgs attributes, at most 64";
-const PACKAGE_REASON: &str = "Nixpkgs attribute names must be unique and use only letters, digits, underscores, hyphens and dots";
-const FLAKE_REASON: &str = "flake reference must look like nixpkgs#attribute";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -81,13 +75,13 @@ pub struct UserLayerBuildProgress {
 impl UserLayerBuildRequest {
     pub fn validate(&self) -> Result<()> {
         if !valid_name(&self.name) {
-            return Err(invalid_because(NAME_REASON));
+            return Err(invalid_because(copy::NAME_REASON));
         }
         if self.packages.is_empty() == self.flake_ref.is_none() {
-            return Err(invalid_because(SOURCE_REASON));
+            return Err(invalid_because(copy::SOURCE_REASON));
         }
         if self.packages.len() > MAX_PACKAGES {
-            return Err(invalid_because(PACKAGE_COUNT_REASON));
+            return Err(invalid_because(copy::PACKAGE_COUNT_REASON));
         }
         let mut seen = HashSet::new();
         if self
@@ -95,14 +89,14 @@ impl UserLayerBuildRequest {
             .iter()
             .any(|package| !valid_package(package) || !seen.insert(package.as_str()))
         {
-            return Err(invalid_because(PACKAGE_REASON));
+            return Err(invalid_because(copy::PACKAGE_REASON));
         }
         if self.flake_ref.as_deref().is_some_and(|reference| {
             reference
                 .strip_prefix(PINNED_FLAKE_PREFIX)
                 .is_none_or(|attribute| !valid_package(attribute))
         }) {
-            return Err(invalid_because(FLAKE_REASON));
+            return Err(invalid_because(copy::FLAKE_REASON));
         }
         Ok(())
     }
@@ -131,7 +125,7 @@ fn valid_package(package: &str) -> bool {
 }
 
 fn invalid() -> Error {
-    invalid_because(INVALID_USER_LAYER_REQUEST)
+    invalid_because(copy::INVALID_USER_LAYER_REQUEST)
 }
 
 fn invalid_because(reason: &str) -> Error {

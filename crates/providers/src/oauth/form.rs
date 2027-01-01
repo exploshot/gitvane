@@ -6,6 +6,7 @@ use reqwest::{
 };
 use serde_json::Value;
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::contract::identity::ProviderKind;
 use crate::transport::HttpTransport;
@@ -21,15 +22,13 @@ const ENCODING_BASE: &str = "https://encode.invalid/";
 pub const GITHUB_OAUTH_HOST: &str = "github.com";
 pub const GITLAB_OAUTH_HOST: &str = "gitlab.com";
 
-const REJECTED_ENDPOINT: &str = "provider OAuth endpoint is not an allowed https origin";
-const REJECTED_REQUEST: &str = "provider OAuth request could not be encoded";
 const REJECTED_RESPONSE: &str = "provider OAuth response could not be read";
 const UNAVAILABLE_RESPONSE: &str = "provider OAuth endpoint is unavailable";
 const OVERSIZED_RESPONSE: &str = "provider OAuth response exceeds its size limit";
 
 pub fn encode_form(pairs: &[(&str, &str)]) -> Result<String> {
     let mut url = Url::parse(ENCODING_BASE)
-        .map_err(|_| Error::Validation { reason: REJECTED_REQUEST.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::REJECTED_REQUEST_PROVIDERS.to_owned() })?;
     {
         let mut query = url.query_pairs_mut();
         for (name, value) in pairs {
@@ -41,7 +40,7 @@ pub fn encode_form(pairs: &[(&str, &str)]) -> Result<String> {
         None => String::new(),
     };
     if body.is_empty() || body.len() > MAX_OAUTH_REQUEST_BYTES {
-        return Err(Error::Validation { reason: REJECTED_REQUEST.to_owned() });
+        return Err(Error::Validation { reason: copy::REJECTED_REQUEST_PROVIDERS.to_owned() });
     }
     Ok(body)
 }
@@ -52,8 +51,8 @@ pub fn endpoint(raw: &str, kind: ProviderKind) -> Result<Url> {
         ProviderKind::GitLab => GITLAB_OAUTH_HOST,
         ProviderKind::Forgejo => return Err(super::config::unsupported_sign_in()),
     };
-    let url =
-        Url::parse(raw).map_err(|_| Error::Validation { reason: REJECTED_ENDPOINT.to_owned() })?;
+    let url = Url::parse(raw)
+        .map_err(|_| Error::Validation { reason: copy::REJECTED_ENDPOINT.to_owned() })?;
     let allowed = url.scheme() == HTTPS_SCHEME
         && url.username().is_empty()
         && url.password().is_none()
@@ -62,7 +61,7 @@ pub fn endpoint(raw: &str, kind: ProviderKind) -> Result<Url> {
         && url.port().is_none()
         && url.host_str() == Some(expected);
     if !allowed {
-        return Err(Error::Validation { reason: REJECTED_ENDPOINT.to_owned() });
+        return Err(Error::Validation { reason: copy::REJECTED_ENDPOINT.to_owned() });
     }
     Ok(url)
 }

@@ -10,6 +10,7 @@ use shared_types::remote_protocol::*;
 use shared_types::remote_workers::*;
 use std::sync::Mutex;
 use std::time::Duration;
+use text_sources::copy;
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -243,7 +244,7 @@ async fn sequence_gap_fails_closed() -> TestResult {
     launched(&mut harness).await?;
     let welcome = harness.client.welcome().clone();
     harness.sink.send(frame(&welcome, GRANT, 2, chunk("gap")?)?).await?;
-    assert_fails_closed(harness, WORKER_OUTPUT_OUT_OF_ORDER).await
+    assert_fails_closed(harness, copy::WORKER_OUTPUT_OUT_OF_ORDER).await
 }
 
 #[tokio::test]
@@ -260,11 +261,11 @@ async fn replayed_terminal_fails_closed() -> TestResult {
     let Harness { client, serving, .. } = harness;
     let refused = timeout(WAIT, client.request(grant(GRANT)?, launch_operation()?)).await?;
     assert!(
-        matches!(&refused, Err(Error::Validation { reason }) if reason == WORKER_OUTPUT_UNREGISTERED_LEASE),
+        matches!(&refused, Err(Error::Validation { reason }) if reason == copy::WORKER_OUTPUT_UNREGISTERED_LEASE),
         "a refused session must not accept another launch: {refused:?}"
     );
     let result = timeout(WAIT, client.shutdown()).await?;
-    let unregistered = WORKER_OUTPUT_UNREGISTERED_LEASE;
+    let unregistered = copy::WORKER_OUTPUT_UNREGISTERED_LEASE;
     assert!(
         matches!(&result, Err(Error::Validation { reason }) if reason == unregistered),
         "got {result:?}"
@@ -279,7 +280,7 @@ async fn output_under_a_foreign_grant_fails_closed() -> TestResult {
     launched(&mut harness).await?;
     let welcome = harness.client.welcome().clone();
     harness.sink.send(frame(&welcome, FOREIGN_GRANT, 1, chunk("foreign")?)?).await?;
-    assert_fails_closed(harness, WORKER_OUTPUT_FOREIGN_GRANT).await
+    assert_fails_closed(harness, copy::WORKER_OUTPUT_FOREIGN_GRANT).await
 }
 
 #[tokio::test]
@@ -296,7 +297,7 @@ async fn server_refuses_output_for_another_session() -> TestResult {
     );
     harness.sink.send(foreign).await?;
     let served = timeout(WAIT, harness.serving).await?;
-    let foreign_session = WORKER_OUTPUT_FOREIGN_SESSION;
+    let foreign_session = copy::WORKER_OUTPUT_FOREIGN_SESSION;
     assert!(
         matches!(&served, Ok(Err(Error::RemoteTransport { reason })) if *reason == foreign_session),
         "got {served:?}"
@@ -315,5 +316,5 @@ async fn mismatched_acknowledgement_is_outcome_unknown() -> TestResult {
     };
     assert_eq!(failure.error.code, RpcFailureCode::OutcomeUnknown);
     assert!(failure.error.data.is_none());
-    assert_fails_closed(harness, WORKER_LAUNCH_NOT_ACKNOWLEDGED).await
+    assert_fails_closed(harness, copy::WORKER_LAUNCH_NOT_ACKNOWLEDGED).await
 }

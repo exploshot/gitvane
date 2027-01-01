@@ -19,6 +19,7 @@ use shared_types::{
     DiscardCaptureOutcome, DiscardConflict, DiscardListing, DiscardNotSavedReason,
     DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
+use text_sources::copy;
 
 use crate::checkout_filters::recovery_path;
 use crate::commit::is_intent_to_add;
@@ -67,11 +68,6 @@ const MISSING_TREES: &str = "discard entry is missing one of its trees";
 
 const SAVE_TOO_MANY_PATHS: &str = "too many paths change at once";
 const SAVE_TOO_LARGE: &str = "the changed files are too large together";
-const FILE_TOO_LARGE: &str = "the file is too large";
-const SPECIAL_FILE: &str = "it is neither a file nor a symlink";
-const NESTED_REPOSITORY: &str = "it is a nested repository that would be replaced";
-const ESCAPING_LINK: &str = "it is a symlink that leaves the worktree";
-const CHANGED_SINCE: &str = "it changed after the discard";
 
 type Entry = (Oid, u32);
 pub(crate) type Files = BTreeMap<Vec<u8>, Entry>;
@@ -402,19 +398,19 @@ fn inspect(repo: &Repository, raw: &[u8], after: &Files) -> Result<u64, Error> {
     };
     if metadata.is_dir() {
         return match is_replaced(relative, after) && holds_repository(&root.join(relative))? {
-            true => Err(unsavable(NESTED_REPOSITORY)),
+            true => Err(unsavable(copy::NESTED_REPOSITORY)),
             false => Ok(0),
         };
     }
     let target = recovery_path(repo, &encode(raw))?;
     if metadata.is_symlink() {
         if leaves_worktree(relative, &fs::read_link(&target).map_err(failed)?) {
-            return Err(unsavable(ESCAPING_LINK));
+            return Err(unsavable(copy::ESCAPING_LINK));
         }
     } else if !metadata.is_file() {
-        return Err(unsavable(SPECIAL_FILE));
+        return Err(unsavable(copy::SPECIAL_FILE));
     } else if metadata.len() > DISCARD_MAX_FILE_BYTES {
-        return Err(unsavable(FILE_TOO_LARGE));
+        return Err(unsavable(copy::FILE_TOO_LARGE));
     } else {
         File::open(&target).map_err(failed)?;
     }
@@ -487,7 +483,7 @@ fn present(repo: &Repository, raw: &[u8], limit: u64) -> Result<Option<(Vec<u8>,
         content = fs::read_link(&target).map_err(failed)?.into_os_string().into_vec();
         LINK_MODE
     } else if !metadata.is_file() {
-        return Err(unsavable(SPECIAL_FILE));
+        return Err(unsavable(copy::SPECIAL_FILE));
     } else {
         File::open(&target)
             .and_then(|file| file.take(limit.saturating_add(1)).read_to_end(&mut content))
@@ -498,7 +494,7 @@ fn present(repo: &Repository, raw: &[u8], limit: u64) -> Result<Option<(Vec<u8>,
         }
     };
     if content.len() as u64 > limit {
-        return Err(unsavable(FILE_TOO_LARGE));
+        return Err(unsavable(copy::FILE_TOO_LARGE));
     }
     let oid = Oid::hash_object_ext(ObjectType::Blob, &content, repo.object_format())
         .map_err(git_error)?;
@@ -1123,12 +1119,12 @@ fn state_to_replace(
         None => after.is_none(),
     };
     if !expected {
-        return Err(unsavable(CHANGED_SINCE));
+        return Err(unsavable(copy::CHANGED_SINCE));
     }
     if let Some((oid, _)) = before.filter(|(_, mode)| *mode == LINK_MODE) {
         let blob = repo.find_blob(*oid).map_err(git_error)?;
         if leaves_worktree(relative, Path::new(OsStr::from_bytes(blob.content()))) {
-            return Err(unsavable(ESCAPING_LINK));
+            return Err(unsavable(copy::ESCAPING_LINK));
         }
     }
     Ok(Some(state))
@@ -1152,7 +1148,7 @@ fn restore_file(
     let target = recovery_path(repo, &encode(raw))?;
     let present = present(repo, raw, u64::MAX)?;
     if present.as_ref().map(|(_, entry)| *entry) != state {
-        return Err(unsavable(CHANGED_SINCE));
+        return Err(unsavable(copy::CHANGED_SINCE));
     }
     let Some((oid, mode)) = before else {
         fs::remove_file(&target).map_err(failed)?;
@@ -1169,7 +1165,7 @@ fn restore_file(
     let replaced = replace(&target, blob.content(), *mode, standing, Durability::Synced);
     match replaced.map_err(failed)? {
         true => Ok(()),
-        false => Err(unsavable(CHANGED_SINCE)),
+        false => Err(unsavable(copy::CHANGED_SINCE)),
     }
 }
 

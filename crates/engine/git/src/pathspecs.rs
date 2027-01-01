@@ -4,6 +4,7 @@ use std::path::Path;
 
 use git2::{AttrCheckFlags, AttrValue, Repository};
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::repository::git_err;
 use crate::validation::{
@@ -20,7 +21,6 @@ const GLOB_WORD: &str = "glob";
 const FOLD_WORD: &str = "icase";
 const EXCLUDE_WORD: &str = "exclude";
 const ATTRIBUTE_WORD: &str = "attr:";
-const IDENTITY_WITH_MAGIC: &str = "an identity-encoded path cannot carry pathspec magic";
 const LITERAL_GLOB: &str = "'literal' and 'glob' cannot be combined";
 const SEPARATOR: u8 = b'/';
 const LONG_MAGIC_PREFIX: &str = ":(";
@@ -134,7 +134,7 @@ impl Pathspec {
         let text = validated[magic.len()..].to_vec();
         let is_identity = !text.is_empty() && text != body.as_bytes();
         if is_identity && !magic.is_empty() {
-            return Err(Error::Validation { reason: IDENTITY_WITH_MAGIC.to_owned() });
+            return Err(Error::Validation { reason: copy::IDENTITY_WITH_MAGIC.to_owned() });
         }
         let mut spec = Self { raw: raw.to_owned(), text, literal: is_identity, ..Self::default() };
         let refused =

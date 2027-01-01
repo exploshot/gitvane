@@ -2,6 +2,7 @@ use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::MAX_AVATAR_URL_BYTES;
 use shared_types::repository_insights::CI_INSIGHT_MAX_NAME_BYTES;
+use text_sources::copy;
 
 use shared_types::text_safety::is_bidi_control;
 
@@ -16,8 +17,6 @@ pub const MAX_PATH_SEGMENTS: usize = 64;
 pub const MAX_REF_NAME_BYTES: usize = 512;
 pub const MAX_TIMESTAMP_BYTES: usize = 64;
 
-pub(crate) const REVIEW_HEAD_CHANGED: &str =
-    "The pull request has new commits. Refresh it, check what you wrote and try again";
 const SHORT_OID_LENGTH: usize = 40;
 const LONG_OID_LENGTH: usize = 64;
 const PARENT_SEGMENT: &str = "..";
@@ -39,7 +38,7 @@ pub fn rejected(field: &str) -> Error {
 }
 
 pub(crate) fn review_head_changed() -> Error {
-    Error::ReviewHeadChanged { reason: REVIEW_HEAD_CHANGED.into() }
+    Error::ReviewHeadChanged { reason: copy::REVIEW_HEAD_CHANGED_PROVIDERS.into() }
 }
 
 pub(crate) fn invalid(reason: &str) -> Error {

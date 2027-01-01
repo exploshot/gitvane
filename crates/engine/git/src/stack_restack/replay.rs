@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use git2::{Commit, ErrorCode, Index, IndexConflict, IndexEntry, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackEdge, StackPauseReason, StackResolutionTier};
+use text_sources::copy;
 
 use super::StackRestackCancellation;
 use super::refs::branch_tip;
@@ -22,13 +23,6 @@ pub(super) const FIRST_PARENT: usize = 0;
 const SECONDARY_PARENT: usize = 1;
 const FIRST_POSITION: usize = 0;
 const NON_MERGE_MAINLINE: u32 = 0;
-const NON_UTF8_MESSAGE: &str = "commit message is not valid UTF-8";
-const NON_UTF8_PATH: &str = "restack path is not valid UTF-8";
-const CONFLICT_WITHOUT_PATH: &str = "conflict entry carries no path";
-const LINE_MISSING: &str = "restack line is missing for a stack node";
-const BLOCKED_WITHOUT_CAUSE: &str = "restack line is blocked without a recorded cause";
-const HALT_WITHOUT_CAUSE: &str = "recovered re-pause joins cleanly, so no halt remains to record";
-const CONFLICT_MARKER_TOO_LARGE: &str = "conflict marker exceeds index entry size";
 const CONFLICT_START: &str = "<<<<<<< ours\n";
 const CONFLICT_MIDDLE: &str = "=======\n";
 const CONFLICT_END: &str = ">>>>>>> theirs\n";
@@ -645,8 +639,9 @@ fn carry_conflict(
             .conflict_remove(std::path::Path::new(&path))
             .map_err(|err| git_err(OPERATION, err))?;
         entry.id = repository.blob(&content).map_err(|err| git_err(OPERATION, err))?;
-        entry.file_size = u32::try_from(content.len())
-            .map_err(|_| Error::Validation { reason: CONFLICT_MARKER_TOO_LARGE.to_string() })?;
+        entry.file_size = u32::try_from(content.len()).map_err(|_| Error::Validation {
+            reason: copy::CONFLICT_MARKER_TOO_LARGE.to_string(),
+        })?;
         entry.flags &= !INDEX_STAGE_MASK;
         index.add(&entry).map_err(|err| git_err(OPERATION, err))?;
     }
@@ -713,7 +708,7 @@ fn classify_conflict(
         "{CONFLICT_START}{ours_text}{ours_separator}{CONFLICT_MIDDLE}{theirs_text}{theirs_separator}{CONFLICT_END}"
     );
     let path = String::from_utf8(ours.path.clone())
-        .map_err(|_| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::NON_UTF8_PATH_3.to_string() })?;
     Ok(ConflictCarry::Marked(Marker { path, entry: ours, content: content.into_bytes() }))
 }
 
@@ -774,7 +769,7 @@ fn commit_like_with_parents(
     let tree = repository.find_tree(tree).map_err(|err| git_err(OPERATION, err))?;
     let message = original
         .message_raw()
-        .map_err(|_| Error::Validation { reason: NON_UTF8_MESSAGE.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::INVALID_MESSAGE.to_string() })?;
     repository
         .commit(None, &original.author(), &original.committer(), message, &tree, parents)
         .map_err(|err| git_err(OPERATION, err))
@@ -873,7 +868,9 @@ pub(super) fn recovered_halt(
             cause: HaltCause::JoinTreeDiverged { diverged_paths },
             conflicted_paths: Vec::new(),
         }),
-        Join::Merged(_, _, _) => Err(Error::Validation { reason: HALT_WITHOUT_CAUSE.to_string() }),
+        Join::Merged(_, _, _) => {
+            Err(Error::Validation { reason: copy::HALT_WITHOUT_CAUSE.to_string() })
+        }
     }
 }
 
@@ -948,7 +945,7 @@ fn changed_paths(
             };
             let path = path
                 .to_str()
-                .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_PATH_3.to_string() })?;
             paths.insert(path.to_string());
         }
     }
@@ -959,10 +956,11 @@ pub(crate) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
     for conflict in index.conflicts().map_err(|err| git_err(OPERATION, err))? {
         let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;
-        let entry = crate::conflicts::first_conflict_side_entry(&conflict)
-            .ok_or_else(|| Error::Validation { reason: CONFLICT_WITHOUT_PATH.to_string() })?;
+        let entry = crate::conflicts::first_conflict_side_entry(&conflict).ok_or_else(|| {
+            Error::Validation { reason: copy::CONFLICT_WITHOUT_PATH_GIT_ENGINE.to_string() }
+        })?;
         let path = std::str::from_utf8(&entry.path)
-            .map_err(|_| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
+            .map_err(|_| Error::Validation { reason: copy::NON_UTF8_PATH_3.to_string() })?;
         paths.insert(path.to_string());
     }
     Ok(paths.into_iter().collect())
@@ -1187,11 +1185,11 @@ fn replay_line(
 }
 
 pub(super) fn missing_line() -> Error {
-    Error::Validation { reason: LINE_MISSING.to_string() }
+    Error::Validation { reason: copy::LINE_MISSING_GIT_ENGINE.to_string() }
 }
 
 fn blocked_without_cause() -> Error {
-    Error::Validation { reason: BLOCKED_WITHOUT_CAUSE.to_string() }
+    Error::Validation { reason: copy::BLOCKED_WITHOUT_CAUSE.to_string() }
 }
 
 #[cfg(test)]

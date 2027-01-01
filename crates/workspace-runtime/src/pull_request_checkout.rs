@@ -5,6 +5,7 @@ use shared_types::{
     CheckoutRequest, FetchOutcome, FetchRequest, PullRequestBranch, PullRequestBranchRequest,
     PullRequestHeadSource,
 };
+use text_sources::copy;
 
 const GITHUB_HEAD_PREFIX: &str = "refs/pull/";
 const GITLAB_HEAD_PREFIX: &str = "refs/merge-requests/";
@@ -20,8 +21,6 @@ const FORBIDDEN_NAME_SUFFIXES: [&str; 3] = ["/", ".", ".lock"];
 const FORBIDDEN_NAME_PREFIXES: [&str; 2] = ["-", "/"];
 const INVALID_REMOTE: &str = "pull request checkout remote name is invalid";
 const INVALID_BRANCH: &str = "pull request checkout branch name is invalid";
-const INVALID_NUMBER: &str = "pull request checkout number is invalid";
-const INVALID_HEAD: &str = "pull request checkout expected head is not a commit id";
 pub const PULL_REQUEST_HEAD_MOVED: &str = "The pull request has new commits since it was read; \
      read the list again, then check it out once more";
 const URL_MARK: &str = "://";
@@ -88,12 +87,14 @@ pub fn plan_pull_request_checkout(
         validated(&input.remote_name, INVALID_REMOTE)?;
     }
     if input.number == 0 {
-        return Err(Error::Validation { reason: INVALID_NUMBER.to_owned() });
+        return Err(Error::Validation {
+            reason: copy::INVALID_NUMBER_WORKSPACE_RUNTIME.to_owned(),
+        });
     }
     if !OBJECT_ID_LENGTHS.contains(&input.expected_head.len())
         || !input.expected_head.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return Err(Error::Validation { reason: INVALID_HEAD.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_HEAD_WORKSPACE_RUNTIME.to_owned() });
     }
     if let Some(branch) = &input.head_branch {
         validated(branch, INVALID_BRANCH)?;

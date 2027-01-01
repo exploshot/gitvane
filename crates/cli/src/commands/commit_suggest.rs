@@ -19,7 +19,6 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 
 const COMMAND: &str = "commit.suggest";
-const CONFIRM_REQUIRED: &str = "nothing was committed: a person must confirm the suggested message in a terminal; --yes confirms only rewriting a commit that is already on a remote";
 const CONFIRM_DECLINED: &str = "the suggested commit message was not confirmed";
 
 fn refused(reason: CommitSuggestionRefusal) -> Failure {
@@ -65,7 +64,7 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
         None => format!("{}\n", message.title),
     };
     eprintln!("\n{}", crate::output::terminal_safe(&full_message));
-    ai::confirm(&copy::ASK_COMMIT, CONFIRM_REQUIRED, CONFIRM_DECLINED).await?;
+    ai::confirm(&copy::ASK_COMMIT, copy::CONFIRM_REQUIRED_CLI, CONFIRM_DECLINED).await?;
     if commit_suggestion_basis(local.path().to_path_buf(), args.amend, read).await? != basis {
         return Err(refused(CommitSuggestionRefusal::StagedChangeMoved));
     }

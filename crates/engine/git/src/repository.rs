@@ -16,6 +16,7 @@ use std::process::Command;
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use text_sources::copy;
 
 const OWNER_RECORD_BYTES: usize = 4096;
 const REFUSED_PREFIX: &str = "repository path '";
@@ -28,7 +29,6 @@ const SAFE_PREFIX_SUFFIX: &str = "/*";
 const TRUST_OPERATION: &str = "trust_folder";
 const SAFE_DIRECTORY_KEY: &str = "safe.directory";
 const MATCHES_NO_VALUE: &str = "a^";
-const UNTRUSTABLE_FOLDER: &str = "a folder whose name is not UTF-8 cannot be added to Git settings";
 const DISCOVER_OPERATION: &str = "discover";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
@@ -37,8 +37,6 @@ const GIT_CEILING_DIRECTORIES_ENV: &str = "GIT_CEILING_DIRECTORIES";
 const GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM";
 const INVALID_DISCOVERY_ENV: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM must contain UTF-8";
 const ENABLED_ENV_VALUES: [&str; 4] = ["1", "true", "yes", "on"];
-const WORKDIR_REQUIRED: &str = "repository must have a working directory";
-const SELECTION_CONFLICT: &str = "repository selection changed during this operation";
 const SELECT_OPERATION: &str = "select_repository";
 const INDEX_OPERATION: &str = "open_index";
 const STATUS_CONFIG_OPERATION: &str = "read_status_relative_paths";
@@ -364,9 +362,6 @@ const INDEX_FILE_NAME: &str = "index";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
 const GIT_DIRECTORY_ENTRY: &str = ".git";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir:";
-const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
-#[cfg(unix)]
-const PINNED_REPOSITORY_BINDING_REQUIRED: &str = "pinned repository requires a binding";
 #[cfg(target_os = "macos")]
 const PINNED_CONFIG_FILE: &str = "config";
 #[cfg(target_os = "macos")]
@@ -429,7 +424,7 @@ impl LinkedWorktreeWriteGuard {
     pub(crate) fn new(repository: &Repository) -> Result<Self, Error> {
         let workdir = repository
             .workdir()
-            .ok_or_else(|| Error::Validation { reason: WORKDIR_REQUIRED.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::WORKDIR_REQUIRED_3.to_owned() })?;
         let metadata = repository_directories(repository)?;
         let guard = Self {
             workdir: workdir.to_path_buf(),
@@ -481,7 +476,7 @@ impl LinkedWorktreeWriteGuard {
         let selected = repository.index().map_err(|error| git_err(INDEX_OPERATION, error))?;
         let default_index = self.gitdir.join(INDEX_FILE_NAME);
         if selected.path() != Some(default_index.as_path()) {
-            return Err(Error::Validation { reason: EXTERNAL_INDEX_UNSUPPORTED.to_owned() });
+            return Err(Error::Validation { reason: copy::EXTERNAL_INDEX_UNSUPPORTED.to_owned() });
         }
         let path = pinned_directory_path(&self.gitdir_pin)?;
         let mut index = git2::Index::open(&path.join(INDEX_FILE_NAME))
@@ -926,7 +921,7 @@ pub fn discover_repository_root(
     let root = match repository.workdir() {
         Some(workdir) => workdir,
         None if repository.is_bare() => repository.path(),
-        None => return Err(Error::Validation { reason: WORKDIR_REQUIRED.to_owned() }),
+        None => return Err(Error::Validation { reason: copy::WORKDIR_REQUIRED_3.to_owned() }),
     };
     root.canonicalize().map_err(|error| Error::Repo {
         operation: DISCOVER_OPERATION,
@@ -1115,7 +1110,7 @@ fn global_config_file() -> Result<PathBuf, Error> {
 
 pub fn trust_folder(folder: &Path) -> Result<(), Error> {
     let value = trusted_value(folder)
-        .ok_or_else(|| Error::Validation { reason: UNTRUSTABLE_FOLDER.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::UNTRUSTABLE_FOLDER.to_owned() })?;
     let failed = |error| git_err(TRUST_OPERATION, error);
     let file = global_config_file()?;
     let mut global = git2::Config::open(&file).map_err(failed)?;
@@ -1200,7 +1195,7 @@ pub fn configure_repository_selection(
     match REPOSITORY_SELECTION.set(selection) {
         Ok(()) => Ok(()),
         Err(selection) if REPOSITORY_SELECTION.get() == Some(&selection) => Ok(()),
-        Err(_) => Err(Error::Validation { reason: SELECTION_CONFLICT.to_owned() }),
+        Err(_) => Err(Error::Validation { reason: copy::SELECTION_CONFLICT.to_owned() }),
     }
 }
 
@@ -1473,7 +1468,7 @@ fn repository_open_error(
 pub(crate) fn open_pinned_repository(directory: &std::fs::File) -> Result<Repository, Error> {
     let expected = REPOSITORY_BINDING.with(|binding| {
         binding.borrow().as_ref().cloned().ok_or_else(|| Error::Validation {
-            reason: PINNED_REPOSITORY_BINDING_REQUIRED.to_owned(),
+            reason: copy::PINNED_REPOSITORY_BINDING_REQUIRED.to_owned(),
         })
     })?;
     let gitdir = pinned_gitdir(directory, &expected)?;
@@ -1520,7 +1515,7 @@ pub(crate) fn with_pinned_repository_config<T>(
 
     let expected = REPOSITORY_BINDING.with(|binding| {
         binding.borrow().as_ref().cloned().ok_or_else(|| Error::Validation {
-            reason: PINNED_REPOSITORY_BINDING_REQUIRED.to_owned(),
+            reason: copy::PINNED_REPOSITORY_BINDING_REQUIRED.to_owned(),
         })
     })?;
     let gitdir = pinned_gitdir(directory, &expected)?;

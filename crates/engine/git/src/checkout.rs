@@ -16,6 +16,7 @@ use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest, ContextTargetState,
     WorktreeUnavailableReason,
 };
+use text_sources::copy;
 
 use crate::{
     branch_hygiene::BRANCH_HYGIENE_MAX_WALK_COMMITS,
@@ -36,17 +37,12 @@ const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";
 const UNMERGED_BRANCHES: &str = "unmerged_branches";
 const UNMERGED_CHECKPOINT_INTERVAL: usize = 4096;
 const STALE_BRANCH: &str = "branch tip changed since the menu opened";
-const INVALID_BRANCH: &str = "invalid local branch name";
 const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete branch";
-const INVALID_STATE: &str =
-    "branch mutation requires a repository without an operation in progress";
 pub(crate) const BRANCH_EXISTS: &str = "branch already exists";
 const UNMERGED_BRANCH: &str = "is not merged into HEAD, its upstream or any remote branch";
 const UNKNOWN_MERGE: &str = "may or may not be merged; the history is too long to check";
 const KEEP_OR_FORCE: &str =
     "Merge it into the current branch first, or force the deletion to discard its commits";
-const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
-const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
 const HEAD_REVISION: &str = "HEAD";
@@ -70,7 +66,7 @@ pub fn checkout_commit(
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
     if repo.workdir().is_none() {
-        return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
+        return Err(Error::Validation { reason: copy::WORKTREE_REQUIRED.into() });
     }
     if linked_worktree_has_changes(&repo, environment, false, SubmoduleStatus::Include)? {
         return Err(Error::Git { operation: CHECKOUT_REFUSED, detail: DIRTY_WORKTREE.into() });
@@ -178,7 +174,7 @@ pub(crate) fn resolved_branch_name(
         Some((local_name, _)) => Ok(local_name.clone()),
         None => Ok(branch
             .name()
-            .map_err(|_| Error::Validation { reason: INVALID_BRANCH.into() })?
+            .map_err(|_| Error::Validation { reason: copy::INVALID_BRANCH_GIT_ENGINE.into() })?
             .to_string()),
     }
 }
@@ -214,8 +210,9 @@ fn run_post_checkout_hook(
     new_oid: git2::Oid,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let path =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.into() })?;
+    let path = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: copy::WORKTREE_REQUIRED.into() })?;
     crate::worktrees::run_post_checkout_hook(path, repo.path(), old_oid, new_oid, environment)
 }
 
@@ -725,14 +722,14 @@ fn merge_status(
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {
     if !local_branch_name_is_valid(name).map_err(|err| git_err(CREATE, err))? {
-        return Err(Error::Validation { reason: INVALID_BRANCH.into() });
+        return Err(Error::Validation { reason: copy::INVALID_BRANCH_GIT_ENGINE.into() });
     }
     Ok(())
 }
 
 pub(crate) fn require_clean_operation(repo: &Repository) -> Result<(), Error> {
     if repository_operation_in_progress(repo)? {
-        return Err(Error::Validation { reason: INVALID_STATE.into() });
+        return Err(Error::Validation { reason: copy::INVALID_STATE.into() });
     }
     Ok(())
 }
@@ -778,7 +775,7 @@ pub(crate) fn resolve_branch<'repo>(
     let full_name = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}");
     let remote = repo.branch_remote_name(&full_name).map_err(|err| git_err(CHECKOUT, err))?;
     let remote =
-        remote.as_str().map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE.into() })?;
+        remote.as_str().map_err(|_| Error::Validation { reason: copy::NON_UTF8_REMOTE.into() })?;
     let prefix = format!("{remote}/");
     let local = remote_name
         .strip_prefix(&prefix)
@@ -792,8 +789,9 @@ pub(crate) fn other_worktree_for_branch(
     repo_path: &str,
     branch_name: &str,
 ) -> Result<Option<String>, Error> {
-    let current =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.into() })?;
+    let current = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: copy::WORKTREE_REQUIRED.into() })?;
     let current = current.canonicalize().map_err(|err| Error::Repo {
         operation: CHECKOUT,
         path: Some(current.to_path_buf()),

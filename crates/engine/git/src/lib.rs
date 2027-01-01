@@ -278,7 +278,7 @@ pub use credential_config::{CredentialConfig, RepositoryHelpers, credential_conf
 pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
     MissingCredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, RepositoryCredentials,
-    SecretBytes, SecretHeader, SshTransport, UNSUPPORTED_REMOTE_SCHEME,
+    SecretBytes, SecretHeader, SshTransport,
 };
 pub use describe::{
     DEFAULT_DIRTY_MARK, DESCRIBE_OPERATION, DescribeOutcome, DescribeSpec, describe,

@@ -4,10 +4,9 @@ use agents::{LeaseError, LeaseId, LeaseService, LeaseSnapshot, LeaseStatus};
 use shared_errors::Error;
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::time::Duration;
+use text_sources::copy;
 
 const AGENT_LEASE_STATE_UNAVAILABLE: &str = "agent lease state is unavailable";
-const AGENT_LEASE_CLOCK_INVALID: &str = "agent lease clock moved backwards or overflowed";
-const AGENT_LEASE_REMAINING_OVERFLOW: &str = "agent lease remaining duration overflows a u64 ms";
 
 /// Reads the in-process `LeaseService`; the advisory file is diagnostic
 /// only, never authority, so this never parses it.
@@ -99,7 +98,7 @@ fn to_dto(entry: LeaseSnapshot) -> Result<AgentWorktreeLease, Error> {
 
 fn remaining_ms(remaining: Duration) -> Result<u64, Error> {
     u64::try_from(remaining.as_millis())
-        .map_err(|_| Error::Validation { reason: AGENT_LEASE_REMAINING_OVERFLOW.to_string() })
+        .map_err(|_| Error::Validation { reason: copy::AGENT_LEASE_REMAINING_OVERFLOW.to_string() })
 }
 
 fn to_status(status: LeaseStatus) -> AgentLeaseStatus {
@@ -125,7 +124,7 @@ fn map_lease_error(error: LeaseError) -> Error {
         LeaseError::Storage { detail } => ledger_storage_failure(detail),
         LeaseError::HeldByOtherVersion { holders } => Error::StoreHeldByOtherVersion { holders },
         LeaseError::InvalidClock => {
-            Error::Validation { reason: AGENT_LEASE_CLOCK_INVALID.to_string() }
+            Error::Validation { reason: copy::AGENT_LEASE_CLOCK_INVALID.to_string() }
         }
         other => Error::Validation { reason: other.to_string() },
     }

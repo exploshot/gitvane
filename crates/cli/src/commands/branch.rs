@@ -25,24 +25,18 @@ const INTO_HELP: &str = "Target revision for the ancestry check; deletion defaul
 const REMOTE_HELP: &str = "Delete branches on this remote";
 const DELETE_NAMES_HELP: &str = "Branches to delete";
 const MERGED_BRANCHES_HELP: &str = "Branches to check; defaults to all local branches";
-const LOCAL_DELETE_SINGLE: &str = "local branch deletion requires exactly one branch";
 const RENAME_ABOUT: &str = "Rename a branch";
 const UPSTREAM_ABOUT: &str = "Set a branch's upstream reference";
 const FAST_FORWARD_ABOUT: &str = "Fast-forward a local branch to its upstream or a target";
 const HYGIENE_ABOUT: &str = "Classify local branches against a base reference";
 const HYGIENE_COMMAND: &str = "branch.hygiene";
-const CLEANUP_PROGRESS: &str = "removing branch";
 const HYGIENE_CLASSIFY_COMMAND: &str = "branch.hygiene.classify";
 const HYGIENE_REMOVE_COMMAND: &str = "branch.hygiene.remove";
 const HYGIENE_REMOVE_ABOUT: &str = "Remove a classified branch and its worktree";
 const REMOVAL_REQUEST_HELP: &str = "JSON request from a branch hygiene report";
 const REMOVAL_BASE_HELP: &str = "Base reference used by the report";
 const REMOVAL_CONFIRM_HELP: &str = "Confirm after reviewing the branch hygiene report";
-const CONFIRM_REQUIRED: &str = "branch removal requires --yes after reviewing branch hygiene";
-const INVALID_REMOVAL_REQUEST: &str = "invalid branch removal request";
-const MUTATION_HYGIENE_FLAGS: &str = "hygiene parent flags cannot be used with a subcommand";
 const DEFAULT_HYGIENE_BASE: &str = "HEAD";
-const INVALID_FRESH_GRACE: &str = "fresh grace must be a duration such as 30s, 10m, or 1h";
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 60 * SECONDS_PER_MINUTE;
 const LIST_COMMAND: &str = "branch.list";
@@ -452,7 +446,7 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                 || fresh_grace.is_some()
             {
                 return Err(shared_errors::Error::Validation {
-                    reason: MUTATION_HYGIENE_FLAGS.to_owned(),
+                    reason: copy::MUTATION_HYGIENE_FLAGS.to_owned(),
                 }
                 .into());
             }
@@ -499,10 +493,10 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
         }
         BranchCommand::Delete { names, force, on_remote: None, .. } => match names.as_slice() {
             [name] => delete(target, name.clone(), force).await,
-            _ => {
-                Err(shared_errors::Error::Validation { reason: LOCAL_DELETE_SINGLE.to_owned() }
-                    .into())
+            _ => Err(shared_errors::Error::Validation {
+                reason: copy::LOCAL_DELETE_SINGLE.to_owned(),
             }
+            .into()),
         },
         BranchCommand::Merged { into, branches } => {
             super::branch_safety::merged(target, into, branches).await
@@ -560,10 +554,10 @@ fn parse_fresh_grace(value: &str) -> Result<Duration, String> {
     } else if let Some(amount) = value.strip_suffix('h') {
         (amount, SECONDS_PER_HOUR)
     } else {
-        return Err(INVALID_FRESH_GRACE.to_owned());
+        return Err(copy::INVALID_FRESH_GRACE.to_owned());
     };
-    let amount: u64 = amount.parse().map_err(|_| INVALID_FRESH_GRACE.to_owned())?;
-    let seconds = amount.checked_mul(scale).ok_or_else(|| INVALID_FRESH_GRACE.to_owned())?;
+    let amount: u64 = amount.parse().map_err(|_| copy::INVALID_FRESH_GRACE.to_owned())?;
+    let seconds = amount.checked_mul(scale).ok_or_else(|| copy::INVALID_FRESH_GRACE.to_owned())?;
     Ok(Duration::from_secs(seconds))
 }
 
@@ -573,14 +567,17 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
         HygieneCommand::Remove { base_ref, request, yes } => {
             if !yes {
                 return Err(shared_errors::Error::Validation {
-                    reason: CONFIRM_REQUIRED.to_owned(),
+                    reason: copy::CONFIRM_REQUIRED.to_owned(),
                 }
                 .into());
             }
             let request: BranchRemovalRequest =
                 serde_json::from_str(&request).map_err(|error| {
                     shared_errors::Error::Validation {
-                        reason: format!("{INVALID_REMOVAL_REQUEST}: {error}"),
+                        reason: format!(
+                            "{INVALID_REMOVAL_REQUEST}: {error}",
+                            INVALID_REMOVAL_REQUEST = copy::INVALID_REMOVAL_REQUEST
+                        ),
                     }
                 })?;
             let result = target
@@ -714,7 +711,11 @@ async fn cleanup_branches(
         |operation| {
             started += 1;
             if interactive && let MutationOperation::CleanupBranch { candidate, .. } = &operation {
-                eprintln!("{CLEANUP_PROGRESS} {started}/{removals}: {}", candidate.branch_name);
+                eprintln!(
+                    "{CLEANUP_PROGRESS} {started}/{removals}: {}",
+                    candidate.branch_name,
+                    CLEANUP_PROGRESS = copy::CLEANUP_PROGRESS
+                );
             }
             async move {
                 match target.mutate(operation).await? {

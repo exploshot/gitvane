@@ -1,5 +1,6 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::contract::identity::AccountScope;
 use crate::former_names::{FORMER_OWNER_DOMAIN_TAG, former_service};
@@ -10,10 +11,6 @@ pub const CREDENTIAL_OWNER_REFERENCE_PREFIX: &str = "keychain:owner-v1-";
 pub const CREDENTIAL_OWNER_DOMAIN_TAG: &[u8] = b"dev.gitvane.provider.credential-owner.v1";
 pub const CREDENTIAL_OWNER_REFERENCE_LEN: usize = 82;
 pub const CREDENTIAL_OWNER_HASH_HEX_LEN: usize = 64;
-
-const INVALID_OWNER_LENGTH: &str = "credential owner field length overflow";
-const INVALID_REFERENCE_INVARIANT: &str =
-    "credential owner reference formatting invariant violated";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CredentialOwnerKind {
@@ -77,10 +74,10 @@ impl CredentialOwner {
     fn digest(&self, domain_tag: &[u8], service: &str) -> Result<String> {
         let service_bytes = service.as_bytes();
         let service_len = u64::try_from(service_bytes.len())
-            .map_err(|_| Error::Validation { reason: INVALID_OWNER_LENGTH.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::INVALID_OWNER_LENGTH.to_owned() })?;
         let account_bytes = self.account.as_bytes();
         let account_len = u64::try_from(account_bytes.len())
-            .map_err(|_| Error::Validation { reason: INVALID_OWNER_LENGTH.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::INVALID_OWNER_LENGTH.to_owned() })?;
 
         let mut hasher = Sha256::new();
         hasher.update(domain_tag);
@@ -92,7 +89,7 @@ impl CredentialOwner {
         let digest = hasher.finalize();
         let hex = format!("{digest:x}");
         if hex.len() != CREDENTIAL_OWNER_HASH_HEX_LEN || !hex.is_ascii() {
-            return Err(Error::Validation { reason: INVALID_REFERENCE_INVARIANT.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_REFERENCE_INVARIANT.to_owned() });
         }
         Ok(hex)
     }
@@ -111,7 +108,7 @@ impl CredentialOwner {
     fn reference_of(hex: &str) -> Result<String> {
         let reference = format!("{CREDENTIAL_OWNER_REFERENCE_PREFIX}{hex}");
         if reference.len() != CREDENTIAL_OWNER_REFERENCE_LEN || !reference.is_ascii() {
-            return Err(Error::Validation { reason: INVALID_REFERENCE_INVARIANT.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_REFERENCE_INVARIANT.to_owned() });
         }
         Ok(reference)
     }

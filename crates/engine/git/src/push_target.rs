@@ -1,6 +1,7 @@
 use git2::{Config, ErrorCode, Repository};
 use shared_errors::Error;
 use shared_types::{PushRefspecRequest, branch_push_ref, default_remote_name};
+use text_sources::copy;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -28,14 +29,9 @@ const UPSTREAM: &str = "upstream";
 const TRACKING: &str = "tracking";
 const CURRENT: &str = "current";
 const NOTHING: &str = "nothing";
-const DETACHED_HEAD: &str = "push needs a branch: HEAD is detached";
-const INVALID_BRANCH_NAME: &str = "push branch name is not a valid local branch";
-const UNBORN_HEAD: &str = "there is nothing to push yet: make the first commit";
 pub(crate) const DEFAULT_REMOTE: &str = "origin";
 const NO_PUSH_SOURCE: &str = "GitVane cannot tell where the source branch of this pull request is, \
      so it does not push it; name a remote to push it elsewhere";
-const NO_PUBLISH_REMOTE: &str =
-    "no remote to push this branch to: add a remote, or name one for this branch";
 
 pub fn push_address_digest(
     repo_path: &str,
@@ -124,27 +120,27 @@ fn destination_branch(
 
 fn current_branch(repo: &Repository) -> Result<(String, String), Error> {
     if let Some((_, branch)) = crate::own_head::held(repo)? {
-        let branch = branch.ok_or_else(|| validation(DETACHED_HEAD.to_owned()))?;
+        let branch = branch.ok_or_else(|| validation(copy::DETACHED_HEAD_GIT.to_owned()))?;
         return Ok((format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"), branch));
     }
     let head = repo.head().map_err(|err| match err.code() {
-        ErrorCode::UnbornBranch => validation(UNBORN_HEAD.to_owned()),
+        ErrorCode::UnbornBranch => validation(copy::UNBORN_HEAD_GIT_ENGINE.to_owned()),
         _ => git_err(PUSH, err),
     })?;
     if !head.is_branch() {
-        return Err(validation(DETACHED_HEAD.to_owned()));
+        return Err(validation(copy::DETACHED_HEAD_GIT.to_owned()));
     }
-    let branch_ref = head.name().map_err(|_| validation(INVALID_BRANCH_NAME.to_owned()))?;
+    let branch_ref = head.name().map_err(|_| validation(copy::INVALID_BRANCH_NAME.to_owned()))?;
     let branch = branch_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
-        .ok_or_else(|| validation(INVALID_BRANCH_NAME.to_owned()))?;
+        .ok_or_else(|| validation(copy::INVALID_BRANCH_NAME.to_owned()))?;
     Ok((branch_ref.to_owned(), branch.to_owned()))
 }
 
 fn default_remote(repo: &Repository, remembered: Option<&str>) -> Result<String, Error> {
     default_remote_name(&effective_remotes(repo)?, remembered)
         .map(str::to_owned)
-        .ok_or_else(|| validation(NO_PUBLISH_REMOTE.to_owned()))
+        .ok_or_else(|| validation(copy::NO_PUBLISH_REMOTE.to_owned()))
 }
 
 pub fn configured_push_target(

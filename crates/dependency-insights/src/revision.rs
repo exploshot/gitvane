@@ -14,6 +14,7 @@ use shared_types::{
     DependencyInsightStatus, DependencyNotice, Ecosystem, MAX_DEPENDENCY_INSIGHTS, PackageSource,
     ReleaseAvailability, ResolutionState,
 };
+use text_sources::copy;
 
 use crate::input::check_name_length;
 use crate::inventory::LockGraphs;
@@ -77,7 +78,6 @@ const YARN_CONFIG: &str = ".yarnrc.yml";
 const CARGO_MANIFEST: &str = "Cargo.toml";
 const CARGO_LOCK: &str = "Cargo.lock";
 const CARGO_CONFIG: [&str; 2] = [".cargo/config", ".cargo/config.toml"];
-const INPUT_INVALID: &str = "revision documents exceed bounds or are not valid UTF-8";
 const LOCKFILE_NOTICE: &str = "lockfile is ambiguous or unreadable";
 const INPUT_ID: &str = "dependency revision";
 pub(crate) const DEPENDENCY_BUDGET: &str = "dependency count exceeds budget";
@@ -264,7 +264,7 @@ pub(crate) fn collect(
     mut graphs: Option<&mut LockGraphs>,
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyNotice>)> {
     if documents.len() > MAX_REVISION_DOCUMENTS {
-        return Err(invalid(INPUT_INVALID));
+        return Err(invalid(copy::INPUT_INVALID));
     }
     let mut bytes = 0usize;
     for (path, content) in documents {
@@ -274,14 +274,14 @@ pub(crate) fn collect(
             || path.contains(['\\', ':'])
             || path.chars().any(char::is_control)
         {
-            return Err(invalid_at(path, INPUT_INVALID));
+            return Err(invalid_at(path, copy::INPUT_INVALID));
         }
         if is_sbom_file(path) {
             continue;
         }
-        bytes = bytes.checked_add(content.len()).ok_or_else(|| invalid(INPUT_INVALID))?;
+        bytes = bytes.checked_add(content.len()).ok_or_else(|| invalid(copy::INPUT_INVALID))?;
         if bytes > MAX_REVISION_BYTES {
-            return Err(invalid(INPUT_INVALID));
+            return Err(invalid(copy::INPUT_INVALID));
         }
     }
     let mut result = Vec::new();
@@ -324,7 +324,7 @@ pub(crate) fn collect(
             }
         };
         if rows.len() > MAX_DEPENDENCY_INSIGHTS.saturating_sub(result.len()) {
-            return Err(invalid_at(path, INPUT_INVALID));
+            return Err(invalid_at(path, copy::INPUT_INVALID));
         }
         result.append(&mut rows);
     }
@@ -590,13 +590,13 @@ pub(crate) fn lock_text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str> {
     std::str::from_utf8(bytes).map_err(|_| Error::DependencyInsights {
         reason: DependencyInsightsRejection::LockfileParseFailed {
             lockfile: path.to_owned(),
-            detail: INPUT_INVALID.to_owned(),
+            detail: copy::INPUT_INVALID.to_owned(),
         },
     })
 }
 
 pub(crate) fn text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str> {
-    std::str::from_utf8(bytes).map_err(|_| invalid_at(path, INPUT_INVALID))
+    std::str::from_utf8(bytes).map_err(|_| invalid_at(path, copy::INPUT_INVALID))
 }
 
 pub(crate) fn directory(path: &str) -> &str {

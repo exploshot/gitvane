@@ -17,6 +17,7 @@ use shared_types::{
     StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
     StashSaveRequest,
 };
+use text_sources::copy;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -55,7 +56,6 @@ const CONFLICT_STYLE_KEY: &str = "merge.conflictstyle";
 const DIFF3_STYLE: &str = "diff3";
 const ZDIFF3_STYLE: &str = "zdiff3";
 const APPLY_NOT_RUN: &str = "the stash apply did not run";
-const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
 const FOLDER_END: &[u8] = b"/";
 const UNTRACKED: Status = Status::WT_NEW.union(Status::IGNORED);
 const DELETED: Status = Status::INDEX_DELETED.union(Status::WT_DELETED);
@@ -675,10 +675,10 @@ fn paths_rewritten_by_stash(
     let index = repository.index().map_err(|err| git_err(operation, err))?;
     let mut rewritten = Vec::new();
     for delta in diff.deltas() {
-        let path = delta
-            .new_file()
-            .path()
-            .ok_or_else(|| Error::Git { operation, detail: MISSING_DELTA_PATH.to_owned() })?;
+        let path = delta.new_file().path().ok_or_else(|| Error::Git {
+            operation,
+            detail: copy::MISSING_DELTA_PATH_3.to_owned(),
+        })?;
         let stashed = match delta.status() {
             Delta::Deleted => None,
             _ => Some(delta.new_file().id()),
@@ -731,9 +731,10 @@ fn tracked_untracked_paths(
     let mut tracked = BTreeSet::new();
     for delta in added.deltas() {
         let file = delta.new_file();
-        let path = file
-            .path()
-            .ok_or_else(|| Error::Git { operation, detail: MISSING_DELTA_PATH.to_owned() })?;
+        let path = file.path().ok_or_else(|| Error::Git {
+            operation,
+            detail: copy::MISSING_DELTA_PATH_3.to_owned(),
+        })?;
         let clashes = match index.get_path(path, MERGED_INDEX_STAGE) {
             Some(entry) => entry.id != file.id() || entry.mode != u32::from(file.mode()),
             None => {

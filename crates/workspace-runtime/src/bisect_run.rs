@@ -10,6 +10,7 @@ use agents::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
     RepositoryLeaseBackend,
 };
+use text_sources::copy;
 use tokio::sync::watch;
 
 use shared_errors::{AgentRunError, BisectRejection, Error, MicroVmSessionId, WorkerResult};
@@ -35,7 +36,6 @@ const SKIP_EXIT_CODE: i32 = 125;
 const LAST_BAD_EXIT_CODE: i32 = 124;
 const COMMAND_NOT_RUNNABLE_CODES: [i32; 2] = [126, 127];
 const STEP_OPERATION: &str = "bisect_run_step";
-const PROGRAM_UNAVAILABLE: &str = "the run guest has no shell program";
 
 #[derive(Debug)]
 pub enum BisectRunAdmission {
@@ -134,7 +134,7 @@ pub async fn step(
     store::validate_local_check_definition(&definition)?;
     let program = guest
         .program_path(BISECT_RUN_PROGRAM)
-        .ok_or_else(|| Error::Validation { reason: PROGRAM_UNAVAILABLE.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::PROGRAM_UNAVAILABLE.to_owned() })?;
     let path = Path::new(worktree_path);
     let common = engine_git::repository_identity(repository_path)?;
     let identity =

@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::text_safety::is_bidi_control;
 use shared_types::{IssueTransition, NewTrackerIssue, TrackerFieldUpdate, TrackerLinkType};
+use text_sources::copy;
 
 use super::{
     REQUEST_CAPACITY_UNAVAILABLE, REQUEST_LIMIT, TrackerClient, failure, read_body,
@@ -42,19 +43,12 @@ const USER_KIND: &str = "SingleUserIssueCustomField";
 const ID_ONLY: &str = "id";
 const ISSUE_ID_ONLY: &str = "idReadable";
 const WORK_ITEM_FIELDS: &str = "id,duration(minutes)";
-const DESCRIPTION_TOO_LARGE: &str = "issue tracker description is too large";
 const DURATION_UNITS: [char; 4] = ['w', 'd', 'h', 'm'];
 const WRITE_UNREACHABLE: &str = "could not reach issue tracker";
-pub const WRITE_REJECTED: &str = "issue tracker rejected the request";
 const WRITE_FAILED: &str = "issue tracker write failed";
 const WRITE_RESPONSE_INVALID: &str = "invalid issue tracker write response";
-pub const STATE_NOT_ADMITTED: &str = "issue tracker project does not define this state";
-const NOTHING_TO_UPDATE: &str = "no issue field to update";
-const EMPTY_COMMENT: &str = "issue tracker comment is empty";
-const DURATION_REFUSED: &str = "issue tracker did not accept the duration";
 const PROJECT_MISMATCH: &str = "created issue is outside the requested project";
 const NOT_FOUND_TABLE: &str = "issue tracker issues";
-const NOT_FOUND_DETAIL: &str = "issue or project not found";
 const REQUIRED_ERROR: &str = "Field required";
 const REQUIRED_WORKFLOW: &str = "require";
 const SAMPLE_SELECTION: &str = "customFields(name,$type,projectCustomField(bundle(values(name))))";
@@ -62,7 +56,7 @@ const MAX_OFFERED_VALUES: usize = 20;
 
 pub fn validate_comment(body: &str) -> Result<()> {
     if body.trim().is_empty() {
-        return Err(invalid(EMPTY_COMMENT));
+        return Err(invalid(copy::EMPTY_COMMENT));
     }
     if body.len() > MAX_COMMENT_BYTES {
         return Err(Error::TrackerCommentTooLarge { bytes: body.len(), limit: MAX_COMMENT_BYTES });
@@ -80,12 +74,12 @@ fn validate_duration(duration: &str) -> Result<()> {
             && digits.bytes().all(|byte| byte.is_ascii_digit())
             && digits.bytes().any(|byte| byte != b'0');
         if !valid {
-            return Err(invalid(DURATION_REFUSED));
+            return Err(invalid(copy::DURATION_REFUSED));
         }
         tokens += 1;
     }
     if tokens == 0 {
-        return Err(invalid(DURATION_REFUSED));
+        return Err(invalid(copy::DURATION_REFUSED));
     }
     Ok(())
 }
@@ -184,7 +178,7 @@ pub fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
     });
     if let Some(description) = &issue.description {
         if description.len() > MAX_WRITE_DESCRIPTION_BYTES {
-            return Err(invalid(DESCRIPTION_TOO_LARGE));
+            return Err(invalid(copy::DESCRIPTION_TOO_LARGE));
         }
         body["description"] = Value::String(description.clone());
     }
@@ -222,7 +216,7 @@ impl TrackerClient {
     pub async fn transition_issue(&self, issue_id: &str, id: &str) -> Result<()> {
         let offered = self.state_options(issue_id).await?;
         let Some((option, event)) = offered.into_iter().find(|(option, _)| option.id == id) else {
-            return Err(invalid(STATE_NOT_ADMITTED));
+            return Err(invalid(copy::STATE_NOT_ADMITTED));
         };
         let Some((event_id, _)) = option.id.split_once(EVENT_STATE_SEPARATOR).filter(|_| event)
         else {
@@ -248,7 +242,7 @@ impl TrackerClient {
         validate_issue_id(issue_id)?;
         let fields = update_fields(update)?;
         if fields.is_empty() {
-            return Err(invalid(NOTHING_TO_UPDATE));
+            return Err(invalid(copy::NOTHING_TO_UPDATE));
         }
         self.post(
             &format!("api/issues/{issue_id}"),
@@ -311,7 +305,7 @@ impl TrackerClient {
 
     async fn creation_refusal(&self, project_key: &str, response: Response) -> Error {
         let Ok(refused) = read_body(response).await else {
-            return invalid(WRITE_REJECTED);
+            return invalid(copy::WRITE_REJECTED);
         };
         if required_field(&refused).is_none() {
             return refusal(&refused);
@@ -344,7 +338,7 @@ impl TrackerClient {
         if response.status() == StatusCode::BAD_REQUEST {
             return Err(match read_body(response).await {
                 Ok(body) => refusal(&body),
-                Err(_) => invalid(WRITE_REJECTED),
+                Err(_) => invalid(copy::WRITE_REJECTED),
             });
         }
         self.checked(response)
@@ -354,7 +348,7 @@ impl TrackerClient {
         let _permit =
             REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let url = self.connection.endpoint(path)?;
-        let payload = serde_json::to_vec(body).map_err(|_| invalid(WRITE_REJECTED))?;
+        let payload = serde_json::to_vec(body).map_err(|_| invalid(copy::WRITE_REJECTED))?;
         self.client
             .post(url)
             .header(AUTHORIZATION, self.token.bearer_header_value()?)
@@ -377,9 +371,9 @@ impl TrackerClient {
             }
             StatusCode::NOT_FOUND => Err(Error::RecordNotFound {
                 table: NOT_FOUND_TABLE,
-                detail: NOT_FOUND_DETAIL.to_owned(),
+                detail: copy::NOT_FOUND_DETAIL.to_owned(),
             }),
-            StatusCode::BAD_REQUEST => Err(invalid(WRITE_REJECTED)),
+            StatusCode::BAD_REQUEST => Err(invalid(copy::WRITE_REJECTED)),
             StatusCode::TOO_MANY_REQUESTS => Err(Error::YouTrackRateLimited {
                 retry_after_seconds: issue_retry_after::cooldown(response.headers()),
             }),
@@ -401,8 +395,10 @@ fn refusal(body: &Value) -> Error {
         .find_map(|key| body.get(key).and_then(Value::as_str))
         .map(shown);
     match words {
-        Some(words) if !words.is_empty() => invalid(&format!("{WRITE_REJECTED}: {words}")),
-        _ => invalid(WRITE_REJECTED),
+        Some(words) if !words.is_empty() => {
+            invalid(&format!("{WRITE_REJECTED}: {words}", WRITE_REJECTED = copy::WRITE_REJECTED))
+        }
+        _ => invalid(copy::WRITE_REJECTED),
     }
 }
 

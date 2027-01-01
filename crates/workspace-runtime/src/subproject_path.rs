@@ -1,9 +1,8 @@
 use shared_errors::{Error, Result};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+use text_sources::copy;
 
-const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
-const SUBPROJECT_SYMLINK_COMPONENT: &str = "subproject path contains a symlink component";
 const PATH_ARGUMENT_OPERATION: &str = "subproject_path_argument";
 
 pub fn validate_subproject_path(repository: &Path, value: &Path) -> Result<PathBuf> {
@@ -13,7 +12,9 @@ pub fn validate_subproject_path(repository: &Path, value: &Path) -> Result<PathB
             Component::CurDir => {}
             Component::ParentDir => {
                 if !relative.pop() {
-                    return Err(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() });
+                    return Err(Error::Validation {
+                        reason: copy::PATH_OUTSIDE_REPOSITORY.to_owned(),
+                    });
                 }
             }
             Component::Normal(segment) => {
@@ -22,7 +23,7 @@ pub fn validate_subproject_path(repository: &Path, value: &Path) -> Result<PathB
                 match candidate.symlink_metadata() {
                     Ok(metadata) if metadata.file_type().is_symlink() => {
                         return Err(Error::Validation {
-                            reason: SUBPROJECT_SYMLINK_COMPONENT.to_owned(),
+                            reason: copy::SUBPROJECT_SYMLINK_COMPONENT.to_owned(),
                         });
                     }
                     Ok(_) => {}
@@ -41,7 +42,7 @@ pub fn validate_subproject_path(repository: &Path, value: &Path) -> Result<PathB
                 }
             }
             Component::RootDir | Component::Prefix(_) => {
-                return Err(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() });
+                return Err(Error::Validation { reason: copy::PATH_OUTSIDE_REPOSITORY.to_owned() });
             }
         }
     }

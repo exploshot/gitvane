@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use shared_errors::{Error, Result};
 use shared_types::{PrInboxBucket, PrInboxStateScope};
+use text_sources::copy;
 
 use crate::contract::time::Clock;
 use crate::contract::{
@@ -19,21 +20,11 @@ use shared_types::pull_request_inbox::{
 pub const MAX_INBOX_CURSOR_BYTES: usize = 512;
 
 const UNASSIGNED_REPOSITORY_ID: u64 = 0;
-const INVALID_INBOX_REPOSITORY_ID: &str = "pull request inbox repository identifier is invalid";
-const INVALID_INBOX_CURSOR: &str = "pull request inbox cursor is invalid";
 const REPEATED_INBOX_CURSOR: &str = "pull request inbox cursor repeated the provider page";
 const INBOX_CURSOR_HISTORY_LIMIT: &str =
     "pull request inbox cursor history exceeded its page bound";
-const INBOX_CURSOR_SCOPE_MISMATCH: &str =
-    "pull request inbox cursor does not match the current account";
-const INBOX_CURSOR_BUCKET_MISMATCH: &str =
-    "pull request inbox cursor does not match the requested bucket";
-const INBOX_CURSOR_STATE_MISMATCH: &str =
-    "pull request inbox cursor does not match the requested state scope";
-const INVALID_RECENT_WINDOW: &str = "pull request inbox recent window is out of range";
 const SECONDS_PER_DAY: i64 = 86_400;
 const RECENT_SINCE_FORMAT: &str = "%Y-%m-%d";
-const INBOX_PAGE_TOO_LARGE: &str = "pull request inbox page exceeds the item bound";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InboxRepositoryRef {
@@ -44,7 +35,7 @@ pub struct InboxRepositoryRef {
 impl InboxRepositoryRef {
     pub fn parse(remote_id: u64, full_path: &str) -> Result<Self> {
         if remote_id == UNASSIGNED_REPOSITORY_ID {
-            return Err(invalid(INVALID_INBOX_REPOSITORY_ID));
+            return Err(invalid(copy::INVALID_INBOX_REPOSITORY_ID));
         }
         Ok(Self {
             remote_id: RemoteRepositoryId::from_number(remote_id),
@@ -93,8 +84,8 @@ pub fn inbox_page_bound(state: PrInboxStateScope) -> u32 {
 
 pub fn recent_since(clock: &dyn Clock) -> Result<String> {
     let since = clock.unix_seconds()? - DASHBOARD_RECENT_PR_WINDOW_DAYS * SECONDS_PER_DAY;
-    let stamp =
-        chrono::DateTime::from_timestamp(since, 0).ok_or_else(|| invalid(INVALID_RECENT_WINDOW))?;
+    let stamp = chrono::DateTime::from_timestamp(since, 0)
+        .ok_or_else(|| invalid(copy::INVALID_RECENT_WINDOW))?;
     Ok(stamp.format(RECENT_SINCE_FORMAT).to_string())
 }
 
@@ -103,7 +94,7 @@ pub fn checked_inbox_cursor(raw: &str) -> Result<&str> {
         && raw.len() <= MAX_INBOX_CURSOR_BYTES
         && raw.bytes().all(|byte| byte.is_ascii_graphic());
     if !acceptable {
-        return Err(invalid(INVALID_INBOX_CURSOR));
+        return Err(invalid(copy::INVALID_INBOX_CURSOR));
     }
     Ok(raw)
 }
@@ -138,7 +129,7 @@ impl PullRequestInboxCursor {
         let mut next = Self::next(scope, bucket, state, end_cursor)?;
         let next_token = match &mut next {
             Self::Next(token) => token,
-            Self::First { .. } => return Err(invalid(INVALID_INBOX_CURSOR)),
+            Self::First { .. } => return Err(invalid(copy::INVALID_INBOX_CURSOR)),
         };
         next_token.seen_cursors = match self {
             Self::First { .. } => next_token.seen_cursors.clone(),
@@ -185,13 +176,13 @@ impl PullRequestInboxCursor {
             Self::Next(token) => (&token.scope, token.bucket),
         };
         if self.state() != state {
-            return Err(invalid(INBOX_CURSOR_STATE_MISMATCH));
+            return Err(invalid(copy::INBOX_CURSOR_STATE_MISMATCH));
         }
         if bound_scope != scope {
-            return Err(invalid(INBOX_CURSOR_SCOPE_MISMATCH));
+            return Err(invalid(copy::INBOX_CURSOR_SCOPE_MISMATCH));
         }
         if bound_bucket != bucket {
-            return Err(invalid(INBOX_CURSOR_BUCKET_MISMATCH));
+            return Err(invalid(copy::INBOX_CURSOR_BUCKET_MISMATCH));
         }
         Ok(())
     }
@@ -212,7 +203,7 @@ impl PullRequestInboxPage {
         rate_limit: RateLimit,
     ) -> Result<Self> {
         if items.len() > MAX_PULL_REQUESTS_PER_PAGE {
-            return Err(invalid(INBOX_PAGE_TOO_LARGE));
+            return Err(invalid(copy::INBOX_PAGE_TOO_LARGE));
         }
         Ok(Self { items, next, rate_limit, row_error: None })
     }

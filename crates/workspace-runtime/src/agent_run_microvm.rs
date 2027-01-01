@@ -41,6 +41,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::guest_layer_cache::GuestLayerStaging;
 use store::{AgentRunRecord, SqlStore};
+use text_sources::copy;
 
 const GUEST_DIRECTORY: &str = "guest-image";
 #[cfg(target_os = "linux")]
@@ -96,7 +97,6 @@ const ACCOUNT_TASK_REF_PREFIX: &str = "account-sign-in:";
 const BUILDER_FIRST_ATTEMPT: u64 = 0;
 const BUILDER_ACTIVE_ATTEMPT: u64 = 1;
 const BUILDER_FIRST_REVISION: u64 = 0;
-const BUILDER_CLOCK_UNAVAILABLE: &str = "builder clock unavailable";
 const BUILDER_STARTING_UNITS: u64 = 1;
 const BUILDER_BUILDING_UNITS: u64 = 2;
 
@@ -1010,7 +1010,7 @@ async fn advance_builder_run(
 
 fn builder_now() -> Result<i64> {
     crate::unix_millis::now()
-        .map_err(|_| Error::Validation { reason: BUILDER_CLOCK_UNAVAILABLE.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::BUILDER_CLOCK_UNAVAILABLE.to_owned() })
 }
 
 fn verify_disk(

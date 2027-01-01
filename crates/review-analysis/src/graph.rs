@@ -5,6 +5,7 @@ use shared_types::{
     ReviewChangeKind, ReviewDerivationRule, ReviewNodeId, ReviewOrderRuleTable, ReviewRelation,
     ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
 };
+use text_sources::copy;
 
 use crate::tokens::{HunkTokens, path_directory, path_extension, path_stem, test_subject_stem};
 
@@ -22,14 +23,10 @@ const RUST_DIRECTORY_MODULE: &str = "mod.rs";
 const RUST_MODULE_FILE_SUFFIX: &str = ".rs";
 const RUST_MODULE_DIRECTORY_SUFFIX: &str = "/mod.rs";
 const MAX_IMPORT_SEGMENTS: usize = 16;
-const RUST_IMPORT_SEGMENT_LIMIT_REASON: &str =
-    "review Rust import exceeds the segment resolution limit";
 const MAX_REVIEW_RELATION_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TEST_SUBJECT_INDEX_PREFIXES: usize = 65_536;
 const MAX_TEST_SUBJECT_INDEX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DERIVATION_GLOB_WORK: usize = 256 * 1024 * 1024;
-const DERIVATION_GLOB_WORK_LIMIT_REASON: &str =
-    "review derivation glob matching exceeds the aggregate work limit";
 const TEST_SUBJECT_INDEX_ENTRY_OVERHEAD_BYTES: usize =
     std::mem::size_of::<(String, String)>() + std::mem::size_of::<usize>() * 4;
 const GLOB_ANY: char = '*';
@@ -347,7 +344,7 @@ fn glob_class_matches(
 
 fn consume_glob_work(remaining: &mut usize, work: usize) -> Result<()> {
     if work > *remaining {
-        return Err(invalid(DERIVATION_GLOB_WORK_LIMIT_REASON));
+        return Err(invalid(copy::DERIVATION_GLOB_WORK_LIMIT_REASON));
     }
     *remaining -= work;
     Ok(())
@@ -399,7 +396,7 @@ fn rust_import_candidates(
         .take(MAX_IMPORT_SEGMENTS + 1)
         .collect::<Vec<_>>();
     if segments.len() > MAX_IMPORT_SEGMENTS {
-        return Err(invalid(RUST_IMPORT_SEGMENT_LIMIT_REASON));
+        return Err(invalid(copy::RUST_IMPORT_SEGMENT_LIMIT_REASON));
     }
     let mut first = 0;
     let mut base = match segments.first().copied() {

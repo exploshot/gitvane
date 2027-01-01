@@ -1,6 +1,7 @@
 use graphql_client::GraphQLQuery;
 use serde::{Deserialize, Serialize};
 use shared_errors::{DispatchPhase, Error, Result};
+use text_sources::copy;
 
 use crate::contract::dto::{ReviewVerdict, WriteOutcome};
 use crate::contract::identity::RepositoryIdentity;
@@ -257,7 +258,7 @@ impl GithubAdapter {
         if head_oid == expected_head {
             Ok(id)
         } else {
-            Err(Error::ReviewHeadChanged { reason: wire::REVIEW_HEAD_CHANGED.to_owned() }
+            Err(Error::ReviewHeadChanged { reason: copy::REVIEW_HEAD_CHANGED_PROVIDERS.to_owned() }
                 .with_dispatch_phase(DispatchPhase::PreSend))
         }
     }

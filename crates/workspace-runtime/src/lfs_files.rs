@@ -7,6 +7,7 @@ use engine_git::GitEnvironmentPolicy;
 use shared_errors::{Error, LfsDownloadRefusal, Result};
 use shared_types::remote_protocol::MAX_LFS_PART_BYTES;
 use shared_types::{LeftLfsFile, LfsPart};
+use text_sources::copy;
 
 use crate::dashboard_reopen::RemoteReopen;
 use crate::dashboard_session::DashboardSession;
@@ -19,8 +20,6 @@ const MAX_LEFT_FILES: usize = 64 * MAX_LEFT_FILES_PER_ANSWER;
 const MAX_LEFT_TEXT_BYTES: usize = 3 * 4096;
 const MAX_LEFT_ID_BYTES: usize = 64;
 const MAX_LEFT_BYTES: usize = 32 * 1024 * 1024;
-const LISTENER_SET: &str = "the Git LFS file listener is set already";
-const INVALID_ANSWER: &str = "the remote computer named its Git LFS files in an unknown form";
 
 type Listener = Box<dyn Fn(String, Result<Vec<LeftLfsFile>>) + Send + Sync>;
 type LeftByPath = BTreeMap<String, LeftLfsFile>;
@@ -128,7 +127,7 @@ pub fn retire_unfinished_uploads(repository: &Path) -> Result<()> {
 }
 
 pub fn listen_for_remote_left_files(listener: Listener) -> Result<()> {
-    LISTENER.set(listener).map_err(|_| Error::Validation { reason: LISTENER_SET.to_owned() })
+    LISTENER.set(listener).map_err(|_| Error::Validation { reason: copy::LISTENER_SET.to_owned() })
 }
 
 fn text_bytes(file: &LeftLfsFile) -> Option<usize> {
@@ -141,7 +140,7 @@ fn text_bytes(file: &LeftLfsFile) -> Option<usize> {
 }
 
 pub async fn left_files_of(host: &impl LfsHost, only_failed: bool) -> Result<Vec<LeftLfsFile>> {
-    let invalid = || Error::Validation { reason: INVALID_ANSWER.to_owned() };
+    let invalid = || Error::Validation { reason: copy::INVALID_ANSWER.to_owned() };
     let (mut files, mut bytes) = (Vec::new(), 0);
     while files.len() < MAX_LEFT_FILES && bytes < MAX_LEFT_BYTES {
         let operation = ReadOperation::LfsFilesLeft { only_failed };

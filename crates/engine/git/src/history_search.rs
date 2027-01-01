@@ -6,6 +6,7 @@ use shared_errors::Error;
 use shared_types::{
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, HistorySearchRequest,
 };
+use text_sources::copy;
 
 use crate::promisor::promisor_remote;
 use crate::purge_repack::shallow_boundaries;
@@ -22,7 +23,6 @@ const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_HISTORY_SEARCH_SUMMARY_CHARS: usize = 200;
 const REGEX_SIZE_LIMIT: usize = 2 * 1024 * 1024;
 const REGEX_DFA_SIZE_LIMIT: usize = 2 * 1024 * 1024;
-const INVALID_PATTERN: &str = "history search pattern must be nonempty and at most 4096 bytes";
 
 pub fn search_history(
     repo_path: &str,
@@ -30,7 +30,7 @@ pub fn search_history(
     progress: impl Fn(u32, &[HistorySearchHit]) -> Result<(), Error>,
 ) -> Result<HistorySearchOutcome, Error> {
     if request.pattern.is_empty() || request.pattern.len() > MAX_PATTERN_BYTES {
-        return Err(Error::Validation { reason: INVALID_PATTERN.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_PATTERN.to_owned() });
     }
     let path = request.path.as_deref().map(validated_diff_path).transpose()?;
     let pattern = match request.mode {

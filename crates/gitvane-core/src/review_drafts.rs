@@ -17,23 +17,15 @@ use shared_types::review_draft_ipc::{
 };
 use store::engine::{DRAFT_COMMENTS, REVIEW_DRAFTS};
 use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
+use text_sources::copy;
 use workspace_runtime::blocking::run_blocking;
 
-pub const REVIEW_DRAFT_HEAD_MOVED: &str = "The pull request has new commits since these comments were written. Check them once they are placed on the new commits, then send again";
 pub const REVIEW_DRAFT_STALE_UNDECIDED: &str = "The code of some pending comments has changed. For each comment marked Stale choose Send on the file, or delete it";
 pub const REVIEW_DRAFT_APPROVAL_ON_FILE: &str = "A GitLab approval cannot carry a comment placed on the file. Send the review as a comment and approve it afterwards, or delete the comments marked Stale";
 pub const REVIEW_DRAFT_BASE_UNFETCHED: &str = "The target branch commit of this pull request is not in the local repository, so comments on removed lines cannot be placed. Fetch the repository, then refresh the review";
 pub const REVIEW_DRAFT_COMMIT_GONE: &str = "The commit some pending comments were written on is no longer available, most likely after a force-push. They stay on their files; send each on the file or delete it";
-pub const REVIEW_DRAFT_CHANGED: &str = "the review draft changed since it was shown";
-pub const REVIEW_DRAFT_LOCKED: &str =
-    "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
-const REVIEW_DRAFT_BASE_MISSING: &str = "The provider did not report the base commit";
-pub const REVIEW_DRAFT_LINE_INVALID: &str = "The commented line number is out of range";
-const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
 const ANCHOR_HASH_OPERATION: &str = "review_draft_anchor_hash";
 const SETTLE_OPERATION: &str = "review_draft_settle";
-const UNKNOWN_FILE_COMMENT: &str =
-    "a comment chosen for the file is not a stale comment of this draft";
 const REVIEW_DRAFT_CHECKOUT_MISSING: &str = "the checkout of the review draft is not known";
 const FILE_NOTE_UNQUOTABLE: &str = "The old lines are no longer available locally";
 const FILE_NOTE_HEADING: &str = "On an earlier version of the code";
@@ -67,7 +59,7 @@ pub enum DraftChange {
 }
 
 fn head_moved() -> Error {
-    Error::ReviewHeadChanged { reason: REVIEW_DRAFT_HEAD_MOVED.to_owned() }
+    Error::ReviewHeadChanged { reason: copy::REVIEW_DRAFT_HEAD_MOVED.to_owned() }
 }
 
 fn refused(reason: &'static str) -> Error {
@@ -82,7 +74,7 @@ async fn anchored_comment(
     body: String,
     updated_at: i64,
 ) -> Result<DraftCommentDto, Error> {
-    let invalid = || refused(REVIEW_DRAFT_LINE_INVALID);
+    let invalid = || refused(copy::REVIEW_DRAFT_LINE_INVALID);
     let first = NonZeroU32::new(target.first).ok_or_else(invalid)?;
     let line = NonZeroU32::new(target.line).ok_or_else(invalid)?;
     let line_start = i32::try_from(target.first).map_err(|_| invalid())?;
@@ -146,9 +138,9 @@ pub async fn remove_review_draft_comment_impl(
     let draft = load_review_draft_impl(store, pull_request_id)
         .await?
         .filter(|draft| draft.revision == revision)
-        .ok_or_else(|| refused(REVIEW_DRAFT_CHANGED))?;
+        .ok_or_else(|| refused(copy::REVIEW_DRAFT_CHANGED))?;
     if draft.state != store::OutboxState::Queued {
-        return Err(refused(REVIEW_DRAFT_LOCKED));
+        return Err(refused(copy::REVIEW_DRAFT_LOCKED));
     }
     let (verdict, body) = (draft.verdict, draft.body.clone());
     let mut request = review_draft_request(draft, verdict, body, clock)?;
@@ -165,7 +157,7 @@ pub async fn change_review_draft_impl(
     let mut request = match load_review_draft_impl(store, &place.pull_request_id).await? {
         Some(draft) => {
             if draft.state != store::OutboxState::Queued {
-                return Err(refused(REVIEW_DRAFT_LOCKED));
+                return Err(refused(copy::REVIEW_DRAFT_LOCKED));
             }
             let (verdict, body) = (draft.verdict, draft.body.clone());
             review_draft_request(draft, verdict, body, clock)?
@@ -175,7 +167,10 @@ pub async fn change_review_draft_impl(
             pull_request_id: place.pull_request_id.clone(),
             local_repository_id: place.local_repository_id.clone(),
             worktree_id: None,
-            base_oid: place.base_oid.clone().ok_or_else(|| refused(REVIEW_DRAFT_BASE_MISSING))?,
+            base_oid: place
+                .base_oid
+                .clone()
+                .ok_or_else(|| refused(copy::REVIEW_DRAFT_BASE_MISSING))?,
             head_oid: place.head_oid.clone(),
             verdict: ReviewDraftVerdictDto::Pending,
             body: String::new(),
@@ -197,13 +192,13 @@ pub async fn change_review_draft_impl(
         }
         DraftChange::Replace { id, body, revision } => {
             if revision.is_some() && revision != request.revision {
-                return Err(refused(REVIEW_DRAFT_CHANGED));
+                return Err(refused(copy::REVIEW_DRAFT_CHANGED));
             }
             let comment = request
                 .comments
                 .iter_mut()
                 .find(|comment| comment.id == id)
-                .ok_or_else(|| refused(REVIEW_DRAFT_NOT_FOUND))?;
+                .ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_FOUND))?;
             comment.body = body;
             comment.updated_at = request.updated_at;
         }
@@ -250,33 +245,18 @@ fn missing_record(table: &'static str, detail: String) -> Error {
     Error::RecordNotFound { table, detail }
 }
 
-const UNREPRESENTABLE_LINE_START: &str =
-    "comment line_start is not representable as an unsigned line index";
-const UNREPRESENTABLE_LINE_END: &str =
-    "comment line_end is not representable as an unsigned line index";
-const RELOCATED_LINE_START: &str = "relocated line_start is not representable as a stored line";
-const RELOCATED_LINE_END: &str = "relocated line_end is not representable as a stored line";
-const UNREPRESENTABLE_PROVIDER_LINE: &str =
-    "comment line number is not representable as an unsigned line index";
-const INVERTED_COMMENT_RANGE: &str = "comment range ends before it starts";
 const MISSING_PREVIOUS_TEXT: &str = "anchor source text is unavailable at the anchor head";
-const MISSING_ANCHOR_RESOLUTION: &str =
-    "the repository anchor pass returned fewer resolutions than the plan requested";
 const DELETED_DURING_RELOCATION: &str = "draft comment deleted during anchor relocation";
-const STALE_ANCHOR_PLAN: &str = "draft anchor changed after reconciliation was planned";
 const MISSING_ANCHOR_SOURCE: &str = "anchor source text is unavailable at the requested revision";
 const SUBMISSION_REQUIRES_DRAFTING: &str =
     "only a review draft in the drafting state can be submitted";
 const SUBMISSION_TARGET_MISMATCH: &str =
     "submit request repository and number do not match the review draft's own pull request";
-const UNREPRESENTABLE_STORED_PULL_REQUEST_NUMBER: &str =
-    "stored pull request number is not representable as an unsigned index";
 const SUBMISSION_RECEIPT_LOST: &str = "GitVane could not save what happened to this review. It may already be on the pull request, so look there before you send it again";
 const SUBMISSION_ROLLBACK_FAILED: &str =
     "provider submission failed and the rollback to drafting also failed";
 const SUBMISSION_TIMED_OUT: &str =
     "the provider did not answer the submission in time; check the change request before reopening";
-const TOO_MANY_DRAFT_COMMENTS: &str = "review draft comment count exceeds the store ceiling";
 const SUBMIT_REVIEW_PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
 const RECONCILE_REQUIRES_UNCONFIRMED: &str =
     "only an unconfirmed review draft can be reconciled with the provider";
@@ -398,12 +378,13 @@ pub async fn save_review_draft_impl(
     draft: SaveReviewDraftRequest,
 ) -> Result<ReviewDraftDto, Error> {
     let comment_count = i64::try_from(draft.comments.len())
-        .map_err(|_| Error::Validation { reason: TOO_MANY_DRAFT_COMMENTS.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::TOO_MANY_DRAFT_COMMENTS.to_string() })?;
     if comment_count > store::MAX_DRAFT_COMMENTS_PER_DRAFT {
         return Err(Error::Validation {
             reason: format!(
                 "{TOO_MANY_DRAFT_COMMENTS}: {comment_count} exceeds {}",
-                store::MAX_DRAFT_COMMENTS_PER_DRAFT
+                store::MAX_DRAFT_COMMENTS_PER_DRAFT,
+                TOO_MANY_DRAFT_COMMENTS = copy::TOO_MANY_DRAFT_COMMENTS
             ),
         });
     }
@@ -429,8 +410,10 @@ pub async fn save_review_draft_impl(
     }
     let mut comments = Vec::with_capacity(draft.comments.len());
     for comment in draft.comments {
-        u32::try_from(comment.line_start).map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?;
-        u32::try_from(comment.line_end).map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?;
+        u32::try_from(comment.line_start)
+            .map_err(|_| invalid_line(copy::UNREPRESENTABLE_LINE_START))?;
+        u32::try_from(comment.line_end)
+            .map_err(|_| invalid_line(copy::UNREPRESENTABLE_LINE_END))?;
         comments.push(store::DraftCommentRecord {
             id: store::RecordId::parse(&comment.id)?,
             review_draft_id: store::RecordId::parse(&comment.review_draft_id)?,
@@ -555,7 +538,7 @@ async fn ensure_submission_target_matches_draft(
     let requested_identity =
         provider.connected_account_identity(&request.repository.connection_id).await?;
     let stored_number = u64::try_from(pull_request.number)
-        .map_err(|_| invalid_line(UNREPRESENTABLE_STORED_PULL_REQUEST_NUMBER))?;
+        .map_err(|_| invalid_line(copy::PR_NUMBER_UNREPRESENTABLE))?;
     let matches = stored_number == request.number
         && provider_repository.remote_repository_id == request.repository.remote_id
         && provider_account.provider_kind == requested_identity.provider_kind
@@ -711,7 +694,7 @@ fn refuse_unchosen(
         on_file.iter().any(|id| id == comment.comment.id.as_str())
     };
     if on_file.len() != stored.iter().filter(stale).filter(|comment| chosen(comment)).count() {
-        return Err(refused(UNKNOWN_FILE_COMMENT));
+        return Err(refused(copy::UNKNOWN_FILE_COMMENT));
     }
     let undecided: Vec<String> = stored
         .iter()
@@ -782,11 +765,11 @@ fn provider_comments(
         .into_iter()
         .map(|stored| -> Result<_, Error> {
             let line_start = u64::try_from(stored.comment.line_start)
-                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?;
+                .map_err(|_| invalid_line(copy::UNREPRESENTABLE_PROVIDER_LINE))?;
             let line_end = u64::try_from(stored.comment.line_end)
-                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?;
+                .map_err(|_| invalid_line(copy::UNREPRESENTABLE_PROVIDER_LINE))?;
             if line_end < line_start {
-                return Err(invalid_line(INVERTED_COMMENT_RANGE));
+                return Err(invalid_line(copy::INVERTED_COMMENT_RANGE));
             }
             Ok(providers::contract::dto::DraftComment {
                 path: stored.comment.path.as_str().to_string(),
@@ -800,7 +783,7 @@ fn provider_comments(
 }
 
 fn presence_count(count: usize) -> Result<u32, Error> {
-    u32::try_from(count).map_err(|_| invalid_line(TOO_MANY_DRAFT_COMMENTS))
+    u32::try_from(count).map_err(|_| invalid_line(copy::TOO_MANY_DRAFT_COMMENTS))
 }
 
 pub async fn reconcile_review_draft_submission_impl(
@@ -1102,9 +1085,9 @@ impl CommentedHistory {
             return Ok(None);
         };
         let first = usize::try_from(request.line_start)
-            .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?;
+            .map_err(|_| invalid_line(copy::UNREPRESENTABLE_LINE_START))?;
         let last = usize::try_from(request.line_end)
-            .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?;
+            .map_err(|_| invalid_line(copy::UNREPRESENTABLE_LINE_END))?;
         let text = self.source.revision(&revision)?.read_blob_text(&request.path)?;
         Ok(text.map(|text| {
             let lines = text.lines().take(last).skip(first.saturating_sub(1));
@@ -1120,7 +1103,7 @@ impl CommentedHistory {
     ) -> Result<Option<String>, Error> {
         let merge_base = self.shared_base(recorded_base, &request.previous_oid)?;
         let last = usize::try_from(request.line_end)
-            .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?;
+            .map_err(|_| invalid_line(copy::UNREPRESENTABLE_LINE_END))?;
         for revision in merge_base.iter().map(String::as_str).chain([recorded_base]) {
             if self.source.commit_time(revision)?.is_none() {
                 continue;
@@ -1172,9 +1155,9 @@ pub async fn plan_review_draft_anchors(
                 path: stored.comment.path.as_str().to_string(),
                 side: anchor_side(stored.comment.side),
                 line_start: u32::try_from(stored.comment.line_start)
-                    .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?,
+                    .map_err(|_| invalid_line(copy::UNREPRESENTABLE_LINE_START))?,
                 line_end: u32::try_from(stored.comment.line_end)
-                    .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?,
+                    .map_err(|_| invalid_line(copy::UNREPRESENTABLE_LINE_END))?,
                 previous_oid: stored.comment.anchor_head_oid.as_str().to_string(),
             },
         });
@@ -1211,7 +1194,7 @@ pub async fn apply_review_draft_anchors(
             }
             PlannedAnchor::Stale { comment, .. } => {
                 let resolution = resolved.next().ok_or_else(|| Error::Validation {
-                    reason: MISSING_ANCHOR_RESOLUTION.to_string(),
+                    reason: copy::MISSING_ANCHOR_RESOLUTION.to_string(),
                 })?;
                 (*comment, resolution)
             }
@@ -1240,10 +1223,10 @@ pub async fn apply_review_draft_anchors(
                 timestamp
             }
         };
-        let relocated_start =
-            i32::try_from(anchor.line_start).map_err(|_| invalid_line(RELOCATED_LINE_START))?;
+        let relocated_start = i32::try_from(anchor.line_start)
+            .map_err(|_| invalid_line(copy::RELOCATED_LINE_START))?;
         let relocated_end =
-            i32::try_from(anchor.line_end).map_err(|_| invalid_line(RELOCATED_LINE_END))?;
+            i32::try_from(anchor.line_end).map_err(|_| invalid_line(copy::RELOCATED_LINE_END))?;
         let anchor_head_oid = expected_draft.head_oid.clone();
         let placement = store::CommentPlacement {
             line_start: relocated_start,
@@ -1270,7 +1253,12 @@ pub async fn apply_review_draft_anchors(
                     format!("{DELETED_DURING_RELOCATION}: {comment_id}"),
                 ));
             }
-            return Err(Error::Validation { reason: format!("{STALE_ANCHOR_PLAN}: {comment_id}") });
+            return Err(Error::Validation {
+                reason: format!(
+                    "{STALE_ANCHOR_PLAN}: {comment_id}",
+                    STALE_ANCHOR_PLAN = copy::STALE_ANCHOR_PLAN
+                ),
+            });
         }
         outcomes.push(match line_shift {
             Some(line_shift) => DraftCommentAnchorOutcome::Relocated {
@@ -1293,7 +1281,7 @@ pub async fn ensure_review_draft_anchor_plan_current(
         missing_record(REVIEW_DRAFTS.name(), format!("review draft {} not found", plan.draft.id))
     })?;
     if current_draft != plan.draft {
-        return Err(Error::Validation { reason: STALE_ANCHOR_PLAN.to_string() });
+        return Err(Error::Validation { reason: copy::STALE_ANCHOR_PLAN.to_string() });
     }
     let current_comments = store.list_draft_comments(plan.draft.id.clone()).await?;
     for planned in &plan.anchors {
@@ -1309,7 +1297,11 @@ pub async fn ensure_review_draft_anchor_plan_current(
                 })?;
             if current != comment.as_ref() {
                 return Err(Error::Validation {
-                    reason: format!("{STALE_ANCHOR_PLAN}: {}", comment.comment.id),
+                    reason: format!(
+                        "{STALE_ANCHOR_PLAN}: {}",
+                        comment.comment.id,
+                        STALE_ANCHOR_PLAN = copy::STALE_ANCHOR_PLAN
+                    ),
                 });
             }
         }
@@ -1447,7 +1439,7 @@ fn resolve_in_target_diff(
         vec![request.clone()],
     )?
     .pop()
-    .ok_or_else(|| refused(MISSING_ANCHOR_RESOLUTION))?;
+    .ok_or_else(|| refused(copy::MISSING_ANCHOR_RESOLUTION))?;
     require_in_target_diff(workdir, base_oid, head_oid, &resolution)?;
     Ok(resolution)
 }
@@ -1563,7 +1555,7 @@ pub async fn settle_review_draft(
     })
     .await?;
     match apply_review_draft_anchors(store, plan, validated, clock).await {
-        Err(Error::Validation { reason }) if reason.starts_with(STALE_ANCHOR_PLAN) => Ok(()),
+        Err(Error::Validation { reason }) if reason.starts_with(copy::STALE_ANCHOR_PLAN) => Ok(()),
         Err(error) => Err(error),
         Ok(_) => match unplaced {
             Some(reason) => Err(Error::Validation { reason }),
@@ -1586,9 +1578,9 @@ fn file_notes(
             path: path.to_owned(),
             side: anchor_side(comment.side),
             line_start: u32::try_from(comment.line_start)
-                .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?,
+                .map_err(|_| invalid_line(copy::UNREPRESENTABLE_LINE_START))?,
             line_end: u32::try_from(comment.line_end)
-                .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?,
+                .map_err(|_| invalid_line(copy::UNREPRESENTABLE_LINE_END))?,
             previous_oid: comment.anchor_head_oid.as_str().to_owned(),
         };
         let quoted = history.quoted(recorded_base, &request, &comment.context_hash)?;

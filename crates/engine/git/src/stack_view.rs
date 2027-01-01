@@ -1,21 +1,18 @@
 use git2::{BranchType, ErrorCode, Repository, Sort};
 use shared_errors::Error;
 use shared_types::{Stack, StackBranchCommit, StackBranchSummary, StackBranchUnavailable};
+use text_sources::copy;
 
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::STACK_MAX_NODES;
 use crate::validation::local_branch_name_is_valid;
 
 const OPERATION: &str = "read_stack_branch_summaries";
-const INVALID_STACK: &str = "stack branch list exceeds the supported size";
-const INVALID_BRANCH: &str = "stack contains an invalid branch name";
-const INVALID_PARENT: &str = "stack branch has no primary parent";
-const COUNT_OVERFLOW: &str = "stack branch counts exceed the supported range";
 pub const STACK_VIEW_COMMIT_LIMIT: usize = 40;
 
 fn branch_tip(repository: &Repository, name: &str) -> Result<Option<git2::Oid>, Error> {
     if !local_branch_name_is_valid(name).map_err(|error| git_err(OPERATION, error))? {
-        return Err(Error::Validation { reason: INVALID_BRANCH.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_BRANCH_5.to_string() });
     }
     match repository.find_branch(name, BranchType::Local) {
         Ok(branch) => Ok(branch.get().target()),
@@ -25,7 +22,8 @@ fn branch_tip(repository: &Repository, name: &str) -> Result<Option<git2::Oid>, 
 }
 
 fn count(value: usize) -> Result<u32, Error> {
-    u32::try_from(value).map_err(|_| Error::Validation { reason: COUNT_OVERFLOW.to_string() })
+    u32::try_from(value)
+        .map_err(|_| Error::Validation { reason: copy::COUNT_OVERFLOW_3.to_string() })
 }
 
 pub fn read_stack_branch_summaries(
@@ -33,7 +31,7 @@ pub fn read_stack_branch_summaries(
     stack: &Stack,
 ) -> Result<Vec<StackBranchSummary>, Error> {
     if stack.nodes.len() > STACK_MAX_NODES {
-        return Err(Error::Validation { reason: INVALID_STACK.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_STACK.to_string() });
     }
     let repository = open_repository(repo_path)?;
     let checked_out = match repository.head() {
@@ -50,7 +48,7 @@ pub fn read_stack_branch_summaries(
                 .edges
                 .iter()
                 .find(|edge| edge.primary && edge.child_branch == node.branch_name)
-                .ok_or_else(|| Error::Validation { reason: INVALID_PARENT.to_string() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::INVALID_PARENT.to_string() })?;
             let tip = branch_tip(&repository, &node.branch_name)?;
             let parent_tip = branch_tip(&repository, &parent.parent_branch)?;
             let mut row = StackBranchSummary {
@@ -124,9 +122,9 @@ pub fn read_stack_branch_summaries(
             let stats = diff.stats().map_err(|error| git_err(OPERATION, error))?;
             row.files_changed = count(stats.files_changed())?;
             row.additions = u64::try_from(stats.insertions())
-                .map_err(|_| Error::Validation { reason: COUNT_OVERFLOW.to_string() })?;
+                .map_err(|_| Error::Validation { reason: copy::COUNT_OVERFLOW_3.to_string() })?;
             row.deletions = u64::try_from(stats.deletions())
-                .map_err(|_| Error::Validation { reason: COUNT_OVERFLOW.to_string() })?;
+                .map_err(|_| Error::Validation { reason: copy::COUNT_OVERFLOW_3.to_string() })?;
             let mut walk = repository.revwalk().map_err(|error| git_err(OPERATION, error))?;
             walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
                 .map_err(|error| git_err(OPERATION, error))?;

@@ -15,14 +15,10 @@ use shared_types::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use text_sources::copy;
 #[path = "transport_wire.rs"]
 mod wire;
 
-const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
-const PEER_UNRESOLVED: &str = "team document sync has no resolved peer";
-const RESULT_MISMATCH: &str = "repository transport response does not match its operation";
-const SOURCE_NOT_GRANTED: &str =
-    "the submodule address changed after it was checked; start the update again";
 const SETTLEMENT_OPERATION: &str = "repository_mutation";
 #[derive(Debug, Clone)]
 pub enum TransportOperation {
@@ -114,7 +110,7 @@ impl TransportOperation {
     }
 }
 impl TransportResult {
-    crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+    crate::result_accessors::result_accessors!(copy::RESULT_MISMATCH_3;
         into_fetch_remote => Fetch: FetchOutcome,
         into_fetch_missing => FetchMissing: u32,
         into_update_submodule => UpdateSubmodule: (),
@@ -312,10 +308,9 @@ where
                 Prepared::Answered(result) => return Ok(result),
                 Prepared::Dispatched(operation, exchange) => (operation, exchange),
             };
-            let path = admission
-                .canonical()
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+            let path = admission.canonical().to_str().ok_or_else(|| Error::Validation {
+                reason: copy::NON_UTF8_REPOSITORY_PATH.to_owned(),
+            })?;
             let publication = LazyPublication::new(gate.as_ref(), publication_admission)
                 .for_transport(&operation)
                 .try_only(unattended);
@@ -486,7 +481,7 @@ fn granted_submodule_source<'a>(
         Some(SubmoduleSource::NetworkOnly) => {
             let address = engine_git::submodule_fetch_source(path, submodule_path)?;
             if engine_git::remote_credential_identity(&address)?.is_none() {
-                return Err(Error::Validation { reason: SOURCE_NOT_GRANTED.to_owned() });
+                return Err(Error::Validation { reason: copy::SOURCE_NOT_GRANTED.to_owned() });
             }
             Ok(None)
         }
@@ -602,7 +597,7 @@ fn dispatch_transport(
         .map(TransportResult::RemoteRefs),
         TransportOperation::TeamDocumentSync { request } => {
             let TeamPeer { peer, common } = team_peer
-                .ok_or_else(|| Error::Validation { reason: PEER_UNRESOLVED.to_owned() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::PEER_UNRESOLVED.to_owned() })?;
             crate::team_document_sync::synchronise(
                 path,
                 &request,

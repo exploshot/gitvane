@@ -16,6 +16,7 @@ use git2::{
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{DiscardCaptureOutcome, DiscardOperation, HunkLineSelection, HunkSelection};
+use text_sources::copy;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -36,17 +37,9 @@ use crate::{
 
 const INDEX_WRITE: &str = "index_write";
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const UNMERGED_PATH: &str = "path is unmerged";
-const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
 const UNSUPPORTED_PARTIAL: &str = "a part of this file cannot be chosen: it has to be a regular \
     text file, not binary, a link or an LFS file, with the same name and mode; stage the whole file";
 const SNAPSHOT_IO: &str = "selection_snapshot";
-const INVALID_SNAPSHOT_PATH: &str = "index path is not a safe repository-relative path";
-const INVALID_PAYLOAD: &str = "selection must be a lowercase hexadecimal SHA-1 identity";
-const INVALID_LINE_SELECTION: &str =
-    "line selection must name distinct addition or deletion lines that exist in the hunk";
-const UNTERMINATED_LINE: &str =
-    "line selection would leave a line without its newline before further content";
 const CONTEXT_ORIGIN: char = ' ';
 const ADDITION_ORIGIN: char = '+';
 const DELETION_ORIGIN: char = '-';
@@ -60,9 +53,6 @@ const GITIGNORE_ESCAPE: char = '\\';
 const GITIGNORE_ESCAPED: [char; 8] = ['\\', '#', '!', '[', ']', '*', '?', ' '];
 const READ_GITIGNORE: &str = "read_gitignore";
 const WRITE_GITIGNORE: &str = "write_gitignore";
-const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
-const GITIGNORE_LINE_BREAK_PATH: &str = "Git ignore patterns cannot contain line breaks";
-const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
 const GITIGNORE_LOCK_FILE: &str = "gitvane-gitignore.lock";
 const GITIGNORE_LOCK_MODE: u32 = 0o600;
 const LOCK_GITIGNORE: &str = "lock_gitignore";
@@ -200,7 +190,7 @@ pub fn intent_to_add_paths_with_retry(
     index_paths_with_retry(repo_path, paths, policy, &checkpoint, |repo, index, operands| {
         for (path, relative) in paths.iter().zip(operands) {
             if INDEX_STAGES[1..].iter().any(|stage| index.get_path(relative, *stage).is_some()) {
-                return Err(Error::Validation { reason: UNMERGED_PATH.to_owned() });
+                return Err(Error::Validation { reason: copy::UNMERGED_PATH.to_owned() });
             }
             if ignored_literal_path(repo, index, relative.as_os_str().as_bytes())? {
                 return Err(Error::StagePathIgnored { paths: vec![path.clone()] });
@@ -331,7 +321,7 @@ fn ignored_literal_path(repo: &Repository, index: &Index, spec: &[u8]) -> Result
     let relative = Path::new(std::ffi::OsStr::from_bytes(trimmed));
     let workdir = repo
         .workdir()
-        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::WORKDIR_REQUIRED_3.to_string() })?;
     let metadata = match std::fs::symlink_metadata(workdir.join(relative)) {
         Ok(metadata) => metadata,
         Err(err) if crate::validation::is_absent(&err) => {
@@ -373,13 +363,13 @@ pub fn ignore_paths(repo_path: &str, paths: &[String]) -> Result<(), Error> {
         let relative = crate::validation::validated_path(path)?;
         validated_repo_path(&repo, path)?;
         if relative.as_os_str().as_bytes().iter().any(|byte| *byte == b'\n' || *byte == b'\r') {
-            return Err(Error::Validation { reason: GITIGNORE_LINE_BREAK_PATH.to_string() });
+            return Err(Error::Validation { reason: copy::GITIGNORE_LINE_BREAK_PATH.to_string() });
         }
         patterns.push(gitignore_pattern(relative.as_os_str().as_bytes()));
     }
     let workdir = repo
         .workdir()
-        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::WORKDIR_REQUIRED_3.to_string() })?;
     let gitignore = workdir.join(GITIGNORE_FILE);
     let lock_path = repo.commondir().join(GITIGNORE_LOCK_FILE);
     let lock = OpenOptions::new()
@@ -398,7 +388,7 @@ pub fn ignore_paths(repo_path: &str, paths: &[String]) -> Result<(), Error> {
     })?;
     match std::fs::symlink_metadata(&gitignore) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_string() });
+            return Err(Error::Validation { reason: copy::GITIGNORE_SYMLINK.to_string() });
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -472,7 +462,7 @@ pub fn restore_paths(
     confirmed_unsaved_paths: &[String],
 ) -> Result<DiscardCaptureOutcome, Error> {
     if paths.is_empty() {
-        return Err(Error::Validation { reason: RESTORE_PATHS_REQUIRED.to_owned() });
+        return Err(Error::Validation { reason: copy::RESTORE_PATHS_REQUIRED.to_owned() });
     }
     let repo = open_repository(repo_path)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
@@ -497,7 +487,7 @@ pub fn restore_paths(
         if covered.iter().any(|entry| entry.flags & INDEX_STAGE_MASK != 0) {
             return Err(Error::Staging {
                 operation: "restore_paths",
-                detail: format!("{UNMERGED_PATH}: {path}"),
+                detail: format!("{UNMERGED_PATH}: {path}", UNMERGED_PATH = copy::UNMERGED_PATH),
             });
         }
         for entry in covered {
@@ -567,7 +557,7 @@ fn files_at_parent_paths<'entries>(
 ) -> Result<Vec<&'entries Path>, Error> {
     let workdir = repo
         .workdir()
-        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::WORKDIR_REQUIRED_3.to_string() })?;
     let parents: BTreeSet<_> = entries
         .iter()
         .flat_map(|entry| Path::new(OsStr::from_bytes(entry)).ancestors().skip(1))
@@ -653,7 +643,7 @@ fn apply_selection(
     if selection.id.len() != crate::validation::SHA1_OID_HEX_LEN
         || !selection.id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
-        return Err(Error::Validation { reason: INVALID_PAYLOAD.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_PAYLOAD.to_string() });
     }
     let repo = open_repository(repo_path)?;
     let before = snapshot(&repo)?;
@@ -876,11 +866,11 @@ fn chosen_mask(hunk: &HunkPatch, selection: &HunkLineSelection) -> Result<Vec<bo
 }
 
 fn invalid_line_selection() -> Error {
-    Error::Validation { reason: INVALID_LINE_SELECTION.to_string() }
+    Error::Validation { reason: copy::INVALID_LINE_SELECTION.to_string() }
 }
 
 fn unterminated_line() -> Error {
-    Error::Validation { reason: UNTERMINATED_LINE.to_string() }
+    Error::Validation { reason: copy::UNTERMINATED_LINE.to_string() }
 }
 
 struct HunkPatch {
@@ -1508,7 +1498,7 @@ fn snapshot_index_path(bytes: &[u8]) -> Result<PathBuf, Error> {
 }
 
 fn invalid_snapshot_path() -> Error {
-    Error::Validation { reason: INVALID_SNAPSHOT_PATH.to_string() }
+    Error::Validation { reason: copy::INVALID_SNAPSHOT_PATH.to_string() }
 }
 
 struct SnapshotCheckout<'a> {

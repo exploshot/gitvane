@@ -1,3 +1,11 @@
+blocking-worker-failed = guest layer blocking worker failed
 connection-origin-changed = remove the connection before changing its base URL
 invalid-recorded-tree = recorded stack resolution has invalid tree oid
+jira-connection-required = connection is not Jira Cloud
+non-utf8-repository-path = repository path is not valid UTF-8
+not-utf8-git-engine = the repository path is not valid UTF-8
+progress-delivery-failed = local clone progress receiver closed
+pull-request-not-cached = pull request is not in the local cache
+pull-request-number-invalid-gitvane-core = pull request number is not representable
+repository-path-not-utf8 = repository path is not UTF-8
 snapshot-not-cached = pull request snapshot is not cached

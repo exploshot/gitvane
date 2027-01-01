@@ -2,6 +2,7 @@ use shared_errors::{Error, Result};
 use shared_types::PullRequestDisplay;
 use shared_types::provider::ProviderMergeMethod;
 use shared_types::text_safety::is_bidi_control;
+use text_sources::copy;
 
 use crate::{
     contract::{identity::RemoteRepositoryId, time::Timestamp},
@@ -377,22 +378,19 @@ pub struct DraftComment {
 pub const MAX_DRAFT_COMMENTS: usize = 250;
 pub const MAX_DRAFT_BODY_BYTES: usize = 65_536;
 
-const EMPTY_DRAFT: &str = "a review submission needs a body or at least one comment";
-const OVERSIZED_DRAFT: &str = "the review draft exceeds the provider submission limits";
-
 impl ReviewDraft {
     pub fn validated(self) -> Result<Self> {
         if self.body.is_empty()
             && self.comments.is_empty()
             && self.verdict != ReviewVerdict::Approved
         {
-            return Err(Error::Validation { reason: EMPTY_DRAFT.to_owned() });
+            return Err(Error::Validation { reason: copy::EMPTY_DRAFT.to_owned() });
         }
         let oversized = self.body.len() > MAX_DRAFT_BODY_BYTES
             || self.comments.len() > MAX_DRAFT_COMMENTS
             || self.comments.iter().any(|comment| comment.body.len() > MAX_DRAFT_BODY_BYTES);
         if oversized {
-            return Err(Error::Validation { reason: OVERSIZED_DRAFT.to_owned() });
+            return Err(Error::Validation { reason: copy::OVERSIZED_DRAFT.to_owned() });
         }
         Ok(self)
     }
@@ -404,7 +402,6 @@ pub const MAX_JOB_LOG_SEARCH_HITS: usize = 200;
 pub const MAX_FAILURE_EXCERPT_CHARS: usize = 400;
 pub const FAILURE_EXCERPT_SEPARATOR: &str = " ";
 
-const OVERSIZED_SEARCH_QUERY: &str = "the job log search query exceeds its size limit";
 const ANSI_ESCAPE: char = '\u{1b}';
 const SPACE: char = ' ';
 const NEWLINE: char = '\n';
@@ -699,7 +696,7 @@ impl JobLog {
         if let Some(query) = query
             && (query.is_empty() || query.len() > MAX_JOB_LOG_SEARCH_QUERY_BYTES)
         {
-            return Err(Error::Validation { reason: OVERSIZED_SEARCH_QUERY.to_owned() });
+            return Err(Error::Validation { reason: copy::OVERSIZED_SEARCH_QUERY.to_owned() });
         }
         let byte_length = raw_bytes.len() as u64;
         let (bounded, truncated) = truncate_to_cap(raw_bytes, MAX_JOB_LOG_BODY_BYTES);

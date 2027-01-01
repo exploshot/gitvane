@@ -9,6 +9,7 @@ use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk as CompatibleDiffHunk, DiffLine as CompatibleDiffLine,
     DiffLineOrigin, DiffTarget, MAX_REVIEW_ANALYSIS_JSON_BYTES,
 };
+use text_sources::copy;
 
 use crate::{
     diff::{file_status, resolve_tree},
@@ -20,11 +21,6 @@ pub const REVIEW_RENAME_SIMILARITY_THRESHOLD: u16 = 50;
 pub const REVIEW_COPY_SIMILARITY_THRESHOLD: u16 = 50;
 pub const REVIEW_SIMILARITY_SOURCE_LIMIT: usize = 2_000;
 
-const DUPLICATE_CURRENT_PATH_REASON: &str = "review diff contains duplicate current paths";
-const PREVIOUS_PATH_MISMATCH_REASON: &str =
-    "review diff previous path does not match the selected file";
-const INVALID_REVIEW_PATH_REASON: &str =
-    "review diff path must be nonempty and contain no NUL bytes";
 const SELECTED_FILE_ABSENT_DETAIL: &str = "review diff traversal omitted the selected file";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,7 +182,7 @@ pub fn checked_review_file_diff(
         .find(|file| current_path(file) == Some(target))
         .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
     if previous_path(&evidence) != expected_previous_path.map(str::as_bytes) {
-        return Err(Error::Validation { reason: PREVIOUS_PATH_MISMATCH_REASON.to_string() });
+        return Err(Error::Validation { reason: copy::PREVIOUS_PATH_MISMATCH_REASON.to_string() });
     }
     checkpoint()?;
     let mut projected = project_review_diff_evidence(&repository, base_oid, head_oid, &evidence)?;
@@ -236,7 +232,9 @@ fn selected_delta_index(
             continue;
         }
         if matched.is_some() {
-            return Err(Error::Validation { reason: DUPLICATE_CURRENT_PATH_REASON.to_string() });
+            return Err(Error::Validation {
+                reason: copy::DUPLICATE_CURRENT_PATH_REASON.to_string(),
+            });
         }
         matched = Some(index);
     }
@@ -255,7 +253,7 @@ fn selected_delta_index(
         _ => None,
     };
     if previous != expected_previous_path.map(str::as_bytes) {
-        return Err(Error::Validation { reason: PREVIOUS_PATH_MISMATCH_REASON.to_string() });
+        return Err(Error::Validation { reason: copy::PREVIOUS_PATH_MISMATCH_REASON.to_string() });
     }
     Ok(Some(index))
 }
@@ -448,7 +446,7 @@ fn review_file_tree_to_tree_diff<'repository>(
     options.disable_pathspec_match(true).show_binary(true);
     for candidate in std::iter::once(path).chain(previous_path) {
         if candidate.is_empty() || candidate.as_bytes().contains(&0) {
-            return Err(Error::Validation { reason: INVALID_REVIEW_PATH_REASON.to_string() });
+            return Err(Error::Validation { reason: copy::INVALID_REVIEW_PATH_REASON.to_string() });
         }
         options.pathspec(candidate).map_err(|error| git_err("review_file_diff_pathspec", error))?;
     }

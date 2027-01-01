@@ -7,6 +7,7 @@ use shared_types::{
     BranchDeleteRequest, BranchRef, RefKind, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId,
     StackNode, StackProvenance,
 };
+use text_sources::copy;
 
 use crate::stack_commands::{
     StackServices, create_stack_impl, path_to_utf8_owned, stacks_for_repository,
@@ -25,7 +26,6 @@ const INVALID_STACK_NAME: &str = "stack name must be nonempty, within the length
 const ROLLBACK_FAILED: &str = "rolling back the created branches failed";
 const PLAN_DRAFT_KEPT: &str = "a stack plan draft already exists without this branch; \
      add the branch there or discard the draft";
-const NO_PLAN_DRAFT: &str = "there is no stack plan draft for this repository";
 const SEED_NOT_OWN_BRANCH: &str = "a stack starts only from a branch of this repository; \
      this pull request comes from a fork or names no branch";
 const SEED_TIP_DIFFERS: &str = "the local branch is missing or is not at the head commit \
@@ -39,7 +39,7 @@ pub fn create_stack_from_plan_impl(
     let repo_path = path_to_utf8_owned(&canonical)?;
     let identity = path_to_utf8_owned(&engine_git::repository_identity(&repo_path)?)?;
     let draft = store::load_stack_plan_draft(&store, &identity)?
-        .ok_or_else(|| Error::Validation { reason: NO_PLAN_DRAFT.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NO_PLAN_DRAFT.to_string() })?;
     let display_name = validated_display_name(&draft.display_name)?;
     let trunk =
         engine_git::StackRepository::open(&repo_path, engine_git::STACK_ANCESTRY_MAX_COMMITS)?

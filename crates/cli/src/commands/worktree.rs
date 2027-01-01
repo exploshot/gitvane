@@ -1,6 +1,6 @@
 use crate::copy;
 use crate::reply::{Failure, Output, expect_mutation, expect_read, result_mismatch};
-use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
+use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_errors::Error;
@@ -33,10 +33,7 @@ const PRUNE_INVOCATION: [&str; 2] = ["worktree", "prune"];
 const LOCK_COMMAND: &str = "worktree.lock";
 const UNLOCK_COMMAND: &str = "worktree.unlock";
 
-const PATH_HAS_NO_NAME: &str = "worktree path has no final path component to derive a name from";
-const NO_BRANCH_TO_REMOVE: &str = "worktree has no branch recorded to remove alongside it";
 const DEFAULT_START: &str = "HEAD";
-const UNEXPECTED_START: &str = "a worktree start point requires a new branch";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum WorktreeCommand {
@@ -172,7 +169,7 @@ async fn add(
         None => derive_name(&path)?,
     };
     if new_branch.is_none() && branch.is_some() && start.is_some() {
-        return Err(Error::Validation { reason: UNEXPECTED_START.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::UNEXPECTED_START.to_owned() }.into());
     }
     let git_worktrees = match target {
         Target::Local(local) if workspace_runtime::jujutsu::colocated(local.path())?.is_none() => {
@@ -211,7 +208,7 @@ async fn add(
             local
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, _context| {
                     let repo_path = canonical.to_str().ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                        reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?;
                     if new_branch.is_some() {
                         engine_git::add_worktree_from_start_with_placement(
@@ -410,7 +407,7 @@ fn derive_name(path: &str) -> Result<String, Failure> {
         .file_name()
         .and_then(|name| name.to_str())
         .map(str::to_owned)
-        .ok_or_else(|| Error::Validation { reason: PATH_HAS_NO_NAME.to_owned() }.into())
+        .ok_or_else(|| Error::Validation { reason: copy::PATH_HAS_NO_NAME.to_owned() }.into())
 }
 
 async fn branch_name_at(target: &Target, path: &str) -> Result<String, Failure> {
@@ -421,5 +418,5 @@ async fn branch_name_at(target: &Target, path: &str) -> Result<String, Failure> 
         .worktree
         .branch_name
         .clone()
-        .ok_or_else(|| Error::Validation { reason: NO_BRANCH_TO_REMOVE.to_owned() }.into())
+        .ok_or_else(|| Error::Validation { reason: copy::NO_BRANCH_TO_REMOVE.to_owned() }.into())
 }

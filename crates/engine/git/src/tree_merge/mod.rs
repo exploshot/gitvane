@@ -12,6 +12,7 @@ use git2::{
     ErrorCode, FileFavor, FileMode, Index, ObjectType, Oid, Repository, Tree, TreeWalkMode,
 };
 use shared_errors::Error;
+use text_sources::copy;
 
 use content::{
     ConflictStyle, ContentMergeRequest, ContentSide, MODE_BLOB, MODE_COMMIT, MODE_TREE,
@@ -29,14 +30,11 @@ const OPERATION: &str = "tree_merge";
 const STAGE_BITS: [u16; 3] = [0x1000, 0x2000, 0x3000];
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const EMPTY_BASE_LABEL: &str = "merged common ancestors";
-const NO_MERGE_BASE_COMMITS: &str = "merge base commit list is empty";
 const SHORT_LABEL_LEN: usize = 7;
 const MARKER_SIZE_DEPTH_STEP: u16 = 2;
 const FILE_TYPE_MASK: i32 = 0o170000;
 const MAX_VIRTUAL_BASE_DEPTH: u16 = 64;
-const VIRTUAL_BASE_DEPTH_EXCEEDED: &str = "merge base recursion exceeded the depth limit";
 const MAX_OVERLAY_DEPTH: u16 = 1000;
-const OVERLAY_DEPTH_EXCEEDED: &str = "a tree path is nested deeper than the directory limit";
 
 pub(crate) struct MergeSide {
     pub(crate) tree: Oid,
@@ -406,7 +404,7 @@ fn virtual_base(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(Oid, Vec<u8>), Error> {
     if depth > MAX_VIRTUAL_BASE_DEPTH {
-        return Err(Error::Validation { reason: VIRTUAL_BASE_DEPTH_EXCEEDED.to_owned() });
+        return Err(Error::Validation { reason: copy::VIRTUAL_BASE_DEPTH_EXCEEDED.to_owned() });
     }
     if commits.is_empty() {
         return Ok((write_empty_tree(repo)?, Vec::new()));
@@ -424,7 +422,7 @@ fn virtual_base(
         virtual_base(repo, policy, &inner, options, depth + 1, checkpoint)?;
     let mut remaining = commits.iter();
     let Some(&first) = remaining.next() else {
-        return Err(Error::Validation { reason: NO_MERGE_BASE_COMMITS.to_owned() });
+        return Err(Error::Validation { reason: copy::NO_MERGE_BASE_COMMITS.to_owned() });
     };
     let mut tree_oid = commit_tree_oid(repo, first)?;
     let mut label = short_label(first);
@@ -625,7 +623,7 @@ fn overlay_level(
     depth: u16,
 ) -> Result<Option<Oid>, Error> {
     if depth > MAX_OVERLAY_DEPTH {
-        return Err(Error::Validation { reason: OVERLAY_DEPTH_EXCEEDED.to_owned() });
+        return Err(Error::Validation { reason: copy::OVERLAY_DEPTH_EXCEEDED.to_owned() });
     }
     let mut builder = repo.treebuilder(baseline).map_err(|error| git_err(OPERATION, error))?;
     let mut index = 0;

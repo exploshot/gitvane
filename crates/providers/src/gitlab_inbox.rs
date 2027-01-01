@@ -2,6 +2,7 @@ use reqwest::Url;
 use serde_json::Value;
 use shared_errors::Result;
 use shared_types::{PrInboxBucket, PrInboxStateScope};
+use text_sources::copy;
 
 use crate::contract::{
     capability::CapabilityOutcome,
@@ -41,16 +42,6 @@ pub(crate) const SORT_DESCENDING: &str = "desc";
 const REFERENCE_SEPARATOR: char = '!';
 pub(crate) const ACCOUNT_ID_FIELD: &str = "account id";
 
-const INVALID_INBOX_PAGE: &str = "pull request inbox page number is invalid";
-const REPEATED_INBOX_PAGE: &str = "pull request inbox pagination repeated a fetched page";
-const INBOX_ITEM_NOT_OPEN: &str = "pull request inbox item is not open";
-const INBOX_REFERENCE_MISMATCH: &str =
-    "pull request inbox item reference does not match its number";
-const INBOX_AUTHOR_MISMATCH: &str =
-    "pull request inbox item was not authored by the current account";
-const INBOX_REVIEWER_MISMATCH: &str =
-    "pull request inbox item does not request review from the current account";
-
 impl GitlabAdapter {
     pub async fn list_pull_request_inbox_page(
         &self,
@@ -77,7 +68,7 @@ impl GitlabAdapter {
             if state_in_scope(inbox.item.state, state) {
                 items.push(inbox);
             } else if state == PrInboxStateScope::Open {
-                return Err(invalid(INBOX_ITEM_NOT_OPEN));
+                return Err(invalid(copy::INBOX_ITEM_NOT_OPEN));
             }
         }
         reject_duplicate_items(items.iter().map(|inbox| &inbox.item))?;
@@ -105,21 +96,21 @@ pub(crate) fn following_inbox_cursor(
 ) -> Result<PullRequestInboxCursor> {
     let next_page = extract_page_number(next_url)?;
     if next_page <= current_page {
-        return Err(invalid(REPEATED_INBOX_PAGE));
+        return Err(invalid(copy::REPEATED_INBOX_PAGE));
     }
     let page_bound = inbox_page_bound(state);
     let is_truncation_cursor = current_page == page_bound && next_page == page_bound + 1;
     if next_page > page_bound && !is_truncation_cursor {
-        return Err(invalid(INVALID_INBOX_PAGE));
+        return Err(invalid(copy::INVALID_INBOX_PAGE));
     }
     PullRequestInboxCursor::next(scope, bucket, state, &next_page.to_string())
 }
 
 fn parse_inbox_page(checkpoint: &str, state: PrInboxStateScope) -> Result<u32> {
-    let page = checkpoint.parse::<u32>().map_err(|_| invalid(INVALID_INBOX_PAGE))?;
+    let page = checkpoint.parse::<u32>().map_err(|_| invalid(copy::INVALID_INBOX_PAGE))?;
     let canonical = page.to_string() == checkpoint;
     if !canonical || page <= FIRST_PROVIDER_PAGE_NUMBER || page > inbox_page_bound(state) {
-        return Err(invalid(INVALID_INBOX_PAGE));
+        return Err(invalid(copy::INVALID_INBOX_PAGE));
     }
     Ok(page)
 }
@@ -179,16 +170,16 @@ fn parse_inbox_item(
     let full_reference = wire::text(references, "full")?;
     let (full_path, number) = full_reference
         .rsplit_once(REFERENCE_SEPARATOR)
-        .ok_or_else(|| invalid(INBOX_REFERENCE_MISMATCH))?;
+        .ok_or_else(|| invalid(copy::INBOX_REFERENCE_MISMATCH))?;
     if number != item.number.to_string() {
-        return Err(invalid(INBOX_REFERENCE_MISMATCH));
+        return Err(invalid(copy::INBOX_REFERENCE_MISMATCH));
     }
     let repository = InboxRepositoryRef::parse(project_id, full_path)?;
     match bucket {
         PrInboxBucket::Authored => {
             let author = wire::object(value, "author")?;
             if wire::count(author, "id")?.to_string() != account_id {
-                return Err(invalid(INBOX_AUTHOR_MISMATCH));
+                return Err(invalid(copy::INBOX_AUTHOR_MISMATCH));
             }
         }
         PrInboxBucket::ReviewRequested => {
@@ -197,7 +188,7 @@ fn parse_inbox_item(
                 .map(|reviewer| wire::count(reviewer, "id"))
                 .collect::<Result<Vec<_>>>()?;
             if !reviewer_ids.iter().any(|reviewer_id| reviewer_id.to_string() == account_id) {
-                return Err(invalid(INBOX_REVIEWER_MISMATCH));
+                return Err(invalid(copy::INBOX_REVIEWER_MISMATCH));
             }
         }
     }

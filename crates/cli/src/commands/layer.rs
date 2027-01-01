@@ -39,8 +39,6 @@ const GUEST_LAYER_NAMES: [&str; 6] =
 const NAME_HELP: &str = "Guest layer name";
 const ALL_HELP: &str = "Fetch the base and every optional guest layer";
 const REMOVE_ALL_HELP: &str = "Remove the base and every optional guest layer";
-const MISSING_NAME: &str = "layer name is required";
-const IMPORT_INTERRUPTED: &str = "guest layer import was interrupted";
 const IMPORT_READ_OPERATION: &str = "guest_layer_import_read";
 const BUILD_ABOUT: &str = "Build an unsupported, unverified user guest layer";
 const PACKAGES_HELP: &str = "Nixpkgs attributes to include";
@@ -171,7 +169,7 @@ fn selected_name(name: Option<String>, all: bool) -> Result<Option<String>, Erro
     }
     match name {
         Some(name) => Ok(Some(name)),
-        None => Err(Error::Validation { reason: MISSING_NAME.to_owned() }),
+        None => Err(Error::Validation { reason: copy::MISSING_NAME.to_owned() }),
     }
 }
 
@@ -185,7 +183,8 @@ async fn install_layers(
     let statuses = if all {
         guest_layers::fetch_all(root, fetcher).await?
     } else {
-        let name = name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?;
+        let name =
+            name.ok_or_else(|| Error::Validation { reason: copy::MISSING_NAME.to_owned() })?;
         vec![guest_layers::fetch(root, &name, fetcher).await?]
     };
     let text = installed_text(&statuses);
@@ -205,7 +204,7 @@ async fn import_daemon(
     let names = if all {
         guest_layers::fetchable_names().map(str::to_owned).collect()
     } else {
-        vec![name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?]
+        vec![name.ok_or_else(|| Error::Validation { reason: copy::MISSING_NAME.to_owned() })?]
     };
     let source = providers::guest_layers::LocalGuestLayerSource::new(dir);
     let session = live_client::ControllerSession::open(global).await?;
@@ -264,7 +263,7 @@ fn interrupted<T>(signal: std::io::Result<()>) -> Result<T, Failure> {
     Err(Error::JobCancelled {
         query_key: IMPORT_COMMAND.to_owned(),
         sequence: 0,
-        reason: IMPORT_INTERRUPTED.to_owned(),
+        reason: copy::IMPORT_INTERRUPTED.to_owned(),
         cause: JobCancellationCause::RequestedByUser,
     }
     .into())

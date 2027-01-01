@@ -40,8 +40,6 @@ const APPLY_OPERATION: &str = "stash_apply";
 const POP_OPERATION: &str = "stash_pop";
 const DROP_OPERATION: &str = "stash_drop";
 const SHOW_OPERATION: &str = "stash_show";
-const INVALID_STASH_INDEX: &str = "stash index is outside the supported range";
-const UNKNOWN_STASH_ID: &str = "stash object ID does not name a listed entry";
 const APPLY_RESULT_OPERATION: &str = "applyStash";
 const POP_RESULT_OPERATION: &str = "popStash";
 const SHOW_RESULT_OPERATION: &str = "stashShow";
@@ -392,7 +390,7 @@ async fn resolve_entry(
     let index_reference = match reference.strip_prefix("stash@{") {
         Some(suffix) => suffix
             .strip_suffix('}')
-            .ok_or(Error::Validation { reason: UNKNOWN_STASH_ID.to_owned() })?,
+            .ok_or(Error::Validation { reason: copy::UNKNOWN_STASH_ID.to_owned() })?,
         None => reference,
     };
     let entry = if let Some(entry) = listing.entries.iter().find(|entry| entry.oid == reference) {
@@ -402,7 +400,7 @@ async fn resolve_entry(
     {
         let index = index_reference
             .parse::<usize>()
-            .map_err(|_| Error::Validation { reason: INVALID_STASH_INDEX.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::INVALID_STASH_INDEX.to_owned() })?;
         listing.entries.iter().find(|entry| entry.index == index).ok_or(
             Error::StashMutationRefused {
                 operation,
@@ -413,7 +411,7 @@ async fn resolve_entry(
             },
         )?
     } else {
-        return Err(Error::Validation { reason: UNKNOWN_STASH_ID.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::UNKNOWN_STASH_ID.to_owned() }.into());
     };
     Ok(entry.clone())
 }

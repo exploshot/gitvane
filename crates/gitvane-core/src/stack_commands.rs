@@ -16,6 +16,7 @@ use shared_types::{
     StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus, StackStepAction,
     StackStepState,
 };
+use text_sources::copy;
 
 pub async fn mark_dropped_entity_change_reviewed_impl(
     store: &store::SqlStore,
@@ -134,11 +135,9 @@ pub async fn read_stack_pull_request_facts(
     Ok(())
 }
 
-const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "stack_restack_clock";
 pub(crate) const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
-const STACK_ADOPTION_TARGET_INVALID: &str = "stack candidate overlaps another saved stack";
 const STACK_DISCOVERY_TASK_FAILED: &str = "local stack discovery did not complete";
 const GET_STACK_COMMAND: &str = "get_stack";
 const PREVIEW_STACK_RESTACK_COMMAND: &str = "preview_stack_restack";
@@ -156,9 +155,6 @@ const STACK_MUTATION_CANCELLED: &str = "cancelled before the stack mutation bega
 const CREATE_STACK_COMMAND: &str = "create_stack";
 const UPDATE_STACK_COMMAND: &str = "update_stack";
 const RENAME_STACK_COMMAND: &str = "rename_stack";
-const STACK_TIP_MOVED_AGAIN: &str = "branch tip moved again; refresh the stack before adopting it";
-const STACK_TIP_REWRITTEN: &str =
-    "branch tip is not a fast-forward; review history before updating the stack";
 const REPARENT_STACK_COMMAND: &str = "reparent_stack_onto_merged_upstream";
 const DELETE_STACK_COMMAND: &str = "delete_stack";
 const RECONCILE_STACK_COMMAND: &str = "reconcile_stack";
@@ -170,8 +166,6 @@ const IMPORTED_PROVENANCE_EXPECTED: &str = "import plan holds a stack without im
 // stack; older ones are pruned after each restack step that can create one.
 const STACK_RESTORE_POINT_RETENTION_PER_STACK: usize = 5;
 const COMPLETE_STACK_RESTACK_COMMAND: &str = "complete_stack_restack";
-const RESTACK_STEP_REF_TARGET_MISMATCH: &str =
-    "a completed ref-update step targets a ref other than the node's own branch";
 const ADOPT_BRANCH_NOT_IN_STACK: &str = "adopt-rewritten names a branch that is not in the stack";
 // merge_base always returns an ancestor of both tips, so this
 // only fires for unrelated histories, which validate_stack would reject too.
@@ -181,7 +175,7 @@ const RESTACK_EDGE_FORK_MERGE_BASE_MISSING: &str =
 pub fn path_to_utf8_owned(path: &Path) -> shared_errors::Result<String> {
     path.to_str()
         .map(str::to_string)
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
+        .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_string() })
 }
 
 fn now_unix_ms() -> shared_errors::Result<i64> {
@@ -344,7 +338,9 @@ fn applied_branches(
         });
         let Some(ref_name) = applied else { continue };
         if ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) != Some(node.branch_name.as_str()) {
-            return Err(Error::Validation { reason: RESTACK_STEP_REF_TARGET_MISMATCH.to_string() });
+            return Err(Error::Validation {
+                reason: copy::RESTACK_STEP_REF_TARGET_MISMATCH.to_string(),
+            });
         }
         touched.insert(node.branch_name.clone());
     }
@@ -1483,11 +1479,11 @@ pub fn update_stack_impl(
             continue;
         }
         if repository.branch_tip(&node.branch_name)? != node.tip_oid {
-            return Err(Error::Validation { reason: STACK_TIP_MOVED_AGAIN.to_string() });
+            return Err(Error::Validation { reason: copy::STACK_TIP_MOVED_AGAIN.to_string() });
         }
         if !engine_git::CommitAncestry::is_ancestor(&repository, &previous.tip_oid, &node.tip_oid)?
         {
-            return Err(Error::Validation { reason: STACK_TIP_REWRITTEN.to_string() });
+            return Err(Error::Validation { reason: copy::STACK_TIP_REWRITTEN.to_string() });
         }
     }
     let mut siblings =
@@ -1664,7 +1660,7 @@ pub fn sync_stack_impl(
             .and_then(|rewrite| rewrite.confirmed_tip.as_ref())
             .is_some_and(|confirmed| confirmed != &current_tip_oid)
         {
-            return Err(Error::Validation { reason: STACK_TIP_MOVED_AGAIN.to_string() });
+            return Err(Error::Validation { reason: copy::STACK_TIP_MOVED_AGAIN.to_string() });
         }
         if rewrite.is_none()
             && !engine_git::CommitAncestry::is_ancestor(
@@ -2141,13 +2137,15 @@ pub fn adopt_stack_candidate_impl(
             if candidate.overlapping_stack_ids.len() == 1
                 && candidate.overlapping_stack_ids[0].as_str() == target_id =>
         {
-            let existing =
-                saved.into_iter().find(|stack| stack.id.as_str() == target_id).ok_or_else(
-                    || Error::Validation { reason: STACK_ADOPTION_TARGET_INVALID.to_string() },
-                )?;
+            let existing = saved
+                .into_iter()
+                .find(|stack| stack.id.as_str() == target_id)
+                .ok_or_else(|| Error::Validation {
+                    reason: copy::STACK_ADOPTION_TARGET_INVALID.to_string(),
+                })?;
             if existing.trunk_branch != candidate.stack.trunk_branch {
                 return Err(Error::Validation {
-                    reason: STACK_ADOPTION_TARGET_INVALID.to_string(),
+                    reason: copy::STACK_ADOPTION_TARGET_INVALID.to_string(),
                 });
             }
             let mut updated = existing;
@@ -2167,7 +2165,7 @@ pub fn adopt_stack_candidate_impl(
             updated.edges.extend(candidate.stack.edges);
             update_stack_impl(services, store, repo_path, updated, canonical, job_context)
         }
-        _ => Err(Error::Validation { reason: STACK_ADOPTION_TARGET_INVALID.to_string() }),
+        _ => Err(Error::Validation { reason: copy::STACK_ADOPTION_TARGET_INVALID.to_string() }),
     }
 }
 

@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::Result;
 use shared_types::dependency_insights::*;
+use text_sources::copy;
 
 use crate::matcher::{
     bundle_provenance, identifier_groups, invalid, names_public_package, validate_provenance,
     version_known,
 };
 
-const INVALID_COMPARISON: &str = "comparison evidence is inconsistent or exceeds its bound";
 pub(crate) type IdentityKey = (Ecosystem, String, Option<String>, PackageSource, String, String);
 type DependencyRows<'a> = BTreeMap<IdentityKey, Vec<&'a DependencyInsight>>;
 
@@ -94,7 +94,7 @@ pub fn compare_dependencies_with(
         let right = head_groups.get(key);
         let rows: Vec<_> =
             left.into_iter().flatten().chain(right.into_iter().flatten()).copied().collect();
-        let first = rows.first().copied().ok_or_else(|| invalid(INVALID_COMPARISON))?;
+        let first = rows.first().copied().ok_or_else(|| invalid(copy::INVALID_COMPARISON))?;
         let one_sided = left.is_none() || right.is_none();
         if left.is_none() && !partial {
             result.added.push(first.identity.clone());
@@ -135,7 +135,7 @@ pub fn compare_dependencies_with(
             (false, true) if !(partial && unresolved) => result.introduced.push(identifier),
             (true, false) if !unresolved => result.fixed.push(identifier),
             (false, true) | (true, false) => {}
-            (false, false) => return Err(invalid(INVALID_COMPARISON)),
+            (false, false) => return Err(invalid(copy::INVALID_COMPARISON)),
         }
     }
     Ok(result)
@@ -147,12 +147,12 @@ fn extend_findings(
     findings: &[AdvisoryFinding],
 ) -> Result<()> {
     if findings.len() > MAX_ADVISORY_FINDINGS {
-        return Err(invalid(INVALID_COMPARISON));
+        return Err(invalid(copy::INVALID_COMPARISON));
     }
     for finding in findings {
         if !finding.withdrawn && !keys.contains(finding) {
             if target.len() >= MAX_ADVISORY_FINDINGS {
-                return Err(invalid(INVALID_COMPARISON));
+                return Err(invalid(copy::INVALID_COMPARISON));
             }
             keys.insert(finding.clone());
             target.push(finding.clone());

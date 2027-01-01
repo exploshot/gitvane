@@ -8,6 +8,7 @@ use std::path::Path;
 use git2::{Index, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, UndoRejection};
+use text_sources::copy;
 
 use super::git_error;
 
@@ -20,7 +21,6 @@ const HEAD_PARENT: usize = 0;
 const INDEX_PARENT: usize = 1;
 const UNTRACKED_PARENT: usize = 2;
 const TRACKED_PARENTS: usize = 2;
-const NON_UTF8_PATH: &str = "stash pop contains a path that is not UTF-8";
 const SPECIAL_PATH: &str = "stash pop contains a special file or nested repository";
 
 fn unsupported(effect: &str) -> Error {
@@ -74,7 +74,8 @@ pub(super) fn fingerprint(repo: &Repository, stash: Oid) -> Result<PopSnapshot, 
     for path in entries {
         hash.update((path.len() as u64).to_le_bytes());
         hash.update(&path);
-        let relative = std::str::from_utf8(&path).map_err(|_| unsupported(NON_UTF8_PATH))?;
+        let relative =
+            std::str::from_utf8(&path).map_err(|_| unsupported(copy::NON_UTF8_PATH_6))?;
         recorded_paths.push(relative.to_owned());
         let absolute = crate::checkout_filters::recovery_path(repo, relative)?;
         let metadata = match fs::symlink_metadata(&absolute) {

@@ -1,3 +1,4 @@
+use crate::copy;
 use shared_errors::{AccountRegistryRejection, Error, ModelKeyRefusal};
 use shared_types::AgentCli;
 use shared_types::account_registry::{AccountId, AccountToolKind};
@@ -12,7 +13,6 @@ use crate::commands::flow::{FlowCommand, FlowEditCommand, FlowRunCommand, saved_
 use crate::reply::Failure;
 use crate::{Command, GlobalArgs};
 
-const PERSON_MUST_RELEASE: &str = "a person has to approve a release";
 const ANTIGRAVITY_REFUSED: &str = "MCP tools cannot choose Antigravity for a run";
 
 fn antigravity_refused() -> Error {
@@ -67,7 +67,7 @@ async fn admit_flow_drive(id: &str) -> Result<(), Error> {
     let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
     let execution = store.get_flow_execution(id.to_owned()).await?;
     if execution.release.is_some() {
-        return Err(Error::Validation { reason: PERSON_MUST_RELEASE.to_owned() });
+        return Err(Error::Validation { reason: copy::PERSON_MUST_RELEASE.to_owned() });
     }
     Ok(())
 }
@@ -87,7 +87,7 @@ pub(crate) async fn admit_model_accounts(
 ) -> Result<(), Failure> {
     match command {
         Command::Flow { command: FlowCommand::Run { command: FlowRunCommand::Release(_) } } => {
-            return Err(Error::Validation { reason: PERSON_MUST_RELEASE.to_owned() }.into());
+            return Err(Error::Validation { reason: copy::PERSON_MUST_RELEASE.to_owned() }.into());
         }
         Command::Agent { command: AgentCommand::Run { command: RunCommand::Resume { .. } } }
         | Command::Flow { command: FlowCommand::Run { command: FlowRunCommand::Resume { .. } } }

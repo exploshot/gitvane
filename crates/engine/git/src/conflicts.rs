@@ -1,7 +1,7 @@
 mod index_paths;
 
 pub(crate) use index_paths::{
-    ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths, first_conflict_side_entry,
+    ConflictPathsError, conflicted_index_paths, first_conflict_side_entry,
 };
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -27,6 +27,7 @@ use shared_types::{
     ConflictBlob, ConflictEditor, ConflictEditorHunk, ConflictHunk, ConflictOutsideLine,
     ConflictResolution, ConflictResolutionChoice, ConflictSidesOnly, MergeConflict,
 };
+use text_sources::copy;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -47,7 +48,7 @@ use crate::{
 pub(crate) fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>, Error> {
     let paths = conflicted_index_paths(index, operation).map_err(|error| match error {
         ConflictPathsError::NonUtf8(_) => {
-            Error::Git { operation, detail: NON_UTF8_CONFLICT_PATH.to_string() }
+            Error::Git { operation, detail: copy::NON_UTF8_CONFLICT_PATH_GIT.to_string() }
         }
         ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
     })?;

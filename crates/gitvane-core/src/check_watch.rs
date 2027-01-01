@@ -7,6 +7,7 @@ use providers::transport::pagination::{Page, PageCursor};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use store::SqlStore;
+use text_sources::copy;
 use workspace_runtime::blocking::run_blocking;
 
 use crate::notifications::{
@@ -24,8 +25,6 @@ const HEAD_RETRY_DOUBLINGS: u32 = 4;
 const RATE_LIMIT_WAIT_SECONDS: i64 = 15 * 60;
 const PUSH_REMOTE_OPERATION: &str = "resolve_pushed_remote";
 const MAX_STATUS_PAGES: usize = 10;
-const REPOSITORY_PATH_UNREADABLE: &str = "repository path is not valid text";
-const STATUS_HISTORY_TOO_LONG: &str = "commit status history is longer than is read";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct HeadKey {
@@ -268,7 +267,7 @@ pub async fn pushed_head(
 ) -> Result<Option<PushedHead>> {
     let common = common_directory
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_UNREADABLE.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_UNREADABLE.to_owned() })?
         .to_owned();
     let repository = common.clone();
     let remotes =
@@ -338,7 +337,7 @@ async fn read_runs(
         next = page.cursor();
         cached.checks.extend(page.items);
     }
-    Err(Error::Validation { reason: STATUS_HISTORY_TOO_LONG.to_owned() })
+    Err(Error::Validation { reason: copy::STATUS_HISTORY_TOO_LONG.to_owned() })
 }
 
 async fn read_statuses(
@@ -378,7 +377,7 @@ async fn read_statuses(
         next = page.cursor();
         cached.checks.extend(page.items);
     }
-    Err(Error::Validation { reason: STATUS_HISTORY_TOO_LONG.to_owned() })
+    Err(Error::Validation { reason: copy::STATUS_HISTORY_TOO_LONG.to_owned() })
 }
 
 pub fn head_state(runs: &[CheckRun], statuses: &[CheckRun]) -> HeadState {

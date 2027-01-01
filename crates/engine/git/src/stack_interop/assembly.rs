@@ -10,6 +10,7 @@ use shared_types::{
     StackMembershipKeep, StackNode, StackProvenance, StackUnimportableItem,
     StackUnimportableReason,
 };
+use text_sources::copy;
 
 use super::{ForeignBranch, ForeignFork, ForeignRead, ForeignStack, StackImportPlan, tool_label};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
@@ -23,9 +24,6 @@ const OPERATION: &str = "stack_interop";
 const IMPORTED_STACK_ID_PREFIX: &str = "imported-";
 const FIELD_SEPARATOR: [u8; 1] = [0];
 const DIGEST_ENCODING_REASON: &str = "foreign stack state could not be encoded for its digest";
-const DUPLICATE_BRANCH_REASON: &str = "foreign stack lists the same branch more than once";
-const EXISTING_STACK_MISSING_REASON: &str =
-    "membership choice names a stack that is not among the existing stacks";
 
 struct AssembledStack {
     nodes: Vec<StackNode>,
@@ -157,7 +155,7 @@ pub(crate) fn build_plan(
                             existing_stacks.iter().find(|stack| &stack.id == existing_id)
                         else {
                             return Err(Error::Validation {
-                                reason: EXISTING_STACK_MISSING_REASON.to_string(),
+                                reason: copy::EXISTING_STACK_MISSING_REASON.to_string(),
                             });
                         };
                         untouched.insert(stack.clone())
@@ -253,7 +251,7 @@ fn assemble_stack(
     for branch in &foreign.branches {
         let parent_listed = listed.contains(branch.parent.as_str());
         if !listed.insert(branch.name.as_str()) {
-            return Err(Error::Validation { reason: DUPLICATE_BRANCH_REASON.to_string() });
+            return Err(Error::Validation { reason: copy::DUPLICATE_BRANCH_REASON.to_string() });
         }
         if shared.contains(&branch.name) {
             continue;

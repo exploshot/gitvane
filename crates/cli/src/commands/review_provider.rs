@@ -7,7 +7,7 @@ use texts::errors::shown;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
 use gitvane_core::ci_finished::{CiFinished, ci_finished};
-use gitvane_core::guarded_pull_request::{REPOSITORY_MISMATCH, guarded_provider_write};
+use gitvane_core::guarded_pull_request::guarded_provider_write;
 use gitvane_core::provider_commands::{
     ProviderCommandSource, get_provider_job_log_impl, get_provider_review_files_impl,
     get_provider_review_impl, load_provider_review_events_impl, load_provider_review_page_impl,
@@ -196,7 +196,9 @@ fn require_repository(
         || requested.remote_id != cached.remote_repository_id
         || !requested.full_path.eq_ignore_ascii_case(&cached.full_path)
     {
-        return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
+        return Err(Error::Validation {
+            reason: copy::REPOSITORY_MISMATCH_GITVANE_CORE.to_owned(),
+        });
     }
     Ok(())
 }

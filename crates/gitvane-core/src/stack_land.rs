@@ -10,6 +10,7 @@ use providers::contract::dto::{
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderPullRequestAction, ProviderRequestState};
 use shared_types::{Stack, StackId, StackProviderBinding};
+use text_sources::copy;
 
 use crate::stack_convert::stack_with_import_to_dto;
 use crate::stack_journal::block_on;
@@ -17,17 +18,11 @@ use crate::stack_submission::{
     BoundRepositories, SubmissionProvider, bound_for, bound_repositories, load_stack, now_unix_ms,
 };
 
-const REHEARSAL_UNAVAILABLE: &str = "the stack land rehearsal could not be read";
 const PREVIEW_COMMAND: &str = "preview_stack_land";
 const CONFIRM_COMMAND: &str = "confirm_stack_land";
 const RECOVER_COMMAND: &str = "recover_stack_land";
 const NO_QUEUE_EVENT: &str = "none recorded";
-const REQUEST_CHANGED: &str = "stack land pull request changed since its binding was recorded";
-const REQUEST_NOT_OPEN: &str = "stack land pull request is neither open nor merged";
-const QUEUE_NOT_REQUIRED: &str =
-    "the trunk no longer requires a merge queue; preview the stack land again";
 const QUEUE_REMOVED: &str = "GitHub removed the pull request from the merge queue";
-const NON_UTF8_PATH: &str = "stack land repository path is not UTF-8";
 const CHECK_REPOSITORY_PATH: &str = "check_stack_land_repository_path";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -228,7 +223,7 @@ fn ensure_nonempty(stack: &Stack) -> Result<()> {
 fn path_string(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_PATH_GITVANE_CORE.to_owned() })
 }
 
 fn missing_worktree_error(repo_path: &str, error: Error) -> Error {
@@ -364,21 +359,21 @@ pub fn preview_with_provider(
             || request.head_oid != node.tip_oid
             || request.head_oid != binding.last_seen_head_oid
         {
-            return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+            return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
         }
         let state = match request.state {
             ChangeRequestState::Open => ProviderRequestState::Open,
             ChangeRequestState::Merged => ProviderRequestState::Merged,
             ChangeRequestState::Closed => ProviderRequestState::Closed,
             ChangeRequestState::Locked => {
-                return Err(Error::Validation { reason: REQUEST_NOT_OPEN.to_owned() });
+                return Err(Error::Validation { reason: copy::REQUEST_NOT_OPEN.to_owned() });
             }
         };
         let edge = stack
             .edges
             .iter()
             .find(|edge| edge.primary && edge.child_branch == node.branch_name)
-            .ok_or_else(|| Error::Validation { reason: REQUEST_CHANGED.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() })?;
         requests_bottom_to_top.push(StackLandRequest {
             branch_name: node.branch_name.clone(),
             binding: binding.clone(),
@@ -401,7 +396,7 @@ pub fn preview_with_provider(
     if merge_queue
         && requests_bottom_to_top.iter().any(|plan| plan.state == ProviderRequestState::Closed)
     {
-        return Err(Error::Validation { reason: REQUEST_NOT_OPEN.to_owned() });
+        return Err(Error::Validation { reason: copy::REQUEST_NOT_OPEN.to_owned() });
     }
     let trunk_tip_oid = if merge_queue {
         repository.remote_trunk_tip(remote_name, &stack.trunk_branch)?
@@ -494,7 +489,7 @@ fn land_step(
 ) -> Result<()> {
     let request = provider.request(&plan.binding)?;
     if !request_matches(plan, &request) {
-        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
     }
     let native_stack_number = request.native_stack.as_ref().map(|stack| stack.number);
     if !recovering
@@ -502,14 +497,14 @@ fn land_step(
             || request.target.ref_name != plan.current_base
             || native_stack_number != plan.native_stack_number)
     {
-        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
     }
     if recovering
         && (native_stack_number.is_some() && native_stack_number != plan.native_stack_number
             || request.target.ref_name != plan.current_base
                 && request.target.ref_name != preview.trunk_branch)
     {
-        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
     }
     completed.unstacked = plan.native_stack_number.is_some() && native_stack_number.is_none();
     completed.retargeted = plan.current_base != preview.trunk_branch
@@ -523,7 +518,7 @@ fn land_step(
         return Ok(());
     }
     if request.state != ChangeRequestState::Open {
-        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
     }
     if let Some(stack_number) = native_stack_number {
         ensure_live_trunk(repo_path, preview, &plan.binding, provider)?;
@@ -534,12 +529,12 @@ fn land_step(
     }
     let request = provider.request(&plan.binding)?;
     if !request_matches(plan, &request) {
-        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
     }
     if request.target.ref_name != plan.current_base
         && request.target.ref_name != preview.trunk_branch
     {
-        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
     }
     let request = if request.state == ChangeRequestState::Open && request.native_stack.is_none() {
         ensure_live_trunk(repo_path, preview, &plan.binding, provider)?;
@@ -572,7 +567,7 @@ fn open_request(
 ) -> Result<ChangeRequest> {
     let request = provider.request(&plan.binding)?;
     if !request_matches(plan, &request) || request.state != ChangeRequestState::Open {
-        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
     }
     Ok(request)
 }
@@ -634,7 +629,7 @@ fn move_onto_trunk(
     let request = open_request(plan, provider)?;
     if let Some(native) = &request.native_stack {
         if plan.native_stack_number != Some(native.number) {
-            return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+            return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
         }
         if let Some(error) = write_failure(provider.unstack(&plan.binding, native.number)) {
             return Err(error);
@@ -644,7 +639,7 @@ fn move_onto_trunk(
     let request = open_request(plan, provider)?;
     if request.target.ref_name != preview.trunk_branch {
         if request.target.ref_name != plan.current_base {
-            return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+            return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
         }
         if let Some(error) = write_failure(provider.retarget(&plan.binding, &preview.trunk_branch))
         {
@@ -652,7 +647,7 @@ fn move_onto_trunk(
         }
     }
     if open_request(plan, provider)?.target.ref_name != preview.trunk_branch {
-        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() });
     }
     completed.retargeted = plan.current_base != preview.trunk_branch;
     Ok(())
@@ -670,7 +665,7 @@ fn queue_step(
     provider: &dyn StackLandProvider,
     completed: &mut StackLandResult,
 ) -> Result<()> {
-    let changed = || Error::Validation { reason: REQUEST_CHANGED.to_owned() };
+    let changed = || Error::Validation { reason: copy::REQUEST_CHANGED.to_owned() };
     let request = provider.request(&plan.binding)?;
     if !request_matches(plan, &request) {
         return Err(changed());
@@ -718,7 +713,7 @@ fn queue_step(
         }
         ChangeRequestState::Open => {}
         ChangeRequestState::Closed | ChangeRequestState::Locked => {
-            return Err(Error::Validation { reason: REQUEST_NOT_OPEN.to_owned() });
+            return Err(Error::Validation { reason: copy::REQUEST_NOT_OPEN.to_owned() });
         }
     }
     completed.retargeted = plan.current_base != preview.trunk_branch
@@ -741,7 +736,7 @@ fn queue_step(
     }
     match standing {
         MergeQueueStanding::NotRequired => {
-            return Err(Error::Validation { reason: QUEUE_NOT_REQUIRED.to_owned() });
+            return Err(Error::Validation { reason: copy::QUEUE_NOT_REQUIRED.to_owned() });
         }
         MergeQueueStanding::Removed { reason } => return Err(removed(plan, reason)),
         MergeQueueStanding::ChecksPending => {
@@ -967,7 +962,7 @@ impl RehearsingProvider<'_> {
     fn rehearsal(&self) -> Result<MutexGuard<'_, Rehearsal>> {
         self.rehearsal
             .lock()
-            .map_err(|_| Error::Validation { reason: REHEARSAL_UNAVAILABLE.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::REHEARSAL_UNAVAILABLE.to_owned() })
     }
 
     fn record(&self, binding: &StackProviderBinding, action: StackLandAction) -> Result<()> {
@@ -1073,7 +1068,7 @@ impl ListedProvider<'_> {
         let mut remaining = self
             .remaining
             .lock()
-            .map_err(|_| Error::Validation { reason: REHEARSAL_UNAVAILABLE.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::REHEARSAL_UNAVAILABLE.to_owned() })?;
         let listed = remaining
             .iter()
             .position(|write| write.change_request_number == number && write.action == action)
@@ -1177,7 +1172,7 @@ fn run_listed(
     let writes = held
         .remaining
         .into_inner()
-        .map_err(|_| Error::Validation { reason: REHEARSAL_UNAVAILABLE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::REHEARSAL_UNAVAILABLE.to_owned() })?;
     let waiting = receipt
         .results_bottom_to_top
         .iter()

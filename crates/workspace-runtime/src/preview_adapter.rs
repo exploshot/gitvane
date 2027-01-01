@@ -10,6 +10,7 @@ use shared_types::preview::{
     PreviewAdapterStatus, PreviewMappingEvidence, PreviewRenderedInstance, PreviewSourceLocation,
     validate_preview_path,
 };
+use text_sources::copy;
 
 use crate::preview_mapping::{REACT_ADAPTER, SVELTE_ADAPTER, VUE_ADAPTER, renders};
 
@@ -17,9 +18,6 @@ pub const PREVIEW_ADAPTER_CHANNEL: &str = "gitvanePreview";
 const FILES_EVENT: &str = "gitvane-preview-files";
 const FOCUS_EVENT: &str = "gitvane-preview-focus";
 const ADAPTER_SCRIPT: &str = include_str!("preview_adapter.js");
-const INVALID_REPORT: &str = "the preview page sent an invalid component report";
-const FAILED_REPORT: &str = "the components of the preview page could not be read";
-const INVALID_SOURCES: &str = "invalid preview source paths";
 const MAX_SOURCE_PATHS: usize = 256;
 const FIRST_POSITION: u32 = 1;
 
@@ -113,21 +111,22 @@ pub fn read_report(
     changed: &[String],
 ) -> Result<PreviewAdapterSnapshot> {
     if message.len() > MAX_PREVIEW_ADAPTER_MESSAGE_BYTES {
-        return Err(invalid(INVALID_REPORT));
+        return Err(invalid(copy::INVALID_REPORT));
     }
-    let report: PageReport = serde_json::from_str(message).map_err(|_| invalid(INVALID_REPORT))?;
+    let report: PageReport =
+        serde_json::from_str(message).map_err(|_| invalid(copy::INVALID_REPORT))?;
     let status = match report.state {
         PageState::Waiting => PreviewAdapterStatus::Absent,
         PageState::Mapped => PreviewAdapterStatus::Available,
         PageState::Unsupported => PreviewAdapterStatus::Unsupported,
-        PageState::Failed => return Err(invalid(FAILED_REPORT)),
+        PageState::Failed => return Err(invalid(copy::FAILED_REPORT)),
     };
     let mapped = status == PreviewAdapterStatus::Available;
     if mapped != report.adapter.is_some()
         || (!mapped && !report.instances.is_empty())
         || report.instances.len() > MAX_PREVIEW_ADAPTER_INSTANCES
     {
-        return Err(invalid(INVALID_REPORT));
+        return Err(invalid(copy::INVALID_REPORT));
     }
     let known: BTreeSet<&str> = project_paths(source_prefix, changed).collect();
     let instances = report
@@ -167,19 +166,19 @@ fn source_io_error(path: PathBuf, error: &std::io::Error) -> Error {
 
 pub fn existing_source_paths(root: &Path, paths: &[String]) -> Result<Vec<String>> {
     if paths.len() > MAX_SOURCE_PATHS {
-        return Err(invalid(INVALID_SOURCES));
+        return Err(invalid(copy::INVALID_SOURCES));
     }
     let root = root
         .canonicalize()
         .map_err(|_| Error::RepositoryPathUnavailable { path: root.to_path_buf() })?;
     let mut sources = Vec::new();
     for path in paths {
-        validate_preview_path(path).map_err(|_| invalid(INVALID_SOURCES))?;
+        validate_preview_path(path).map_err(|_| invalid(copy::INVALID_SOURCES))?;
         let requested = root.join(path);
         let source =
             requested.canonicalize().map_err(|error| source_io_error(requested, &error))?;
         if !source.starts_with(&root) || !source.is_file() {
-            return Err(invalid(INVALID_SOURCES));
+            return Err(invalid(copy::INVALID_SOURCES));
         }
         if !sources.contains(path) {
             sources.push(path.clone());

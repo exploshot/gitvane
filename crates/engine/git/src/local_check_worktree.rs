@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use git2::{ErrorCode, Repository, WorktreeAddOptions, WorktreePruneOptions};
 use shared_errors::Error;
 use tempfile::{Builder, TempDir};
+use text_sources::copy;
 
 use crate::checkout_reservations::lock_common;
 use crate::repository::{git_err, open_repository, open_repository_directory};
@@ -16,9 +17,7 @@ const RANDOM_BYTES: usize = 16;
 const HEX_DIGITS_PER_BYTE: usize = 2;
 const CREATE_OPERATION: &str = "create_local_check_worktree";
 const REMOVE_OPERATION: &str = "remove_local_check_worktree";
-const NON_BARE_REQUIRED: &str = "local checks require a non-bare repository";
 const MANAGED_ROOT_MODE: u32 = 0o700;
-const UNSAFE_MANAGED_ROOT: &str = "local check managed root is unsafe";
 const RECOVER_OPERATION: &str = "recover_local_check_worktree";
 
 #[must_use]
@@ -103,11 +102,11 @@ fn recover_locked(repository: &Repository, name: &str, path: &Path) -> Result<()
         .and_then(|part| part.strip_prefix(WORKTREE_PREFIX))
         .is_some_and(|suffix| !suffix.is_empty());
     if !managed_name(name) || !managed_path || path.parent() != Some(root.as_path()) {
-        return Err(Error::Validation { reason: UNSAFE_MANAGED_ROOT.to_owned() });
+        return Err(Error::Validation { reason: copy::UNSAFE_MANAGED_ROOT.to_owned() });
     }
     match std::fs::symlink_metadata(&root) {
         Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
-            return Err(Error::Validation { reason: UNSAFE_MANAGED_ROOT.to_owned() });
+            return Err(Error::Validation { reason: copy::UNSAFE_MANAGED_ROOT.to_owned() });
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -122,7 +121,7 @@ fn recover_locked(repository: &Repository, name: &str, path: &Path) -> Result<()
     match repository.find_worktree(name) {
         Ok(worktree) => {
             if worktree.path() != path {
-                return Err(Error::Validation { reason: UNSAFE_MANAGED_ROOT.to_owned() });
+                return Err(Error::Validation { reason: copy::UNSAFE_MANAGED_ROOT.to_owned() });
             }
             let mut options = WorktreePruneOptions::new();
             options.valid(true).working_tree(false);
@@ -154,7 +153,7 @@ pub fn preview_source_context(repo_path: &str) -> Result<(PathBuf, Option<String
     crate::own_head::require_own(&repository)?;
     let root = repository
         .workdir()
-        .ok_or_else(|| Error::Validation { reason: NON_BARE_REQUIRED.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NON_BARE_REQUIRED.to_owned() })?;
     let canonical = root.canonicalize().map_err(|error| Error::Repo {
         operation: CREATE_OPERATION,
         path: Some(root.to_path_buf()),
@@ -176,7 +175,7 @@ pub fn create_local_check_worktree(
 ) -> Result<LocalCheckWorktree, Error> {
     let source_repository = open_repository(repo_path)?;
     if source_repository.is_bare() {
-        return Err(Error::Validation { reason: NON_BARE_REQUIRED.to_owned() });
+        return Err(Error::Validation { reason: copy::NON_BARE_REQUIRED.to_owned() });
     }
     let common_repository_path = crate::repository::repository_identity(repo_path)?;
     let repository = open_repository_directory(&common_repository_path, CREATE_OPERATION)?;
@@ -204,7 +203,7 @@ pub fn create_local_check_worktree(
         detail: error.to_string(),
     })?;
     if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
-        return Err(Error::Validation { reason: UNSAFE_MANAGED_ROOT.to_owned() });
+        return Err(Error::Validation { reason: copy::UNSAFE_MANAGED_ROOT.to_owned() });
     }
     let mut permissions = root_metadata.permissions();
     permissions.set_mode(MANAGED_ROOT_MODE);
@@ -224,7 +223,7 @@ pub fn create_local_check_worktree(
         detail: error.to_string(),
     })?;
     if !managed_root.starts_with(&temporary_root) {
-        return Err(Error::Validation { reason: UNSAFE_MANAGED_ROOT.to_owned() });
+        return Err(Error::Validation { reason: copy::UNSAFE_MANAGED_ROOT.to_owned() });
     }
     let directory = Builder::new().prefix(WORKTREE_PREFIX).tempdir_in(&root).map_err(|error| {
         Error::Repo { operation: CREATE_OPERATION, path: Some(root), detail: error.to_string() }

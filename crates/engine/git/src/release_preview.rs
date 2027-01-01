@@ -11,6 +11,7 @@ use shared_types::release_flow::{
     ReleaseTagState,
 };
 use shared_types::text_safety::is_invisible_format;
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::push_target::{fetch_address_digest, push_address_digest};
@@ -26,8 +27,6 @@ const FIRST_VERSION_TAG: &str = "v0.1.0";
 const VERSION_PREFIX: char = 'v';
 const VERSION_SEPARATOR: char = '.';
 const MEMORY_BACKEND_PRIORITY: i32 = 1_000;
-const UNKNOWN_FIRST_STEP: &str = "the first release step is not in the list";
-const NO_REMOTE: &str = "the release names no remote";
 
 #[derive(Clone)]
 enum Tip {
@@ -516,7 +515,7 @@ pub fn release_address(
             .find(|entry| entry.name == remote)
             .map(|entry| entry.sanitized_url)
     }
-    .ok_or_else(|| Error::Validation { reason: NO_REMOTE.to_owned() })?;
+    .ok_or_else(|| Error::Validation { reason: copy::NO_REMOTE.to_owned() })?;
     let digest = if push {
         push_address_digest(path, remote, environment)?
     } else {
@@ -535,7 +534,7 @@ fn release_remote(request: &ReleasePlanRequest) -> Result<String, Error> {
             | FlowReleaseSettings::Push { remote } => Some(remote.clone()),
             FlowReleaseSettings::Tag { .. } | FlowReleaseSettings::Command { .. } => None,
         })
-        .ok_or_else(|| Error::Validation { reason: NO_REMOTE.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::NO_REMOTE.to_owned() })
 }
 
 pub fn release_preview(
@@ -547,7 +546,7 @@ pub fn release_preview(
         .steps
         .iter()
         .position(|step| step.node_id == request.first_node_id)
-        .ok_or_else(|| Error::Validation { reason: UNKNOWN_FIRST_STEP.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::UNKNOWN_FIRST_STEP.to_owned() })?;
     let repo = open_repository(path)?;
     let odb = repo.odb().map_err(fail)?;
     let _kept_in_memory = odb.add_new_mempack_backend(MEMORY_BACKEND_PRIORITY).map_err(fail)?;

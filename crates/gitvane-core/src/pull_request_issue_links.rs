@@ -2,10 +2,7 @@ use crate::provider_service::ProviderService;
 use providers::issue_tracker::validate_issue_id;
 use shared_errors::Error;
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
-
-const PULL_REQUEST_NUMBER_INVALID: &str = "pull request number is not representable";
-const PULL_REQUEST_NOT_FOUND: &str = "pull request is not in the local cache";
-const REPOSITORY_NOT_FOUND: &str = "pull request repository is not in the local cache";
+use text_sources::copy;
 
 pub async fn local_pull_request_scope(
     store: &store::SqlStore,
@@ -14,17 +11,18 @@ pub async fn local_pull_request_scope(
     let id = store::RecordId::parse(pull_request_id)?;
     let record = store.find_pull_request(id).await?.ok_or_else(|| Error::RecordNotFound {
         table: store::PULL_REQUEST_TABLE,
-        detail: PULL_REQUEST_NOT_FOUND.to_owned(),
+        detail: copy::PULL_REQUEST_NOT_CACHED.to_owned(),
     })?;
     let repository = store
         .find_provider_repository(record.provider_repository_id)
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: store::PULL_REQUEST_TABLE,
-            detail: REPOSITORY_NOT_FOUND.to_owned(),
+            detail: copy::REPOSITORY_NOT_FOUND_GITVANE_CORE.to_owned(),
         })?;
-    let number = u64::try_from(record.number)
-        .map_err(|_| Error::Validation { reason: PULL_REQUEST_NUMBER_INVALID.to_owned() })?;
+    let number = u64::try_from(record.number).map_err(|_| Error::Validation {
+        reason: copy::PULL_REQUEST_NUMBER_INVALID_GITVANE_CORE.to_owned(),
+    })?;
     Ok(pull_request_issue_scope(
         &repository.provider_account_id,
         repository.remote_repository_id,

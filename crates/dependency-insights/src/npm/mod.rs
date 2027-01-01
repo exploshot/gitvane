@@ -11,6 +11,7 @@ use shared_types::dependency_insights::{
     MAX_DEPENDENCY_VERSION_BYTES, PackageSource, ReleaseAvailability, ResolutionState,
     ResolvedVersion,
 };
+use text_sources::copy;
 
 use document::Document;
 pub(crate) use lockfile::{PACKAGE_LOCK, PNPM_LOCK, ParsedLockfile, SHRINKWRAP_LOCK};
@@ -31,7 +32,6 @@ const DEPENDENCY_SECTIONS: [&str; 3] = [DEPENDENCIES, "devDependencies", OPTIONA
 const INVALID_NAME: &str = "invalid npm package name";
 const INVALID_ALIAS: &str = "invalid npm alias specifier";
 const INVALID_SPECIFIER: &str = "empty or oversized dependency specifier";
-const INVALID_RANGE: &str = "invalid npm dependency range";
 const DEPENDENCY_BUDGET: &str = "dependency count exceeds budget";
 const SCOPE_BUDGET: &str = "registry scope count exceeds budget";
 const INVALID_SCOPE: &str = "invalid registry scope";
@@ -184,7 +184,7 @@ pub(crate) fn parse_manifest_locked<'a>(
                 {
                     NpmConstraint::Unsupported
                 }
-                Err(_) => return Err(document.error(INVALID_RANGE)),
+                Err(_) => return Err(document.error(copy::INVALID_RANGE_3)),
             };
             let declared = DeclaredConstraint {
                 raw: raw.to_owned(),

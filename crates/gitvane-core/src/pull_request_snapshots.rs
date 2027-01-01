@@ -19,6 +19,7 @@ use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewC
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, SnapshotDelta, SnapshotMark, SnapshotResource, SnapshotUpsert,
 };
+use text_sources::copy;
 use tokio::sync::Mutex;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::open_reviews::OpenReviews;
@@ -53,13 +54,6 @@ use crate::stack_submission::SubmissionConnection;
 use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
 
 const MAX_SNAPSHOT_PAGES: usize = 100;
-const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page limit";
-const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
-const SNAPSHOT_RECORD_NOT_CACHED: &str = "snapshot record is not in the local cache";
-const SNAPSHOT_SERVER_TIME_MISSING: &str = "conditional response carried no server time";
-const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
-const OUTBOX_ENTRY_NOT_IN_REPOSITORY: &str = "outbox entry does not belong to this repository";
-const COMMIT_COUNT_INVALID: &str = "pull request commit count exceeds the supported range";
 
 pub async fn snapshot_key(
     linked: &LinkedAccount,
@@ -73,7 +67,7 @@ pub async fn snapshot_key(
 pub type SyncedSnapshot = OfflineSync;
 
 fn not_cached(table: &'static str) -> Error {
-    Error::RecordNotFound { table, detail: SNAPSHOT_RECORD_NOT_CACHED.to_owned() }
+    Error::RecordNotFound { table, detail: copy::SNAPSHOT_RECORD_NOT_CACHED.to_owned() }
 }
 
 pub struct SnapshotServiceTarget {
@@ -158,7 +152,7 @@ pub async fn execute_snapshot_operation(
                 .map(PullRequestSnapshotResult::Usage)
                 .ok_or_else(|| Error::RecordNotFound {
                     table: store::PULL_REQUEST_SNAPSHOT_TABLE,
-                    detail: SNAPSHOT_RECORD_NOT_CACHED.to_owned(),
+                    detail: copy::SNAPSHOT_RECORD_NOT_CACHED.to_owned(),
                 })
         }
         PullRequestSnapshotOperation::Usage { number: None } => {
@@ -240,7 +234,7 @@ async fn find_repository_outbox_entry(
         })
         .ok_or_else(|| Error::RecordNotFound {
             table: store::OUTBOX_TABLE,
-            detail: OUTBOX_ENTRY_NOT_IN_REPOSITORY.to_owned(),
+            detail: copy::OUTBOX_ENTRY_NOT_IN_REPOSITORY.to_owned(),
         })
 }
 
@@ -522,8 +516,9 @@ fn server_mark(
     cursor: Option<String>,
     server_at: Option<i64>,
 ) -> Result<SnapshotMark, Error> {
-    let server_at = server_at
-        .ok_or_else(|| Error::Validation { reason: SNAPSHOT_SERVER_TIME_MISSING.to_owned() })?;
+    let server_at = server_at.ok_or_else(|| Error::Validation {
+        reason: copy::SNAPSHOT_SERVER_TIME_MISSING.to_owned(),
+    })?;
     Ok(SnapshotMark { validator, cursor, server_at })
 }
 
@@ -551,13 +546,15 @@ where
             return Ok(items);
         };
         if !visited.insert(cursor.clone()) {
-            return Err(Error::Validation { reason: SNAPSHOT_PAGE_CURSOR_REPEATED.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::SNAPSHOT_PAGE_CURSOR_REPEATED_GITVANE_CORE.to_owned(),
+            });
         }
         let (page, following) = read(PageCursor::from_next(&cursor)?).await?;
         items.extend(page);
         next = following;
     }
-    Err(Error::Validation { reason: SNAPSHOT_PAGE_LIMIT.to_owned() })
+    Err(Error::Validation { reason: copy::SNAPSHOT_PAGE_LIMIT.to_owned() })
 }
 
 impl AdapterSnapshotSource {
@@ -590,7 +587,7 @@ impl AdapterSnapshotSource {
                 Ok(value)
             }
             ConditionalFetch::Fresh { .. } | ConditionalFetch::NotModified { .. } => {
-                Err(Error::Validation { reason: SNAPSHOT_HEAD_MOVED.to_owned() })
+                Err(Error::Validation { reason: copy::SNAPSHOT_HEAD_MOVED.to_owned() })
             }
         }
     }
@@ -614,7 +611,7 @@ impl AdapterSnapshotSource {
     ) -> Result<engine_git::ManagedReviewCommitDelta, Error> {
         let range_commits = match self.current_request(head_oid).await?.commit_count {
             Some(count) => usize::try_from(count)
-                .map_err(|_| Error::Validation { reason: COMMIT_COUNT_INVALID.to_owned() })?,
+                .map_err(|_| Error::Validation { reason: copy::COMMIT_COUNT_INVALID.to_owned() })?,
             None => self.commit_oids().await?.len(),
         };
         let mut request =

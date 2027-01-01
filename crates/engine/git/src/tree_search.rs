@@ -4,6 +4,7 @@ use git2::{AttrCheckFlags, AttrValue, ObjectType, Oid, Repository, Tree};
 use regex::bytes::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::file_inspection::{
     entry, refused, revision_tree, tracked_files, utf8_path, walk_entries,
@@ -26,7 +27,6 @@ const REGEX_SIZE_LIMIT: usize = 1024 * 1024;
 const BINARY_PROBE_BYTES: usize = 8000;
 const CONVERTER_ATTRIBUTES: [&str; 2] = ["filter", "working-tree-encoding"];
 pub(crate) const TREE_TOO_LARGE: &str = "tree exceeds the entry limit";
-const INVALID_PATTERN: &str = "search pattern is invalid";
 const DIRECTORY_SEPARATOR: char = '/';
 const BLOB_MODES: [i32; 2] = [0o100644, 0o100755];
 
@@ -275,10 +275,15 @@ pub fn grep_tree(
     pathspecs: &[String],
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<GrepReport, Error> {
-    let compiled = RegexBuilder::new(pattern)
-        .size_limit(REGEX_SIZE_LIMIT)
-        .build()
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_PATTERN}: {error}") })?;
+    let compiled =
+        RegexBuilder::new(pattern).size_limit(REGEX_SIZE_LIMIT).build().map_err(|error| {
+            Error::Validation {
+                reason: format!(
+                    "{INVALID_PATTERN}: {error}",
+                    INVALID_PATTERN = copy::INVALID_PATTERN_GIT_ENGINE
+                ),
+            }
+        })?;
     let mut report = GrepReport::default();
     let mut scan = TreeScan::default();
     let select = |_: &str| true;

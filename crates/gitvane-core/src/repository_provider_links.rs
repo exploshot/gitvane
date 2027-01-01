@@ -15,11 +15,10 @@ use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, UnrecognizedRemote,
 };
+use text_sources::copy;
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
-const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "repository_provider_link_clock";
-const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const REVERSE_LINK_OPERATION: &str = "resolve_reverse_repository_provider_link";
 const REPOSITORY_PATH_CHECK_OPERATION: &str = "check_repository_path";
 const DANGLING_LINK_REPOSITORY: &str =
@@ -33,25 +32,16 @@ pub const REVIEW_TAB_REPO_NOT_CACHED: &str =
 pub const REVIEW_TAB_NO_LOCAL_LINK: &str = "provider repository is not linked to a local clone";
 pub const REVIEW_TAB_NO_MATCHING_REMOTE: &str =
     "no known local clone has a matching repository remote";
-pub const REVIEW_TAB_AMBIGUOUS_LOCAL_LINK: &str =
-    "multiple local clones have a matching repository remote";
 pub const REVIEW_TAB_DANGLING_LINK: &str =
     "repository provider link references a repository that is absent";
-pub const REVIEW_TAB_SELECTED_REMOTE_MISMATCH: &str =
-    "selected local repository does not match the pull request repository";
 const REVIEW_TAB_STALE_LINK_CHANGED: &str = "stale repository provider link changed during removal";
 const REVIEW_TAB_RELINK_CHANGED: &str = "repository provider link changed during automatic relink";
-pub const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
-    "review tab repository identity changed during inspection";
 pub(crate) const ORIGIN_REMOTE_NAME: &str = "origin";
-const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
 const DEFAULT_SSH_PORT: u16 = 22;
 const DEFAULT_HTTPS_PORT: u16 = 443;
 const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
 pub const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
 const LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE: &str = "local repository has no available worktree";
-const REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED: &str =
-    "remote branch review repository identity changed during inspection";
 const GITHUB_CLOUD_HOST: &str = "github.com";
 const GITLAB_CLOUD_HOST: &str = "gitlab.com";
 
@@ -95,9 +85,9 @@ pub(crate) fn ports_match(remote_port: u16, provider_port: u16, is_ssh: bool) ->
 
 pub(crate) fn provider_origin_port(origin: &str) -> Result<u16, Error> {
     url::Url::parse(origin)
-        .map_err(|_| Error::Validation { reason: MALFORMED_PROVIDER_ORIGIN.to_string() })?
+        .map_err(|_| Error::Validation { reason: copy::MALFORMED_PROVIDER_ORIGIN.to_string() })?
         .port_or_known_default()
-        .ok_or_else(|| Error::Validation { reason: MALFORMED_PROVIDER_ORIGIN.to_string() })
+        .ok_or_else(|| Error::Validation { reason: copy::MALFORMED_PROVIDER_ORIGIN.to_string() })
 }
 
 pub fn require_remote_url_linked(
@@ -302,7 +292,7 @@ pub fn snapshot_remote_branch_review_at(
 ) -> Result<RemoteBranchReviewSnapshotOutcome, Error> {
     let canonical_git_dir = canonical_git_dir
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_string() })?;
     let snapshot =
         engine_git::capture_remote_tracking_snapshot(canonical_git_dir, &remote_ref_name)?;
     Ok(match snapshot {
@@ -491,7 +481,7 @@ impl RemoteBranchReviewSource<Error> for LocalRemoteBranchReviewSource<'_> {
             let metadata = engine_git::repository_metadata(&repo_path)?;
             if metadata.common() != self.canonical_git_dir {
                 return Err(Error::Validation {
-                    reason: REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED.to_string(),
+                    reason: copy::REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED.to_string(),
                 });
             }
             snapshot_remote_branch_review_at(self.canonical_git_dir, remote_ref_name)
@@ -726,7 +716,7 @@ pub fn repository_link_discovery(
 ) -> shared_errors::Result<RepositoryLinkDiscovery> {
     let repo_path = repo_path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_string() })?;
     let remotes = with_configured_urls(engine_git::list_remote_url_views(repo_path)?);
     repository_link_discovery_from_remotes(canonical_git_dir, &remotes)
 }
@@ -746,7 +736,7 @@ fn repository_link_discovery_from_remotes(
     let utf8 = |path: &Path| {
         path.to_str()
             .map(str::to_string)
-            .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
+            .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_string() })
     };
     let canonical_git_dir = utf8(canonical_git_dir)?;
     let (identities, failures) = partition_remote_identities(remotes);
@@ -772,7 +762,7 @@ pub fn discover_admitted_repository_link(
         .with_checked_directory(|directory| {
             if admission.common() != expected_git_dir {
                 return Err(Error::Validation {
-                    reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_string(),
+                    reason: copy::REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_string(),
                 });
             }
             let remotes =
@@ -874,7 +864,7 @@ fn now_unix_seconds() -> shared_errors::Result<i64> {
         .duration_since(UNIX_EPOCH)
         .map_err(|error| Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") })?;
     i64::try_from(elapsed.as_secs())
-        .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() })
+        .map_err(|_| Error::Validation { reason: copy::UNREPRESENTABLE_TIMESTAMP.to_string() })
 }
 
 // The provider repository must already be cached; a git remote
@@ -1341,7 +1331,8 @@ fn review_tab_ambiguous_link(remote_id: &str) -> Error {
     Error::RecordNotFound {
         table: store::REPOSITORY_PROVIDER_LINK_TABLE,
         detail: format!(
-            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: remote_id {remote_id}"
+            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: remote_id {remote_id}",
+            REVIEW_TAB_AMBIGUOUS_LOCAL_LINK = copy::REVIEW_TAB_AMBIGUOUS_LOCAL_LINK
         ),
     }
 }
@@ -1620,7 +1611,7 @@ async fn link_review_tab_repository_with_scope(
     }) {
         return Err(Error::RecordNotFound {
             table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-            detail: REVIEW_TAB_SELECTED_REMOTE_MISMATCH.to_string(),
+            detail: copy::REVIEW_TAB_SELECTED_REMOTE_MISMATCH.to_string(),
         });
     }
     let _guard = store.lock_provider_repository(repository.id.clone()).await?;
@@ -1644,7 +1635,7 @@ async fn link_review_tab_repository_with_scope(
         store::RepositoryProviderLinkOutcome::Linked(_) => Ok(()),
         _ => Err(Error::RecordNotFound {
             table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-            detail: REVIEW_TAB_AMBIGUOUS_LOCAL_LINK.to_string(),
+            detail: copy::REVIEW_TAB_AMBIGUOUS_LOCAL_LINK.to_string(),
         }),
     }
 }

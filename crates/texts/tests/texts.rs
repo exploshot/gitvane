@@ -17,6 +17,7 @@ const LOCALE_ROOTS: [&str; 4] =
 const NOTES_FILE: &str = "locales/errors/de.ftl";
 const WORD_FILES: [&str; 2] = ["locales/words/de.ftl", "locales/words/en.ftl"];
 const FEWEST_NOTES: usize = 800;
+const APPS: [&str; 2] = ["cli", "gitvane-gpui"];
 const SENTENCE_SOURCES: [&str; 17] = [
     "agent-mcp",
     "agents",
@@ -194,6 +195,13 @@ fn every_german_note_belongs_to_an_error_code_or_a_sentence_in_the_source() {
     let mut sentences = String::new();
     for source in SENTENCE_SOURCES {
         collect_sentences(&root.join("..").join(source).join("src"), &mut sentences);
+    }
+    for app in APPS {
+        let path = root.join("..").join(app).join("locales/sentences/en/sentences.ftl");
+        for message in parse(&fs::read_to_string(path).unwrap()).unwrap().values() {
+            sentences.push_str(&slug(&format!("{message:?}").replace("Literal", "")));
+            sentences.push('-');
+        }
     }
     let unknown: Vec<_> = notes
         .keys()

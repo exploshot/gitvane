@@ -10,16 +10,7 @@ use shared_types::{
     StackProviderBinding, StackResolutionDetail, StackResolutionProvenance, StackResolutionTier,
     StackStepAction, StackStepState, StackSyntheticAnchorVerdict,
 };
-
-const CHANGE_REQUEST_NUMBER_OUT_OF_RANGE: &str = "change request number does not fit its store";
-pub(crate) const STEP_ORDINAL_OUT_OF_RANGE: &str =
-    "stack operation step ordinal does not fit its target type";
-const RESOLUTION_DETAIL_TIER_MISMATCH: &str =
-    "stack step resolution detail must accompany only the structural tier";
-const SCHEMA_VERSION_OUT_OF_RANGE: &str = "stack schema version does not fit u32";
-const SCHEMA_VERSION_EXCEEDS_STORE: &str = "stack schema version exceeds its stored i32 column";
-const IMPORTED_PROVENANCE_MISSING_RECORD: &str =
-    "stack provenance is imported but no import record was found";
+use text_sources::copy;
 
 macro_rules! stack_enum_conversions {
     ($visibility:vis $to_stored:ident, $to_dto:ident, $dto:ident, $stored:ident {
@@ -145,13 +136,15 @@ pub fn stored_stack_resolution_detail_to_dto(
 }
 
 fn change_request_number_to_stored(value: u64) -> Result<i64> {
-    i64::try_from(value)
-        .map_err(|_| Error::Validation { reason: CHANGE_REQUEST_NUMBER_OUT_OF_RANGE.to_string() })
+    i64::try_from(value).map_err(|_| Error::Validation {
+        reason: copy::CHANGE_REQUEST_NUMBER_OUT_OF_RANGE.to_string(),
+    })
 }
 
 fn change_request_number_to_dto(value: i64) -> Result<u64> {
-    u64::try_from(value)
-        .map_err(|_| Error::Validation { reason: CHANGE_REQUEST_NUMBER_OUT_OF_RANGE.to_string() })
+    u64::try_from(value).map_err(|_| Error::Validation {
+        reason: copy::CHANGE_REQUEST_NUMBER_OUT_OF_RANGE.to_string(),
+    })
 }
 
 macro_rules! stack_step_action_conversions {
@@ -214,10 +207,12 @@ pub fn stack_operation_step_to_stored(
 ) -> Result<store::StackOperationStepRecord> {
     if !StackOperationStep::resolution_detail_matches_tier(step.resolution, step.resolution_detail)
     {
-        return Err(Error::Validation { reason: RESOLUTION_DETAIL_TIER_MISMATCH.to_string() });
+        return Err(Error::Validation {
+            reason: copy::RESOLUTION_DETAIL_TIER_MISMATCH.to_string(),
+        });
     }
     let ordinal = i32::try_from(step.ordinal)
-        .map_err(|_| Error::Validation { reason: STEP_ORDINAL_OUT_OF_RANGE.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::STEP_ORDINAL_OUT_OF_RANGE.to_string() })?;
     Ok(store::StackOperationStepRecord {
         ordinal,
         branch_name: step.branch_name.clone(),
@@ -234,11 +229,14 @@ pub fn stored_stack_operation_step_to_dto(
     let resolution = step.resolution.map(stored_stack_resolution_tier_to_dto);
     let resolution_detail = step.resolution_detail.map(stored_stack_resolution_detail_to_dto);
     if !StackOperationStep::resolution_detail_matches_tier(resolution, resolution_detail) {
-        return Err(Error::Validation { reason: RESOLUTION_DETAIL_TIER_MISMATCH.to_string() });
+        return Err(Error::Validation {
+            reason: copy::RESOLUTION_DETAIL_TIER_MISMATCH.to_string(),
+        });
     }
     Ok(StackOperationStep {
-        ordinal: u32::try_from(step.ordinal)
-            .map_err(|_| Error::Validation { reason: STEP_ORDINAL_OUT_OF_RANGE.to_string() })?,
+        ordinal: u32::try_from(step.ordinal).map_err(|_| Error::Validation {
+            reason: copy::STEP_ORDINAL_OUT_OF_RANGE.to_string(),
+        })?,
         branch_name: step.branch_name,
         action: stored_stack_step_action_to_dto(step.action)?,
         state: stored_stack_step_state_to_dto(step.state),
@@ -466,7 +464,7 @@ pub fn stack_with_import_to_dto(with_import: store::StackWithImport) -> Result<D
         }
         store::StackProvenanceRecord::Imported => {
             let import = import.ok_or_else(|| Error::Validation {
-                reason: IMPORTED_PROVENANCE_MISSING_RECORD.to_string(),
+                reason: copy::IMPORTED_PROVENANCE_MISSING_RECORD.to_string(),
             })?;
             StackProvenance::Imported { record: stored_stack_import_record_to_dto(import) }
         }
@@ -474,7 +472,7 @@ pub fn stack_with_import_to_dto(with_import: store::StackWithImport) -> Result<D
     let nodes =
         stack.nodes.into_iter().map(stored_stack_node_to_dto).collect::<Result<Vec<_>>>()?;
     let schema_version = u32::try_from(stack.schema_version)
-        .map_err(|_| Error::Validation { reason: SCHEMA_VERSION_OUT_OF_RANGE.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::SCHEMA_VERSION_OUT_OF_RANGE.to_string() })?;
     Ok(DtoStack {
         id: StackId::new(stack.id),
         repository_identity: stack.repository_identity,
@@ -559,8 +557,9 @@ pub fn stack_to_stored(
     created_at_unix_ms: i64,
     updated_at_unix_ms: i64,
 ) -> Result<store::StackRecord> {
-    let schema_version = i32::try_from(stack.schema_version)
-        .map_err(|_| Error::Validation { reason: SCHEMA_VERSION_EXCEEDS_STORE.to_string() })?;
+    let schema_version = i32::try_from(stack.schema_version).map_err(|_| Error::Validation {
+        reason: copy::SCHEMA_VERSION_EXCEEDS_STORE.to_string(),
+    })?;
     let provenance = match &stack.provenance {
         StackProvenance::Native {} => store::StackProvenanceRecord::Native,
         StackProvenance::DiscoveredFromProvider { provider } => {

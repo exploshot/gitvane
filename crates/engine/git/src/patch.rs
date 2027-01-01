@@ -10,6 +10,7 @@ use git2::{
 };
 use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::checkout_filters::with_checkout_filters;
@@ -34,19 +35,14 @@ const EMPTY_PATCH: &str = "patch text is empty";
 const OVERSIZED_PATCH: &str = "patch text exceeds the accepted size";
 const NO_DELTAS: &str = "patch describes no file change";
 const TOO_MANY_DELTAS: &str = "patch describes more files than the accepted limit";
-const MISSING_DELTA_PATH: &str = "patch delta names no file path";
-const NON_UTF8_PATH: &str = "patch path is not valid UTF-8";
 const GIT_DIRECTORY_NAMED: &str = "patch path names a git directory component";
 const GIT_DIRECTORY_TARGET: &str = "patch path resolves into a repository git directory";
 const SYMBOLIC_LINK_DELTA: &str = "patch changes a symbolic link";
 const EXECUTABLE_DELTA: &str = "patch sets the executable bit";
 const GITLINK_DELTA: &str = "patch changes a submodule gitlink";
 const DIRECTORY_DELTA: &str = "patch changes a directory entry";
-const UNRESOLVABLE_ANCESTOR: &str = "patch path has no resolvable repository ancestor";
 const UNRESOLVABLE_GIT_DIRECTORY: &str = "repository git directory cannot be canonicalized";
 const CREATE_PATCH: &str = "create_patch_from_commit";
-const MERGE_PATCH_UNSUPPORTED: &str = "merge commits require a selected mainline parent";
-const EMPTY_COMMIT_PATCH: &str = "commit contains no file changes";
 const PATCH_NOT_UTF8: &str = "generated patch is not UTF-8";
 const HUNK_NOT_IN_REVISION: &str = "hunk is not in the revision diff";
 const HUNK_OF_NEW_PATH: &str =
@@ -73,7 +69,7 @@ pub fn create_patch_from_commit(repo_path: &str, commit_oid: &str) -> Result<Str
     let oid = validated_oid(commit_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(CREATE_PATCH, err))?;
     if commit.parent_count() > 1 {
-        return Err(Error::Validation { reason: MERGE_PATCH_UNSUPPORTED.into() });
+        return Err(Error::Validation { reason: copy::MERGE_PATCH_UNSUPPORTED.into() });
     }
     let tree = commit.tree().map_err(|err| git_err(CREATE_PATCH, err))?;
     let parent_tree = first_parent_tree(&commit).map_err(|error| match error {
@@ -85,7 +81,7 @@ pub fn create_patch_from_commit(repo_path: &str, commit_oid: &str) -> Result<Str
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
         .map_err(|err| git_err(CREATE_PATCH, err))?;
     if diff.deltas().next().is_none() {
-        return Err(Error::Validation { reason: EMPTY_COMMIT_PATCH.into() });
+        return Err(Error::Validation { reason: copy::EMPTY_COMMIT_PATCH.into() });
     }
     let email = Email::from_commit(&commit, &mut EmailCreateOptions::new())
         .map_err(|err| git_err(CREATE_PATCH, err))?;
@@ -176,13 +172,13 @@ fn patched_blobs(
     let failed = |error| git_err(PATCHED_BLOBS, error);
     let workdir = repo
         .workdir()
-        .ok_or_else(|| Error::Validation { reason: UNRESOLVABLE_ANCESTOR.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::UNRESOLVABLE_ANCESTOR.to_owned() })?;
     let mut preimage = Index::new_ext(repo.object_format()).map_err(failed)?;
     with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
         for delta in diff.deltas().filter(|delta| delta.status() != Delta::Added) {
             let file = delta.old_file();
             let Some(path) = file.path() else {
-                return Err(Error::Validation { reason: MISSING_DELTA_PATH.to_owned() });
+                return Err(Error::Validation { reason: copy::MISSING_DELTA_PATH.to_owned() });
             };
             let Some((mode, stored)) = stored_form(repo, &workdir.join(path), path, file.mode())?
             else {
@@ -316,7 +312,7 @@ fn validated_delta_paths(repo: &Repository, diff: &Diff<'_>) -> Result<Vec<Strin
 fn delta_target_path(old_path: Option<String>, new_path: Option<String>) -> Result<String, Error> {
     new_path
         .or(old_path)
-        .ok_or_else(|| Error::PatchRejected { detail: MISSING_DELTA_PATH.to_string() })
+        .ok_or_else(|| Error::PatchRejected { detail: copy::MISSING_DELTA_PATH.to_string() })
 }
 
 fn validated_delta_path(
@@ -329,7 +325,7 @@ fn validated_delta_path(
     };
     let path = std::str::from_utf8(bytes).map_err(|err| Error::PatchPathRefused {
         path: String::from_utf8_lossy(bytes).into_owned(),
-        detail: format!("{NON_UTF8_PATH}: {err}"),
+        detail: format!("{NON_UTF8_PATH}: {err}", NON_UTF8_PATH = copy::NON_UTF8_PATH_GIT_ENGINE),
     })?;
     let target = validated_repo_path(repo, path).map_err(|err| Error::PatchPathRefused {
         path: path.to_string(),
@@ -359,11 +355,17 @@ fn reject_git_directory_target(
 ) -> Result<(), Error> {
     let ancestor = nearest_existing_ancestor(target).map_err(|err| Error::PatchPathRefused {
         path: path.to_string(),
-        detail: format!("{UNRESOLVABLE_ANCESTOR}: {err}"),
+        detail: format!(
+            "{UNRESOLVABLE_ANCESTOR}: {err}",
+            UNRESOLVABLE_ANCESTOR = copy::UNRESOLVABLE_ANCESTOR
+        ),
     })?;
     let canonical_ancestor = ancestor.canonicalize().map_err(|err| Error::PatchPathRefused {
         path: path.to_string(),
-        detail: format!("{UNRESOLVABLE_ANCESTOR}: {err}"),
+        detail: format!(
+            "{UNRESOLVABLE_ANCESTOR}: {err}",
+            UNRESOLVABLE_ANCESTOR = copy::UNRESOLVABLE_ANCESTOR
+        ),
     })?;
     for git_directory in git_directories {
         if canonical_ancestor.starts_with(git_directory) {

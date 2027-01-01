@@ -13,6 +13,7 @@ use git2::{
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackPauseReason, StackResolutionTier};
+use text_sources::copy;
 
 use super::refs::{
     PauseRefs, base_ref, branch_ref, cancelled_ref, carry_ref, delete_ref, delete_repause_intent,
@@ -44,28 +45,21 @@ const PAUSE_NAME_PREFIX: &str = "ngg-restack-";
 const PAUSE_NAME_DIGEST_BYTES: usize = 12;
 const PAUSE_NAME_FIELD_SEPARATOR: &[u8] = b"\0";
 const PAUSE_SITE_OCCUPIED: &str = "restack pause worktree path is already occupied";
-const PAUSE_SITE_INCOMPLETE: &str = "restack pause site has a pick ref but no base ref";
-const PICK_OUTSIDE_LINE: &str = "paused commit is not part of the branch being restacked";
 const NEXT_COMMIT: usize = 1;
-const PAUSE_PATH_NOT_UTF8: &str = "restack pause worktree path is not valid UTF-8";
-const PAUSE_SECONDARY_MISMATCH: &str =
-    "paused secondary tip does not match the join shape of the branch being restacked";
-const CACHED_TREE_MISMATCH: &str = "recorded resolution checkout did not reproduce its tree";
 const MAX_DROP_INSPECTION_FILES: usize = MAX_STRUCTURAL_STEP_BYTES / MAX_STRUCTURAL_BLOB_BYTES;
 const MAX_DROP_INSPECTION_DELTAS: usize = MAX_DROP_INSPECTION_FILES;
 const MAX_DROP_INSPECTION_DURATION: Duration = Duration::from_secs(2);
 const DROP_INSPECTION_KIND: &str = "inspection_not_completed";
 const DROP_INSPECTION_NAME: &str = "pause_resolution";
 const DROP_INSPECTION_PATH: &str = ".";
-const DROP_INSPECTION_BUDGET: &str = "Pause resolution drop inspection exceeded its budget";
 
 fn inspection_budget_marker() -> DroppedEntity {
     DroppedEntity {
         entity_kind: DROP_INSPECTION_KIND.to_string(),
         qualified_name: DROP_INSPECTION_NAME.to_string(),
         file_path: DROP_INSPECTION_PATH.to_string(),
-        content_sha256: format!("{:x}", Sha256::digest(DROP_INSPECTION_BUDGET.as_bytes())),
-        dropped_text: DROP_INSPECTION_BUDGET.to_string(),
+        content_sha256: format!("{:x}", Sha256::digest(copy::DROP_INSPECTION_BUDGET.as_bytes())),
+        dropped_text: copy::DROP_INSPECTION_BUDGET.to_string(),
     }
 }
 
@@ -182,8 +176,9 @@ fn dropped_from_resolution(
             dropped.push(inspection_budget_marker());
             break;
         }
-        inspected_bytes = next_bytes
-            .ok_or_else(|| Error::Validation { reason: DROP_INSPECTION_BUDGET.to_string() })?;
+        inspected_bytes = next_bytes.ok_or_else(|| Error::Validation {
+            reason: copy::DROP_INSPECTION_BUDGET.to_string(),
+        })?;
         let ancestor_bytes = match &ancestor {
             BlobAt::Present(bytes) => Some(bytes.as_slice()),
             BlobAt::Absent => None,
@@ -287,7 +282,7 @@ impl PauseSite {
         self.path
             .to_str()
             .map(str::to_string)
-            .ok_or_else(|| Error::Validation { reason: PAUSE_PATH_NOT_UTF8.to_string() })
+            .ok_or_else(|| Error::Validation { reason: copy::PAUSE_PATH_NOT_UTF8.to_string() })
     }
 }
 
@@ -458,7 +453,7 @@ fn apply_cached_resolution(
     if index.has_conflicts()
         || index.write_tree().map_err(|err| git_err(OPERATION, err))? != tree.id()
     {
-        return Err(Error::Validation { reason: CACHED_TREE_MISMATCH.to_string() });
+        return Err(Error::Validation { reason: copy::CACHED_TREE_MISMATCH.to_string() });
     }
     index.write().map_err(|err| git_err(OPERATION, err))?;
     Ok(CachedTreeApplication::Applied)
@@ -545,7 +540,7 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
     let position = commits
         .iter()
         .position(|oid| *oid == picked)
-        .ok_or_else(|| Error::Validation { reason: PICK_OUTSIDE_LINE.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::PICK_OUTSIDE_LINE.to_string() })?;
     let start = position + NEXT_COMMIT;
     match replay_commits(
         ReplayContext { repository, anchors, lines, line, policy },
@@ -579,7 +574,7 @@ pub(super) fn recover_site(
         return Ok(None);
     };
     let base = ref_tip(repository, &base_ref(operation_id, &line.branch_name))?
-        .ok_or_else(|| Error::Validation { reason: PAUSE_SITE_INCOMPLETE.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::PAUSE_SITE_INCOMPLETE.to_string() })?;
     let secondary_tip = ref_tip(repository, &secondary_ref(operation_id, &line.branch_name))?;
     let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
     repository.find_worktree(&site.name).map_err(|err| git_err(OPERATION, err))?;
@@ -756,5 +751,5 @@ fn fs_err(err: std::io::Error) -> Error {
 }
 
 fn join_tip_missing() -> Error {
-    Error::Validation { reason: PAUSE_SECONDARY_MISMATCH.to_string() }
+    Error::Validation { reason: copy::PAUSE_SECONDARY_MISMATCH.to_string() }
 }

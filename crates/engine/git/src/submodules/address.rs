@@ -5,10 +5,10 @@ use shared_errors::Error;
 use shared_types::remote_clone::CloneUrl;
 use shared_types::submodule_address::NO_REMOTE_FOR_RELATIVE_ADDRESS;
 use shared_types::{address_without_secrets, is_relative_address, resolve_recorded};
+use text_sources::copy;
 
 use super::{
-    ORIGIN_URL_CONFIG_KEY, STORE_CONFIG_FILE, SUBMODULE_GITDIR_UNOWNED_REASON,
-    SUBMODULE_MODULES_DIR, SUBMODULE_SYNC_OPERATION, SUBMODULE_URL_MISSING_REASON,
+    ORIGIN_URL_CONFIG_KEY, STORE_CONFIG_FILE, SUBMODULE_MODULES_DIR, SUBMODULE_SYNC_OPERATION,
     canonical_workdir, child_remote_name, configured_name, has_git_entry,
     require_owned_child_gitdir, require_parent_source_url, resolved_submodule_url,
 };
@@ -20,8 +20,6 @@ use crate::repository::{git_err, open_repository, repository_directory_error};
 
 const RESOLVE_OPERATION: &str = "submodule_address";
 const DEFAULT_REMOTE: &str = "origin";
-const ADDRESS_CHANGED: &str =
-    "the address differs from the one shown; the remote may have changed, so look again";
 const CONFIG_FILE: &str = "config";
 const POSSIBLE_REMOTES: &str = "possible remotes";
 const UNUSABLE_REMOTE: [ErrorCode; 3] =
@@ -183,7 +181,7 @@ pub(super) fn pinned(pin: Option<&str>, resolved: String) -> Result<String, Erro
     {
         return Ok(pin.to_owned());
     }
-    Err(Error::Validation { reason: ADDRESS_CHANGED.to_owned() })
+    Err(Error::Validation { reason: copy::ADDRESS_CHANGED.to_owned() })
 }
 
 pub(super) fn record_missing_url(
@@ -238,7 +236,9 @@ fn child_setting(
             path.canonicalize().map_err(|error| repository_directory_error(path, error))
         };
         if !real(&config)?.starts_with(real(&modules)?) {
-            return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::SUBMODULE_GITDIR_UNOWNED_REASON.to_owned(),
+            });
         }
         return setting(config, ORIGIN_URL_CONFIG_KEY.to_owned()).map(Some);
     }
@@ -263,7 +263,7 @@ pub(super) fn publish_url(
     let written = submodule
         .url()
         .map_err(failed)?
-        .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::SUBMODULE_URL_MISSING_REASON.to_owned() })?
         .to_owned();
     let resolved = pinned(pin, resolved_submodule_url(repository, submodule)?)?;
     let workdir = canonical_workdir(repository)?;

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
-use gitvane_gpui::copy::{self, HISTORY_LOAD_FAILED};
+use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_SELECTOR, GRAPH_LIST_ID,
     OPERATIONS_BAR_SELECTOR, TOAST_HOST_ID, commit_row_selector, detail_hash_copy_selector,
@@ -236,7 +236,7 @@ impl Mounted<'_> {
     }
 
     fn history_failures(&mut self) -> Vec<String> {
-        self.failures(&HISTORY_LOAD_FAILED)
+        self.failures(&copy::HISTORY_LOAD_FAILED)
     }
 
     fn failures(&mut self, summary: &str) -> Vec<String> {
@@ -341,7 +341,7 @@ fn a_toast_leaves_the_commit_composer_visible_and_clickable() {
         "commit composer never appeared",
     );
     mounted.messages.update(mounted.cx, |messages, cx| {
-        messages.push(HISTORY_LOAD_FAILED, None, cx);
+        messages.push(copy::HISTORY_LOAD_FAILED, None, cx);
     });
     mounted.redraw();
     let toast = support::bounds(mounted.cx, TOAST_HOST_ID.to_owned()).expect("toast");

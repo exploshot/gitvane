@@ -11,6 +11,7 @@ use shared_types::pull_request_inbox::{
     PrInboxSyncSummary,
 };
 use shared_types::{PR_INBOX_LIST_LIMIT, PrQueryState, PrTeamMembershipStatus};
+use text_sources::copy;
 
 use crate::notifications::{PullRequestFact, PullRequestScan};
 use crate::pr_fact_refresh::FactRefreshEmitter;
@@ -31,9 +32,6 @@ pub const DASHBOARD_PULL_REQUEST_BUCKETS: [PrInboxBucket; 2] =
     [PrInboxBucket::ReviewRequested, PrInboxBucket::Authored];
 pub const DASHBOARD_PULL_REQUEST_INCLUDES_DRAFTS: bool = true;
 pub const DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS: usize = 2;
-
-const PAGE_BUCKET_MISMATCH: &str = "dashboard inbox page belongs to another bucket";
-const PULL_REQUEST_NUMBER_INVALID: &str = "dashboard pull request number is not positive";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum DashboardPullRequestFilter {
@@ -342,7 +340,7 @@ pub async fn load_pull_request_scan(
         }
         for row in page.items {
             let number = u64::try_from(row.pull_request.number).map_err(|_| Error::Validation {
-                reason: PULL_REQUEST_NUMBER_INVALID.to_owned(),
+                reason: copy::PULL_REQUEST_NUMBER_INVALID.to_owned(),
             })?;
             scan.facts.push(PullRequestFact {
                 identity: ProviderPrIdentity {
@@ -639,7 +637,7 @@ fn build_group(
     accounts_exist: bool,
 ) -> Result<DashboardPullRequestGroup, Error> {
     if page.bucket != bucket {
-        return Err(Error::Validation { reason: PAGE_BUCKET_MISMATCH.to_owned() });
+        return Err(Error::Validation { reason: copy::PAGE_BUCKET_MISMATCH.to_owned() });
     }
     let has_more = page.truncated;
     let notice = page_notice(&page, accounts_exist);
@@ -672,7 +670,7 @@ fn build_row(
     directory: &AccountDirectory,
 ) -> Result<DashboardPullRequestRow, Error> {
     let number = u64::try_from(row.pull_request.number)
-        .map_err(|_| Error::Validation { reason: PULL_REQUEST_NUMBER_INVALID.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::PULL_REQUEST_NUMBER_INVALID.to_owned() })?;
     let (account, repository_web_url) = match directory.account(&row.connection_id) {
         Some(directory_account) => {
             let instance = &directory_account.instance;

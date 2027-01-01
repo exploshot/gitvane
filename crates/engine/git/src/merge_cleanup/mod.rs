@@ -136,7 +136,6 @@ use crate::worktrees::{
 const OPERATION: &str = "merge_cleanup";
 const RECORD: &str = "gitvane-merge-cleanup.json";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
-const RECORD_TOO_LARGE: &str = "merge cleanup record exceeds its bound";
 const MERGE_HEAD: &str = "MERGE_HEAD";
 const MERGE_HEAD_LINE_FEED_BYTES: u64 = 1;
 const MAX_MERGE_HEAD_BYTES: u64 =
@@ -169,7 +168,6 @@ const MODULES_DIRECTORY: &str = "modules";
 const GITLINK_MODE: u32 = 0o160000;
 const GITDIR_FILE_PREFIX: &str = "gitdir: ";
 const GITDIR_FILE_INVALID: &str = "initialized submodule has an unreadable gitdir file";
-const CHECKOUT_REQUIRED: &str = "linked worktree has no checkout directory";
 const SUBMODULE_GIT_ENTRY: &str = ".git";
 const TRUST_CTIME: &str = "[core]\ntrustctime = true\n";
 const SPARSE_CHECKOUT_KEY: &str = "core.sparseCheckout";

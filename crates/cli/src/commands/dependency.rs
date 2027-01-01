@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 
+use crate::copy;
 use clap::{Args, Subcommand};
 use gitvane_core::dependency_local::{
     LIST_ROW_LIMIT, RoutedRead, distinct_rows, filter_rows, list_nodes, locked_identities,
@@ -44,11 +45,8 @@ const SCHEDULED_COMMAND: &str = "dependency.corpus.scheduled";
 const CONFIG_COMMAND: &str = "dependency.config";
 const SYNC_COMMAND: &str = "dependency.corpus.sync";
 const INVALID_SYNC: &str = "advisory corpus sync request is invalid";
-const SCHEDULED_UNAVAILABLE: &str = "scheduled advisory corpus snapshot is unavailable";
 const REPORT_FIELD_LIMIT: usize = 160;
 const FINDINGS_LIMIT: usize = 1024;
-const UNROUTED_READ: &str = "dependency command issued a read that is not a dependency read";
-const TOO_MANY_FINDINGS: &str = "dependency comparison exceeds the output bound";
 
 fn output<T: Serialize>(
     command: &'static str,
@@ -173,7 +171,7 @@ fn scheduled_status() -> Result<ScheduledStatus, Error> {
     let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
     Ok(match gitvane_core::dependency_corpus::read_scheduled_snapshot(&store)? {
         Some(snapshot) => ScheduledStatus::Available { snapshot: Box::new(snapshot) },
-        None => ScheduledStatus::Unavailable { reason: SCHEDULED_UNAVAILABLE },
+        None => ScheduledStatus::Unavailable { reason: copy::SCHEDULED_UNAVAILABLE },
     })
 }
 
@@ -233,7 +231,7 @@ fn read_revision(operation: &ReadOperation) -> Result<String, Error> {
         ReadOperation::DependencyUsages {
             query: DependencyUsageQuery { revision: Some(revision), .. },
         } => Ok(revision.clone()),
-        _ => Err(Error::Validation { reason: UNROUTED_READ.to_owned() }),
+        _ => Err(Error::Validation { reason: copy::UNROUTED_READ.to_owned() }),
     }
 }
 
@@ -444,7 +442,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 + result.removed.len()
                 + result.incomparable.len();
             if count > FINDINGS_LIMIT {
-                return Err(Error::Validation { reason: TOO_MANY_FINDINGS.to_owned() }.into());
+                return Err(Error::Validation { reason: copy::TOO_MANY_FINDINGS.to_owned() }.into());
             }
             let mut text = views::dependency::comparison(&result, &skipped);
             let licenses_not_judged = diff.licenses_not_judged;

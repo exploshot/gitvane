@@ -9,6 +9,7 @@ use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::repository_insights::ActivityCommit;
+use text_sources::copy;
 
 use crate::git_environment::{optional_config, readable_repo_config};
 use crate::graph_pages::{LogFilter, validate_log_filter};
@@ -21,7 +22,6 @@ const MAILMAP_KEY: &str = "log.mailmap";
 const PATTERN_TYPE_KEY: &str = "grep.patternType";
 const EXTENDED_PATTERN_KEY: &str = "grep.extendedRegexp";
 const UNKNOWN_PATTERN_TYPE: &str = "grep.patternType is not supported";
-const UNKNOWN_DATE: &str = "log filter date is not understood";
 const LOST_COMMIT: &str = "log walk lost a commit";
 const EXCLUDED_LOOKAHEAD: usize = 5;
 const ESCAPE: char = '\\';
@@ -856,7 +856,7 @@ fn resolve_commits(repo: &Repository, references: &[String]) -> Result<Vec<Oid>,
 
 fn date_seconds(date: &str) -> Result<i64, Error> {
     git2::Time::parse_seconds(date)
-        .map_err(|_| Error::Validation { reason: UNKNOWN_DATE.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::UNKNOWN_DATE.to_owned() })
 }
 
 pub(crate) fn log_mailmap(repo: &Repository) -> Result<Option<Mailmap>, Error> {

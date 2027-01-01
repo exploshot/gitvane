@@ -47,23 +47,16 @@ const SIGN_OUT_ABOUT: &str = "Remove the access token of a Lore server from the 
 const HOST_HELP: &str = "Host name or address of the Lore server";
 const HOST_VALUE: &str = "HOST";
 const TOKEN_ORIGIN: &str = "https://lore.invalid";
-const TOKEN_REQUIRED: &str = "gv lore sign-in needs --token-env or --token-file";
 const EXCHANGE_OPERATION: &str = "exchange_with_lore_server";
-const EXCHANGE_SELECTION: &str = "fetch, pull and push take no options in a Lore repository; they exchange the current branch with its server, and gv lore sign-in stores the access token";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const LOG_COMMAND: &str = "log";
 const SHOW_COMMAND: &str = "show";
 const STATUS_COMMAND: &str = "status";
 const SHOW_FORMAT: &str = "--format is not available for a Lore repository";
 const SHOW_THUMBNAIL: &str = "--thumbnail-output is not available for a Lore repository";
-const STAGE_SELECTION: &str = "a Lore repository stages whole files and folders only";
-const COMMIT_SELECTION: &str = "a Lore commit takes only --message and --author";
-const NO_AUTHOR: &str = "no author is set for this Lore repository; pass --author";
 const WRITE_OPERATION: &str = "write_lore_repository";
 const READ_OPERATION: &str = "read_lore_working_tree";
-const DIFF_SELECTION: &str = "a Lore diff takes only --staged, --stat, --name-only, --name-status, --include-untracked and paths; gv show compares a revision with its parent";
 const WHOLE_TREE: &str = ".";
-const LOG_SELECTION: &str = "a Lore history takes only -n, --cursor and --oneline";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum LoreCommand {
@@ -168,7 +161,7 @@ pub async fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output
             };
             log(&lore, request, *graph).map(Some)
         }
-        Command::Log { .. } => Err(refused(LOG_SELECTION)),
+        Command::Log { .. } => Err(refused(copy::LOG_SELECTION)),
         Command::Show { args: ShowArgs { format: Some(_), .. } } => Err(refused(SHOW_FORMAT)),
         Command::Show { args: ShowArgs { thumbnail_output: Some(_), .. } } => {
             Err(refused(SHOW_THUMBNAIL))
@@ -185,7 +178,7 @@ pub async fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output
         Command::Fetch { args } => opened.fetch(args).await.map(Some),
         Command::Pull { policy, changes, token } => {
             if policy.is_some() || *changes != PullChangesArgs::default() || token.selected() {
-                return Err(refused(EXCHANGE_SELECTION));
+                return Err(refused(copy::EXCHANGE_SELECTION));
             }
             opened.pull().await.map(Some)
         }
@@ -237,7 +230,7 @@ impl Opened {
     async fn diff(&self, options: &DiffOptions) -> Result<Output, Failure> {
         let DiffOptions { staged, stat, include_untracked, paths, .. } = options;
         if options.commit.is_some() || options.range.is_some() || options.hunks {
-            return Err(refused(DIFF_SELECTION));
+            return Err(refused(copy::DIFF_SELECTION));
         }
         let named = options.name_only || options.name_status;
         if *include_untracked && !stat && !named {
@@ -287,7 +280,7 @@ impl Opened {
             args: PathsArgs { paths, hunk }, all, update, force, intent_to_add, ..
         } = args;
         if hunk.is_some() || *force || *intent_to_add {
-            return Err(refused(STAGE_SELECTION));
+            return Err(refused(copy::STAGE_SELECTION));
         }
         let paths = if *update {
             let status = self.read(ReadOperation::Status {}).await?;
@@ -310,7 +303,7 @@ impl Opened {
 
     async fn unstage(&self, args: &PathsArgs) -> Result<Output, Failure> {
         if args.hunk.is_some() {
-            return Err(refused(STAGE_SELECTION));
+            return Err(refused(copy::STAGE_SELECTION));
         }
         let paths = self.paths(&args.paths)?;
         let result = self.write(MutationOperation::UnstagePaths { paths }).await?;
@@ -321,7 +314,7 @@ impl Opened {
 
     async fn restore(&self, args: &RestoreArgs) -> Result<Output, Failure> {
         if !args.yes {
-            return Err(refused(stage::RESTORE_CONFIRM_REQUIRED));
+            return Err(refused(copy::RESTORE_CONFIRM_REQUIRED));
         }
         let paths = self.paths(&args.paths)?;
         let operation = MutationOperation::RestorePaths {
@@ -340,7 +333,7 @@ impl Opened {
             message, lint, amend, author, author_date, committer_date, suggest, ..
         } = args;
         if *lint || *amend || *suggest || author_date.is_some() || committer_date.is_some() {
-            return Err(refused(COMMIT_SELECTION));
+            return Err(refused(copy::COMMIT_SELECTION));
         }
         let message = message.clone().ok_or_else(|| refused(commit::MESSAGE_REQUIRED))?;
         let author = match author {
@@ -348,7 +341,7 @@ impl Opened {
             None => self
                 .lore
                 .author(engine_git::GitEnvironmentPolicy::HonourCaller)?
-                .ok_or_else(|| refused(NO_AUTHOR))?,
+                .ok_or_else(|| refused(copy::NO_AUTHOR))?,
         };
         let request = CommitRequest {
             message,
@@ -380,7 +373,7 @@ impl Opened {
         let FetchArgs { remote_name, prune, no_tags, unshallow, missing, token, .. } = args;
         let is_plain = remote_name.is_none() && missing.is_none() && !token.selected();
         if !is_plain || *prune || *no_tags || *unshallow {
-            return Err(refused(EXCHANGE_SELECTION));
+            return Err(refused(copy::EXCHANGE_SELECTION));
         }
         let request = FetchRequest {
             remote_name: String::new(),
@@ -419,7 +412,7 @@ impl Opened {
         let is_named = remote_name.is_some() || branch.is_some() || expected_remote_oid.is_some();
         let is_git = *set_upstream || *delete || *all_remotes || *no_verify;
         if is_named || is_git || *lfs != LfsPushArgs::default() || token.selected() {
-            return Err(refused(EXCHANGE_SELECTION));
+            return Err(refused(copy::EXCHANGE_SELECTION));
         }
         let request = PushRefspecRequest {
             expected_address_digest: None,
@@ -457,7 +450,7 @@ pub fn serve(command: LoreCommand) -> Result<Output, Failure> {
         LoreCommand::SignIn { host, token } => {
             let token = token
                 .provider_token_for_origin(TOKEN_ORIGIN)?
-                .ok_or_else(|| refused(TOKEN_REQUIRED))?;
+                .ok_or_else(|| refused(copy::TOKEN_REQUIRED))?;
             let host = lore_server::sign_in_with(&store, &host, &token)?;
             Output::line(SIGN_IN_COMMAND, &host, &host)
         }
@@ -531,7 +524,7 @@ fn changes(
 fn shown_path(file: DiffFileSummary) -> Result<String, Error> {
     file.new_path
         .or(file.old_path)
-        .ok_or_else(|| Error::Diff { detail: diff::MISSING_STATS_PATH.to_owned() })
+        .ok_or_else(|| Error::Diff { detail: copy::MISSING_STATS_PATH.to_owned() })
 }
 
 fn stats_output(result: ReadResult) -> Result<Output, Failure> {

@@ -12,6 +12,7 @@ use shared_types::preview::{
     MAX_PREVIEW_CONFIG_BYTES, PreviewExportOutcome, PreviewProposal, PreviewRejection,
     PreviewUnavailable, validate_preview_path,
 };
+use text_sources::copy;
 
 use crate::repository::open_repository;
 
@@ -21,12 +22,11 @@ const ALTERNATE_CONFIG_FILE: &str = "preview.yml";
 const EDITED_CONFIG_FILE: &str = "preview.yaml.gitvane-edit";
 const READ_DIRECTORY: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
-const EXPORT_ERROR: &str = "preview configuration export is unavailable";
 const PATH_ARGUMENT_SUFFIXES: &[&str] =
     &[".py", ".sh", ".js", ".mjs", ".cjs", ".ts", ".json", ".toml", ".yaml", ".yml"];
 
 fn export_error() -> Error {
-    Error::Validation { reason: EXPORT_ERROR.to_owned() }
+    Error::Validation { reason: copy::EXPORT_ERROR.to_owned() }
 }
 
 fn open_directory(root: &impl AsFd, relative: &str) -> std::result::Result<OwnedFd, Errno> {

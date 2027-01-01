@@ -10,6 +10,7 @@ use shared_types::{
     SwitchChangesChoice, SwitchReturnOutcome, SwitchReturnStatus, SwitchWithChangesOutcome,
     SwitchWithChangesRequest,
 };
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::discard::replaced_by_folded_name;
@@ -22,16 +23,11 @@ const HEAD: &str = "HEAD";
 const SWITCH: &str = "switch_with_changes";
 const RETURN_PREFIX: &str = "gitvane-switch-return: ";
 const STASH_MESSAGE: &str = "GitVane local changes";
-const NO_WORKTREE: &str = "switch needs a working tree";
-const NON_UTF8_PATH: &str = "switch path is not valid UTF-8";
 const MAIN_WORKTREE: &str = "main";
-const MISSING_WORKTREE_NAME: &str = "linked worktree has no name";
 const REGULAR_MODE: i32 = 0o100644;
 const EXECUTABLE_MODE: i32 = 0o100755;
 const INDEX_STAGE: i32 = 0;
-const MISSING_DELTA_PATH: &str = "switch change did not identify a path";
 const STASH_OID_PREFIX_LEN: usize = 8;
-const INTEGRATION_RETURN_UNAVAILABLE: &str = "restore later is only available for branch switches";
 const CARRY_MAX_REBASE_COMMITS: usize = 256;
 
 #[derive(Clone, Copy)]
@@ -91,14 +87,13 @@ fn blockers(
         .map_err(|error| git_err(SWITCH, error))?;
     let mut changed = BTreeSet::new();
     for delta in diff.deltas() {
-        let path = delta
-            .new_file()
-            .path()
-            .or_else(|| delta.old_file().path())
-            .ok_or_else(|| Error::Validation { reason: MISSING_DELTA_PATH.to_owned() })?;
+        let path =
+            delta.new_file().path().or_else(|| delta.old_file().path()).ok_or_else(|| {
+                Error::Validation { reason: copy::MISSING_DELTA_PATH_4.to_owned() }
+            })?;
         changed.insert(
             path.to_str()
-                .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })?
+                .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_PATH_5.to_owned() })?
                 .to_owned(),
         );
     }
@@ -110,8 +105,9 @@ fn blockers(
     if changed.is_empty() {
         return Ok(Blockers { carry_available: true, ..Blockers::default() });
     }
-    let root =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
+    let root = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: copy::NO_WORKTREE_GIT_ENGINE.to_owned() })?;
     let mut options = StatusOptions::new();
     options
         .include_untracked(true)
@@ -136,8 +132,9 @@ fn blockers(
     let mut blockers = Blockers::default();
     let mut mergeable = true;
     for entry in statuses.iter() {
-        let path = std::str::from_utf8(entry.path_bytes())
-            .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
+        let path = std::str::from_utf8(entry.path_bytes()).map_err(|error| Error::Validation {
+            reason: format!("{NON_UTF8_PATH}: {error}", NON_UTF8_PATH = copy::NON_UTF8_PATH_5),
+        })?;
         let mut status = entry.status();
         if status.contains(Status::WT_NEW)
             && (exactly_tracked.contains(entry.path_bytes())
@@ -161,8 +158,9 @@ fn blockers(
         }
     }
     for file in replaced_by_folded_name(repo, &diff)? {
-        let file = String::from_utf8(file)
-            .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
+        let file = String::from_utf8(file).map_err(|error| Error::Validation {
+            reason: format!("{NON_UTF8_PATH}: {error}", NON_UTF8_PATH = copy::NON_UTF8_PATH_5),
+        })?;
         let ignored =
             repo.status_should_ignore(Path::new(&file)).map_err(|error| git_err(SWITCH, error))?;
         let paths = if ignored { &mut blockers.ignored } else { &mut blockers.untracked };
@@ -210,10 +208,12 @@ fn tracked_carry_available(
     if paths.is_empty() {
         return Ok(true);
     }
-    let root =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
-    let path =
-        root.to_str().ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })?;
+    let root = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: copy::NO_WORKTREE_GIT_ENGINE.to_owned() })?;
+    let path = root
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_PATH_5.to_owned() })?;
     let repo = open_repository(path)?;
     let mut index = repo.index().map_err(|error| git_err(SWITCH, error))?;
     let staged: Vec<_> =
@@ -252,7 +252,7 @@ fn tracked_carry_available(
         }
         let theirs = index
             .get_path(path, INDEX_STAGE)
-            .ok_or_else(|| Error::Validation { reason: MISSING_DELTA_PATH.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::MISSING_DELTA_PATH_4.to_owned() })?;
         if theirs.mode != ancestor.filemode() as u32 {
             return Ok(false);
         }
@@ -282,7 +282,7 @@ fn return_message(repo: &Repository, branch: &str) -> Result<String, Error> {
         let name = worktree
             .name()
             .map_err(|error| git_err(SWITCH, error))?
-            .ok_or_else(|| Error::Validation { reason: MISSING_WORKTREE_NAME.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::MISSING_WORKTREE_NAME.to_owned() })?;
         format!("linked:{name}")
     } else {
         MAIN_WORKTREE.to_owned()
@@ -614,7 +614,12 @@ fn integration_blockers(
             && (rebase || entry.status().intersects(staged))
         {
             let path = std::str::from_utf8(entry.path_bytes())
-                .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?
+                .map_err(|error| Error::Validation {
+                    reason: format!(
+                        "{NON_UTF8_PATH}: {error}",
+                        NON_UTF8_PATH = copy::NON_UTF8_PATH_5
+                    ),
+                })?
                 .to_owned();
             if listed.insert(path.clone()) {
                 found.tracked.push(path);
@@ -635,8 +640,9 @@ fn integration_blockers(
         if !touched.contains(&path) {
             continue;
         }
-        let path = String::from_utf8(path)
-            .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
+        let path = String::from_utf8(path).map_err(|error| Error::Validation {
+            reason: format!("{NON_UTF8_PATH}: {error}", NON_UTF8_PATH = copy::NON_UTF8_PATH_5),
+        })?;
         if listed.insert(path.clone()) {
             found.tracked.push(path);
         }
@@ -719,7 +725,7 @@ pub fn with_integration_changes<T>(
     completed: impl FnOnce(&T) -> bool,
 ) -> Result<(T, Option<SwitchReturnOutcome>), Error> {
     if request.choice == SwitchChangesChoice::StashAndReturn {
-        return Err(Error::Validation { reason: INTEGRATION_RETURN_UNAVAILABLE.to_owned() });
+        return Err(Error::Validation { reason: copy::INTEGRATION_RETURN_UNAVAILABLE.to_owned() });
     }
     let change = crate::open_change::OpenChange::begin(SWITCH)?;
     let repo = open_repository(repo_path)?;

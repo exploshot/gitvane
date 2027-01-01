@@ -2,6 +2,7 @@ use git2::{ErrorCode, FileMode, IndexEntry, Repository};
 use shared_errors::Error;
 use shared_types::{CommitMessageRule, MaterialOmission};
 use std::path::Path;
+use text_sources::copy;
 
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::project_config::{ProjectFileProblem, checked_project_file};
@@ -13,7 +14,6 @@ const GITMESSAGE_RELATIVE: &str = ".gitmessage";
 const GIT_DIRECTORY: &str = ".git";
 const MAX_RULE_BYTES: u64 = 8 * 1024;
 const TEMPLATE_NOT_UTF8: &str = "its path is not UTF-8";
-const WORKDIR_REQUIRED: &str = "commit message rules need a working directory";
 
 fn rule(source: &str, outcome: Result<String, MaterialOmission>) -> CommitMessageRule {
     let (content, omission) = match outcome {
@@ -94,7 +94,7 @@ pub fn commit_message_rules(
     let repo = crate::caller_config::open(repo_path, environment)?;
     let workdir = repo
         .workdir()
-        .ok_or_else(|| Error::Validation { reason: WORKDIR_REQUIRED.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::WORKDIR_REQUIRED_GIT_ENGINE.to_owned() })?
         .to_path_buf();
     let mut rules = Vec::new();
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;

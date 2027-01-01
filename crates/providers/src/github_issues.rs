@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use reqwest::{StatusCode, Url};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderIssue, ProviderIssueState, ProviderRequestState};
+use text_sources::copy;
 
 use crate::contract::identity::{
     ProviderInstance, RemoteRepositoryId, RepositoryIdentity, RepositoryLocator,
@@ -18,8 +19,6 @@ use crate::wire;
 
 const CURSOR_REPOSITORY_PARAMETER: &str = "repository";
 const CURSOR_STATE_PARAMETER: &str = "state";
-const FOREIGN_CURSOR: &str = "pagination cursor changed the provider endpoint";
-const REPOSITORY_IDENTITY_CHANGED: &str = "repository identity changed";
 const BOT_LOGIN_SUFFIX: &str = "[bot]";
 const COPILOT_BOT_DATABASE_ID: i64 = 198_982_749;
 const COPILOT_REST_LOGIN: &str = "Copilot";
@@ -65,7 +64,7 @@ impl GithubAdapter {
             .and_then(|id| u64::try_from(id).ok())
             .ok_or_else(|| wire::rejected("databaseId"))?;
         if RemoteRepositoryId::from_number(remote_id) != *repository.remote_id() {
-            return Err(wire::rejected(REPOSITORY_IDENTITY_CHANGED));
+            return Err(wire::rejected(copy::REPOSITORY_IDENTITY_CHANGED));
         }
         if !remote.has_issues_enabled {
             return Err(Error::ProviderResponse {
@@ -130,7 +129,7 @@ fn cursor_token(endpoint: &Url, state: &str, cursor: PageCursor) -> Result<Optio
 }
 
 fn foreign_cursor() -> Error {
-    wire::invalid(FOREIGN_CURSOR)
+    wire::invalid(copy::FOREIGN_CURSOR)
 }
 
 fn bot_login(login: String, database_id: Option<i64>) -> String {

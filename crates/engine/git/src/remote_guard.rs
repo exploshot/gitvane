@@ -2,6 +2,7 @@ use std::cell::Cell;
 
 use git2::{CertificateCheckStatus, Cred, CredentialType, ErrorClass, ErrorCode, Reference};
 use shared_errors::{Error, PushRejection, TransportCause};
+use text_sources::copy;
 
 use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIdentity, RemoteIntent,
@@ -33,16 +34,10 @@ const AUTHORITY_TERMINATORS: [char; 7] = ['/', ' ', '\t', '\'', '"', ')', ','];
 
 const INVALID_REFSPEC: &str = "refspec is not a well-formed git refspec";
 const FETCH_DESTINATION_REFUSED: &str = "a fetch refspec destination must be under refs/";
-const CREDENTIAL_KIND_NOT_ADVERTISED: &str =
-    "credential kind was not advertised by the remote for this connection";
 const ENDPOINT_MISMATCH: &str =
     "remote redirected authentication to an endpoint the credential is not scoped to";
 const CERTIFICATE_HOST_REFUSED: &str = "remote certificate host is not the pinned endpoint";
-const LOCAL_REMOTE_WITHOUT_TLS_PEER: &str =
-    "a filesystem remote must not present a network certificate";
 const CA_LOCATION_MARKER: &str = "could not configure per-connection certificate trust from ";
-const SECRET_IS_NOT_UTF8: &str = "credential secret is not valid UTF-8";
-const CREDENTIAL_CONSTRUCTION_FAILED: &str = "credential could not be constructed";
 const DNS_FAILURE: [&str; 3] =
     ["could not resolve host", "name or service not known", "failed to resolve address"];
 const UNREACHABLE: [&str; 5] = [
@@ -147,7 +142,7 @@ pub fn certificate_pin(
 
 fn pinned_certificate_host(endpoint: Option<&RemoteIdentity>, hostname: &str) -> Result<(), Error> {
     let Some(endpoint) = endpoint else {
-        return Err(Error::Validation { reason: LOCAL_REMOTE_WITHOUT_TLS_PEER.to_string() });
+        return Err(Error::Validation { reason: copy::LOCAL_REMOTE_WITHOUT_TLS_PEER.to_string() });
     };
     if endpoint.host().eq_ignore_ascii_case(hostname) {
         return Ok(());
@@ -458,14 +453,14 @@ fn advertised_kind(allowed: bool) -> Result<(), Error> {
     if allowed {
         return Ok(());
     }
-    Err(Error::Validation { reason: CREDENTIAL_KIND_NOT_ADVERTISED.to_string() })
+    Err(Error::Validation { reason: copy::CREDENTIAL_KIND_NOT_ADVERTISED.to_string() })
 }
 
 fn secret_text(secret: &mut SecretBytes) -> Result<&str, Error> {
     std::str::from_utf8(secret.as_bytes())
-        .map_err(|_| Error::Validation { reason: SECRET_IS_NOT_UTF8.to_string() })
+        .map_err(|_| Error::Validation { reason: copy::SECRET_IS_NOT_UTF8.to_string() })
 }
 
 fn credential_error() -> Error {
-    Error::Validation { reason: CREDENTIAL_CONSTRUCTION_FAILED.to_string() }
+    Error::Validation { reason: copy::CREDENTIAL_CONSTRUCTION_FAILED.to_string() }
 }

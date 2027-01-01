@@ -1,3 +1,4 @@
+use text_sources::copy;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SurfaceDensity {
@@ -209,8 +210,6 @@ pub const DEFAULT_RECONCILIATION_INTERVAL_MS: u32 = 60_000;
 pub const MIN_OFFLINE_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_OFFLINE_QUOTA_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 pub const DEFAULT_OFFLINE_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const INVALID_PERFORMANCE: &str = "performance setting is outside its allowed range";
-const INVALID_KEYBOARD_BINDING: &str = "invalid keyboard shortcut binding";
 const MIN_FUNCTION_KEY: u8 = 1;
 const MAX_FUNCTION_KEY: u8 = 12;
 
@@ -250,7 +249,7 @@ impl PerformanceSettings {
                 .contains(&self.offline_quota_bytes)
         {
             return Err(shared_errors::Error::Validation {
-                reason: INVALID_PERFORMANCE.to_owned(),
+                reason: copy::INVALID_PERFORMANCE.to_owned(),
             });
         }
         Ok(())
@@ -353,7 +352,7 @@ pub fn check_keyboard_bindings(
 impl KeyboardSettings {
     pub fn validate(&self) -> shared_errors::Result<()> {
         check_keyboard_bindings(&self.bindings).map_err(|_| shared_errors::Error::Validation {
-            reason: INVALID_KEYBOARD_BINDING.to_owned(),
+            reason: copy::INVALID_KEYBOARD_BINDING.to_owned(),
         })
     }
 }
@@ -643,8 +642,6 @@ const SECURE_SCHEME: &str = "https";
 const PLAIN_SCHEME: &str = "http";
 const LOOPBACK_HOST_NAME: &str = "localhost";
 const ROOT_PATH: &str = "/";
-const INVALID_TEAM_RELAY_URL: &str =
-    "relay address must be an https URL without user name, path or query";
 
 pub fn team_relay_url_valid(raw: &str) -> bool {
     if raw.len() > MAX_TEAM_RELAY_URL_BYTES {
@@ -717,10 +714,6 @@ pub fn scratch_root_shape_valid(raw: &str) -> bool {
         })
 }
 
-const INVALID_SCRATCH_ROOT: &str = "the working folder for virtual machines must be a full path";
-const INVALID_AGENT_LIMITS: &str = "agent settings exceed runtime limits";
-const ANTIGRAVITY_NEEDS_CHOICE: &str = "Antigravity runs only where you choose it for a run";
-const INVALID_WORKTREE_SETTINGS: &str = "invalid worktree settings";
 const WORKTREE_PARENT_PLACEHOLDERS: [&str; 2] = ["{repo}", "{branch}"];
 
 fn invalid(reason: String) -> shared_errors::Error {
@@ -759,7 +752,7 @@ impl WorktreeSettings {
             || self.branch_prefix.starts_with('/')
             || self.branch_prefix.contains("..")
         {
-            return Err(invalid(INVALID_WORKTREE_SETTINGS.to_owned()));
+            return Err(invalid(copy::INVALID_WORKTREE_SETTINGS.to_owned()));
         }
         Ok(())
     }
@@ -773,7 +766,7 @@ impl AppSettings {
         self.worktrees.validate()?;
         self.notifications.validated()?;
         if !self.presence.relay_url.is_empty() && !team_relay_url_valid(&self.presence.relay_url) {
-            return Err(invalid(INVALID_TEAM_RELAY_URL.to_owned()));
+            return Err(invalid(copy::INVALID_TEAM_RELAY_URL.to_owned()));
         }
         if !(MIN_CONCURRENT_AGENTS..=MAX_CONCURRENT_AGENTS)
             .contains(&self.agents.max_concurrent_agents)
@@ -785,12 +778,12 @@ impl AppSettings {
             || !(MIN_AGENT_OUTPUT_BYTES..=MAX_AGENT_OUTPUT_BYTES)
                 .contains(&self.sandboxing.output_bytes)
         {
-            return Err(invalid(INVALID_AGENT_LIMITS.to_owned()));
+            return Err(invalid(copy::INVALID_AGENT_LIMITS.to_owned()));
         }
         if [self.agents.reviewer_cli, self.agents.feature_cli, self.agents.conflict_cli]
             .contains(&AgentCli::Antigravity)
         {
-            return Err(invalid(ANTIGRAVITY_NEEDS_CHOICE.to_owned()));
+            return Err(invalid(copy::ANTIGRAVITY_NEEDS_CHOICE.to_owned()));
         }
         if self
             .sandboxing
@@ -798,7 +791,7 @@ impl AppSettings {
             .as_deref()
             .is_some_and(|root| !root.trim().is_empty() && !scratch_root_shape_valid(root))
         {
-            return Err(invalid(INVALID_SCRATCH_ROOT.to_owned()));
+            return Err(invalid(copy::INVALID_SCRATCH_ROOT.to_owned()));
         }
         self.review_order.validated()?;
         self.dependency_insights.validated()?;

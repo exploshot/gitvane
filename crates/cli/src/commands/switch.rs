@@ -16,7 +16,6 @@ const COMMAND: &str = "switch";
 const REVISION_HELP: &str = "Branch or revision to switch to; with --create, the start point";
 const CREATE_HELP: &str = "Create this branch, then switch to it";
 const DEFAULT_START: &str = "HEAD";
-const TARGET_REQUIRED: &str = "switch needs a branch, a revision or --create";
 const STASH_HELP: &str = "Stash local changes, switch, then leave them stashed";
 const CARRY_HELP: &str = "Carry local changes onto the target branch";
 const RETURN_HELP: &str = "Stash local changes, switch, and bring them back on returning";
@@ -66,7 +65,7 @@ pub async fn run(target: &Target, args: SwitchArgs) -> Result<Output, Failure> {
         (Some(name), None) => (name, Some(DEFAULT_START.to_owned())),
         (None, Some(revision)) => (revision, None),
         (None, None) => {
-            return Err(Error::Validation { reason: TARGET_REQUIRED.to_owned() }.into());
+            return Err(Error::Validation { reason: copy::TARGET_REQUIRED_CLI.to_owned() }.into());
         }
     };
     let Some(start_point) = start_point else {

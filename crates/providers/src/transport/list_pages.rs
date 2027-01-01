@@ -2,13 +2,13 @@ use std::sync::{Mutex, MutexGuard};
 
 use reqwest::Url;
 use shared_errors::Result;
+use text_sources::copy;
 
 use crate::transport::{bounded::BoundedFifoMap, conditional::RequestKey};
 use crate::wire::invalid;
 
 const MAX_CACHED_LIST_PAGE_SETS: usize = 256;
 const LIST_VALIDATOR_PREFIX: &str = "gitvane-list";
-const POISONED_LIST_PAGE_CACHE: &str = "the list page validator cache lock is poisoned";
 
 #[derive(Debug, Clone)]
 pub struct ListPageSet {
@@ -33,7 +33,7 @@ impl ListPageCache {
     }
 
     fn locked(&self) -> Result<MutexGuard<'_, ListPageSets>> {
-        self.sets.lock().map_err(|_| invalid(POISONED_LIST_PAGE_CACHE))
+        self.sets.lock().map_err(|_| invalid(copy::POISONED_LIST_PAGE_CACHE))
     }
 
     pub fn begin(

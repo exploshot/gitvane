@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use text_sources::copy;
 
 pub const MAX_WORKER_PROFILES: usize = 32;
 pub const MAX_WORKER_PROFILE_ID_BYTES: usize = 64;
@@ -27,19 +28,6 @@ pub const MAX_WORKER_OUTPUT_FRAME_BYTES: usize = MAX_WORKER_OUTPUT_CHUNK_BYTES
     + WORKER_OUTPUT_FRAME_IDENTIFIER_COUNT * MAX_IDENTIFIER_BYTES
     + LEASE_ID_LENGTH
     + WORKER_OUTPUT_FRAME_JSON_SCAFFOLD_BYTES;
-
-pub const INVALID_WORKER_CONTROL: &str = "invalid remote worker control data";
-pub const INVALID_WORKER_OUTPUT: &str = "invalid remote worker output frame";
-pub const WORKER_OUTPUT_FOREIGN_SESSION: &str = "worker output belongs to another remote session";
-pub const WORKER_OUTPUT_OUT_OF_ORDER: &str = "worker output sequence is stale or discontinuous";
-pub const WORKER_OUTPUT_UNREGISTERED_LEASE: &str =
-    "worker output names a lease without a live launch acknowledgement";
-pub const WORKER_OUTPUT_FOREIGN_GRANT: &str =
-    "worker output claims a grant its lease was not launched under";
-pub const WORKER_LAUNCH_NOT_ACKNOWLEDGED: &str =
-    "worker output registration requires a matching launch acknowledgement";
-pub const WORKER_LEASE_ALREADY_REGISTERED: &str = "worker lease is already registered for output";
-pub const WORKER_OUTPUT_CAPACITY: &str = "worker output stream capacity exhausted";
 
 // RequestId is never zero on the wire, so zero marks a registered lease
 // that has not yet produced a frame.
@@ -61,16 +49,16 @@ fn valid_profile_id(value: &str) -> bool {
         })
 }
 
-validated_string!(WorkerProfileId, valid_profile_id, refusal(INVALID_WORKER_CONTROL));
+validated_string!(WorkerProfileId, valid_profile_id, refusal(copy::INVALID_WORKER_CONTROL));
 validated_string!(
     WorkerTaskId,
     |value: &str| is_valid_text(value, MAX_LABEL_BYTES),
-    refusal(INVALID_WORKER_CONTROL)
+    refusal(copy::INVALID_WORKER_CONTROL)
 );
 validated_string!(
     WorkerProfileLabel,
     |value: &str| is_valid_text(value, MAX_LABEL_BYTES),
-    refusal(INVALID_WORKER_CONTROL)
+    refusal(copy::INVALID_WORKER_CONTROL)
 );
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -88,7 +76,7 @@ impl TryFrom<String> for WorkerTaskInput {
             || value.len() > MAX_WORKER_TASK_INPUT_BYTES
             || value.chars().any(|c| c.is_control() && !INPUT_WHITESPACE_CONTROLS.contains(&c))
         {
-            return Err(refusal(INVALID_WORKER_CONTROL));
+            return Err(refusal(copy::INVALID_WORKER_CONTROL));
         }
         Ok(Self(value))
     }
@@ -117,7 +105,7 @@ impl TryFrom<Vec<WorkerProfile>> for WorkerProfileList {
     type Error = Error;
     fn try_from(profiles: Vec<WorkerProfile>) -> Result<Self> {
         if profiles.len() > MAX_WORKER_PROFILES || !has_unique_ids(&profiles) {
-            return Err(refusal(INVALID_WORKER_CONTROL));
+            return Err(refusal(copy::INVALID_WORKER_CONTROL));
         }
         Ok(Self(profiles))
     }
@@ -154,7 +142,7 @@ impl<'de> Visitor<'de> for BoundedProfiles {
             }
         }
         if sequence.next_element::<IgnoredAny>()?.is_some() {
-            return Err(serde::de::Error::custom(INVALID_WORKER_CONTROL));
+            return Err(serde::de::Error::custom(copy::INVALID_WORKER_CONTROL));
         }
         Ok(profiles)
     }
@@ -244,7 +232,7 @@ impl TryFrom<String> for WorkerOutputText {
     type Error = Error;
     fn try_from(value: String) -> Result<Self> {
         if value.is_empty() || value.len() > MAX_WORKER_OUTPUT_CHUNK_BYTES {
-            return Err(refusal(INVALID_WORKER_OUTPUT));
+            return Err(refusal(copy::INVALID_WORKER_OUTPUT));
         }
         Ok(Self(value))
     }
@@ -261,7 +249,7 @@ pub struct WorkerDroppedBytes(u64);
 impl WorkerDroppedBytes {
     pub fn new(value: u64) -> Result<Self> {
         if value == 0 {
-            return Err(refusal(INVALID_WORKER_OUTPUT));
+            return Err(refusal(copy::INVALID_WORKER_OUTPUT));
         }
         Ok(Self(value))
     }
@@ -277,9 +265,9 @@ impl TryFrom<String> for WorkerDroppedBytes {
             || value.starts_with('0')
             || !value.bytes().all(|byte| byte.is_ascii_digit())
         {
-            return Err(refusal(INVALID_WORKER_OUTPUT));
+            return Err(refusal(copy::INVALID_WORKER_OUTPUT));
         }
-        Self::new(value.parse().map_err(|_| refusal(INVALID_WORKER_OUTPUT))?)
+        Self::new(value.parse().map_err(|_| refusal(copy::INVALID_WORKER_OUTPUT))?)
     }
 }
 impl From<WorkerDroppedBytes> for String {
@@ -300,7 +288,7 @@ impl TryFrom<u8> for WorkerSignal {
     type Error = Error;
     fn try_from(value: u8) -> Result<Self> {
         if !(MIN_WORKER_SIGNAL..=MAX_WORKER_SIGNAL).contains(&value) {
-            return Err(refusal(INVALID_WORKER_OUTPUT));
+            return Err(refusal(copy::INVALID_WORKER_OUTPUT));
         }
         Ok(Self(value))
     }
@@ -381,7 +369,7 @@ impl TryFrom<WorkerOutputFrameWire> for WorkerOutputFrame {
     type Error = Error;
     fn try_from(value: WorkerOutputFrameWire) -> Result<Self> {
         if value.protocol_version != REMOTE_PROTOCOL_VERSION {
-            return Err(refusal(INVALID_WORKER_OUTPUT));
+            return Err(refusal(copy::INVALID_WORKER_OUTPUT));
         }
         Ok(Self {
             jsonrpc: value.jsonrpc,
@@ -436,17 +424,17 @@ impl WorkerOutputFrame {
         &self.update
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
-        let bytes = serde_json::to_vec(self).map_err(|_| refusal(INVALID_WORKER_OUTPUT))?;
+        let bytes = serde_json::to_vec(self).map_err(|_| refusal(copy::INVALID_WORKER_OUTPUT))?;
         if bytes.len() > MAX_WORKER_OUTPUT_FRAME_BYTES {
-            return Err(refusal(INVALID_WORKER_OUTPUT));
+            return Err(refusal(copy::INVALID_WORKER_OUTPUT));
         }
         Ok(bytes)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > MAX_WORKER_OUTPUT_FRAME_BYTES {
-            return Err(refusal(INVALID_WORKER_OUTPUT));
+            return Err(refusal(copy::INVALID_WORKER_OUTPUT));
         }
-        serde_json::from_slice(bytes).map_err(|_| refusal(INVALID_WORKER_OUTPUT))
+        serde_json::from_slice(bytes).map_err(|_| refusal(copy::INVALID_WORKER_OUTPUT))
     }
 }
 
@@ -475,7 +463,7 @@ impl WorkerOutputOrder {
         acknowledgement: &RpcSuccess<WorkerControlResult>,
     ) -> Result<RemoteLeaseId> {
         if request.session_id != self.session_id || request.incarnation != self.incarnation {
-            return Err(refusal(WORKER_OUTPUT_FOREIGN_SESSION));
+            return Err(refusal(copy::WORKER_OUTPUT_FOREIGN_SESSION));
         }
         let lease_id = match &acknowledgement.result {
             WorkerControlResult::Launched { lease_id, .. }
@@ -488,13 +476,13 @@ impl WorkerOutputOrder {
             {
                 lease_id
             }
-            _ => return Err(refusal(WORKER_LAUNCH_NOT_ACKNOWLEDGED)),
+            _ => return Err(refusal(copy::WORKER_LAUNCH_NOT_ACKNOWLEDGED)),
         };
         if self.registered.contains_key(lease_id) {
-            return Err(refusal(WORKER_LEASE_ALREADY_REGISTERED));
+            return Err(refusal(copy::WORKER_LEASE_ALREADY_REGISTERED));
         }
         if self.registered.len() >= MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION {
-            return Err(refusal(WORKER_OUTPUT_CAPACITY));
+            return Err(refusal(copy::WORKER_OUTPUT_CAPACITY));
         }
         let registration = RegisteredOutput {
             grant_id: request.grant_id.clone(),
@@ -506,19 +494,19 @@ impl WorkerOutputOrder {
 
     pub fn accept(&mut self, frame: &WorkerOutputFrame) -> Result<()> {
         if frame.session_id() != &self.session_id || frame.incarnation() != &self.incarnation {
-            return Err(refusal(WORKER_OUTPUT_FOREIGN_SESSION));
+            return Err(refusal(copy::WORKER_OUTPUT_FOREIGN_SESSION));
         }
         let lease = frame.lease_id();
         let registration = self
             .registered
             .get_mut(lease)
-            .ok_or_else(|| refusal(WORKER_OUTPUT_UNREGISTERED_LEASE))?;
+            .ok_or_else(|| refusal(copy::WORKER_OUTPUT_UNREGISTERED_LEASE))?;
         if frame.grant_id() != &registration.grant_id {
-            return Err(refusal(WORKER_OUTPUT_FOREIGN_GRANT));
+            return Err(refusal(copy::WORKER_OUTPUT_FOREIGN_GRANT));
         }
         let sequence = frame.sequence().value();
         if registration.last_sequence.checked_add(1) != Some(sequence) {
-            return Err(refusal(WORKER_OUTPUT_OUT_OF_ORDER));
+            return Err(refusal(copy::WORKER_OUTPUT_OUT_OF_ORDER));
         }
         registration.last_sequence = sequence;
         if frame.update().is_terminal() {

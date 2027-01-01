@@ -7,6 +7,7 @@ use shared_types::{
     CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffTarget, GraphCursor,
     GraphLayoutRow, GraphPage, GraphPageRequest, RepositoryStatus, Signature,
 };
+use text_sources::copy;
 
 use crate::foreign_diff::{DiffBudget, diff_file, empty_diff_file, stats_of};
 use crate::reads::{ReadOperation, ReadResult};
@@ -18,7 +19,6 @@ const UNKNOWN_AUTHOR: &str = "Unknown author";
 const NO_MESSAGE: &str = "No message";
 const UNRECORDED_TIME: i64 = 0;
 const MILLIS_PER_SECOND: u64 = 1_000;
-const NOT_A_PARENT: &str = "a Lore revision is only compared with its parent";
 const MALFORMED_CURSOR: &str = "the history position is not one GitVane gave out";
 const UNREADABLE_REVISION: &str = "Revision not readable";
 const REVISION_ID_LENGTH: usize = 64;
@@ -230,7 +230,7 @@ impl LoreRepository {
             _ => return Err(self.refusal()),
         };
         if engine_lore::revision(&self.root, revision, checkpoint)?.parents.first() != parent {
-            return Err(Error::Validation { reason: NOT_A_PARENT.to_owned() });
+            return Err(Error::Validation { reason: copy::NOT_A_PARENT.to_owned() });
         }
         Ok(LoreComparison::Revision(revision))
     }

@@ -1,5 +1,6 @@
 use shared_errors::Error;
 use std::time::Duration;
+use text_sources::copy;
 
 const TOTAL_ATTEMPTS: usize = 4;
 const RANDOM_ATTEMPTS: usize = 8;
@@ -8,7 +9,6 @@ const MAX_MILLIS: u64 = 300;
 const CHECKPOINT_MILLIS: u64 = 5;
 const JITTER_OPERATION: &str = "index_lock_jitter";
 const JITTER_UNAVAILABLE: &str = "secure lock retry randomness is unavailable";
-const INVALID_JITTER: &str = "lock retry delay exceeds its full-jitter ceiling";
 
 #[derive(Default)]
 pub struct SystemIndexLockWait;
@@ -16,7 +16,7 @@ impl SystemIndexLockWait {
     fn jitter_millis(&mut self, ceiling: u64) -> Result<u64, Error> {
         let bound = ceiling
             .checked_add(1)
-            .ok_or_else(|| Error::Validation { reason: INVALID_JITTER.to_string() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::INVALID_JITTER.to_string() })?;
         let limit = u64::MAX - u64::MAX % bound;
         for _ in 0..RANDOM_ATTEMPTS {
             let mut bytes = [0; std::mem::size_of::<u64>()];
@@ -65,7 +65,7 @@ pub(crate) fn retry_index_lock<T>(
                 let ceiling = (BASE_MILLIS << number).min(MAX_MILLIS);
                 let millis = policy.jitter_millis(ceiling)?;
                 if millis > ceiling {
-                    return Err(Error::Validation { reason: INVALID_JITTER.to_string() });
+                    return Err(Error::Validation { reason: copy::INVALID_JITTER.to_string() });
                 }
                 policy.wait(millis, checkpoint)?;
             }

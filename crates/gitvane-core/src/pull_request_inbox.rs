@@ -21,6 +21,7 @@ use shared_types::pull_request_inbox::{
 use shared_types::{
     PrInboxStateScope, PrQueryState, PrTeamMembershipStatus, PrTeamMembershipUnavailableReason,
 };
+use text_sources::copy;
 use workspace_runtime::pull_request_inbox_sweep::{
     self, InboxFetch, InboxPage, InboxPageSource, InboxSweepAccount,
 };
@@ -46,10 +47,6 @@ const DERIVE_INBOX_STATE_OPERATION: &str = "derive_pr_inbox_account_state";
 const FAILED_STATE_WITHOUT_REASON: &str = "failed inbox state missing failure reason";
 const UNLISTED_INBOX_ACCOUNT: &str = "inbox row belongs to an account that was not requested";
 pub(crate) const INVALID_PAGE_CODE: &str = "invalid_page";
-const MISSING_NEXT_CHECKPOINT: &str = "pull request inbox next cursor carries no checkpoint";
-const POLL_INTERVAL_UNREPRESENTABLE: &str = "provider poll interval is unrepresentable as u32";
-const POLL_SCHEDULE_UNREPRESENTABLE: &str = "provider poll schedule is unrepresentable";
-const INBOX_ACCOUNT_NOT_CONNECTED: &str = "inbox account is not connected";
 
 type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 
@@ -169,7 +166,7 @@ fn checked_next(
 ) -> Result<(), Error> {
     next.verify(scope, bucket, state)?;
     next.checkpoint()
-        .ok_or_else(|| Error::Validation { reason: MISSING_NEXT_CHECKPOINT.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::MISSING_NEXT_CHECKPOINT.to_string() })?;
     Ok(())
 }
 
@@ -591,13 +588,14 @@ fn rate_limit_wait(latest_reset: Option<i64>, now: i64) -> Result<u32, Error> {
     };
     let wait = reset_at.saturating_sub(now).clamp(0, MAX_PR_INBOX_RATE_LIMIT_WAIT_SECONDS);
     u32::try_from(wait)
-        .map_err(|_| Error::Validation { reason: POLL_INTERVAL_UNREPRESENTABLE.to_string() })
+        .map_err(|_| Error::Validation { reason: copy::POLL_INTERVAL_UNREPRESENTABLE.to_string() })
 }
 
 fn poll_seconds(poll_interval: Option<Duration>) -> Result<u32, Error> {
     let requested = match poll_interval {
-        Some(interval) => u32::try_from(interval.as_secs())
-            .map_err(|_| Error::Validation { reason: POLL_INTERVAL_UNREPRESENTABLE.to_string() })?,
+        Some(interval) => u32::try_from(interval.as_secs()).map_err(|_| Error::Validation {
+            reason: copy::POLL_INTERVAL_UNREPRESENTABLE.to_string(),
+        })?,
         None => MIN_PR_INBOX_POLL_SECONDS,
     };
     Ok(requested.max(MIN_PR_INBOX_POLL_SECONDS))
@@ -658,7 +656,7 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
         let scheduled_at = clock.unix_seconds()?;
         let poll_interval = poll_interval.max(rate_limit_wait(rate_limit_reset, scheduled_at)?);
         let next_poll = scheduled_at.checked_add(i64::from(poll_interval)).ok_or_else(|| {
-            Error::Validation { reason: POLL_SCHEDULE_UNREPRESENTABLE.to_owned() }
+            Error::Validation { reason: copy::POLL_SCHEDULE_UNREPRESENTABLE.to_owned() }
         })?;
         let next_poll = store
             .extend_pull_request_inbox_poll(account.id.provider_account_id.clone(), next_poll)
@@ -842,7 +840,7 @@ fn require_selected_account(
     reconnect_count: usize,
 ) -> Result<(), Error> {
     if provider_account_id.is_some() && connected_count == 0 && reconnect_count == 0 {
-        return Err(Error::Validation { reason: INBOX_ACCOUNT_NOT_CONNECTED.to_owned() });
+        return Err(Error::Validation { reason: copy::INBOX_ACCOUNT_NOT_CONNECTED.to_owned() });
     }
     Ok(())
 }
@@ -904,7 +902,7 @@ pub async fn list_pull_request_inbox_service_scoped(
         connected.retain(|account| account.connection_id == connection_id);
         reconnect.retain(|account| account.connection_id == connection_id);
         if connected.is_empty() && reconnect.is_empty() {
-            return Err(Error::Validation { reason: INBOX_ACCOUNT_NOT_CONNECTED.to_owned() });
+            return Err(Error::Validation { reason: copy::INBOX_ACCOUNT_NOT_CONNECTED.to_owned() });
         }
     }
     require_selected_account(scope.as_ref(), connected.len(), reconnect.len())?;

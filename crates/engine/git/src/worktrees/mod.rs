@@ -20,6 +20,7 @@ pub(crate) use creation::{
 };
 
 use creation::{canonicalize_missing_target, resolve_user_chosen_path};
+use text_sources::copy;
 
 pub use recovery::{prune_worktrees, prune_worktrees_keeping};
 
@@ -160,7 +161,6 @@ const EMPTY_LOCK_REASON: &str = "lock reason must not be blank";
 const EMPTY_WORKTREE_PATH: &str = "worktree path cannot be empty";
 const EXISTING_WORKTREE_NAME: &str = "worktree name already exists";
 const FIND_OPERATION: &str = "find";
-const INVALID_BRANCH_NAME: &str = "branch name is invalid";
 const LIST_OPERATION: &str = "list";
 const LOCK_OPERATION: &str = "set_worktree_lock";
 const MAIN_WORKTREE_NOT_LOCKABLE: &str = "the repository's main worktree cannot be locked";
@@ -204,7 +204,6 @@ pub(crate) const GITLINK_FILE: &str = ".git";
 const GITLINK_MODE: u32 = 0o160000;
 const GITDIR_PREFIX: &str = "gitdir: ";
 const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
-const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const SYMBOLIC_REF_PREFIX: &str = "ref: ";
 const WORKTREE_ADMIN_DIR: &str = "worktrees";
 const DISK_FULL_DETAILS: [&str; 2] = ["No space left on device", "Disk quota exceeded"];
@@ -805,7 +804,7 @@ fn validate_branch_name(name: &str) -> Result<(), Error> {
     validate_name(name, BRANCH_KIND)?;
     let full_name = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
     if !Reference::is_valid_name(&full_name) {
-        return Err(invalid_worktree(ADD_OPERATION, INVALID_BRANCH_NAME));
+        return Err(invalid_worktree(ADD_OPERATION, copy::INVALID_BRANCH_NAME_3));
     }
     Ok(())
 }

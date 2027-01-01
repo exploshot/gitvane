@@ -1,5 +1,6 @@
 use git2::Sort;
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::purge_repack::shallow_boundaries;
 use crate::repository::{git_err, open_repository};
@@ -8,8 +9,6 @@ const OPERATION: &str = "read_changelog_commits";
 const MAX_COMMITS: usize = 10_000;
 const MAX_MESSAGE_BYTES: usize = 128 * 1024;
 const MAX_TOTAL_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
-const INVALID_MESSAGE: &str = "commit message is not valid UTF-8";
-const INVALID_RANGE: &str = "changelog from revision must be an ancestor of to revision";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ChangelogCommit {
@@ -35,7 +34,7 @@ pub fn read_changelog_commits(
             .graph_descendant_of(to_oid, from_oid)
             .map_err(|error| git_err(OPERATION, error))?
     {
-        return Err(Error::Validation { reason: INVALID_RANGE.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_RANGE_4.to_owned() });
     }
     let mut walk = repository.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME).map_err(|error| git_err(OPERATION, error))?;
@@ -67,8 +66,10 @@ pub fn read_changelog_commits(
                 limit: MAX_TOTAL_MESSAGE_BYTES,
             });
         }
-        let message = std::str::from_utf8(message_bytes)
-            .map_err(|_| Error::Git { operation: OPERATION, detail: INVALID_MESSAGE.to_owned() })?;
+        let message = std::str::from_utf8(message_bytes).map_err(|_| Error::Git {
+            operation: OPERATION,
+            detail: copy::INVALID_MESSAGE.to_owned(),
+        })?;
         commits.push(ChangelogCommit {
             oid: oid.to_string(),
             message: message.to_owned(),

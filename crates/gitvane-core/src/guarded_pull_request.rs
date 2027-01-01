@@ -8,6 +8,7 @@ use providers::transport::SpendCaller;
 use shared_errors::{Error, PullRequestStartRejection, Result};
 use shared_types::multiplan::ProviderPrIdentity;
 use store::{ProviderRepositoryRecord, RepositoryProviderLinkRecord, SqlStore};
+use text_sources::copy;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::JobContext;
 use workspace_runtime::multiplan_actions::link_pull_request;
@@ -23,8 +24,6 @@ use crate::repository_provider_links::{
 };
 use crate::stack_journal::block_on;
 
-pub const REPOSITORY_MISMATCH: &str =
-    "provider review repository does not match the linked checkout";
 const REMOTE_REF_PREFIX: &str = "refs/remotes";
 const DISCOVERY_OPERATION: &str = "pull_request_remote_discovery";
 const REQUESTS_NOT_SET: &str = "reviewers or labels were not set";
@@ -105,7 +104,8 @@ pub async fn linked_repository_link(
     canonical_git_dir: &Path,
     cached: &ProviderRepositoryRecord,
 ) -> Result<RepositoryProviderLinkRecord> {
-    let mismatch = || Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() };
+    let mismatch =
+        || Error::Validation { reason: copy::REPOSITORY_MISMATCH_GITVANE_CORE.to_owned() };
     let link = sql
         .find_repository_provider_link_by_provider_repository(cached.id.clone())
         .await?
@@ -142,7 +142,9 @@ where
         if current_link.as_ref() != Some(&expected_link)
             || current_repository.as_ref() != Some(&cached)
         {
-            return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::REPOSITORY_MISMATCH_GITVANE_CORE.to_owned(),
+            });
         }
         context.checkpoint()?;
         block_on(write())

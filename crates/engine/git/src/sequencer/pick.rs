@@ -1,5 +1,6 @@
 use git2::{Commit, Config, ConfigLevel, Oid, Repository, Tree};
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::atomic_write;
@@ -19,8 +20,6 @@ const OPERATION: &str = "sequencer_pick";
 const MERGE_MSG_FILE: &str = "MERGE_MSG";
 const COMMIT_EDITMSG_FILE: &str = "COMMIT_EDITMSG";
 const PICK_REQUIRES_SINGLE_PARENT: &str = "cherry-pick requires a non-merge commit";
-const REVERT_MAINLINE_REQUIRED: &str = "revert of a merge commit requires a mainline parent";
-const REVERT_MAINLINE_INVALID: &str = "mainline parent index is out of range";
 const KNOWN_OPTION_KEYS: &[&str] = &[
     "record-origin",
     "signoff",
@@ -439,14 +438,19 @@ fn mainline_parent<'repo>(commit: &Commit<'repo>, mainline: u32) -> Result<Commi
     let parent_count = commit.parent_count();
     if mainline == 0 {
         if parent_count != 1 {
-            return Err(Error::Validation { reason: REVERT_MAINLINE_REQUIRED.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::REVERT_MAINLINE_REQUIRED_GIT_ENGINE.to_owned(),
+            });
         }
         return commit.parent(0).map_err(|error| git_err(OPERATION, error));
     }
-    let index = usize::try_from(mainline - 1)
-        .map_err(|_| Error::Validation { reason: REVERT_MAINLINE_INVALID.to_owned() })?;
+    let index = usize::try_from(mainline - 1).map_err(|_| Error::Validation {
+        reason: copy::REVERT_MAINLINE_INVALID_GIT_ENGINE.to_owned(),
+    })?;
     if index >= parent_count {
-        return Err(Error::Validation { reason: REVERT_MAINLINE_INVALID.to_owned() });
+        return Err(Error::Validation {
+            reason: copy::REVERT_MAINLINE_INVALID_GIT_ENGINE.to_owned(),
+        });
     }
     commit.parent(index).map_err(|error| git_err(OPERATION, error))
 }

@@ -33,6 +33,7 @@ use shared_types::preview_services::{
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace, StoredPreviewSetup};
+use text_sources::copy;
 use tokio::sync::{OnceCell, watch};
 
 use crate::agent_run_microvm::LayerBuildStopped;
@@ -50,9 +51,6 @@ use crate::preview_service_start::{
 use crate::preview_setup::{PreviewValueStore, UnavailableValueStore};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
-const BACKEND_WHILE_RUNNING: &str =
-    "stop the running previews of this repository before changing the test backend";
-const INVALID_REQUEST: &str = "invalid preview request";
 const PREVIEW_REPOSITORY_JOB: &str = "preview-repository";
 const PREVIEW_ROUTE_JOB: &str = "preview-route-index";
 const PREVIEW_PLACE_OPERATION: &str = "preview-place";
@@ -61,7 +59,6 @@ const MAX_CACHED_ROUTE_INDEXES: usize = 4;
 pub const PREVIEW_LIVENESS_UNKNOWN: &str =
     "preview guest liveness cannot be proven; resources were retained";
 const PREVIEW_STATE_POISONED: &str = "preview state is unavailable";
-const PREVIEW_PROJECT_ROOT_UNAVAILABLE: &str = "preview project root is unavailable";
 const MIN_MASKED_VALUE_BYTES: usize = 4;
 const MASK: &[u8] = b"<hidden>";
 pub const PREVIEW_LOG_CAPACITY_BYTES: usize = store::PREVIEW_LOG_CAPACITY_BYTES;
@@ -224,7 +221,7 @@ fn masked_value(bytes: Vec<u8>, value: &[u8]) -> Vec<u8> {
 }
 
 fn invalid() -> Error {
-    Error::Validation { reason: INVALID_REQUEST.to_owned() }
+    Error::Validation { reason: copy::INVALID_REQUEST_WORKSPACE_RUNTIME.to_owned() }
 }
 
 fn state_error() -> Error {
@@ -356,9 +353,14 @@ pub fn prepare_preview_workspace_recorded(
     let root = if proposal.project_root == "." {
         match std::fs::symlink_metadata(workspace.path()) {
             Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
-            Ok(_) => Err(Error::Validation { reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned() }),
+            Ok(_) => {
+                Err(Error::Validation { reason: copy::PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned() })
+            }
             Err(error) => Err(Error::Validation {
-                reason: format!("{PREVIEW_PROJECT_ROOT_UNAVAILABLE}: {error}"),
+                reason: format!(
+                    "{PREVIEW_PROJECT_ROOT_UNAVAILABLE}: {error}",
+                    PREVIEW_PROJECT_ROOT_UNAVAILABLE = copy::PREVIEW_PROJECT_ROOT_UNAVAILABLE
+                ),
             }),
         }
     } else {
@@ -368,7 +370,10 @@ pub fn prepare_preview_workspace_recorded(
         )
         .map(|_| ())
         .map_err(|error| Error::Validation {
-            reason: format!("{PREVIEW_PROJECT_ROOT_UNAVAILABLE}: {error}"),
+            reason: format!(
+                "{PREVIEW_PROJECT_ROOT_UNAVAILABLE}: {error}",
+                PREVIEW_PROJECT_ROOT_UNAVAILABLE = copy::PREVIEW_PROJECT_ROOT_UNAVAILABLE
+            ),
         })
     };
     if let Err(primary) = root {
@@ -1089,7 +1094,7 @@ impl PreviewService {
     ) -> Result<()> {
         let live = self.live.lock().map_err(|_| state_error())?;
         if live.keys().any(|running| running.repository_identity == identity.repository_identity) {
-            return Err(Error::Validation { reason: BACKEND_WHILE_RUNNING.to_owned() });
+            return Err(Error::Validation { reason: copy::BACKEND_WHILE_RUNNING.to_owned() });
         }
         self.store.set_preview_backend(identity, backend)
     }

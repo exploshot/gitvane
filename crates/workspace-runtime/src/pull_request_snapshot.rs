@@ -14,18 +14,13 @@ use shared_types::pull_request_snapshot::{
     SnapshotResourceState, SnapshotUpsert,
 };
 use store::SnapshotBody;
+use text_sources::copy;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::jobs::{GitScheduler, JobContext, named_job_for_request};
 
 const SYNC_JOB_NAME: &str = "pr-snapshot-sync";
-const PULL_REQUEST_NOT_FOUND: &str = "pull request is not in the local cache";
-const PULL_REQUEST_NUMBER_INVALID: &str = "pull request number is not representable";
-const NOT_CACHED: &str = "pull request snapshot is not cached";
 const MANIFEST_RESOURCE_MISSING: &str = "snapshot manifest lacks a resource";
-const SNAPSHOT_STREAM_CLOSED: &str = "snapshot stream receiver is closed";
-const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "snapshot page cursor repeated";
-const SNAPSHOT_PAGE_LIMIT: &str = "snapshot page limit exceeded";
 const MAX_SNAPSHOT_PAGES: usize = 10_000;
 const SKIPPING_WALK_VALIDATOR: &str = "skipping-walk";
 const SYNC_STEPS: u32 = 6;
@@ -265,8 +260,9 @@ async fn cached_pull_request(
     store: &store::SqlStore,
     key: &PullRequestSnapshotKey,
 ) -> Result<Option<store::PullRequestRecord>, Error> {
-    let number = i32::try_from(key.number)
-        .map_err(|_| Error::Validation { reason: PULL_REQUEST_NUMBER_INVALID.to_owned() })?;
+    let number = i32::try_from(key.number).map_err(|_| Error::Validation {
+        reason: copy::PULL_REQUEST_NUMBER_INVALID_GITVANE_CORE.to_owned(),
+    })?;
     store
         .find_pull_request_by_provider_repository_and_number(
             store::RecordId::parse(&key.provider_repository_id)?,
@@ -307,7 +303,7 @@ pub async fn open_pull_request_snapshot(
 ) -> Result<PullRequestSnapshotStatus, Error> {
     let record = cached_pull_request(store, &key).await?.ok_or_else(|| Error::RecordNotFound {
         table: store::PULL_REQUEST_TABLE,
-        detail: PULL_REQUEST_NOT_FOUND.to_owned(),
+        detail: copy::PULL_REQUEST_NOT_CACHED.to_owned(),
     })?;
     if store.read_pull_request_snapshot(key.clone()).await?.is_none() {
         store
@@ -437,7 +433,7 @@ async fn emit(
                 manifest: manifest.clone(),
             })
             .await
-            .map_err(|_| Error::Validation { reason: SNAPSHOT_STREAM_CLOSED.to_owned() }),
+            .map_err(|_| Error::Validation { reason: copy::SNAPSHOT_STREAM_CLOSED.to_owned() }),
         None => Ok(()),
     }
 }
@@ -506,8 +502,9 @@ async fn align_cached_pull_request(
     metadata: &SnapshotMetadata,
     now: i64,
 ) -> Result<(), Error> {
-    let number = i32::try_from(key.number)
-        .map_err(|_| Error::Validation { reason: PULL_REQUEST_NUMBER_INVALID.to_owned() })?;
+    let number = i32::try_from(key.number).map_err(|_| Error::Validation {
+        reason: copy::PULL_REQUEST_NUMBER_INVALID_GITVANE_CORE.to_owned(),
+    })?;
     store
         .align_pull_request_observation(
             store::RecordId::parse(&key.provider_repository_id)?,
@@ -527,7 +524,7 @@ fn missing_base() -> Error {
 fn not_cached() -> Error {
     Error::RecordNotFound {
         table: store::PULL_REQUEST_SNAPSHOT_TABLE,
-        detail: NOT_CACHED.to_owned(),
+        detail: copy::SNAPSHOT_NOT_CACHED.to_owned(),
     }
 }
 
@@ -677,10 +674,14 @@ async fn fetch_files_until(
     while !covered(&walk.seen)? {
         let Some(cursor) = next.take() else { break };
         if !walk.visited.insert(cursor.clone()) {
-            return Err(Error::Validation { reason: SNAPSHOT_PAGE_CURSOR_REPEATED.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::SNAPSHOT_PAGE_CURSOR_REPEATED.to_owned(),
+            });
         }
         if walk.visited.len() > MAX_SNAPSHOT_PAGES {
-            return Err(Error::Validation { reason: SNAPSHOT_PAGE_LIMIT.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::SNAPSHOT_PAGE_LIMIT_WORKSPACE_RUNTIME.to_owned(),
+            });
         }
         (manifest, next) =
             fetch_files_page(store, source, &manifest, Some(cursor), walk, sink).await?;

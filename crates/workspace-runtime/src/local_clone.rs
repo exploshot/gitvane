@@ -11,6 +11,7 @@ use shared_types::remote_clone::{
     RemoteCloneRequest, consent_declined,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
+use text_sources::copy;
 
 use crate::clone_operation::{CloneJobRegistry, CloneProgressPublisher};
 use crate::lore_sync;
@@ -19,7 +20,6 @@ use crate::repository_scope::{RepositoryScope, repository_identity_from_director
 
 const LOCAL_CLONE_JOB_ID_PREFIX: &str = "local-clone-";
 const LOCAL_CLONE_JOB_ID_RANDOM_BYTES: usize = 16;
-const LOCAL_CLONE_JOB_ID_RANDOM_FAILED: &str = "local clone job id generation failed";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalCloneConsent {
@@ -284,8 +284,10 @@ impl LocalCloneRegistry {
 }
 
 fn next_local_clone_job_id() -> Result<RemoteCloneJobId> {
-    let suffix = crate::random_hex::random_hex::<LOCAL_CLONE_JOB_ID_RANDOM_BYTES>()
-        .map_err(|_| Error::Validation { reason: LOCAL_CLONE_JOB_ID_RANDOM_FAILED.to_owned() })?;
+    let suffix =
+        crate::random_hex::random_hex::<LOCAL_CLONE_JOB_ID_RANDOM_BYTES>().map_err(|_| {
+            Error::Validation { reason: copy::LOCAL_CLONE_JOB_ID_RANDOM_FAILED.to_owned() }
+        })?;
     RemoteCloneJobId::try_from(format!("{LOCAL_CLONE_JOB_ID_PREFIX}{suffix}"))
 }
 

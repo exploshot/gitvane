@@ -60,13 +60,6 @@ pub fn provider_map_output(
 
 const TOKEN_ENV_MISSING: &str = "provider token environment variable is unavailable";
 const TRUSTED_ROOT_OPERATION: &str = "read_provider_trusted_root";
-const TRUSTED_ROOT_TOO_LARGE: &str = "provider trusted root exceeds its size limit";
-const TRUSTED_ROOT_NOT_UTF8: &str = "provider trusted root must be UTF-8";
-const KEY_ENV_MISSING: &str = "the environment variable named by --key-env is not set";
-const KEY_FROM_TERMINAL: &str =
-    "pipe the API key into this command or name its environment variable with --key-env";
-const KEY_READ_FAILED: &str = "the API key could not be read from standard input";
-const SERVICE_ADDRESS_REQUIRED: &str = "a compatible service needs --url and --model";
 const SERVICE_ADDRESS_UNEXPECTED: &str =
     "--url belongs to a compatible service, --model to openrouter or a compatible service";
 const KEY_LINE_END_BYTES: usize = 2;
@@ -77,7 +70,6 @@ const VIRTUAL_MACHINE_HELP: &str =
 const ANOTHER_HELP: &str =
     "Add one more sign-in in the virtual machine, so one more run can work at the same time";
 const TERMS_HELP: &str = "Accept Google's terms for Antigravity without being asked";
-const TERMS_CONFIRM_REQUIRED: &str = "the first use of Antigravity requires --yes";
 const TERMS_PROMPT_OPERATION: &str = "write_antigravity_terms_confirmation";
 const SIGN_IN_PROMPT_OPERATION: &str = "write_sign_in_prompt";
 const SIGN_IN_CODE_OPERATION: &str = "read_sign_in_code";
@@ -86,7 +78,6 @@ const THIS_COMPUTER_ONLY: &str = "accounts belong to the computer gv runs on; to
     another computer run gv there, for example ssh -t <host> gv account model login <account-id>";
 const SET_ASIDE_OPERATION: &str = "account.set-aside-sign-ins";
 const SET_ASIDE_PROMPT_OPERATION: &str = "write_set_aside_confirmation";
-const SET_ASIDE_CONFIRM_REQUIRED: &str = "setting the saved sign-ins aside requires --yes";
 const GITVANE_CONNECT_OPERATION: &str = "account.gitvane.connect";
 const GITVANE_STATUS_OPERATION: &str = "account.gitvane.status";
 const GITVANE_DISCONNECT_OPERATION: &str = "account.gitvane.disconnect";
@@ -173,7 +164,7 @@ fn key_service(
         (KeyServiceArg::Compatible, Some(url), Some(model)) => {
             Ok(ModelKeyService::Compatible { url, model })
         }
-        (KeyServiceArg::Compatible, ..) => Err(refused(SERVICE_ADDRESS_REQUIRED)),
+        (KeyServiceArg::Compatible, ..) => Err(refused(copy::SERVICE_ADDRESS_REQUIRED)),
         _ => Err(refused(SERVICE_ADDRESS_UNEXPECTED)),
     }
 }
@@ -184,11 +175,13 @@ fn read_key(key_env: Option<String>) -> Result<ModelSecret, Error> {
 
     let refused = |reason: &str| Error::Validation { reason: reason.to_owned() };
     let mut bytes = match key_env {
-        Some(name) => std::env::var_os(name).ok_or_else(|| refused(KEY_ENV_MISSING))?.into_vec(),
+        Some(name) => {
+            std::env::var_os(name).ok_or_else(|| refused(copy::KEY_ENV_MISSING))?.into_vec()
+        }
         None => {
             let stdin = std::io::stdin();
             if stdin.is_terminal() {
-                return Err(refused(KEY_FROM_TERMINAL));
+                return Err(refused(copy::KEY_FROM_TERMINAL));
             }
             let limit = MAX_MODEL_SECRET_BYTES + KEY_LINE_END_BYTES;
             let mut bytes = Vec::with_capacity(limit);
@@ -196,7 +189,7 @@ fn read_key(key_env: Option<String>) -> Result<ModelSecret, Error> {
                 .lock()
                 .take(limit as u64)
                 .read_to_end(&mut bytes)
-                .map_err(|_| refused(KEY_READ_FAILED))?;
+                .map_err(|_| refused(copy::KEY_READ_FAILED))?;
             bytes
         }
     };
@@ -537,7 +530,7 @@ fn announce_enrollment(enrollment: &GitVaneEnrollment) -> Result<(), Failure> {
 }
 
 fn confirm_set_aside() -> Result<(), Failure> {
-    super::history::require_terminal(SET_ASIDE_CONFIRM_REQUIRED)?;
+    super::history::require_terminal(copy::SET_ASIDE_CONFIRM_REQUIRED)?;
     let file = providers::credential_store::sign_in_file_path()?;
     let mut stderr = io::stderr().lock();
     write!(stderr, "{}\n{} ", file.display(), copy::ASK_SET_ASIDE)
@@ -608,7 +601,7 @@ fn accept_antigravity_terms(
         return Ok(());
     }
     if !yes {
-        super::history::require_terminal(TERMS_CONFIRM_REQUIRED)?;
+        super::history::require_terminal(copy::TERMS_CONFIRM_REQUIRED)?;
         let mut stderr = io::stderr().lock();
         write!(
             stderr,
@@ -989,10 +982,10 @@ fn trusted_root(path: std::path::PathBuf) -> Result<String, Error> {
         .read_to_end(&mut bytes)
         .map_err(|error| repo_error(TRUSTED_ROOT_OPERATION, Some(path), error))?;
     if bytes.len() > providers::transport::MAX_CERTIFICATE_BYTES {
-        return Err(Error::Validation { reason: TRUSTED_ROOT_TOO_LARGE.to_owned() });
+        return Err(Error::Validation { reason: copy::TRUSTED_ROOT_TOO_LARGE.to_owned() });
     }
     String::from_utf8(bytes)
-        .map_err(|_| Error::Validation { reason: TRUSTED_ROOT_NOT_UTF8.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::TRUSTED_ROOT_NOT_UTF8.to_owned() })
 }
 
 pub async fn run(command: AccountCommand, global: &GlobalArgs) -> Result<Output, Failure> {

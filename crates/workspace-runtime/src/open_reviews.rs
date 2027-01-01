@@ -3,14 +3,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use shared_errors::{Error, Result};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use text_sources::copy;
 
 use crate::pull_request_snapshot::SnapshotFuture;
 use crate::pull_request_sync_coordinator::SnapshotBudgetEnforcer;
 
-const OPEN_REVIEWS_POISONED: &str = "open review registry is poisoned";
 const OPEN_REVIEWS_TABLE: &str = "open_reviews";
 const OPEN_REVIEW_RELEASE_FAILED: &str = "open review guard failed to release a key";
-const REVIEW_NOT_OPEN: &str = "review stream was never opened";
 
 #[derive(Default)]
 pub struct OpenReviews(Mutex<HashMap<PullRequestSnapshotKey, usize>>);
@@ -30,7 +29,7 @@ impl OpenReviews {
         let Some(count) = open.get_mut(key) else {
             return Err(Error::RecordNotFound {
                 table: OPEN_REVIEWS_TABLE,
-                detail: REVIEW_NOT_OPEN.to_owned(),
+                detail: copy::REVIEW_NOT_OPEN.to_owned(),
             });
         };
         *count -= 1;
@@ -54,7 +53,9 @@ impl OpenReviews {
     }
 
     fn locked(&self) -> Result<MutexGuard<'_, HashMap<PullRequestSnapshotKey, usize>>> {
-        self.0.lock().map_err(|_| Error::Validation { reason: OPEN_REVIEWS_POISONED.to_owned() })
+        self.0
+            .lock()
+            .map_err(|_| Error::Validation { reason: copy::OPEN_REVIEWS_POISONED.to_owned() })
     }
 }
 

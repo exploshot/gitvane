@@ -10,6 +10,7 @@ use git2::{
     Oid, Repository,
 };
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::discard::{GITLINK_MODE, LINK_MODE, index_entry};
 use crate::external_filter::{
@@ -24,7 +25,6 @@ use crate::worktree_update::read_stat;
 
 const OPERATION: &str = "stage_pathspec";
 const INDEX_ADD_PATH: &str = "index_add_path";
-const WORKDIR_REQUIRED: &str = "repository must have a working directory";
 const UNBORN_EMBEDDED_REPOSITORY: &str = "does not have a commit checked out";
 const BEYOND_LINK: &str = "is beyond a symbolic link";
 const IN_SUBMODULE: &str = "is in a submodule";
@@ -61,8 +61,9 @@ pub(crate) fn add_to_index(
         return Ok(());
     }
     let checkpoint = &|| cancellation().and_then(|()| checkpoint());
-    let root =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: WORKDIR_REQUIRED.to_owned() })?;
+    let root = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: copy::WORKDIR_REQUIRED_3.to_owned() })?;
     let conventions = Conventions::read(repo)?;
     for spec in &mut pathspecs {
         spec.normalize(|name| conventions.repository_name(name))?;

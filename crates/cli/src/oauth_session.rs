@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::copy;
 use gitvane_core::oauth::{
     SessionRequest, SessionResponse, SystemBrowser, session_protocol, session_unavailable,
 };
@@ -22,7 +23,6 @@ use crate::data_dir;
 
 const SOCKET_LOCK_NAME: &str = "oauth-session.lock";
 const SERVICE_ARGUMENT: &str = "--oauth-session-service";
-const CALLBACK_INPUT_INVALID: &str = "provider callback input is invalid";
 const CALLBACK_LINE_END_BYTES: usize = 2;
 const SERVICE_IDLE_SECONDS: u64 = 60 * 15;
 const FIRST_PRIVATE_FD: i32 = 3;
@@ -226,7 +226,7 @@ pub async fn callback() -> shared_errors::Result<()> {
     std::io::stdin()
         .take((providers::oauth::code::MAX_CALLBACK_BYTES + CALLBACK_LINE_END_BYTES) as u64)
         .read_to_string(&mut url)
-        .map_err(|_| Error::Validation { reason: CALLBACK_INPUT_INVALID.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::CALLBACK_INPUT_INVALID.to_owned() })?;
     if url.ends_with('\n') {
         url.pop();
         if url.ends_with('\r') {

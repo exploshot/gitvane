@@ -4,14 +4,13 @@ use shared_errors::{Error, Result};
 use shared_types::history_purge::RefScope;
 use shared_types::repository_insights::SIZE_INSIGHT_PATH_BYTES;
 use std::collections::HashSet;
+use text_sources::copy;
 
 use crate::history_purge::{commit_target, selected_refs};
 use crate::repository::{git_err, open_repository};
 
 const OPERATION: &str = "history_blob_headers";
 const MAX_COMMITS: usize = 200_000;
-pub const PATH_UNAVAILABLE: &str = "history contains a path that cannot be represented";
-const SCAN_LIMIT: &str = "history size scan exceeds its commit limit";
 const FIELD_SEPARATOR: u8 = 0;
 const REPOSITORY_ID_UNAVAILABLE: &str = "repository path is not UTF-8";
 
@@ -186,9 +185,9 @@ pub fn walk_history_blob_headers(
 }
 
 fn scan_limit() -> Error {
-    Error::Validation { reason: SCAN_LIMIT.to_owned() }
+    Error::Validation { reason: copy::SCAN_LIMIT.to_owned() }
 }
 
 fn path_unavailable() -> Error {
-    Error::Validation { reason: PATH_UNAVAILABLE.to_owned() }
+    Error::Validation { reason: copy::PATH_UNAVAILABLE.to_owned() }
 }

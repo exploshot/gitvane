@@ -8,6 +8,7 @@ use crate::commands::git::{
 use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::commands::log::LogArgs;
+use crate::copy;
 use crate::mcp_model_keys::admit_model_accounts;
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -53,12 +54,7 @@ const INVALID_VERSION: &str = "jsonrpc must be 2.0";
 const INVALID_ID: &str = "id must be a string or integer";
 const UNKNOWN_METHOD: &str = "unknown MCP method";
 const UNKNOWN_TOOL: &str = "unknown MCP tool";
-const TOO_MANY_ARGUMENTS: &str = "too many tool arguments";
-const INVALID_COMMAND: &str = "invalid command arguments";
 const INVALID_FRAME: &str = "invalid JSON-RPC frame";
-const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
-const OPTION_LIKE_POSITIONAL: &str =
-    "positional tool argument must not start with an option prefix";
 const OPTION_PREFIX: char = '-';
 pub(crate) const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
 const FILE_SAVE_TOOL: &str = "git.file.save";
@@ -72,7 +68,6 @@ const AGENT_RUN_AUTHOR_TOOL: &str = "agent.run.author";
 const CONFLICT_RESOLVE_TOOL: &str = "git.conflicts.resolve-plan";
 const INPUT_FILE_ARG: &str = "input_file";
 const STDIN_PATH: &str = "-";
-const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
 const PROVIDER_TOKEN_ENV_REFUSED: &str = "MCP provider tools use only the saved credential";
 const PROVIDER_TOKEN_ENV: &str = "token_env";
 const PROVIDER_REMOTE_ID_REFUSED: &str = "MCP provider tools use the admitted repository";
@@ -403,13 +398,10 @@ const CONFIRM_ARGUMENT: &str = "confirm";
 const PREVIEW_RECEIPT_ARGUMENT: &str = "preview_receipt";
 const INTEGRATE_RUN_TOOL: &str = "branch.integrate.run";
 const INTEGRATE_PREVIEW_TOOL: &str = "branch.integrate.preview";
-const PREVIEW_RECEIPT_REQUIRED: &str = "confirmation requires a matching MCP preview receipt";
-const NESTED_PREVIEW_REQUIRED: &str = "integration confirmation must be a direct MCP tool call";
 const RECEIPT_OPERATION: &str = "cli_mcp_preview_receipt";
 const RECEIPT_BYTES: usize = 24;
 const RECEIPT_LIFETIME: Duration = Duration::from_secs(600);
 pub const MAX_PENDING_PREVIEW_RECEIPTS: usize = 128;
-const RECEIPT_CAPACITY_INCONSISTENT: &str = "preview receipt capacity is inconsistent";
 const INTEGRATION_OPERATIONS: [&str; 3] = ["fast-forward", "merge", "rebase"];
 const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
@@ -423,7 +415,6 @@ const MCP_CONTENT_DIGEST_ARG: &str = "contentDigest";
 const MCP_CONTENT_DIGEST_MISSING: &str = "MCP paged read requires a content digest";
 const MCP_CONTENT_DIGEST_MISMATCH: &str = "MCP paged read input changed between pages";
 const SHA256_HEX_BYTES: usize = 64;
-const MCP_READ_RANGE_INVALID: &str = "invalid MCP read byte range";
 const MCP_READ_RANGE_BOUNDARY: &str = "MCP read offset must be a UTF-8 boundary";
 const MCP_READ_LIMIT_BOUNDARY: &str = "MCP read limit must include a full UTF-8 character";
 const MCP_RECEIPT_PATH_FIELDS: [&str; 3] = ["appliedPaths", "conflictedPaths", "skippedPaths"];
@@ -514,7 +505,7 @@ impl PreviewReceipts {
                 .min_by_key(|(_, receipt)| receipt.expires_at)
                 .map(|(token, _)| token.clone())
                 .ok_or_else(|| Error::Validation {
-                    reason: RECEIPT_CAPACITY_INCONSISTENT.to_owned(),
+                    reason: copy::RECEIPT_CAPACITY_INCONSISTENT.to_owned(),
                 })?;
             self.0.remove(&oldest);
         }
@@ -531,16 +522,16 @@ impl PreviewReceipts {
         }
         let object = required_parameter(arguments.as_object_mut())?;
         if object.get(CONFIRM_ARGUMENT) != Some(&Value::Bool(true)) {
-            return Err(argument_error(INVALID_TOOL_PARAMS));
+            return Err(argument_error(copy::INVALID_TOOL_PARAMS));
         }
         let token = object
             .remove(PREVIEW_RECEIPT_ARGUMENT)
             .and_then(|value| value.as_str().map(str::to_owned))
-            .ok_or_else(|| argument_error(PREVIEW_RECEIPT_REQUIRED))?;
+            .ok_or_else(|| argument_error(copy::PREVIEW_RECEIPT_REQUIRED))?;
         let expected = receipt_payload(object)?;
         self.expire();
         if self.0.get(&token).map(|receipt| &receipt.payload) != Some(&expected) {
-            return Err(argument_error(PREVIEW_RECEIPT_REQUIRED));
+            return Err(argument_error(copy::PREVIEW_RECEIPT_REQUIRED));
         }
         self.0.remove(&token);
         Ok(())
@@ -1144,9 +1135,9 @@ async fn call(
     let mut call: ToolCall = match params {
         Some(value) => match serde_json::from_value(value) {
             Ok(call) => call,
-            Err(_) => return Ok(rpc_error(id, INVALID_PARAMS, INVALID_TOOL_PARAMS)),
+            Err(_) => return Ok(rpc_error(id, INVALID_PARAMS, copy::INVALID_TOOL_PARAMS)),
         },
-        None => return Ok(rpc_error(id, INVALID_PARAMS, INVALID_TOOL_PARAMS)),
+        None => return Ok(rpc_error(id, INVALID_PARAMS, copy::INVALID_TOOL_PARAMS)),
     };
     let Some(tool) = tools.iter().find(|tool| tool.name == call.name) else {
         return Ok(rpc_error(id, INVALID_PARAMS, UNKNOWN_TOOL));
@@ -1218,20 +1209,20 @@ fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error>
         Some(value) => value.as_u64().and_then(|value| usize::try_from(value).ok()),
         None => Some(0),
     }
-    .ok_or_else(|| argument_error(MCP_READ_RANGE_INVALID))?;
+    .ok_or_else(|| argument_error(copy::MCP_READ_RANGE_INVALID))?;
     let limit = match fields.remove(MCP_READ_LIMIT_ARG) {
         Some(value) => value.as_u64().and_then(|value| usize::try_from(value).ok()),
         None => Some(MCP_READ_PAGE_BYTES),
     }
     .filter(|limit| (MCP_MIN_READ_PAGE_BYTES..=MCP_READ_PAGE_BYTES).contains(limit))
-    .ok_or_else(|| argument_error(MCP_READ_RANGE_INVALID))?;
+    .ok_or_else(|| argument_error(copy::MCP_READ_RANGE_INVALID))?;
     let expected_digest = if matches!(name, REBASE_PARSE_TOOL | INITIAL_GRAPH_TOOL) {
         match fields.remove(MCP_CONTENT_DIGEST_ARG) {
             Some(value) => Some(
                 value
                     .as_str()
                     .filter(|digest| digest.len() == SHA256_HEX_BYTES)
-                    .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                    .ok_or_else(|| argument_error(copy::INVALID_TOOL_PARAMS))?
                     .to_owned(),
             ),
             None if offset > 0 => return Err(argument_error(MCP_CONTENT_DIGEST_MISSING)),
@@ -1256,7 +1247,7 @@ fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> 
         } else {
             output.result.as_str()
         }
-        .ok_or_else(|| repo_error(JSON_OPERATION, None, INVALID_TOOL_PARAMS))?;
+        .ok_or_else(|| repo_error(JSON_OPERATION, None, copy::INVALID_TOOL_PARAMS))?;
         Cow::Borrowed(content)
     };
     let digest = match output.command {
@@ -1424,7 +1415,7 @@ fn trim_ownership_reply(reply: &mut Reply) -> Result<bool, Error> {
 
 fn minimal_patch_receipt(reply: &mut Reply, total_paths: usize) -> Result<(), Error> {
     let Reply::Success { result, warning, .. } = reply else {
-        return Err(argument_error(INVALID_TOOL_PARAMS));
+        return Err(argument_error(copy::INVALID_TOOL_PARAMS));
     };
     *result = json!({
         "appliedPaths": [],
@@ -1439,23 +1430,23 @@ fn minimal_patch_receipt(reply: &mut Reply, total_paths: usize) -> Result<(), Er
 
 fn receipt_path_count(reply: &Reply) -> Result<usize, Error> {
     let Reply::Success { result, .. } = reply else {
-        return Err(argument_error(INVALID_TOOL_PARAMS));
+        return Err(argument_error(copy::INVALID_TOOL_PARAMS));
     };
     if let Some(count) = result.get("totalPathCount").and_then(Value::as_u64) {
-        return usize::try_from(count).map_err(|_| argument_error(INVALID_TOOL_PARAMS));
+        return usize::try_from(count).map_err(|_| argument_error(copy::INVALID_TOOL_PARAMS));
     }
     MCP_RECEIPT_PATH_FIELDS.iter().try_fold(0, |count, field| {
         let paths = result
             .get(field)
             .and_then(Value::as_array)
-            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+            .ok_or_else(|| argument_error(copy::INVALID_TOOL_PARAMS))?;
         Ok(count + paths.len())
     })
 }
 
 fn truncate_patch_receipt(reply: &mut Reply, total_paths: usize, keep: usize) -> Result<(), Error> {
     let Reply::Success { result, .. } = reply else {
-        return Err(argument_error(INVALID_TOOL_PARAMS));
+        return Err(argument_error(copy::INVALID_TOOL_PARAMS));
     };
     let fields = required_parameter(result.as_object_mut())?;
     let mut remaining = keep;
@@ -1463,7 +1454,7 @@ fn truncate_patch_receipt(reply: &mut Reply, total_paths: usize, keep: usize) ->
         let paths = fields
             .get_mut(field)
             .and_then(Value::as_array_mut)
-            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+            .ok_or_else(|| argument_error(copy::INVALID_TOOL_PARAMS))?;
         let kept = paths.len().min(remaining);
         paths.truncate(kept);
         remaining -= kept;
@@ -1723,10 +1714,10 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
         .get_arguments()
         .any(|arg| required_in_tool(&tool.name, arg) && !object.contains_key(arg.get_id().as_str()))
     {
-        return Err(argument_error(INVALID_TOOL_PARAMS));
+        return Err(argument_error(copy::INVALID_TOOL_PARAMS));
     }
     if tool.name == INTEGRATE_RUN_TOOL && object.get(CONFIRM_ARGUMENT) != Some(&Value::Bool(true)) {
-        return Err(argument_error(INVALID_TOOL_PARAMS));
+        return Err(argument_error(copy::INVALID_TOOL_PARAMS));
     }
     let mut options = Vec::new();
     let mut positionals = BTreeMap::new();
@@ -1744,7 +1735,7 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
             .command
             .get_arguments()
             .find(|arg| arg.get_id().as_str() == name)
-            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+            .ok_or_else(|| argument_error(copy::INVALID_TOOL_PARAMS))?;
         let mut words = Vec::new();
         match arg.get_action() {
             action @ (ArgAction::SetTrue | ArgAction::SetFalse) => {
@@ -1756,7 +1747,7 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
             ArgAction::Count => {
                 let count = required_parameter(value.as_u64())?;
                 if count > MAX_FORCE_FLAGS as u64 {
-                    return Err(argument_error(INVALID_TOOL_PARAMS));
+                    return Err(argument_error(copy::INVALID_TOOL_PARAMS));
                 }
                 for _ in 0..count {
                     words.push(option_name(arg).map_err(argument_error)?);
@@ -1800,20 +1791,20 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
             if separated {
                 options.push("--".to_owned());
             } else if words.iter().any(|word| word.starts_with(OPTION_PREFIX)) {
-                return Err(argument_error(OPTION_LIKE_POSITIONAL));
+                return Err(argument_error(copy::OPTION_LIKE_POSITIONAL));
             }
             options.extend(words);
             first = false;
         }
     }
     if options.len() > MAX_ARGUMENTS {
-        return Err(argument_error(TOO_MANY_ARGUMENTS));
+        return Err(argument_error(copy::TOO_MANY_ARGUMENTS));
     }
     Ok(options)
 }
 
 fn required_parameter<T>(value: Option<T>) -> Result<T, Error> {
-    value.ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))
+    value.ok_or_else(|| argument_error(copy::INVALID_TOOL_PARAMS))
 }
 
 fn argument_error(reason: &'static str) -> Error {
@@ -1827,7 +1818,7 @@ fn option_name(arg: &clap::Arg) -> Result<String, &'static str> {
     if let Some(short) = arg.get_short() {
         return Ok(format!("-{short}"));
     }
-    Err(INVALID_TOOL_PARAMS)
+    Err(copy::INVALID_TOOL_PARAMS)
 }
 
 async fn run_tool(
@@ -1999,7 +1990,7 @@ async fn granted_pr_account_id(global: &GlobalArgs) -> Result<String, Failure> {
             repository: global
                 .grant
                 .clone()
-                .ok_or_else(|| Error::Validation { reason: GLOBAL_OVERRIDE.to_owned() })?,
+                .ok_or_else(|| Error::Validation { reason: copy::GLOBAL_OVERRIDE.to_owned() })?,
         }
         .into()),
         Err(error) => Err(error),
@@ -2016,7 +2007,7 @@ async fn granted_pr_account_id(global: &GlobalArgs) -> Result<String, Failure> {
             repository: global
                 .grant
                 .clone()
-                .ok_or_else(|| Error::Validation { reason: GLOBAL_OVERRIDE.to_owned() })?,
+                .ok_or_else(|| Error::Validation { reason: copy::GLOBAL_OVERRIDE.to_owned() })?,
         }
         .into()),
     }
@@ -2072,7 +2063,7 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
     argv.extend(name.split(TOOL_PATH_SEPARATOR).map(OsString::from));
     argv.extend(arguments.into_iter().map(OsString::from));
     match Cli::try_parse_from(&argv) {
-        Ok(cli) if overrides_global(&cli.global, global) => Err(validation(GLOBAL_OVERRIDE)),
+        Ok(cli) if overrides_global(&cli.global, global) => Err(validation(copy::GLOBAL_OVERRIDE)),
         Ok(mut cli) => {
             let supplied = match &cli.command {
                 Command::Account {
@@ -2131,9 +2122,9 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
             cli.preserve_diff_path_separator(&argv);
             Ok(cli)
         }
-        Err(error) => {
-            Err(Failure::Local(Error::Validation { reason: format!("{INVALID_COMMAND}: {error}") }))
-        }
+        Err(error) => Err(Failure::Local(Error::Validation {
+            reason: format!("{INVALID_COMMAND}: {error}", INVALID_COMMAND = copy::INVALID_COMMAND),
+        })),
     }
 }
 
@@ -2152,7 +2143,7 @@ fn parse_nested(
         return Err(validation(NESTED_TAKE));
     }
     if name == INTEGRATE_RUN_TOOL {
-        return Err(validation(NESTED_PREVIEW_REQUIRED));
+        return Err(validation(copy::NESTED_PREVIEW_REQUIRED));
     }
     parse_tool(name, words.into_iter().skip(consumed).collect(), global)
 }

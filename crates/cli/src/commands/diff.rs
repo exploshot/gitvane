@@ -1,5 +1,6 @@
 use crate::commands::revision::resolve_revision;
 use crate::commands::uasset;
+use crate::copy;
 use crate::reply::{Failure, OperationResult, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
@@ -20,11 +21,9 @@ const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
 const HUNKS_OPERATION: &str = "diffHunks";
 const HEAD_REVISION: &str = "HEAD";
-pub(super) const MISSING_STATS_PATH: &str = "Diff entry has no path";
 pub(super) const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
     "--include-untracked requires --name-only, --name-status or --stat";
 const INCLUDE_UNTRACKED_REQUIRES_WORKDIR: &str = "--include-untracked requires a working tree diff";
-const UNKNOWN_PATH: &str = "path '{path}' was not found; use --range <old>..<new> for revisions";
 const AMBIGUOUS_REVISION_PATH: &str =
     "'{path}' is both a revision and a path; use -- to separate paths";
 const REVISION_NOT_FOUND_CODE: &str = "revision_not_found";
@@ -165,7 +164,9 @@ async fn validate_paths(
             return Err(ambiguous_revision_path(path));
         }
         if !known {
-            return Err(Error::Validation { reason: UNKNOWN_PATH.replace("{path}", path) }.into());
+            return Err(
+                Error::Validation { reason: copy::UNKNOWN_PATH.replace("{path}", path) }.into()
+            );
         }
     }
     Ok(())
@@ -663,7 +664,7 @@ async fn stats(
                 .as_ref()
                 .or(file.old_path.as_ref())
                 .cloned()
-                .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_owned() })
+                .ok_or_else(|| Error::Diff { detail: copy::MISSING_STATS_PATH.to_owned() })
         })
         .collect::<Result<_, _>>()?;
     if selected.is_empty() {

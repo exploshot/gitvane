@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+use text_sources::copy;
 
 mod fit;
 mod graph;
@@ -62,8 +63,6 @@ const DIFF_BUCKET_LINES: u64 = 250;
 const MAX_DIFF_BUCKET: i64 = 10;
 const BASE_REVISION_SIDE: &str = "base";
 const HEAD_REVISION_SIDE: &str = "head";
-const ANCHOR_PATH_UNAVAILABLE: &str = "review anchor path is unavailable";
-const ANCHOR_REVISION_UNAVAILABLE: &str = "review anchor revision is unavailable";
 const SETUP_PHASE: &str = "analyze-setup";
 const AUTHORITATIVE_DIFF_PHASE: &str = "analyze-authoritative-diff";
 const FILE_BUILD_PHASE: &str = "analyze-file-build";
@@ -634,7 +633,7 @@ impl<'file, 'source> FileRevisions<'file, 'source> {
     }
 
     fn revision(&mut self, side: DiffSide) -> Result<&RevisionText> {
-        let path = self.path(side).ok_or_else(|| invalid(ANCHOR_PATH_UNAVAILABLE))?;
+        let path = self.path(side).ok_or_else(|| invalid(copy::ANCHOR_PATH_UNAVAILABLE))?;
         let (reader, label, slot) = match side {
             DiffSide::Old => (self.base_reader, BASE_REVISION_SIDE, &mut self.old_revision),
             DiffSide::New => (self.head_reader, HEAD_REVISION_SIDE, &mut self.new_revision),
@@ -642,7 +641,7 @@ impl<'file, 'source> FileRevisions<'file, 'source> {
         if slot.is_none() {
             *slot = Some(source_text(reader, path, label)?);
         }
-        slot.as_ref().ok_or_else(|| invalid(ANCHOR_REVISION_UNAVAILABLE))
+        slot.as_ref().ok_or_else(|| invalid(copy::ANCHOR_REVISION_UNAVAILABLE))
     }
 }
 
@@ -668,7 +667,8 @@ fn ranges_for_hunk(
             continue;
         }
         numbers.sort_unstable();
-        let anchor_path = revisions.path(side).ok_or_else(|| invalid(ANCHOR_PATH_UNAVAILABLE))?;
+        let anchor_path =
+            revisions.path(side).ok_or_else(|| invalid(copy::ANCHOR_PATH_UNAVAILABLE))?;
         let revision = revisions.revision(side)?;
         let mut start = None;
         let mut end = 0u32;
@@ -1659,7 +1659,7 @@ fn validate_analysis_against_diff(
                                 DiffSide::Old => old_revision.as_ref(),
                                 DiffSide::New => new_revision.as_ref(),
                             }
-                            .ok_or_else(|| invalid(ANCHOR_REVISION_UNAVAILABLE))?;
+                            .ok_or_else(|| invalid(copy::ANCHOR_REVISION_UNAVAILABLE))?;
                             let rebuilt = build_anchor(
                                 &AnchorRequest {
                                     file_path: &anchor.file_path,

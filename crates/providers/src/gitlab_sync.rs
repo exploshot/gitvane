@@ -9,6 +9,7 @@ use shared_types::{
     PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
+use text_sources::copy;
 
 use crate::contract::{
     capability::CapabilityOutcome,
@@ -33,15 +34,6 @@ use crate::wire;
 
 pub const MAX_GITLAB_PAGE: u32 = crate::transport::pagination::MAX_PROVIDER_PAGE_NUMBER;
 
-pub(crate) const REPOSITORY_IDENTITY_CHANGED: &str =
-    "pull request sync repository identity changed";
-const DUPLICATE_PULL_REQUEST: &str =
-    "the pull request sync page contained a duplicate pull request";
-const REPEATED_PAGE: &str = "pagination cursor repeated a fetched page";
-const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
-const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
-const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
-const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
 const LOGIN_FIELD: &str = "username";
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
 pub(crate) const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
@@ -192,7 +184,9 @@ impl GitlabAdapter {
             || checked_pr_number(wire::count(&value, "iid")?)? != number
             || FullDatabaseId::parse(wire::present(&value, "id")?)? != full_database_id
         {
-            return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::REPOSITORY_IDENTITY_CHANGED_PROVIDERS.to_owned(),
+            });
         }
         if wire::commit_oid_field(&value, "sha")? != head_oid {
             return Ok(None);
@@ -485,7 +479,9 @@ fn expected_merge_request_nodes<'a>(
     let data = wire::object(response, "data")?;
     let project = wire::object(data, "project")?;
     if wire::text(project, "fullPath")? != repository.locator().full_path() {
-        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+        return Err(Error::Validation {
+            reason: copy::REPOSITORY_IDENTITY_CHANGED_PROVIDERS.to_owned(),
+        });
     }
     let merge_requests = wire::object(project, "mergeRequests")?;
     if wire::flag(wire::object(merge_requests, "pageInfo")?, "hasNextPage")? {
@@ -543,12 +539,12 @@ fn add_counted(total: i64, counted: u64, field: &str) -> Result<i64> {
 
 fn parse_gitlab_cursor_url(instance: &ProviderInstance, raw: &str) -> Result<Url> {
     if raw.is_empty() || raw.len() > crate::transport::origin::MAX_REQUEST_URL_BYTES {
-        return Err(Error::Validation { reason: INVALID_CURSOR.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_CURSOR.to_owned() });
     }
-    let url =
-        Url::parse(raw).map_err(|_| Error::Validation { reason: INVALID_CURSOR.to_owned() })?;
+    let url = Url::parse(raw)
+        .map_err(|_| Error::Validation { reason: copy::INVALID_CURSOR.to_owned() })?;
     if !instance.origin().contains(&url) {
-        return Err(Error::Validation { reason: CROSS_ORIGIN_NEXT_PAGE.to_owned() });
+        return Err(Error::Validation { reason: copy::CROSS_ORIGIN_NEXT_PAGE.to_owned() });
     }
     Ok(url)
 }
@@ -558,14 +554,14 @@ pub(crate) fn extract_page_number(url: &Url) -> Result<u32> {
         if key == PAGE_PARAMETER {
             let parsed = val
                 .parse::<u32>()
-                .map_err(|_| Error::Validation { reason: INVALID_PAGE_NUMBER.to_owned() })?;
+                .map_err(|_| Error::Validation { reason: copy::INVALID_PAGE_NUMBER.to_owned() })?;
             if parsed == 0 || parsed > MAX_GITLAB_PAGE {
-                return Err(Error::Validation { reason: INVALID_PAGE_NUMBER.to_owned() });
+                return Err(Error::Validation { reason: copy::INVALID_PAGE_NUMBER.to_owned() });
             }
             return Ok(parsed);
         }
     }
-    Err(Error::Validation { reason: MISSING_PAGE_PARAMETER.to_owned() })
+    Err(Error::Validation { reason: copy::MISSING_PAGE_PARAMETER.to_owned() })
 }
 
 fn parse_gitlab_sync_page(
@@ -590,7 +586,7 @@ fn parse_gitlab_sync_page(
         Some(next_url) => {
             let next_page = extract_page_number(&next_url)?;
             if next_page <= current_page {
-                return Err(Error::Validation { reason: REPEATED_PAGE.to_owned() });
+                return Err(Error::Validation { reason: copy::REPEATED_PAGE.to_owned() });
             }
             let next_cursor =
                 PullRequestSyncCursor::next(scope, repository.remote_id(), next_url.as_str())?;
@@ -608,7 +604,9 @@ pub(crate) fn reject_duplicate_items<'a>(
     let mut seen = BTreeSet::new();
     for item in items {
         if !seen.insert(item.full_database_id.as_i64()) {
-            return Err(Error::Validation { reason: DUPLICATE_PULL_REQUEST.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::DUPLICATE_PULL_REQUEST_PROVIDERS.to_owned(),
+            });
         }
     }
     Ok(())
@@ -640,7 +638,10 @@ fn parse_gitlab_record(
     }
     let target_id = RemoteRepositoryId::from_number(wire::count(value, "target_project_id")?);
     if &target_id != repository_id {
-        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() }.into());
+        return Err(Error::Validation {
+            reason: copy::REPOSITORY_IDENTITY_CHANGED_PROVIDERS.to_owned(),
+        }
+        .into());
     }
     let source_id = RemoteRepositoryId::from_number(wire::count(value, "source_project_id")?);
     let number =

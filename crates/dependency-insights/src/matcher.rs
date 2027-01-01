@@ -5,14 +5,13 @@ use shared_types::advisory_severity::outranks;
 use shared_types::dependency_insights::*;
 use shared_types::package_versions::PackageVersion;
 use store::advisory::AdvisoryStore;
+use text_sources::copy;
 
 pub const MAX_MATCH_RANGES: usize = 256;
 pub const MAX_MATCH_TEXT_BYTES: usize = 4_096;
 const NPM_VERSION_PREFIX: char = 'v';
 const OSV_ALL_VERSIONS: &str = "0";
 const OSV_UNBOUNDED_LIMIT: &str = "*";
-const INVALID_INPUT: &str = "invalid or oversized dependency matching input";
-const INVALID_RANGE: &str = "unsupported or invalid advisory version range";
 const MATCH_OPERATION: &str = "dependency matcher";
 const LICENCE_CONJUNCTION: &str = " AND ";
 const LICENCE_GROUP_OPEN: char = '(';
@@ -50,8 +49,9 @@ pub fn match_pair(
     for side in [base, head] {
         let mut rows = Vec::with_capacity(side.len());
         for row in side {
-            let evidence =
-                provenance.get(&row.identity.ecosystem).ok_or_else(|| invalid(INVALID_INPUT))?;
+            let evidence = provenance
+                .get(&row.identity.ecosystem)
+                .ok_or_else(|| invalid(copy::INVALID_INPUT))?;
             let findings = if names_public_package(row)
                 && version_known(row)
                 && evidence.freshness == AdvisoryFreshness::Fresh
@@ -84,8 +84,8 @@ pub fn match_pair(
         matched.push(rows);
     }
     let mut sides = matched.into_iter();
-    let base = sides.next().ok_or_else(|| invalid(INVALID_INPUT))?;
-    let head = sides.next().ok_or_else(|| invalid(INVALID_INPUT))?;
+    let base = sides.next().ok_or_else(|| invalid(copy::INVALID_INPUT))?;
+    let head = sides.next().ok_or_else(|| invalid(copy::INVALID_INPUT))?;
     Ok((base, head))
 }
 
@@ -110,7 +110,7 @@ pub fn match_insight(
     validate_input(input)?;
     validate_provenance_bounds(provenance)?;
     if records.len() > MAX_ADVISORY_FINDINGS {
-        return Err(invalid(INVALID_INPUT));
+        return Err(invalid(copy::INVALID_INPUT));
     }
     let mut output = input.clone();
     output.findings.clear();
@@ -145,7 +145,7 @@ pub fn match_insight(
         return Ok(output);
     }
     validate_provenance(provenance)?;
-    let resolved = input.resolved.as_ref().ok_or_else(|| invalid(INVALID_INPUT))?;
+    let resolved = input.resolved.as_ref().ok_or_else(|| invalid(copy::INVALID_INPUT))?;
     let version =
         parse_version(input.identity.ecosystem, &resolved.version, AdvisoryRangeKind::Semver)?;
     let mut rejected = BTreeSet::new();
@@ -230,7 +230,7 @@ fn record_affects(
     version: &PackageVersion,
 ) -> Result<bool> {
     if record.affected_ranges.is_empty() && record.affected_versions.is_empty() {
-        return Err(invalid(INVALID_RANGE));
+        return Err(invalid(copy::INVALID_RANGE_DEPENDENCY_INSIGHTS));
     }
     for fixed in &record.fixed_versions {
         parse_version(ecosystem, fixed, AdvisoryRangeKind::Semver)?;
@@ -273,7 +273,7 @@ fn range_contains(
 ) -> Result<bool> {
     let parse = |raw: &str| parse_version(ecosystem, raw, range.kind);
     if range.fixed.is_some() && range.last_affected.is_some() {
-        return Err(invalid(INVALID_RANGE));
+        return Err(invalid(copy::INVALID_RANGE_DEPENDENCY_INSIGHTS));
     }
     let introduced =
         if range.introduced == OSV_ALL_VERSIONS { None } else { Some(parse(&range.introduced)?) };
@@ -287,7 +287,7 @@ fn range_contains(
         if fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_gt())
             || last.as_ref().is_some_and(|end| start.cmp_precedence(end).is_gt())
         {
-            return Err(invalid(INVALID_RANGE));
+            return Err(invalid(copy::INVALID_RANGE_DEPENDENCY_INSIGHTS));
         }
         if fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_eq())
             || limit.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
@@ -312,7 +312,7 @@ pub(crate) fn invalid(detail: &str) -> Error {
 
 pub(crate) fn validate_population(rows: &[DependencyInsight]) -> Result<()> {
     if rows.len() > MAX_DEPENDENCY_INSIGHTS {
-        return Err(invalid(INVALID_INPUT));
+        return Err(invalid(copy::INVALID_INPUT));
     }
     for row in rows {
         validate_input(row)?;
@@ -337,7 +337,7 @@ fn validate_input(input: &DependencyInsight) -> Result<()> {
     if input.declared.raw.len() > MAX_MATCH_TEXT_BYTES
         || input.findings.len() > MAX_ADVISORY_FINDINGS
     {
-        return Err(invalid(INVALID_INPUT));
+        return Err(invalid(copy::INVALID_INPUT));
     }
     if let Some(resolved) = &input.resolved {
         text(&resolved.version, MAX_DEPENDENCY_VERSION_BYTES)?;
@@ -359,7 +359,7 @@ fn validate_input(input: &DependencyInsight) -> Result<()> {
             || identifiers.is_empty()
             || identifiers.len() > MAX_ADVISORY_FINDINGS
         {
-            return Err(invalid(INVALID_INPUT));
+            return Err(invalid(copy::INVALID_INPUT));
         }
         for identifier in identifiers {
             text(identifier, MAX_DEPENDENCY_NAME_BYTES)?;
@@ -378,26 +378,26 @@ fn validate_identity(identity: &DependencyIdentity) -> Result<()> {
     }
     text(&identity.manifest_path, MAX_DEPENDENCY_PATH_BYTES)?;
     if identity.workspace_root.len() > MAX_DEPENDENCY_PATH_BYTES {
-        return Err(invalid(INVALID_INPUT));
+        return Err(invalid(copy::INVALID_INPUT));
     }
     Ok(())
 }
 
 pub(crate) fn validate_provenance(provenance: &AdvisoryProvenance) -> Result<()> {
     let digest =
-        provenance.bundle_revision_sha256.as_deref().ok_or_else(|| invalid(INVALID_INPUT))?;
+        provenance.bundle_revision_sha256.as_deref().ok_or_else(|| invalid(copy::INVALID_INPUT))?;
     if digest.len() != ADVISORY_BUNDLE_DIGEST_HEX_LENGTH
         || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         || !provenance.fetched_at_millis.is_some_and(|timestamp| timestamp >= 0)
     {
-        return Err(invalid(INVALID_INPUT));
+        return Err(invalid(copy::INVALID_INPUT));
     }
     Ok(())
 }
 
 fn text(value: &str, maximum: usize) -> Result<()> {
     if value.is_empty() || value.len() > maximum || value.chars().any(char::is_control) {
-        return Err(invalid(INVALID_INPUT));
+        return Err(invalid(copy::INVALID_INPUT));
     }
     Ok(())
 }
@@ -408,7 +408,9 @@ fn parse_version(
     kind: AdvisoryRangeKind,
 ) -> Result<PackageVersion> {
     text(raw, MAX_DEPENDENCY_VERSION_BYTES)?;
-    ecosystem.advisory_version(raw, kind).ok_or_else(|| invalid(INVALID_RANGE))
+    ecosystem
+        .advisory_version(raw, kind)
+        .ok_or_else(|| invalid(copy::INVALID_RANGE_DEPENDENCY_INSIGHTS))
 }
 
 pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
@@ -421,7 +423,7 @@ pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
         || finding.summary.len() > MAX_ADVISORY_SUMMARY_BYTES
         || finding.source_licence.len() > MAX_MATCH_TEXT_BYTES
     {
-        return Err(invalid(INVALID_INPUT));
+        return Err(invalid(copy::INVALID_INPUT));
     }
     for alias in &finding.identifier.aliases {
         text(alias, MAX_DEPENDENCY_VERSION_BYTES)?;
@@ -446,7 +448,7 @@ pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
 
 pub(crate) fn identifier_groups(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryIdentifier>> {
     if findings.len() > MAX_ADVISORY_FINDINGS {
-        return Err(invalid(INVALID_INPUT));
+        return Err(invalid(copy::INVALID_INPUT));
     }
     let mut groups: Vec<BTreeSet<String>> = Vec::new();
     for finding in findings {
@@ -463,14 +465,14 @@ pub(crate) fn identifier_groups(findings: &[AdvisoryFinding]) -> Result<Vec<Advi
             }
         }
         if names.len() > MAX_ADVISORY_ALIASES + 1 {
-            return Err(invalid(INVALID_INPUT));
+            return Err(invalid(copy::INVALID_INPUT));
         }
         groups.push(names);
     }
     let mut identifiers = Vec::new();
     for names in groups {
         let mut names = names.into_iter();
-        let primary = names.next().ok_or_else(|| invalid(INVALID_INPUT))?;
+        let primary = names.next().ok_or_else(|| invalid(copy::INVALID_INPUT))?;
         identifiers.push(AdvisoryIdentifier::canonical(&primary, names));
     }
     identifiers.sort();
@@ -500,7 +502,7 @@ fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFind
             .filter(|finding| identifier.matches(&finding.identifier.primary))
             .collect();
         members.sort_by(|left, right| left.identifier.cmp(&right.identifier));
-        let first = members.first().ok_or_else(|| invalid(INVALID_INPUT))?;
+        let first = members.first().ok_or_else(|| invalid(copy::INVALID_INPUT))?;
         let mut merged = (**first).clone();
         merged.identifier = identifier;
         let mut licences = BTreeSet::from([first.source_licence.clone()]);

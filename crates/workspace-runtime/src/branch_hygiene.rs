@@ -12,6 +12,7 @@ use std::fmt;
 use std::future::Future;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use text_sources::copy;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const MEASURE_OPERATION: &str = "measure_worktree_bytes";
@@ -20,7 +21,6 @@ pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 pub const DEFAULT_FRESH_GRACE: Duration = Duration::from_secs(600);
 pub const MIN_STALE_AFTER_DAYS: u32 = 1;
 pub const MAX_STALE_AFTER_DAYS: u32 = 3_650;
-const INVALID_STALE_THRESHOLD: &str = "stale threshold is outside the supported range";
 const SECONDS_PER_DAY: u64 = 86_400;
 const PREFLIGHT_OPERATION: &str = "branch_cleanup_preflight";
 const CLOCK_OPERATION: &str = "branch_health_clock";
@@ -269,7 +269,7 @@ pub fn classify_with_cache(
 
 pub fn validate_stale_after_days(stale_after_days: u32) -> SharedResult<()> {
     if !(MIN_STALE_AFTER_DAYS..=MAX_STALE_AFTER_DAYS).contains(&stale_after_days) {
-        return Err(Error::Validation { reason: INVALID_STALE_THRESHOLD.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_STALE_THRESHOLD.to_owned() });
     }
     Ok(())
 }

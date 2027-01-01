@@ -14,6 +14,7 @@ use shared_types::{
     FetchOutcome, JobId, PullOutcome, PullStatus, PushOutcome, PushRefspecRequest, RefUpdate,
     RemoteEntry,
 };
+use text_sources::copy;
 
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_request};
 use crate::lore::LoreRepository;
@@ -23,7 +24,6 @@ use crate::transport::{TransportOperation, TransportResult};
 
 const PROGRESS_UNIT_BYTES: u64 = 1024;
 const WAITING_FOLDER_PREFIX: &str = ".gitvane-lore-";
-const ONE_BRANCH: &str = "a Lore repository exchanges only its current branch, as it is";
 
 impl LoreRepository {
     pub(crate) fn remotes(&self) -> Result<Vec<RemoteEntry>, Error> {
@@ -57,7 +57,7 @@ impl LoreRepository {
             TransportOperation::Fetch { .. }
             | TransportOperation::Pull { .. }
             | TransportOperation::PushRefspec { .. } => {
-                return Err(Error::Validation { reason: ONE_BRANCH.to_owned() });
+                return Err(Error::Validation { reason: copy::ONE_BRANCH.to_owned() });
             }
             _ => return Err(self.refusal()),
         };

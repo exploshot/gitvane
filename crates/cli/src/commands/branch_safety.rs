@@ -1,6 +1,7 @@
 use super::git::loss_text;
 use super::revision::resolve_revision;
 use super::transport::{TokenArgs, delete_remote_branch};
+use crate::copy;
 use crate::reply::{EXIT_GIT_NOT_ANCESTOR, EXIT_SUCCESS, Failure, Output, expect_read};
 use crate::target::Target;
 use crate::views;
@@ -12,7 +13,6 @@ use workspace_runtime::reads::ReadOperation;
 const MERGED_COMMAND: &str = "branch.merged";
 const DELETE_COMMAND: &str = "branch.delete";
 const DEFAULT_INTO: &str = "HEAD";
-const UNMERGED: &str = "remote branch is not merged into the target; use --force to delete";
 const MERGED: &str = "merged";
 const NOT_MERGED: &str = "not merged";
 const TRACKING_PREFIX: &str = "refs/remotes/";
@@ -153,7 +153,7 @@ async fn delete_one(
             if !contains(target, oid.clone(), into).await? {
                 return Err(Error::BranchMutationRefused {
                     branch_name: branch.to_owned(),
-                    detail: UNMERGED.to_owned(),
+                    detail: copy::UNMERGED.to_owned(),
                 }
                 .into());
             }

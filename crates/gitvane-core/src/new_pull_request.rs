@@ -10,6 +10,7 @@ use shared_types::provider::{ProviderKind, ProviderPullRequestAction, ProviderRe
 use shared_types::text_safety::is_bidi_control;
 use shared_types::{BranchRef, RefKind};
 use store::SqlStore;
+use text_sources::copy;
 use workspace_runtime::blocking::run_blocking;
 
 use crate::cli_provider::{LinkedAccount, LinkedAccountLookup, find_linked_account};
@@ -29,13 +30,6 @@ const TEXT_OPERATION: &str = "new_pull_request_text";
 const MERGE_BASE_WALK_COMMITS: usize = 1;
 const HEAD_LOOKUP_MAX_PAGES: usize = 20;
 const REMOTE_HEAD: &str = "HEAD";
-const REMOTE_ELSEWHERE: &str = "the remote of this branch is not on the connected server";
-const UNKNOWN_LABEL: &str = "the repository has no such label";
-const DETACHED_BASE: &str = "the chosen base branch is not on the server";
-const UNCONFIRMED_REQUEST: &str = "the server did not confirm reviewers or labels";
-const READ_ONLY_REQUEST: &str = "the account may not set reviewers or labels";
-const UNKNOWN_TARGET: &str = "the chosen repository is neither this one nor its parent";
-const MISSING_HEAD: &str = "the branch to open the pull request from no longer exists";
 
 const GITHUB_TEMPLATES: &[&str] = &[
     ".github/pull_request_template.md",
@@ -171,7 +165,7 @@ impl Server<'_> {
             .find(|remote| {
                 remote.remote_name == name && remote.host.eq_ignore_ascii_case(host.as_str())
             })
-            .ok_or_else(|| invalid(REMOTE_ELSEWHERE))
+            .ok_or_else(|| invalid(copy::REMOTE_ELSEWHERE))
     }
 
     async fn repository_at(&self, full_path: &str) -> Result<(ProviderRepository, Option<String>)> {
@@ -268,7 +262,7 @@ pub async fn offer_pull_request(
     let (repository, default_branch) = choices
         .into_iter()
         .find(|(choice, _)| target.as_ref().is_none_or(|wanted| choice.full_path == *wanted))
-        .ok_or_else(|| invalid(UNKNOWN_TARGET))?;
+        .ok_or_else(|| invalid(copy::UNKNOWN_TARGET))?;
     let labels = match repository.can_write {
         true => {
             let identity = repository_identity(connection.adapter.scope(), &repository)?;
@@ -305,7 +299,7 @@ pub async fn offer_pull_request(
     .await?;
     let base_branch = match base_branch {
         Some(base) => base,
-        None => text.bases.first().cloned().ok_or_else(|| invalid(DETACHED_BASE))?,
+        None => text.bases.first().cloned().ok_or_else(|| invalid(copy::DETACHED_BASE))?,
     };
     Ok(Some(PullRequestOffer {
         repository,
@@ -380,7 +374,7 @@ pub(crate) fn offered_text(
         HeadState::Published => remote_tip.or(local),
         HeadState::Ahead | HeadState::Diverged => local,
     }
-    .ok_or_else(|| invalid(MISSING_HEAD))?;
+    .ok_or_else(|| invalid(copy::MISSING_HEAD))?;
     let bases: Vec<String> = bases_published
         .iter()
         .filter(|(name, _)| head_remote != base_remote || *name != head)
@@ -626,12 +620,12 @@ async fn send_request(
     if let ProviderPullRequestAction::SetLabels { labels } = action {
         let known = adapter.repository_labels(repository).await?;
         if labels.iter().any(|label| !known.contains(label)) {
-            return Err(invalid(UNKNOWN_LABEL));
+            return Err(invalid(copy::UNKNOWN_LABEL));
         }
     }
     let outcome = adapter.pull_request_action(repository, number, head, action).await?;
     if matches!(outcome, WriteOutcome::Uncertain { .. }) {
-        return Err(invalid(UNCONFIRMED_REQUEST));
+        return Err(invalid(copy::UNCONFIRMED_REQUEST));
     }
     Ok(())
 }
@@ -645,7 +639,7 @@ pub async fn request_on_provider(
     let standing = change_standing_on_provider(provider, repository.clone(), number).await?;
     let connection = provider.connection(&repository.connection_id).await?;
     if !connection.can_review() {
-        return Err(invalid(READ_ONLY_REQUEST));
+        return Err(invalid(copy::READ_ONLY_REQUESTS));
     }
     let identity = repository_identity(connection.adapter.scope(), &repository)?;
     send_requests(&connection.adapter, &identity, number, &standing.change.head_oid, requests).await

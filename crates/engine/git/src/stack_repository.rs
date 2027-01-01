@@ -9,6 +9,7 @@ use shared_types::{
     ObservedBranchTip, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNavigationView,
     StackNode, StackProvenance, StackProviderBinding, StackReconciliation,
 };
+use text_sources::copy;
 
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
@@ -36,12 +37,6 @@ const COMMON_TRUNK_BRANCHES: [&str; 4] = ["main", "master", "trunk", "develop"];
 const DEFAULT_BRANCH_CONFIG: &str = "init.defaultBranch";
 const STACK_ID_FIELD_SEPARATOR: [u8; 1] = [0];
 const OPERATION: &str = "stack_repository";
-const WALK_BOUND_REASON: &str = "stack ancestry walk bound is outside the supported range";
-const TRUNK_UNRESOLVED_REASON: &str = "no default branch could be resolved for this repository";
-const NON_UTF8_BRANCH_REASON: &str = "local branch name is not valid UTF-8";
-const NON_CANONICAL_OID_REASON: &str = "commit OID must be a full lowercase hex object id";
-const MIXED_REMOTE_REASON: &str =
-    "provider base links must share one provider and remote repository";
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -126,7 +121,9 @@ impl JoinMergeGate for StackRepository {
 impl StackRepository {
     pub fn open(repo_path: &str, max_walk_commits: usize) -> Result<Self, Error> {
         if !WALK_BOUND_RANGE.contains(&max_walk_commits) {
-            return Err(Error::Validation { reason: WALK_BOUND_REASON.to_string() });
+            return Err(Error::Validation {
+                reason: copy::WALK_BOUND_REASON_GIT_ENGINE.to_string(),
+            });
         }
         Ok(Self {
             repository: open_repository(repo_path)?,
@@ -193,7 +190,7 @@ impl StackRepository {
             DEFAULT_BRANCH_NAMES.iter().filter(|branch| local_tips.contains_key(**branch));
         match (conventional.next(), conventional.next()) {
             (Some(branch), None) => Ok(branch.to_string()),
-            _ => Err(Error::Validation { reason: TRUNK_UNRESOLVED_REASON.to_string() }),
+            _ => Err(Error::Validation { reason: copy::TRUNK_UNRESOLVED_REASON.to_string() }),
         }
     }
 
@@ -342,8 +339,9 @@ impl StackRepository {
         heads: &[(&str, &str)],
     ) -> Result<String, Error> {
         let observed_trunk_tip = live_trunk_tip_oid.to_owned();
-        let observed_trunk_oid = canonical_oid(&observed_trunk_tip, NON_CANONICAL_OID_REASON)?;
-        let preview_trunk_oid = canonical_oid(trunk_tip_oid, NON_CANONICAL_OID_REASON)?;
+        let observed_trunk_oid =
+            canonical_oid(&observed_trunk_tip, copy::NON_CANONICAL_OID_REASON)?;
+        let preview_trunk_oid = canonical_oid(trunk_tip_oid, copy::NON_CANONICAL_OID_REASON)?;
         match self.repository.find_commit(observed_trunk_oid) {
             Ok(_) => {}
             Err(error) if error.code() == ErrorCode::NotFound => {
@@ -387,8 +385,8 @@ impl StackRepository {
     }
 
     pub fn merge_base(&self, one_oid: &str, two_oid: &str) -> Result<Option<String>, Error> {
-        let one = canonical_oid(one_oid, NON_CANONICAL_OID_REASON)?;
-        let two = canonical_oid(two_oid, NON_CANONICAL_OID_REASON)?;
+        let one = canonical_oid(one_oid, copy::NON_CANONICAL_OID_REASON)?;
+        let two = canonical_oid(two_oid, copy::NON_CANONICAL_OID_REASON)?;
         match self.repository.merge_base(one, two) {
             Ok(base) => Ok(Some(base.to_string())),
             Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
@@ -582,7 +580,7 @@ impl StackRepository {
             let same_remote = link.binding.provider == first_link.binding.provider
                 && link.binding.remote_repository_id == first_link.binding.remote_repository_id;
             if !same_remote {
-                return Err(Error::Validation { reason: MIXED_REMOTE_REASON.to_string() });
+                return Err(Error::Validation { reason: copy::MIXED_REMOTE_REASON.to_string() });
             }
             if link.binding.state != ProviderRequestState::Open {
                 continue;
@@ -760,7 +758,9 @@ impl StackRepository {
             let (branch, _) = entry.map_err(|err| git_err(OPERATION, err))?;
             let name = branch
                 .name()
-                .map_err(|_| Error::Validation { reason: NON_UTF8_BRANCH_REASON.to_string() })?
+                .map_err(|_| Error::Validation {
+                    reason: copy::NON_UTF8_BRANCH_REASON.to_string(),
+                })?
                 .to_string();
             let tip = branch.get().peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id();
             tips.insert(name, tip);
@@ -769,12 +769,12 @@ impl StackRepository {
     }
 
     fn existing_commit(&self, oid: &str) -> Result<Oid, Error> {
-        let oid = canonical_oid(oid, NON_CANONICAL_OID_REASON)?;
+        let oid = canonical_oid(oid, copy::NON_CANONICAL_OID_REASON)?;
         Ok(self.repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?.id())
     }
 
     fn stored_commit(&self, oid: &str) -> Result<Option<Oid>, Error> {
-        let oid = canonical_oid(oid, NON_CANONICAL_OID_REASON)?;
+        let oid = canonical_oid(oid, copy::NON_CANONICAL_OID_REASON)?;
         match self.repository.find_commit(oid) {
             Ok(commit) => Ok(Some(commit.id())),
             Err(err) if err.code() == ErrorCode::NotFound => Ok(None),

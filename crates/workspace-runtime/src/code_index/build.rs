@@ -9,6 +9,7 @@ use store::{
     unreadable_code_index,
 };
 use team_docs::{SharedCodeBlob, SharedCodeChunk};
+use text_sources::copy;
 
 use crate::multiplan::now_ms;
 
@@ -24,7 +25,6 @@ const SMALL_SEGMENT_BLOBS: u32 = 128;
 const SMALL_SEGMENT_BYTES: u64 = 1024 * 1024;
 const MAX_SMALL_SEGMENTS: usize = 16;
 const MAX_COUNT_PER_SOURCE_BYTE: usize = 8;
-const COUNT_TOO_LARGE: &str = "code index batch exceeds supported units";
 
 #[derive(Default)]
 pub(super) struct Batch {
@@ -128,7 +128,7 @@ struct Plan {
 }
 
 pub(super) fn count(value: usize) -> Result<u32> {
-    u32::try_from(value).map_err(|_| Error::Validation { reason: COUNT_TOO_LARGE.to_owned() })
+    u32::try_from(value).map_err(|_| Error::Validation { reason: copy::COUNT_TOO_LARGE.to_owned() })
 }
 
 impl CodeIndexService {

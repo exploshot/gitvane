@@ -19,6 +19,7 @@ use shared_types::{
     ReviewFileLineCoverage, ReviewNodeId, ReviewOrderRules, ReviewRepositoryProgress,
     WorkspaceReview,
 };
+use text_sources::copy;
 use workspace_runtime::pull_request_inbox_sweep::PR_INBOX_BUCKETS;
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
@@ -28,28 +29,11 @@ use crate::pull_requests::normalize_pull_request;
 use crate::review_drafts::ConnectedAccountIdentity;
 use crate::stack_convert::stored_provider_kind_to_dto as review_provider_kind;
 
-const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_ACCOUNT_RECORD_TABLE: &str = "provider_account";
 const REVIEW_REPOSITORY_RECORD_TABLE: &str = "provider_repository";
 const REVIEW_PULL_REQUEST_RECORD_TABLE: &str = "pull_request";
-const REVIEW_ACCOUNT_NOT_CACHED: &str = "Review provider account is not present in the local cache";
-const REVIEW_REPOSITORY_NOT_CACHED: &str =
-    "Review provider repository is not present in the local cache";
-const REVIEW_PULL_REQUEST_NOT_CACHED: &str =
-    "Review pull request is not present in the local cache";
-const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
-    "Review repository path does not match the cached provider repository";
-const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
-const REVIEW_NUMBER_MISMATCH: &str = "Fetched pull request number does not match the review";
-const REVIEW_CHANGED_FILE_COUNT_OUT_OF_RANGE: &str =
-    "Review changed file count exceeds storage range";
-const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
-    "Review analysis scope does not match the stored pull request";
-const REVIEW_MARK_PATH_INVALID: &str = "Review mark file path is invalid";
-const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the current analysis";
 const REVIEW_ANALYSIS_RECORD_TABLE: &str = "review_analysis";
 const REVIEW_DIFF_TASK_ENDED: &str = "review file diff task ended";
-const REVIEW_REPOSITORY_UNAVAILABLE: &str = "Review repository is unavailable";
 
 pub fn managed_review_identity(
     adapter: &crate::provider_adapter::Adapter,
@@ -200,7 +184,7 @@ pub async fn resolve_review_file_repository(
         admitted_linked_review_repository(&repository_id, store, &repository_scope).await?
     {
         let present = admission.with_binding(|| {
-            let path = admitted_path(&admission, REVIEW_REPOSITORY_UNAVAILABLE)?;
+            let path = admitted_path(&admission, copy::REVIEW_REPOSITORY_UNAVAILABLE)?;
             engine_git::review_commit_pair_present(path, &scope.base_oid, &scope.head_oid)
         });
         match present {
@@ -222,11 +206,11 @@ pub async fn resolve_review_file_repository(
         .await?
         .into_iter()
         .find(|candidate| candidate.provider_account_id == account_id)
-        .ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+        .ok_or_else(|| invalid(copy::REVIEW_REPOSITORY_UNAVAILABLE))?;
     let connection = provider.review_capture_connection(&registered.connection_id).await?;
     let identity = managed_review_identity(&connection.adapter, &account, repository)?;
-    let number =
-        u64::try_from(pull_request.number).map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
+    let number = u64::try_from(pull_request.number)
+        .map_err(|_| invalid(copy::REVIEW_NUMBER_OUT_OF_RANGE))?;
     let request = managed_review_request(&identity, &scope.base_oid, &scope.head_oid, number)?;
     let root = engine_git::ManagedReviewRoot::open(app_data_dir)?;
     Ok(Some(ReviewFileRepository::Managed { root, request: Box::new(request) }))
@@ -294,7 +278,7 @@ pub async fn get_review_file_diff_for_review(
             checkpoint()?;
             scope.validate_repository_admission(&admission)?;
             admission.with_binding(|| {
-                let path = admitted_path(&admission, REVIEW_REPOSITORY_UNAVAILABLE)?;
+                let path = admitted_path(&admission, copy::REVIEW_REPOSITORY_UNAVAILABLE)?;
                 let diff =
                     project_review_file(path, &projection_scope, &file, checkpoint.as_ref())?;
                 scope.validate_repository_admission(&admission)?;
@@ -310,8 +294,9 @@ pub async fn get_review_file_diff_for_review(
                 false,
                 sandbox_bytes,
                 |path| {
-                    let path =
-                        path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+                    let path = path
+                        .to_str()
+                        .ok_or_else(|| invalid(copy::REVIEW_REPOSITORY_UNAVAILABLE))?;
                     project_review_file(path, &projection_scope, &file, checkpoint.as_ref())
                 },
             )
@@ -356,7 +341,7 @@ fn invalid(reason: impl Into<String>) -> Error {
 fn missing() -> Error {
     Error::RecordNotFound {
         table: REVIEW_ANALYSIS_RECORD_TABLE,
-        detail: REVIEW_TARGET_NOT_CACHED.to_owned(),
+        detail: copy::REVIEW_TARGET_NOT_CACHED.to_owned(),
     }
 }
 
@@ -378,7 +363,7 @@ async fn find_account(
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: REVIEW_ACCOUNT_RECORD_TABLE,
-            detail: REVIEW_ACCOUNT_NOT_CACHED.to_owned(),
+            detail: copy::REVIEW_ACCOUNT_NOT_CACHED.to_owned(),
         })
 }
 
@@ -420,9 +405,10 @@ pub async fn resolve_review_repository_record(
     store: &store::SqlStore,
     provider: &ProviderService,
 ) -> Result<(store::ProviderAccountRecord, store::ProviderRepositoryRecord, i32), Error> {
-    let number = i32::try_from(review.number).map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
+    let number =
+        i32::try_from(review.number).map_err(|_| invalid(copy::REVIEW_NUMBER_OUT_OF_RANGE))?;
     if number <= 0 {
-        return Err(invalid(REVIEW_NUMBER_OUT_OF_RANGE));
+        return Err(invalid(copy::REVIEW_NUMBER_OUT_OF_RANGE));
     }
     let account = review_account(review, store, provider).await?;
     let repository = store
@@ -430,10 +416,10 @@ pub async fn resolve_review_repository_record(
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: REVIEW_REPOSITORY_RECORD_TABLE,
-            detail: REVIEW_REPOSITORY_NOT_CACHED.to_owned(),
+            detail: copy::REVIEW_REPOSITORY_NOT_CACHED.to_owned(),
         })?;
     if !repository.full_path.eq_ignore_ascii_case(&review.full_path) {
-        return Err(invalid(REVIEW_REPOSITORY_PATH_MISMATCH));
+        return Err(invalid(copy::REVIEW_REPOSITORY_PATH_MISMATCH));
     }
     Ok((account, repository, number))
 }
@@ -485,13 +471,13 @@ async fn ensure_review_pull_request(
     );
     let request = connection.adapter.request(&repository_identity, review.number).await?;
     if request.number != review.number {
-        return Err(invalid(REVIEW_NUMBER_MISMATCH));
+        return Err(invalid(copy::REVIEW_NUMBER_MISMATCH));
     }
     let changes_count = request
         .changed_files
         .map(i64::try_from)
         .transpose()
-        .map_err(|_| invalid(REVIEW_CHANGED_FILE_COUNT_OUT_OF_RANGE))?;
+        .map_err(|_| invalid(copy::REVIEW_CHANGED_FILE_COUNT_OUT_OF_RANGE))?;
     let facts = store::PullRequestFacts {
         created_at: None,
         closed_at: None,
@@ -540,7 +526,7 @@ async fn ensure_review_pull_request(
     let id = store.insert_review_pull_request_if_missing(record).await?;
     store.find_pull_request(id).await?.ok_or_else(|| Error::RecordNotFound {
         table: REVIEW_PULL_REQUEST_RECORD_TABLE,
-        detail: REVIEW_PULL_REQUEST_NOT_CACHED.to_owned(),
+        detail: copy::REVIEW_PULL_REQUEST_NOT_CACHED.to_owned(),
     })
 }
 
@@ -703,7 +689,7 @@ fn validate_review_mark_path(path: &str) -> Result<(), Error> {
         || path.contains(|character: char| character.is_control() || character == '\\')
         || path.split('/').any(|segment| matches!(segment, "" | "." | ".."));
     if unsafe_path {
-        return Err(invalid(REVIEW_MARK_PATH_INVALID));
+        return Err(invalid(copy::REVIEW_MARK_PATH_INVALID));
     }
     Ok(())
 }
@@ -716,7 +702,7 @@ pub async fn validate_review_mark_scope(
     provider: &ProviderService,
 ) -> Result<Option<String>, Error> {
     if review_mark_scope(review, store, provider).await? != *scope {
-        return Err(invalid(REVIEW_FILE_REPOSITORY_MISMATCH));
+        return Err(invalid(copy::REVIEW_FILE_REPOSITORY_MISMATCH));
     }
     match node_id {
         Some(ReviewNodeId::File { file_id }) => {
@@ -733,7 +719,7 @@ pub async fn validate_review_mark_scope(
                     tree.sections.into_iter().find(|section| &section.id == section_id)
                 })
                 .map(|section| Some(section.content_anchor))
-                .ok_or_else(|| invalid(REVIEW_MARK_NODE_UNKNOWN))
+                .ok_or_else(|| invalid(copy::REVIEW_MARK_NODE_UNKNOWN))
         }
         None => Ok(None),
     }

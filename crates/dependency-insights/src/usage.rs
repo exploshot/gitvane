@@ -4,6 +4,7 @@ use regex::Regex;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::{MAX_USAGE_TEXT_BYTES, UsageKind};
 use shared_types::dependency_insights::{DependencyIdentity, Ecosystem};
+use text_sources::copy;
 
 const RUST_EXTENSIONS: [&str; 1] = ["rs"];
 const SCRIPT_EXTENSIONS: [&str; 10] =
@@ -16,8 +17,6 @@ const RUST_IMPORT_PREFIXES: [&str; 2] = ["use ", "extern crate"];
 const REEXPORT_PREFIX: &str = "pub use";
 const EXPORT_PREFIX: &str = "export";
 const REQUIRE_CALL: &str = "require(";
-const USAGES_NOT_READ: &str = "usages are not read for this package system";
-const PATTERN_INVALID: &str = "usage pattern does not compile";
 const SCOPE_MARKER: char = '@';
 const PATH_SEPARATOR: char = '/';
 const QUOTES: [char; 2] = ['\'', '"'];
@@ -376,10 +375,10 @@ impl UsageMatcher {
                 format!(r#"^[ \t]*(?:import[ \t]+)?(?:[A-Za-z0-9_.]+[ \t]+)?"{module}(?:/[^"]*)?""#)
             }
             Ecosystem::Maven | Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => {
-                return Err(invalid(USAGES_NOT_READ));
+                return Err(invalid(copy::USAGES_NOT_READ));
             }
         };
-        let compiled = Regex::new(&pattern).map_err(|_| invalid(PATTERN_INVALID))?;
+        let compiled = Regex::new(&pattern).map_err(|_| invalid(copy::PATTERN_INVALID))?;
         Ok(Self { ecosystem: identity.ecosystem, compiled })
     }
 

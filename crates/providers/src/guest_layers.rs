@@ -16,6 +16,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 use store::guest_layer_cache::GuestLayerStaging;
+use text_sources::copy;
 
 const RELEASE_REGISTRY_HOST: &str = "ghcr.io";
 const MAX_RELEASE_REDIRECTS: usize = 3;
@@ -39,7 +40,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const LOCAL_BLOB_DIRECTORY: &str = "blobs/sha256";
 const USER_AGENT: &str = "GitVane/0.1";
-const BLOCKING_WORKER_FAILED: &str = "guest layer blocking worker failed";
 const PROXY_VARIABLES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
 const NO_PROXY_VARIABLES: [&str; 2] = ["NO_PROXY", "no_proxy"];
 const PROXY_SCHEMES: [&str; 4] = ["http", "https", "socks5", "socks5h"];
@@ -632,7 +632,7 @@ async fn complete_partial_off_runtime(
 }
 
 fn worker_failed() -> Error {
-    Error::Validation { reason: BLOCKING_WORKER_FAILED.to_owned() }
+    Error::Validation { reason: copy::BLOCKING_WORKER_FAILED.to_owned() }
 }
 
 fn invalid() -> Error {

@@ -1,9 +1,9 @@
 use super::*;
+use text_sources::copy;
 
 const JSON_CONTENT_TYPE: &str = "application/json";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
-const GITHUB_PERMIT_CLOSED: &str = "provider request concurrency limiter is closed";
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
 const BACKGROUND_RESERVE_ACTIVE: &str =
     "the remaining provider budget is reserved for interactive requests until it resets";
@@ -21,7 +21,6 @@ const READ_POST_COMMIT_FAULT: &str =
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const TRANSPORT_OPERATION: &str = "transport";
 const REFUSED_MARKER: &str = "connection refused";
-const REQUEST_TOO_LARGE: &str = "provider request exceeds its size limit";
 const GITHUB_SSO_HEADER: &str = "x-github-sso";
 const GITHUB_SSO_REQUIRED: &str = "required;";
 const GITHUB_SSO_ADDRESS: &str = "url=";
@@ -264,7 +263,7 @@ impl ApiClient {
             .acquire_owned()
             .await
             .map(Some)
-            .map_err(|_| invalid(GITHUB_PERMIT_CLOSED))
+            .map_err(|_| invalid(copy::GITHUB_PERMIT_CLOSED))
     }
 
     pub(super) fn call(&self, graphql_operation: Option<&'static str>) -> SpendCall {
@@ -665,9 +664,9 @@ pub(super) fn stack_absent(status: StatusCode) -> bool {
 }
 
 pub(super) fn encode_request(payload: &impl serde::Serialize) -> Result<Vec<u8>> {
-    let bytes = serde_json::to_vec(payload).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
+    let bytes = serde_json::to_vec(payload).map_err(|_| invalid(copy::REQUEST_NOT_ENCODABLE))?;
     if bytes.len() > MAX_REQUEST_BYTES {
-        return Err(invalid(REQUEST_TOO_LARGE));
+        return Err(invalid(copy::REQUEST_TOO_LARGE));
     }
     Ok(bytes)
 }

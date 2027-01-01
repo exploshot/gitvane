@@ -27,8 +27,6 @@ const CALL_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const WHOLE_TREE: &str = ".";
 const LITERAL_PATH: &str = ":(literal)";
-const NO_FORCE: &str = "a Lore repository does not stage ignored files";
-const NO_DATES: &str = "a Lore revision takes no date of its own";
 const NO_BACKUP: &str = "GitVane keeps no backup of discarded changes in a Lore repository";
 pub(crate) const UNEXPECTED_ANSWER: &str = "the helper answered something else than asked";
 const PRIVATE_OPERATION: &str = "prepare_lore_helper";
@@ -88,7 +86,7 @@ impl LoreRepository {
             MutationOperation::StageFile { path } => {
                 change(LoreCall::Stage { paths: inside([path]) }).map(MutationResult::StageFile)
             }
-            MutationOperation::StagePathspec { force: true, .. } => Err(invalid(NO_FORCE)),
+            MutationOperation::StagePathspec { force: true, .. } => Err(invalid(copy::NO_FORCE)),
             MutationOperation::StagePathspec { paths, force: false } => {
                 change(LoreCall::Stage { paths: inside(paths.clone()) })?;
                 let outcome = StagePathspecOutcome { paths, warnings: Vec::new() };
@@ -116,7 +114,7 @@ impl LoreRepository {
             MutationOperation::CreateCommit { request } => {
                 let CommitRequest { message, author, author_date, committer_date, .. } = request;
                 if author_date.is_some() || committer_date.is_some() {
-                    return Err(invalid(NO_DATES));
+                    return Err(invalid(copy::NO_DATES));
                 }
                 let call = LoreCall::Commit { message, author: written_author(author) };
                 match self.change(call, data_dir, stop)? {

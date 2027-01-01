@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use text_sources::copy;
 
 use shared_errors::{Error, Result};
 use shared_types::repository_insights::{
@@ -204,7 +205,6 @@ pub const COUPLING_MIN_SUPPORT: u32 = 3;
 pub const COUPLING_MIN_SCORE: f64 = 0.6;
 pub const COUPLING_SELECTION_LIMIT: usize = 512;
 pub const COUPLING_PATH_BYTES: usize = 4096;
-const INVALID_REPOSITORY_IDENTITY: &str = "repository identity is not valid UTF-8";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -277,7 +277,7 @@ pub fn coupling_sample_at_head(
             Some(path) => path.to_owned(),
             None => {
                 return Err(shared_errors::Error::Validation {
-                    reason: INVALID_REPOSITORY_IDENTITY.to_owned(),
+                    reason: copy::INVALID_REPOSITORY_IDENTITY_WORKSPACE_RUNTIME.to_owned(),
                 });
             }
         },

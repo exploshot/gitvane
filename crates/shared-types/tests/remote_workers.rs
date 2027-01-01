@@ -3,6 +3,7 @@ use shared_errors::Error;
 use shared_types::remote_leases::RemoteLeaseId;
 use shared_types::remote_protocol::*;
 use shared_types::remote_workers::*;
+use text_sources::copy;
 
 const LEASE: &str = "0123456789abcdef0123456789abcdef";
 const PROFILE: &str = "claude-review";
@@ -229,7 +230,7 @@ fn frame_size_is_refused_before_parsing_and_the_worst_case_fits_the_bound() {
     assert!(serde_json::from_slice::<WorkerOutputFrame>(&padded).is_ok());
     assert_eq!(
         reason(WorkerOutputFrame::decode(&padded).unwrap_err()),
-        INVALID_WORKER_OUTPUT.to_owned()
+        copy::INVALID_WORKER_OUTPUT.to_owned()
     );
 
     let widest_session = RemoteSessionId::try_from("s".repeat(128)).unwrap();
@@ -257,7 +258,7 @@ fn frame_size_is_refused_before_parsing_and_the_worst_case_fits_the_bound() {
 fn output_requires_a_registered_lease_under_its_authorized_grant() {
     let mut order = output_order();
     let unregistered = order.accept(&frame(lease(1), 1, chunk("x"))).unwrap_err();
-    assert_eq!(reason(unregistered), WORKER_OUTPUT_UNREGISTERED_LEASE);
+    assert_eq!(reason(unregistered), copy::WORKER_OUTPUT_UNREGISTERED_LEASE);
     assert_eq!(register(&mut order, 1, grant()).unwrap(), lease(1));
     assert_eq!(register(&mut order, 2, other_grant()).unwrap(), lease(2));
 
@@ -278,7 +279,10 @@ fn output_requires_a_registered_lease_under_its_authorized_grant() {
         chunk("x"),
     );
     for foreign in [foreign_session, foreign_incarnation] {
-        assert_eq!(reason(order.accept(&foreign).unwrap_err()), WORKER_OUTPUT_FOREIGN_SESSION);
+        assert_eq!(
+            reason(order.accept(&foreign).unwrap_err()),
+            copy::WORKER_OUTPUT_FOREIGN_SESSION
+        );
     }
 
     let unknown_grant = RemoteGrantId::try_from("grant-fixture-unknown".to_owned()).unwrap();
@@ -287,18 +291,18 @@ fn output_requires_a_registered_lease_under_its_authorized_grant() {
     assert_eq!(claimed.len(), 3);
     for (claimed_grant, claimed_lease) in claimed {
         let forged = granted_frame(claimed_grant, claimed_lease, 1, chunk("x"));
-        assert_eq!(reason(order.accept(&forged).unwrap_err()), WORKER_OUTPUT_FOREIGN_GRANT);
+        assert_eq!(reason(order.accept(&forged).unwrap_err()), copy::WORKER_OUTPUT_FOREIGN_GRANT);
     }
     let stray = granted_frame(unknown_grant, lease(3), 1, chunk("x"));
-    assert_eq!(reason(order.accept(&stray).unwrap_err()), WORKER_OUTPUT_UNREGISTERED_LEASE);
+    assert_eq!(reason(order.accept(&stray).unwrap_err()), copy::WORKER_OUTPUT_UNREGISTERED_LEASE);
 
     order.accept(&frame(lease(1), 1, chunk("x"))).unwrap();
     order.accept(&granted_frame(other_grant(), lease(2), 1, chunk("x"))).unwrap();
     let switched = granted_frame(other_grant(), lease(1), 2, chunk("x"));
-    assert_eq!(reason(order.accept(&switched).unwrap_err()), WORKER_OUTPUT_FOREIGN_GRANT);
+    assert_eq!(reason(order.accept(&switched).unwrap_err()), copy::WORKER_OUTPUT_FOREIGN_GRANT);
     for sequence in [1, 3] {
         let refused = order.accept(&frame(lease(1), sequence, chunk("x"))).unwrap_err();
-        assert_eq!(reason(refused), WORKER_OUTPUT_OUT_OF_ORDER);
+        assert_eq!(reason(refused), copy::WORKER_OUTPUT_OUT_OF_ORDER);
     }
     let truncated =
         WorkerOutputUpdate::Truncated { dropped_bytes: WorkerDroppedBytes::new(1).unwrap() };
@@ -306,7 +310,7 @@ fn output_requires_a_registered_lease_under_its_authorized_grant() {
     order.accept(&frame(lease(1), 3, finished(WorkerOutcome::Fenced {}))).unwrap();
     for sequence in [4, 1] {
         let replay = order.accept(&frame(lease(1), sequence, chunk("x"))).unwrap_err();
-        assert_eq!(reason(replay), WORKER_OUTPUT_UNREGISTERED_LEASE);
+        assert_eq!(reason(replay), copy::WORKER_OUTPUT_UNREGISTERED_LEASE);
     }
 }
 
@@ -335,7 +339,7 @@ fn registration_requires_the_exact_launch_acknowledgement_and_no_live_duplicate(
     assert_eq!(refused.len(), 6);
     for acknowledgement in &refused {
         let refusal = order.register(&request, acknowledgement).unwrap_err();
-        assert_eq!(reason(refusal), WORKER_LAUNCH_NOT_ACKNOWLEDGED);
+        assert_eq!(reason(refusal), copy::WORKER_LAUNCH_NOT_ACKNOWLEDGED);
     }
     let mut wrong_method = request.clone();
     wrong_method.method = RpcMethod::RepositoryLeaseControl;
@@ -343,12 +347,12 @@ fn registration_requires_the_exact_launch_acknowledgement_and_no_live_duplicate(
     listing.params = WorkerControlOperation::ListProfiles {};
     for mismatched in [&wrong_method, &listing] {
         let refusal = order.register(mismatched, &valid).unwrap_err();
-        assert_eq!(reason(refusal), WORKER_LAUNCH_NOT_ACKNOWLEDGED);
+        assert_eq!(reason(refusal), copy::WORKER_LAUNCH_NOT_ACKNOWLEDGED);
     }
     let mut foreign = request.clone();
     foreign.session_id = RemoteSessionId::try_from("session-fixture-two".to_owned()).unwrap();
     let refusal = order.register(&foreign, &acknowledge(&foreign, lease(1))).unwrap_err();
-    assert_eq!(reason(refusal), WORKER_OUTPUT_FOREIGN_SESSION);
+    assert_eq!(reason(refusal), copy::WORKER_OUTPUT_FOREIGN_SESSION);
 
     assert_eq!(order.register(&request, &valid).unwrap(), lease(1));
     let second = launch_request(2, other_grant());
@@ -356,8 +360,8 @@ fn registration_requires_the_exact_launch_acknowledgement_and_no_live_duplicate(
     assert_eq!(duplicates.len(), 2);
     for (duplicate_request, duplicate) in &duplicates {
         let refusal = order.register(duplicate_request, duplicate).unwrap_err();
-        assert_eq!(reason(refusal), WORKER_LEASE_ALREADY_REGISTERED);
+        assert_eq!(reason(refusal), copy::WORKER_LEASE_ALREADY_REGISTERED);
     }
     let claimed = granted_frame(other_grant(), lease(1), 1, chunk("x"));
-    assert_eq!(reason(order.accept(&claimed).unwrap_err()), WORKER_OUTPUT_FOREIGN_GRANT);
+    assert_eq!(reason(order.accept(&claimed).unwrap_err()), copy::WORKER_OUTPUT_FOREIGN_GRANT);
 }

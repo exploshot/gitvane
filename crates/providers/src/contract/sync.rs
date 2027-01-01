@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
+use text_sources::copy;
 
 use crate::contract::{
     cursor_history::advance_cursor_history,
@@ -25,18 +26,8 @@ pub const MAX_REVIEWER_LOGIN_BYTES: usize = 256;
 const MAX_FULL_DATABASE_ID_DIGITS: usize = 19;
 const TITLE_CONTROL_REPLACEMENT: char = ' ';
 
-const INVALID_FULL_DATABASE_ID: &str = "pull request fullDatabaseId is invalid";
-const INVALID_PR_NUMBER: &str = "pull request number is invalid";
-const INVALID_LABEL: &str = "pull request label is invalid";
-const INVALID_LABELS: &str = "pull request labels are invalid";
-const INVALID_REVIEWER: &str = "pull request reviewer is invalid";
-const INVALID_REVIEWERS: &str = "pull request reviewers are invalid";
-const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
 const REPEATED_CURSOR: &str = "pagination cursor repeated the provider page";
 const CURSOR_HISTORY_LIMIT: &str = "pagination cursor history exceeded its page bound";
-const CURSOR_SCOPE_MISMATCH: &str = "pull request sync cursor does not match the current account";
-const CURSOR_REPOSITORY_MISMATCH: &str =
-    "pull request sync cursor does not match the current repository";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FullDatabaseId(i64);
@@ -45,13 +36,13 @@ impl FullDatabaseId {
     pub fn parse(value: &Value) -> Result<Self> {
         let parsed = match value {
             Value::Number(number) => {
-                number.as_i64().ok_or_else(|| invalid(INVALID_FULL_DATABASE_ID))?
+                number.as_i64().ok_or_else(|| invalid(copy::INVALID_FULL_DATABASE_ID))?
             }
             Value::String(raw) => return Self::parse_decimal(raw),
-            _ => return Err(invalid(INVALID_FULL_DATABASE_ID)),
+            _ => return Err(invalid(copy::INVALID_FULL_DATABASE_ID)),
         };
         if parsed <= 0 {
-            return Err(invalid(INVALID_FULL_DATABASE_ID));
+            return Err(invalid(copy::INVALID_FULL_DATABASE_ID));
         }
         Ok(Self(parsed))
     }
@@ -61,11 +52,11 @@ impl FullDatabaseId {
             && raw.len() <= MAX_FULL_DATABASE_ID_DIGITS
             && raw.bytes().all(|byte| byte.is_ascii_digit());
         if !acceptable {
-            return Err(invalid(INVALID_FULL_DATABASE_ID));
+            return Err(invalid(copy::INVALID_FULL_DATABASE_ID));
         }
-        let parsed = raw.parse::<i64>().map_err(|_| invalid(INVALID_FULL_DATABASE_ID))?;
+        let parsed = raw.parse::<i64>().map_err(|_| invalid(copy::INVALID_FULL_DATABASE_ID))?;
         if parsed.to_string() != raw || parsed <= 0 {
-            return Err(invalid(INVALID_FULL_DATABASE_ID));
+            return Err(invalid(copy::INVALID_FULL_DATABASE_ID));
         }
         Ok(Self(parsed))
     }
@@ -144,7 +135,7 @@ impl PullRequestReviewer {
             && !raw_login.contains(':')
             && !raw_login.contains("..");
         if !acceptable {
-            return Err(invalid(INVALID_REVIEWER));
+            return Err(invalid(copy::INVALID_REVIEWER));
         }
         Ok(Self { kind, login: raw_login.to_owned(), state })
     }
@@ -156,7 +147,7 @@ pub struct PullRequestLabel(String);
 impl PullRequestLabel {
     pub fn new(raw: &str) -> Result<Self> {
         if raw.is_empty() || raw.len() > MAX_LABEL_BYTES || raw.chars().any(char::is_control) {
-            return Err(invalid(INVALID_LABEL));
+            return Err(invalid(copy::INVALID_LABEL));
         }
         Ok(Self(raw.to_owned()))
     }
@@ -168,7 +159,7 @@ impl PullRequestLabel {
 
 pub fn checked_pr_number(raw: u64) -> Result<u32> {
     if raw == 0 || raw > i32::MAX as u64 {
-        return Err(invalid(INVALID_PR_NUMBER));
+        return Err(invalid(copy::INVALID_PR_NUMBER));
     }
     Ok(raw as u32)
 }
@@ -268,17 +259,17 @@ pub fn split_parsed(
 
 pub fn checked_labels(labels: Vec<PullRequestLabel>) -> Result<Vec<PullRequestLabel>> {
     if labels.len() > MAX_SYNC_LABELS {
-        return Err(invalid(INVALID_LABELS));
+        return Err(invalid(copy::INVALID_LABELS));
     }
     let label_strs: Vec<&str> = labels.iter().map(|label| label.as_str()).collect();
-    let encoded = serde_json::to_string(&label_strs).map_err(|_| invalid(INVALID_LABELS))?;
+    let encoded = serde_json::to_string(&label_strs).map_err(|_| invalid(copy::INVALID_LABELS))?;
     if encoded.len() > MAX_LABELS_SERIALIZED_BYTES {
-        return Err(invalid(INVALID_LABELS));
+        return Err(invalid(copy::INVALID_LABELS));
     }
     let mut seen = BTreeSet::new();
     for label in &labels {
         if !seen.insert(label.as_str()) {
-            return Err(invalid(INVALID_LABELS));
+            return Err(invalid(copy::INVALID_LABELS));
         }
     }
     Ok(labels)
@@ -286,12 +277,12 @@ pub fn checked_labels(labels: Vec<PullRequestLabel>) -> Result<Vec<PullRequestLa
 
 pub fn checked_reviewers(reviewers: Vec<PullRequestReviewer>) -> Result<Vec<PullRequestReviewer>> {
     if reviewers.len() > MAX_SYNC_REVIEWERS {
-        return Err(invalid(INVALID_REVIEWERS));
+        return Err(invalid(copy::INVALID_REVIEWERS));
     }
     let mut seen = BTreeSet::new();
     for reviewer in &reviewers {
         if !seen.insert((reviewer.kind, reviewer.login.as_str())) {
-            return Err(invalid(INVALID_REVIEWERS));
+            return Err(invalid(copy::INVALID_REVIEWERS));
         }
     }
     Ok(reviewers)
@@ -441,7 +432,7 @@ impl PullRequestSyncCursor {
             && end_cursor.is_ascii()
             && !end_cursor.chars().any(char::is_control);
         if !acceptable {
-            return Err(invalid(INVALID_CURSOR));
+            return Err(invalid(copy::INVALID_CURSOR));
         }
         Ok(Self::Next(PullRequestSyncToken {
             scope: scope.clone(),
@@ -460,7 +451,7 @@ impl PullRequestSyncCursor {
         let mut next = Self::next(scope, repository_id, end_cursor)?;
         let next_token = match &mut next {
             Self::Next(token) => token,
-            Self::First { .. } => return Err(invalid(INVALID_CURSOR)),
+            Self::First { .. } => return Err(invalid(copy::INVALID_CURSOR)),
         };
         next_token.seen_cursors = match self {
             Self::First { .. } => next_token.seen_cursors.clone(),
@@ -493,10 +484,10 @@ impl PullRequestSyncCursor {
             Self::Next(token) => (&token.scope, &token.repository_id),
         };
         if bound_scope != scope {
-            return Err(invalid(CURSOR_SCOPE_MISMATCH));
+            return Err(invalid(copy::CURSOR_SCOPE_MISMATCH));
         }
         if bound_repository_id != repository_id {
-            return Err(invalid(CURSOR_REPOSITORY_MISMATCH));
+            return Err(invalid(copy::CURSOR_REPOSITORY_MISMATCH));
         }
         Ok(())
     }

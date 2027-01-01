@@ -4,6 +4,7 @@ use reqwest::header::HeaderMap;
 use serde_json::Value;
 use shared_errors::Result;
 use shared_types::{PrInboxBucket, pull_request_inbox::ConditionalValidatorRecord};
+use text_sources::copy;
 
 use crate::contract::inbox::InboxSignal;
 use crate::gitlab::{GITLAB_QUERY_STATE_ALL, GitlabAdapter};
@@ -22,8 +23,6 @@ const TOTAL_HEADER: &str = "x-total";
 const EMPTY_PAGE_MARKER: &str = "none";
 const ID_FIELD: &str = "id";
 const UPDATED_AT_FIELD: &str = "updated_at";
-const MALFORMED_MERGE_REQUESTS: &str = "the provider merge request response is not a bounded list";
-const MALFORMED_TOTAL: &str = "the provider merge request total header is malformed";
 
 enum ProbeSignal {
     Changed(Option<Duration>, Option<ValidatorCapture>),
@@ -97,14 +96,14 @@ impl GitlabAdapter {
 }
 
 fn merge_request_fingerprint(value: &Value, headers: &HeaderMap) -> Result<Option<String>> {
-    let items = value.as_array().ok_or_else(|| invalid(MALFORMED_MERGE_REQUESTS))?;
+    let items = value.as_array().ok_or_else(|| invalid(copy::MALFORMED_MERGE_REQUESTS))?;
     if items.len() > SIGNAL_PAGE_LIMIT {
-        return Err(invalid(MALFORMED_MERGE_REQUESTS));
+        return Err(invalid(copy::MALFORMED_MERGE_REQUESTS));
     }
     let total = match read_numeric_header(headers, TOTAL_HEADER) {
         HeaderReading::Value(total) => total,
         HeaderReading::Absent => return Ok(None),
-        HeaderReading::Malformed => return Err(invalid(MALFORMED_TOTAL)),
+        HeaderReading::Malformed => return Err(invalid(copy::MALFORMED_TOTAL)),
     };
     let Some(latest) = items.first() else {
         return Ok(Some(format!("{total}:{EMPTY_PAGE_MARKER}")));

@@ -62,7 +62,6 @@ use ssh_session::SshSession;
 pub(crate) use ssh_session::{SshContext, run_over_ssh};
 
 const REF_SEPARATOR: char = '/';
-const NON_UTF8_REPOSITORY_PATH: &str = "the repository path is not valid UTF-8";
 const UNSHALLOW_DEPTH: i32 = i32::MAX;
 const UNSHALLOW_CANCELLED: &str = "the fetch of the full history was cancelled";
 const HTTP_PREFIX: &str = "http://";
@@ -94,10 +93,6 @@ const NON_FAST_FORWARD_STATUS: &str = "non-fast-forward";
 const FETCH_FIRST_STATUS: &str = "fetch first";
 const MAX_REMOTE_NAME_LENGTH: usize = 255;
 const MAX_BRANCH_NAME_LENGTH: usize = 255;
-const INVALID_REMOTE_BRANCH_OID: &str = "expected remote oid is not a full hexadecimal object id";
-const REJECTED_PUSH_BRANCH_REQUIRED: &str = "only a rejected push to a branch can be compared";
-const INVALID_PUSH_SOURCE: &str = "push source must resolve to a local commit";
-const INVALID_EFFECTIVE_REMOTE_URL: &str = "effective remote URL is invalid";
 const DELETE_NEGOTIATION_REFUSED: &str = "remote branch deletion negotiation refused";
 
 const OP_REMOTES: &str = "remotes";
@@ -121,18 +116,8 @@ const OP_FIND_REVIEW_COMMIT: &str = "find_review_commit";
 const FULL_REF_PREFIX: &str = "refs/";
 const REVIEW_REFSPEC_WILDCARD: char = '*';
 const REVIEW_REFSPEC_SEPARATOR: char = ':';
-const EMPTY_REVIEW_COMMIT_SET: &str = "review commit set is empty";
-const MALFORMED_REVIEW_COMMIT_OID: &str = "review commit oid is not a full hexadecimal object id";
-const MALFORMED_REVIEW_SOURCE_REF: &str =
-    "review source ref is not a single fully qualified reference";
 
-const INVALID_REMOTE_NAME: &str = "remote name is not a well-formed git remote name";
-const INVALID_BRANCH_NAME: &str = "branch name is not a well-formed git branch name";
-const INVALID_PUSH_TAG_NAME: &str = "tag name is not a well-formed git tag name";
-const INVALID_PUSH_DESTINATION_REF: &str =
-    "push destination is not a well-formed full git reference";
 const MAX_PUSH_DESTINATION_REF_LENGTH: usize = 1024;
-const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
 const FETCH_HEAD_FILE: &str = "FETCH_HEAD";
 const CORE_SSH_COMMAND_KEY: &str = "core.sshcommand";
 const CORE_ASKPASS_KEY: &str = "core.askpass";
@@ -149,11 +134,6 @@ const REFSPEC_DESTINATION_SEPARATOR: char = ':';
 const REFSPEC_FORCE_PREFIX: char = '+';
 const REFSPEC_NEGATIVE_PREFIX: char = '^';
 const REFSPEC_WILDCARD: char = '*';
-const ADVERTISED_REF_NAME_INVALID: &str = "remote advertised a reference name that is not UTF-8";
-const NON_UTF8_REMOTE_NAME: &str = "remote name is not UTF-8";
-const NON_UTF8_REMOTE_URL: &str = "remote URL is not UTF-8";
-const BRANCH_WITHOUT_TARGET: &str = "local branch does not resolve to a commit";
-const PUSH_REF_WITHOUT_TARGET: &str = "local push reference does not resolve to an object";
 const LOCAL_TAG_REF_PREFIX: &str = "refs/tags/";
 const TAG_OPT_SUFFIX: &str = ".tagOpt";
 const PRUNE_CONFIG_SUFFIX: &str = ".prune";
@@ -161,14 +141,9 @@ const FETCH_PRUNE_CONFIG: &str = "fetch.prune";
 const FETCH_CONFIG_SUFFIX: &str = ".fetch";
 const TAG_OPT_ALL: &str = "--tags";
 const TAG_OPT_NONE: &str = "--no-tags";
-const INVALID_TAG_OPT: &str = "remote tagOpt must be --tags or --no-tags";
-const AMBIGUOUS_PUSH_SOURCE: &str = "push source names both a local branch and a tag";
-const AMBIGUOUS_PUSH_DESTINATION: &str = "push destination names both a remote branch and a tag";
 const PUSH_TAG_ALREADY_EXISTS: &str = "already exists";
 const PUSH_TAG_WITHOUT_ANNOTATION: &str = "already exists as the bare commit without the tag \
     message and signature; only a push that expects that commit replaces it";
-const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
-    "a filesystem remote must not be handed network credentials";
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
 const CREDENTIAL_CALLBACK_FAILED: &str = "remote authentication required";
 pub const REMOTE_SHOW_CREDENTIALS_REQUIRED: &str = copy::CREDENTIALS_REQUIRED;
@@ -819,7 +794,9 @@ pub fn show_remote(
             let branch = key
                 .strip_prefix(BRANCH_CONFIG_PREFIX)
                 .and_then(|key| key.strip_suffix(BRANCH_REBASE_SUFFIX))
-                .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() })?;
+                .ok_or_else(|| Error::Validation {
+                    reason: copy::INVALID_BRANCH_NAME_GIT_ENGINE.to_owned(),
+                })?;
             stderr.push_str(&copy::unhandled_rebase(branch, value));
         }
     }
@@ -944,7 +921,7 @@ fn format_remote_show(
     if let Some(head) = advertised.iter().find(|head| head.name_bytes() == Some(HEAD_REF_BYTES)) {
         let target =
             head.symref_target_bytes().map(std::str::from_utf8).transpose().map_err(|_| {
-                Error::Validation { reason: ADVERTISED_REF_NAME_INVALID.to_owned() }
+                Error::Validation { reason: copy::ADVERTISED_REF_NAME_INVALID.to_owned() }
             })?;
         for (name, oid) in &heads {
             if name.starts_with(LOCAL_BRANCH_REF_PREFIX)
@@ -984,7 +961,7 @@ fn format_remote_show(
                 let source = spec.rtransform(reference_name).map_err(fault)?;
                 let source = source.as_str().map_err(fault)?;
                 if !heads.contains_key(source) {
-                    branches.insert(short(reference_name).to_owned(), STALE.to_owned());
+                    branches.insert(short(reference_name).to_owned(), copy::STALE.to_owned());
                 }
             }
         }
@@ -1001,7 +978,9 @@ fn format_remote_show(
         let branch = key
             .strip_prefix(BRANCH_CONFIG_PREFIX)
             .and_then(|key| key.strip_suffix(BRANCH_REMOTE_SUFFIX))
-            .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() })?;
+            .ok_or_else(|| Error::Validation {
+                reason: copy::INVALID_BRANCH_NAME_GIT_ENGINE.to_owned(),
+            })?;
         match config.get_string(&format!("{BRANCH_CONFIG_PREFIX}{branch}{BRANCH_MERGE_SUFFIX}")) {
             Ok(merge) => {
                 let rebase = format!("{BRANCH_CONFIG_PREFIX}{branch}{BRANCH_REBASE_SUFFIX}");
@@ -1146,7 +1125,9 @@ impl<'a> RemoteSession<'a> {
         let mut session = Self::classifier(url, source, context.repo.map(remote_base))?;
         session.ssh = match &session.endpoint {
             RemoteEndpoint::Anonymous if intent == RemoteIntent::Push => {
-                return Err(Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() });
+                return Err(Error::Validation {
+                    reason: copy::INVALID_EFFECTIVE_REMOTE_URL.to_owned(),
+                });
             }
             RemoteEndpoint::Network(identity) if identity.scheme() == RemoteScheme::Ssh => {
                 Some(SshSession::open(url, source, intent, context)?)
@@ -1163,13 +1144,15 @@ impl<'a> RemoteSession<'a> {
     ) -> Result<Self, Error> {
         let endpoint = if url.starts_with(HTTP_PREFIX) || url.starts_with(GIT_PREFIX) {
             let parsed = url::Url::parse(url).map_err(|_| Error::Validation {
-                reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned(),
+                reason: copy::INVALID_EFFECTIVE_REMOTE_URL.to_owned(),
             })?;
             if !parsed.username().is_empty()
                 || parsed.password().is_some()
                 || url.chars().any(char::is_control)
             {
-                return Err(Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() });
+                return Err(Error::Validation {
+                    reason: copy::INVALID_EFFECTIVE_REMOTE_URL.to_owned(),
+                });
             }
             RemoteEndpoint::Anonymous
         } else {
@@ -1256,7 +1239,7 @@ impl<'a> RemoteSession<'a> {
             }
             let requested = (|| {
                 let identity = self.identity().ok_or_else(|| Error::Validation {
-                    reason: LOCAL_REMOTE_WITHOUT_CREDENTIALS.to_owned(),
+                    reason: copy::LOCAL_REMOTE_WITHOUT_CREDENTIALS.to_owned(),
                 })?;
                 self.attempts.record(identity.host(), username_from_url.map(str::to_owned))?;
                 let request =
@@ -1346,13 +1329,13 @@ fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
         let entry = entry.map_err(|error| git_err(OP_REMOTES, error))?;
         let name = entry
             .name()
-            .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_NAME.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::NON_UTF8_REMOTE.to_owned() })?;
         if let Some(remote_name) = name.strip_prefix(REMOTE_CONFIG_PREFIX).and_then(|name| {
             name.strip_suffix(REMOTE_CONFIG_URL_SUFFIX)
                 .or_else(|| name.strip_suffix(REMOTE_CONFIG_PUSH_URL_SUFFIX))
         }) {
             if !Remote::is_valid_name(remote_name) {
-                return Err(Error::Validation { reason: INVALID_REMOTE_NAME.to_owned() });
+                return Err(Error::Validation { reason: copy::INVALID_REMOTE_NAME.to_owned() });
             }
             names.insert(remote_name.to_owned());
         }
@@ -1361,7 +1344,9 @@ fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
             .and_then(|name| name.strip_suffix(URL_CONFIG_INSTEAD_OF_SUFFIX))
         {
             if !entry.has_value() {
-                return Err(Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() });
+                return Err(Error::Validation {
+                    reason: copy::INVALID_EFFECTIVE_REMOTE_URL.to_owned(),
+                });
             }
             let prefix = entry.value().map_err(|error| git_err(OP_REMOTES, error))?;
             rewrites.push((base.to_owned(), prefix.to_owned()));
@@ -1412,7 +1397,7 @@ pub fn list_remote_push_urls(repo_path: &str) -> Result<Vec<RemotePushUrl>, Erro
     let mut entries = Vec::with_capacity(names.len());
     for name in names.iter() {
         let name =
-            name.map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_NAME.to_string() })?;
+            name.map_err(|_| Error::Validation { reason: copy::NON_UTF8_REMOTE.to_string() })?;
         let remote = repo.find_remote(name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
         entries.push(RemotePushUrl {
             name: name.to_string(),
@@ -1490,7 +1475,7 @@ pub(crate) fn promised_fetch_url(
 ) -> Result<String, Error> {
     let directory = remote_base(repo)
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NOT_UTF8_GIT_ENGINE.to_owned() })?;
     let remote_name = validated_remote_name(remote_name)?;
     effective_remote_url(repo, directory, &remote_name, environment, RemoteIntent::Fetch)
 }
@@ -1515,7 +1500,7 @@ pub(crate) fn fetch_promised_objects(
         Some(remote) if fetch_url(&remote)? == url => remote,
         _ => quarantine
             .remote_anonymous_effective(&url)
-            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?,
+            .map_err(|_| Error::RemoteTransport { reason: copy::INVALID_EFFECTIVE_REMOTE_URL })?,
     };
     remote.set_omit_blobs(true).map_err(|error| git_err(OP_FETCH, error))?;
     let context = SshContext {
@@ -1584,15 +1569,18 @@ fn validated_review_commit_oids(
     commit_oids: &[String],
 ) -> Result<Vec<Oid>, Error> {
     if commit_oids.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_REVIEW_COMMIT_SET.to_string() });
+        return Err(Error::Validation { reason: copy::EMPTY_REVIEW_COMMIT_SET.to_string() });
     }
     let mut parsed = Vec::with_capacity(commit_oids.len());
     for candidate in commit_oids {
         if !crate::validation::is_full_oid_hex(candidate) {
-            return Err(Error::Validation { reason: MALFORMED_REVIEW_COMMIT_OID.to_string() });
+            return Err(Error::Validation {
+                reason: copy::MALFORMED_REVIEW_COMMIT_OID.to_string(),
+            });
         }
-        let oid = crate::validation::parse_repository_oid(repo, candidate)
-            .map_err(|_| Error::Validation { reason: MALFORMED_REVIEW_COMMIT_OID.to_string() })?;
+        let oid = crate::validation::parse_repository_oid(repo, candidate).map_err(|_| {
+            Error::Validation { reason: copy::MALFORMED_REVIEW_COMMIT_OID.to_string() }
+        })?;
         parsed.push(oid);
     }
     Ok(parsed)
@@ -1604,7 +1592,7 @@ fn validated_review_source_ref(source_ref: &str) -> Result<String, Error> {
         || source_ref.contains(REVIEW_REFSPEC_SEPARATOR)
         || !git2::Reference::is_valid_name(source_ref)
     {
-        return Err(Error::Validation { reason: MALFORMED_REVIEW_SOURCE_REF.to_string() });
+        return Err(Error::Validation { reason: copy::MALFORMED_REVIEW_SOURCE_REF.to_string() });
     }
     Ok(source_ref.to_string())
 }
@@ -1955,7 +1943,7 @@ fn fetch_remote_inner(
         }
         _ => repo
             .remote_anonymous_effective(&effective_url)
-            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?,
+            .map_err(|_| Error::RemoteTransport { reason: copy::INVALID_EFFECTIVE_REMOTE_URL })?,
     };
     let context = SshContext {
         repo: Some(&repo),
@@ -2132,11 +2120,11 @@ fn followed_tags(
 }
 
 fn advertised_head_name<'head>(head: &'head RemoteHead<'_>) -> Result<&'head str, Error> {
-    let bytes = head
-        .name_bytes()
-        .ok_or_else(|| Error::Validation { reason: ADVERTISED_REF_NAME_INVALID.to_owned() })?;
+    let bytes = head.name_bytes().ok_or_else(|| Error::Validation {
+        reason: copy::ADVERTISED_REF_NAME_INVALID.to_owned(),
+    })?;
     std::str::from_utf8(bytes)
-        .map_err(|_| Error::Validation { reason: ADVERTISED_REF_NAME_INVALID.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::ADVERTISED_REF_NAME_INVALID.to_owned() })
 }
 
 fn fetched_by_refspecs(refspecs: &[String], name: &str) -> bool {
@@ -2225,7 +2213,7 @@ fn fetch_tag_policy(
     match value {
         Some(value) if value == TAG_OPT_ALL => Ok(AutotagOption::All),
         Some(value) if value == TAG_OPT_NONE => Ok(AutotagOption::None),
-        Some(_) => Err(Error::Validation { reason: INVALID_TAG_OPT.to_owned() }),
+        Some(_) => Err(Error::Validation { reason: copy::INVALID_TAG_OPT.to_owned() }),
         None => Ok(AutotagOption::Auto),
     }
 }
@@ -2304,11 +2292,11 @@ fn expected_remote_oid(value: Option<&str>) -> Result<Option<Oid>, Error> {
         return Ok(None);
     };
     if !crate::validation::is_full_oid_hex(value) {
-        return Err(Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_REMOTE_BRANCH_OID.to_owned() });
     }
     crate::validation::parse_oid(value)
         .map(Some)
-        .map_err(|_| Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::INVALID_REMOTE_BRANCH_OID.to_owned() })
 }
 
 pub fn push_refspec_with_checkpoint(
@@ -2428,7 +2416,9 @@ fn push_named_branch_with_checkpoint(
         let held = advertised_branch_oid(&mut remote, &branch_ref, &session, RemoteIntent::Push)?;
         if held.is_some() {
             if advertised_oid.is_some() {
-                return Err(Error::Validation { reason: AMBIGUOUS_PUSH_DESTINATION.to_owned() });
+                return Err(Error::Validation {
+                    reason: copy::AMBIGUOUS_PUSH_DESTINATION.to_owned(),
+                });
             }
             (destination_ref, is_tag, advertised_oid) = (branch_ref, false, held);
         }
@@ -2437,7 +2427,7 @@ fn push_named_branch_with_checkpoint(
         let commit = repo
             .find_object(local_oid, None)
             .and_then(|object| object.peel_to_commit())
-            .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?
+            .map_err(|_| Error::Validation { reason: copy::INVALID_PUSH_SOURCE.to_owned() })?
             .id();
         local_oid = commit;
     }
@@ -2693,7 +2683,9 @@ pub(crate) fn push_commit_to_url(
     let branch_name = destination_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .or_else(|| destination_ref.strip_prefix(crate::team_document_refs::LOCAL_REF_PREFIX))
-        .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() })?;
+        .ok_or_else(|| Error::Validation {
+            reason: copy::INVALID_BRANCH_NAME_GIT_ENGINE.to_owned(),
+        })?;
     let oid_text = oid.to_string();
     let context = SshContext { checkpoint: Some(checkpoint), ..SshContext::new(repo, environment) };
     let (mut remote, session, advertised_oid) =
@@ -2856,7 +2848,7 @@ fn resolve_push_source(
         || source.as_bytes().contains(&0)
         || source.chars().any(char::is_control)
     {
-        return Err(Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_PUSH_SOURCE.to_owned() });
     }
     if allow_non_branch_source
         && let Some(tag_name) = source.strip_prefix(LOCAL_TAG_REF_PREFIX)
@@ -2871,7 +2863,7 @@ fn resolve_push_source(
         match repo.find_reference(source) {
             Ok(reference) => {
                 let oid = reference.target().ok_or_else(|| Error::Validation {
-                    reason: BRANCH_WITHOUT_TARGET.to_owned(),
+                    reason: copy::BRANCH_WITHOUT_TARGET.to_owned(),
                 })?;
                 return Ok((source.to_owned(), oid, false));
             }
@@ -2881,9 +2873,9 @@ fn resolve_push_source(
     }
     if allow_non_branch_source && crate::validation::is_full_oid_hex(source) {
         let oid = crate::validation::parse_repository_oid(repo, source)
-            .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::INVALID_PUSH_SOURCE.to_owned() })?;
         repo.find_object(oid, None)
-            .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::INVALID_PUSH_SOURCE.to_owned() })?;
         return Ok((oid.to_string(), oid, false));
     }
     let is_branch_name =
@@ -2893,10 +2885,12 @@ fn resolve_push_source(
         match repo.find_reference(&branch_ref) {
             Ok(reference) => {
                 if allow_non_branch_source && local_tag_source(repo, source)?.is_some() {
-                    return Err(Error::Validation { reason: AMBIGUOUS_PUSH_SOURCE.to_owned() });
+                    return Err(Error::Validation {
+                        reason: copy::AMBIGUOUS_PUSH_SOURCE.to_owned(),
+                    });
                 }
                 let oid = reference.target().ok_or_else(|| Error::Validation {
-                    reason: BRANCH_WITHOUT_TARGET.to_owned(),
+                    reason: copy::BRANCH_WITHOUT_TARGET.to_owned(),
                 })?;
                 return Ok((branch_ref, oid, false));
             }
@@ -2908,7 +2902,7 @@ fn resolve_push_source(
         }
     }
     if !allow_non_branch_source {
-        return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_BRANCH_NAME_GIT_ENGINE.to_owned() });
     }
     if let Some(tag) = local_tag_source(repo, source)? {
         return Ok(tag);
@@ -2933,7 +2927,7 @@ fn local_tag_source(
     };
     let oid = reference
         .target()
-        .ok_or_else(|| Error::Validation { reason: PUSH_REF_WITHOUT_TARGET.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::PUSH_REF_WITHOUT_TARGET.to_owned() })?;
     Ok(Some((tag_ref, oid, true)))
 }
 
@@ -3219,7 +3213,7 @@ fn anonymous_session<'repo, 'source>(
 ) -> Result<(Remote<'repo>, RemoteSession<'source>), Error> {
     let remote = repo
         .remote_anonymous_effective(effective_url)
-        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
+        .map_err(|_| Error::RemoteTransport { reason: copy::INVALID_EFFECTIVE_REMOTE_URL })?;
     let session = RemoteSession::open(push_url(&remote)?, source, intent, context)?;
     Ok((remote, session))
 }
@@ -3399,7 +3393,7 @@ pub(crate) fn local_branch_oid(repo: &Repository, branch_ref: &str) -> Result<Oi
     repo.find_reference(branch_ref)
         .map_err(|err| git_err(OP_FIND_LOCAL_BRANCH, err))?
         .target()
-        .ok_or_else(|| Error::Validation { reason: BRANCH_WITHOUT_TARGET.to_string() })
+        .ok_or_else(|| Error::Validation { reason: copy::BRANCH_WITHOUT_TARGET.to_string() })
 }
 
 pub(crate) fn filesystem_push_path(
@@ -3489,7 +3483,7 @@ pub(crate) fn filesystem_remote_path(
     };
     let location = location
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REMOTE_URL.to_string() })?;
     canonical_input_path(location).map(Some).map_err(|_| Error::Validation {
         reason: format!("{LOCAL_REMOTE_UNRESOLVABLE}: '{}'", url_without_userinfo(url)),
     })
@@ -3501,13 +3495,13 @@ pub(crate) fn is_filesystem_url(url: &str) -> bool {
 }
 
 pub(crate) fn fetch_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
-    remote.url().map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })
+    remote.url().map_err(|_| Error::Validation { reason: copy::NON_UTF8_REMOTE_URL.to_string() })
 }
 
 pub(crate) fn push_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
     match remote
         .pushurl()
-        .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })?
+        .map_err(|_| Error::Validation { reason: copy::NON_UTF8_REMOTE_URL.to_string() })?
     {
         Some(url) if !url.is_empty() => Ok(url),
         _ => fetch_url(remote),
@@ -3521,7 +3515,7 @@ pub(crate) fn validated_remote_name(name: &str) -> Result<String, Error> {
         || name.chars().any(char::is_control)
         || !Remote::is_valid_name(name)
     {
-        return Err(Error::Validation { reason: INVALID_REMOTE_NAME.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_REMOTE_NAME.to_string() });
     }
     Ok(name.to_string())
 }
@@ -3532,10 +3526,10 @@ pub(crate) fn validated_branch_name(name: &str) -> Result<String, Error> {
         || name.as_bytes().contains(&0)
         || name.chars().any(char::is_control)
     {
-        return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_BRANCH_NAME_GIT_ENGINE.to_string() });
     }
     if !Branch::name_is_valid(name).map_err(|err| git_err(OP_BRANCH_NAME_IS_VALID, err))? {
-        return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_BRANCH_NAME_GIT_ENGINE.to_string() });
     }
     Ok(name.to_string())
 }
@@ -3547,7 +3541,7 @@ fn validated_tag_name(name: &str) -> Result<String, Error> {
         || name.chars().any(char::is_control)
         || !git2::Tag::is_valid_name(name)
     {
-        return Err(Error::Validation { reason: INVALID_PUSH_TAG_NAME.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_PUSH_TAG_NAME.to_string() });
     }
     Ok(name.to_string())
 }
@@ -3557,7 +3551,7 @@ fn refuse_guarded_case_variant(name: &str) -> Result<(), Error> {
         .iter()
         .any(|prefix| strip_prefix_ignore_case(name, prefix).is_some())
     {
-        return Err(Error::Validation { reason: INVALID_PUSH_DESTINATION_REF.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_PUSH_DESTINATION_REF.to_string() });
     }
     Ok(())
 }
@@ -3569,14 +3563,14 @@ fn validated_push_destination_ref(name: &str) -> Result<String, Error> {
         || name.chars().any(char::is_control)
         || !git2::Reference::is_valid_name(name)
     {
-        return Err(Error::Validation { reason: INVALID_PUSH_DESTINATION_REF.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_PUSH_DESTINATION_REF.to_string() });
     }
     Ok(name.to_string())
 }
 
 fn validated_fetch_refspecs(refspecs: &[String]) -> Result<Vec<String>, Error> {
     if refspecs.is_empty() {
-        return Err(Error::Validation { reason: REFSPEC_REQUIRED.to_string() });
+        return Err(Error::Validation { reason: copy::REFSPEC_REQUIRED.to_string() });
     }
     let mut validated = Vec::with_capacity(refspecs.len());
     for refspec in refspecs {
@@ -3656,7 +3650,9 @@ pub fn rejected_push(
     let branch = match request.destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         Some(branch) => validated_branch_name(branch)?,
         None if request.destination_branch.starts_with(FULL_REF_PREFIX) => {
-            return Err(Error::Validation { reason: REJECTED_PUSH_BRANCH_REQUIRED.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::REJECTED_PUSH_BRANCH_REQUIRED.to_owned(),
+            });
         }
         None => validated_branch_name(&request.destination_branch)?,
     };

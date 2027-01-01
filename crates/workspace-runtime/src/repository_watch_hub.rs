@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use shared_errors::Error;
+use text_sources::copy;
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, mpsc};
 
@@ -11,7 +12,6 @@ use crate::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 
 const HUB_WINDOW: &str = "repository-hub";
 const HUB_OWNER: &str = "hub";
-const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 
 type Sink = mpsc::UnboundedSender<RepositoryWatchEvent>;
 
@@ -94,8 +94,9 @@ impl RepositoryWatchHub {
     }
 
     pub fn subscribe(&self, path: &Path) -> Result<HubSubscription, Error> {
-        let repository =
-            path.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+        let repository = path.to_str().ok_or_else(|| Error::Validation {
+            reason: copy::NON_UTF8_REPOSITORY_PATH.to_owned(),
+        })?;
         let (sender, events) = mpsc::unbounded_channel();
         let sink = self.next.fetch_add(1, Ordering::Relaxed);
         loop {

@@ -14,6 +14,7 @@ use shared_types::{
     ForwardRepositoryLinkResolution, LinkedProviderRepository, MappedProviderRepository,
     RemoteEntry, StaleRemoteUrl,
 };
+use text_sources::copy;
 use workspace_runtime::blocking::run_blocking;
 
 use crate::pr_fact_refresh::read_only_repository;
@@ -33,7 +34,6 @@ use crate::repository_provider_links::{self, resolve_forward_link, resolve_remot
 
 pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
 pub const FIRST_PAGE: u32 = 0;
-const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const LINK_DISCOVERY_OPERATION: &str = "repository_pull_requests_link";
 const CANDIDATE_NOT_VISIBLE_STATUS_CODES: [u16; 2] = [403, 404];
 const LOCAL_LIST_OPERATION: &str = "repository_pull_requests_local";
@@ -89,7 +89,8 @@ impl RepositoryPullRequests {
 }
 
 fn utf8(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })
+    path.to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_owned() })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

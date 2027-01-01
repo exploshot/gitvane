@@ -11,13 +11,13 @@ use shared_types::companion::{
     companion_frame_length,
 };
 use team_docs::Zeroizing;
+use text_sources::copy;
 use tokio::sync::Mutex;
 
 use crate::host::{LOST_AFTER, lost, rejected};
 
 const TLS_UNKNOWN_CA: u8 = 48;
 const TLS_DECRYPT_ERROR: u8 = 51;
-const HOST_REFUSED: &str = "the computer refused the request";
 
 pub(crate) type Frame = Zeroizing<Vec<u8>>;
 
@@ -70,7 +70,7 @@ fn refusal(code: &str) -> Error {
     }
     match (canonical_error_code(code), error_class_for_code(code)) {
         (Some(code), Some(class)) => {
-            Error::RemoteCall { code, class, message: HOST_REFUSED.to_owned() }
+            Error::RemoteCall { code, class, message: copy::HOST_REFUSED.to_owned() }
         }
         _ => rejected(CompanionRejection::HostRefused),
     }

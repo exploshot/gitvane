@@ -19,6 +19,7 @@ use shared_types::remote_workers::{
 };
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{AgentWorktreeLease, ConfiguredSubtreeRemote};
+use text_sources::copy;
 use workspace_runtime::agent_leases::{
     break_admitted_lease, list_admitted_leases, list_common_leases,
 };
@@ -110,40 +111,21 @@ const MAX_SESSIONS: usize = MAX_SUBSCRIPTIONS;
 const MAX_GRANTS_PER_SESSION: usize = 64;
 const MAX_JOBS_PER_SESSION: usize = 32;
 const RANDOM_BYTES: usize = 16;
-const LOCK_FAILED: &str = "remote session authority is unavailable";
-const SESSION_REFUSED: &str = "remote session is not active";
-const SETTINGS_STORE_UNAVAILABLE: &str = "repository settings store is unavailable";
-const GRANT_REFUSED: &str = "remote repository grant is not active";
 const REMOTE_SESSION_STATE: &str = "remote session";
 const REMOTE_SESSION_OWNER: &str = "gitvane-daemon";
-const LOCAL_SOURCE_REFUSED: &str = "local source has no active repository grant";
 const SOURCE_SCHEME_SEPARATOR: &str = "://";
-const REPOSITORY_IDENTITY_ENCODING: &str = "remote repository identity is not representable";
-const CAPACITY: &str = "remote session authority capacity reached";
-const RANDOM_FAILED: &str = "remote authority identifier generation failed";
-const DUPLICATE_JOB: &str = "remote request is already executing";
-const ENGINE_COMMITS_ABSENT: &str = "engine commit publication is not configured";
-const CANCELLED: &str = "remote request was cancelled";
-const INDEX_JOIN_FAILED: &str = "remote history index did not stop";
-const CONTROL_JOIN_FAILED: &str = "remote control operation did not finish";
-const WATCH_FAILED: &str = "remote watcher failed";
-const WATCH_NOT_STOPPED: &str = "remote watcher is not stopped";
 const WATCH_RESTARTED: &str = "watcher repeatedly requested a restart";
 const INDEX_PROGRESS_WAIT: Duration = Duration::from_secs(20);
 const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
 const WATCH_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 const WATCH_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(2);
 const WATCH_RETRY_HEALTHY_INTERVAL: Duration = Duration::from_secs(30);
-const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not started";
-const WORKER_FAILED: &str = "remote worker did not drain cleanly";
-const WORKER_SEQUENCE_EXHAUSTED: &str = "remote worker output sequence is exhausted";
 const WORKER_AGENT: &str = "remote-worker";
 const WORKER_LAUNCH_OPERATION: &str = "remote_worker_launch";
 const WORKER_OWNER_PREFIX: &str = "remote";
 const SHARED_LEASE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 const CONTAINED_LAUNCH_ACK_WAIT: Duration = Duration::from_secs(45);
 const PERSISTENT_CONFLICT_HOST: &str = "persistent conflict agent run host";
-const STORE_OPEN_JOIN_FAILED: &str = "state store open did not finish";
 
 const OWNER_SEPARATOR: char = ':';
 
@@ -172,7 +154,7 @@ async fn open_retrying_store_busy(open: Arc<SqlStoreOpener>) -> Result<Arc<SqlSt
         let opener = Arc::clone(&open);
         let outcome = tokio::task::spawn_blocking(move || (*opener)())
             .await
-            .map_err(|_| refusal(STORE_OPEN_JOIN_FAILED))?;
+            .map_err(|_| refusal(copy::STORE_OPEN_JOIN_FAILED))?;
         match outcome {
             Err(Error::StoreBusy { .. }) if attempt < store::STORE_BUSY_RETRIES => {
                 attempt = attempt.saturating_add(1);
@@ -501,7 +483,7 @@ impl WorkerRepositoryLeases {
     fn with_claim<T>(&self, common: &Path, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         let mut state = lock(&self.state)?;
         while state.busy.contains(common) {
-            state = self.ready.wait(state).map_err(|_| refusal(LOCK_FAILED))?;
+            state = self.ready.wait(state).map_err(|_| refusal(copy::LOCK_FAILED))?;
         }
         state.busy.insert(common.to_path_buf());
         drop(state);
@@ -619,7 +601,7 @@ impl LaunchAbort {
                     state = self
                         .ready
                         .wait(state)
-                        .map_err(|_| WorkerError::Operation(refusal(LOCK_FAILED)))?;
+                        .map_err(|_| WorkerError::Operation(refusal(copy::LOCK_FAILED)))?;
                 }
                 LaunchPhase::Started(_) => return Ok(()),
                 LaunchPhase::Cancelled(_) => return Err(WorkerError::Cancelled),
@@ -660,7 +642,7 @@ impl LaunchAbort {
                     process.cancel();
                     LaunchPhase::Cancelled(Some(Arc::clone(&process)))
                 }
-                LaunchPhase::Started(_) => return Err(refusal(LOCK_FAILED)),
+                LaunchPhase::Started(_) => return Err(refusal(copy::LOCK_FAILED)),
             };
             self.ready.notify_all();
         }
@@ -797,7 +779,7 @@ struct FrameStream {
 impl FrameStream {
     fn frame(&self, update: WorkerOutputUpdate) -> Result<WorkerOutputFrame> {
         let sequence =
-            self.sequence.checked_add(1).ok_or_else(|| refusal(WORKER_SEQUENCE_EXHAUSTED))?;
+            self.sequence.checked_add(1).ok_or_else(|| refusal(copy::WORKER_SEQUENCE_EXHAUSTED))?;
         Ok(WorkerOutputFrame::new(
             self.session_id.clone(),
             self.incarnation.clone(),
@@ -1242,12 +1224,12 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
             Err(error) if !agents::cancellation_refusal(&error.error) => {
                 Err(worker_error(*error.error))
             }
-            _ => Err(refusal(WORKER_FAILED)),
+            _ => Err(refusal(copy::WORKER_FAILED)),
         }
     } else if release_failed {
         released
     } else if missing_terminal_failed {
-        Err(refusal(WORKER_FAILED))
+        Err(refusal(copy::WORKER_FAILED))
     } else {
         Ok(())
     };
@@ -1310,7 +1292,8 @@ fn finish_worker_repository_lease(
                 Ok(())
             }
             Ok(false) => {
-                let hold = Arc::try_unwrap(repository_lease).map_err(|_| refusal(WORKER_FAILED))?;
+                let hold =
+                    Arc::try_unwrap(repository_lease).map_err(|_| refusal(copy::WORKER_FAILED))?;
                 hold.release()
             }
             Err(error) => {
@@ -1582,7 +1565,7 @@ impl DaemonReadBinding {
         if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
             || session.incarnation != welcome.incarnation
         {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(refusal(copy::SESSION_REFUSED));
         }
         let mut receiver = lock(field(session.as_ref()))?;
         ensure_active(&session)?;
@@ -1594,7 +1577,7 @@ fn job_cancelled(job: &JobId) -> Error {
     Error::JobCancelled {
         query_key: job.query_key.clone(),
         sequence: job.sequence,
-        reason: CANCELLED.to_owned(),
+        reason: copy::CANCELLED.to_owned(),
         cause: shared_errors::JobCancellationCause::RequestedByUser,
     }
 }
@@ -1616,10 +1599,10 @@ fn job_lease(
         let mut jobs = lock(&session.jobs)?;
         ensure_active(&session)?;
         if jobs.len() >= MAX_JOBS_PER_SESSION {
-            return Err(refusal(CAPACITY));
+            return Err(refusal(copy::CAPACITY));
         }
         if jobs.contains_key(&key) {
-            return Err(refusal(DUPLICATE_JOB));
+            return Err(refusal(copy::DUPLICATE_JOB));
         }
         jobs.insert(key.clone(), cancellation);
         lifecycle.jobs.fetch_add(1, Ordering::AcqRel);
@@ -1679,7 +1662,7 @@ fn subtree_source_url(
         .admission
         .canonical()
         .to_str()
-        .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+        .ok_or_else(|| refusal(copy::REPOSITORY_IDENTITY_ENCODING))?;
     let source = engine_git::subtree_source(
         repository,
         remote_url,
@@ -1703,7 +1686,8 @@ fn grant_unavailable() -> Error {
     Error::RepositoryNotInSession { path: None }
 }
 fn random_id() -> Result<String> {
-    workspace_runtime::random_hex::random_hex::<RANDOM_BYTES>().map_err(|_| refusal(RANDOM_FAILED))
+    workspace_runtime::random_hex::random_hex::<RANDOM_BYTES>()
+        .map_err(|_| refusal(copy::RANDOM_FAILED))
 }
 fn record_watch_exhaustion(
     lifecycle: &Lifecycle,
@@ -1721,7 +1705,7 @@ fn cleanup_lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     mutex.lock().map_err(|_| Error::RemoteCleanupLockPoisoned)
 }
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
-    mutex.lock().map_err(|_| refusal(LOCK_FAILED))
+    mutex.lock().map_err(|_| refusal(copy::LOCK_FAILED))
 }
 fn refuse_bundle_operation(operation: &RepositoryOperation) -> Result<()> {
     let file = match operation {

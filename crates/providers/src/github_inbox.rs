@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use shared_errors::{Error, Result};
 use shared_types::{PrInboxBucket, PrInboxStateScope};
+use text_sources::copy;
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome},
@@ -31,14 +32,11 @@ use pull_request_inbox_page::{
 };
 
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for the inbox";
-const DUPLICATE_PULL_REQUEST: &str = "pull request inbox page contained a duplicate pull request";
 const SEARCH_NODES: &str = "search.nodes";
 const SEARCH_TYPENAME: &str = "search.nodes.__typename";
 const SEARCH_PULL_REQUESTS: &str = "/data/search/nodes";
 const SEARCH_CONNECTION: &str = "/data/search";
 const SEARCH_END_CURSOR: &str = "search.pageInfo.endCursor";
-const VIEWER_MISMATCH: &str = "pull request inbox viewer does not match the authenticated account";
-const BUCKET_MISMATCH: &str = "pull request inbox item does not match the requested bucket";
 
 impl GithubAdapter {
     // cloud-only cross-repository inbox page via fixed search.
@@ -80,7 +78,7 @@ impl GithubAdapter {
         if u64::try_from(viewer_id).map_err(|_| wire::rejected("databaseId"))?.to_string()
             != self.scope().account().as_str()
         {
-            return Err(Error::Validation { reason: VIEWER_MISMATCH.to_owned() });
+            return Err(Error::Validation { reason: copy::VIEWER_MISMATCH.to_owned() });
         }
         let items = parse_search_nodes(data.search.nodes, bucket, state, &data.viewer.login)?;
         let next = parse_next_cursor(
@@ -112,7 +110,7 @@ fn parse_search_nodes(
         let node = node.ok_or_else(|| wire::rejected(SEARCH_NODES))?;
         let (inbox, listed) = parse_search_node(node, bucket, state, viewer_login)?;
         if !seen.insert(inbox.item.full_database_id.as_i64()) {
-            return Err(Error::Validation { reason: DUPLICATE_PULL_REQUEST.to_owned() });
+            return Err(Error::Validation { reason: copy::DUPLICATE_PULL_REQUEST.to_owned() });
         }
         if listed {
             items.push(inbox);
@@ -152,7 +150,7 @@ fn parse_search_node(
         PrInboxBucket::ReviewRequested => requested_for_viewer,
     };
     if !belongs {
-        return Err(Error::Validation { reason: BUCKET_MISMATCH.to_owned() });
+        return Err(Error::Validation { reason: copy::BUCKET_MISMATCH.to_owned() });
     }
     let repository_id = remote.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
     let repository = InboxRepositoryRef::parse(

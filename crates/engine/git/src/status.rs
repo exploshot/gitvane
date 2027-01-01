@@ -10,6 +10,7 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Duration;
+use text_sources::copy;
 
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -77,9 +78,6 @@ const SHOW_UNTRACKED_FILES_ALL: &str = "all";
 pub const MAX_STATUS_SNAPSHOT_PATHS: usize = 32;
 pub const MAX_STATUS_SNAPSHOT_HASH_BYTES: u64 = 16 * 1024 * 1024;
 const STATUS_HASH_CHUNK_BYTES: usize = 64 * 1024;
-const STATUS_SNAPSHOT_PATH_LIMIT: &str = "status snapshot requests exceed the path limit";
-const STATUS_SNAPSHOT_HASH_LIMIT: &str = "status snapshot requests exceed the hash byte limit";
-const STATUS_SNAPSHOT_FILE_CHANGED: &str = "working file changed while hashing its status";
 const IGNORED_STATUS_PATH_EMPTY: &str = "ignored status path is empty";
 
 enum UntrackedFilesMode {
@@ -134,7 +132,7 @@ pub fn get_status_snapshot_with_checkpoint(
 ) -> Result<StatusSnapshot, Error> {
     checkpoint()?;
     if paths.len() > MAX_STATUS_SNAPSHOT_PATHS {
-        return Err(Error::Validation { reason: STATUS_SNAPSHOT_PATH_LIMIT.to_owned() });
+        return Err(Error::Validation { reason: copy::STATUS_SNAPSHOT_PATH_LIMIT.to_owned() });
     }
     let repo = open_repository(repo_path)?;
     let selected: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
@@ -221,7 +219,9 @@ fn reserve_hash_bytes(used: &mut u64, additional: u64) -> Result<(), Error> {
     *used = used
         .checked_add(additional)
         .filter(|total| *total <= MAX_STATUS_SNAPSHOT_HASH_BYTES)
-        .ok_or_else(|| Error::Validation { reason: STATUS_SNAPSHOT_HASH_LIMIT.to_owned() })?;
+        .ok_or_else(|| Error::Validation {
+        reason: copy::STATUS_SNAPSHOT_HASH_LIMIT.to_owned(),
+    })?;
     Ok(())
 }
 
@@ -282,16 +282,18 @@ fn hash_workdir_file(
         if read == 0 {
             break;
         }
-        seen_bytes = seen_bytes
-            .checked_add(read as u64)
-            .ok_or_else(|| Error::Validation { reason: STATUS_SNAPSHOT_HASH_LIMIT.to_owned() })?;
+        seen_bytes = seen_bytes.checked_add(read as u64).ok_or_else(|| Error::Validation {
+            reason: copy::STATUS_SNAPSHOT_HASH_LIMIT.to_owned(),
+        })?;
         if seen_bytes > expected_bytes {
-            return Err(Error::Validation { reason: STATUS_SNAPSHOT_FILE_CHANGED.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::STATUS_SNAPSHOT_FILE_CHANGED.to_owned(),
+            });
         }
         hasher.update(&buffer[..read]);
     }
     if seen_bytes != expected_bytes {
-        return Err(Error::Validation { reason: STATUS_SNAPSHOT_FILE_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::STATUS_SNAPSHOT_FILE_CHANGED.to_owned() });
     }
     checkpoint()?;
     Oid::from_bytes(&hasher.finalize())

@@ -1,5 +1,6 @@
 use crate::common;
 
+use gitvane_cli::copy;
 #[cfg(unix)]
 use rustix::fs::{FlockOperation, flock};
 #[cfg(unix)]
@@ -308,7 +309,7 @@ fn oauth_session_errors_reject_service_supplied_text() {
             provider: actual_provider, detail: actual_detail,
         }) if actual_provider == provider.label() && actual_detail == detail));
     }
-    let reason = providers::oauth::attempt::UNKNOWN_ATTEMPT;
+    let reason = copy::UNKNOWN_ATTEMPT;
     let response = SessionResponse(Err(SessionError::from(shared_errors::Error::Validation {
         reason: reason.to_owned(),
     })));

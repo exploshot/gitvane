@@ -24,7 +24,6 @@ const COMPACT_COMMAND: &str = "store.compact";
 const DEFAULT_SAMPLE_LIMIT: usize = 3;
 const EXPORT_COMMAND: &str = "store.export";
 const IMPORT_COMMAND: &str = "store.import";
-const ENGINE_MISSING: &str = "no storage engine exists in the data directory";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum StoreCommand {
@@ -162,7 +161,7 @@ fn compaction_text(compaction: &EngineCompaction) -> String {
 fn export(data_dir: &Path, file: &Path) -> Result<(), Error> {
     let path = store::durable_engine_path(data_dir);
     if !path.exists() {
-        return Err(Error::Validation { reason: ENGINE_MISSING.to_owned() });
+        return Err(Error::Validation { reason: copy::ENGINE_MISSING.to_owned() });
     }
     let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS)?;
     let exported = engine.export(file);

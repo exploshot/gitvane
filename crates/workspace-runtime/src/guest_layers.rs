@@ -20,6 +20,7 @@ use store::guest_layer_cache::{
     BaseViewInstall, GuestLayerCache, GuestLayerOperation, GuestLayerStaging, InstalledGuestLayer,
 };
 use store::host_program::{host_program, remove_host_program, verified_host_program};
+use text_sources::copy;
 
 #[cfg(debug_assertions)]
 const PINS: &str = include_str!(concat!(env!("OUT_DIR"), "/guest_image_pins.txt"));
@@ -38,7 +39,6 @@ const LAYER_DISK_FILE: &str = "layer.squashfs";
 const MAX_KERNEL_BYTES: u64 = 1024 * 1024 * 1024;
 const BASE_FETCH_UNITS: u32 = 1;
 const OPTIONAL_FETCH_UNITS: u32 = 2;
-const BLOCKING_WORKER_FAILED: &str = "guest layer blocking worker failed";
 const FETCH_SCOPE: &str = "guest-layer-fetch";
 
 pub async fn schedule_fetch(
@@ -716,7 +716,7 @@ fn unavailable() -> Error {
     refused(MicroVmRefusal::GuestLayerUnavailable)
 }
 pub(crate) fn worker_failed() -> Error {
-    Error::Validation { reason: BLOCKING_WORKER_FAILED.to_owned() }
+    Error::Validation { reason: copy::BLOCKING_WORKER_FAILED.to_owned() }
 }
 
 async fn current_base_view_off_runtime(

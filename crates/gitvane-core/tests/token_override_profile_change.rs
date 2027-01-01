@@ -1,8 +1,9 @@
 use crate::provider_profiles;
 use providers::transport::SpendCaller;
 use std::sync::Arc;
+use text_sources::copy;
 
-use gitvane_core::provider_service::{OAUTH_TOKEN_OVERRIDE_UNSUPPORTED, ProviderService};
+use gitvane_core::provider_service::ProviderService;
 use shared_errors::Error;
 use shared_types::provider::{ProviderOAuthGrant, ProviderOAuthGrantRecord, ProviderTokenKind};
 
@@ -37,7 +38,7 @@ async fn token_override_refuses_profile_changed_to_oauth_before_restoration() {
         .expect_err("OAuth profile must refuse token override");
     assert!(matches!(
         error,
-        Error::Validation { reason } if reason == OAUTH_TOKEN_OVERRIDE_UNSUPPORTED
+        Error::Validation { reason } if reason == copy::OAUTH_TOKEN_OVERRIDE_UNSUPPORTED
     ));
     let accounts = service.accounts().await.expect("unchanged account state");
     assert!(accounts.accounts.is_empty());

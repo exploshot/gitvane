@@ -12,6 +12,7 @@ use git2::{
 };
 use shared_errors::{Error, ProgramRole, RebasedLeft};
 use shared_types::RebaseStepMessage;
+use text_sources::copy;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -81,8 +82,6 @@ const FORCING_OPTIONS: [&str; 3] = [SIGNOFF, COMMITTER_DATE_IS_AUTHOR_DATE, IGNO
 const CLOCK_ONLY: &str = "clock";
 const APPLY_OPTIONS: &str = "apply-opt";
 const APPLY_SIGN: &str = "sign";
-const UNSUPPORTED: &str =
-    "this rebase was started by git with an option GitVane cannot apply; finish it with git";
 const NO_MESSAGE_WANTED: &str = "this step of the rebase is not waiting for a commit message";
 const NO_STEP_COMMIT: &str = "this rebase step names no commit";
 const EMPTY_MESSAGE: &str = "the commit message is empty";
@@ -1721,7 +1720,7 @@ fn reset_hard(
 }
 
 fn unsupported(option: &str) -> Error {
-    failure(&format!("{UNSUPPORTED}: {option}"))
+    failure(&format!("{UNSUPPORTED}: {option}", UNSUPPORTED = copy::UNSUPPORTED))
 }
 
 fn head(repo: &Repository) -> Result<Oid, Error> {

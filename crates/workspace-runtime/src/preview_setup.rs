@@ -12,6 +12,7 @@ use shared_types::preview_services::{
     MAX_PREVIEW_PLAN_VALUE_BYTES, PreviewPlanValue, PreviewServiceRefusal,
 };
 use store::StoredPreviewSetup;
+use text_sources::copy;
 
 use crate::preview::PreviewService;
 use crate::preview_image_source::{
@@ -29,12 +30,6 @@ const ASKED_WORDS: [&str; 6] =
 const SECRET_WORDS: [&str; 5] = ["SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL"];
 const SECRET_SUFFIX: &str = "_KEY";
 const CREATED_VALUE_BYTES: usize = 32;
-const UNKNOWN_COMPOSE: &str = "the pull request has no such compose file";
-const UNKNOWN_SCRIPT: &str = "the pull request has no such start script";
-const UNKNOWN_DOCKERFILE: &str = "the pull request has no such Dockerfile or image";
-const UNREADABLE_VALUES_FILE: &str = "the file with values cannot be read";
-const UNREADABLE_VALUES: &str = "the kept preview values cannot be read";
-const NO_RANDOMNESS: &str = "no random value could be created";
 
 pub trait PreviewValueStore: Send + Sync {
     fn read(&self, repository_identity: &str) -> Result<Option<Vec<u8>>>;
@@ -230,11 +225,11 @@ fn usable_value(wanted: &BTreeSet<String>, name: &str, value: &str) -> bool {
 }
 
 fn values_from_file(path: &Path, wanted: &BTreeSet<String>) -> Result<Vec<(String, String)>> {
-    let held = std::fs::metadata(path).map_err(|_| refused(UNREADABLE_VALUES_FILE))?;
+    let held = std::fs::metadata(path).map_err(|_| refused(copy::UNREADABLE_VALUES_FILE))?;
     if !held.is_file() || held.len() > MAX_PREVIEW_CONFIG_BYTES as u64 {
-        return Err(refused(UNREADABLE_VALUES_FILE));
+        return Err(refused(copy::UNREADABLE_VALUES_FILE));
     }
-    let text = std::fs::read_to_string(path).map_err(|_| refused(UNREADABLE_VALUES_FILE))?;
+    let text = std::fs::read_to_string(path).map_err(|_| refused(copy::UNREADABLE_VALUES_FILE))?;
     Ok(assignments(&text).filter(|(name, value)| usable_value(wanted, name, value)).collect())
 }
 
@@ -263,7 +258,9 @@ impl PreviewService {
 
     fn kept_values(&self, repository_identity: &str) -> Result<BTreeMap<String, String>> {
         match self.values.read(repository_identity)? {
-            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| refused(UNREADABLE_VALUES)),
+            Some(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|_| refused(copy::UNREADABLE_VALUES))
+            }
             None => Ok(BTreeMap::new()),
         }
     }
@@ -343,18 +340,18 @@ impl PreviewService {
         }
         let (view, missing) = self.named_setup(repository_path, identity, stored.clone()).await?;
         if stored.compose_file.as_ref().is_some_and(|file| !view.compose_files.contains(file)) {
-            return Err(refused(UNKNOWN_COMPOSE));
+            return Err(refused(copy::UNKNOWN_COMPOSE));
         }
         let unknown = |script: &String| !script.is_empty() && !view.start_scripts.contains(script);
         if change.start_script.as_ref().is_some_and(unknown) {
-            return Err(refused(UNKNOWN_SCRIPT));
+            return Err(refused(copy::UNKNOWN_SCRIPT));
         }
         let known = |(image, dockerfile): &(String, String)| {
             view.images.iter().any(|held| held.image == *image)
                 && (dockerfile.is_empty() || view.dockerfiles.contains(dockerfile))
         };
         if !change.dockerfiles.iter().all(known) {
-            return Err(refused(UNKNOWN_DOCKERFILE));
+            return Err(refused(copy::UNKNOWN_DOCKERFILE));
         }
         let mut taken = match &change.values_file {
             Some(path) => values_from_file(path, &missing)?,
@@ -376,8 +373,8 @@ impl PreviewService {
         if !taken.is_empty() || !created.is_empty() {
             let mut values = self.kept_values(&identity.repository_identity)?;
             for name in created {
-                let value =
-                    random_hex::<CREATED_VALUE_BYTES>().map_err(|_| refused(NO_RANDOMNESS))?;
+                let value = random_hex::<CREATED_VALUE_BYTES>()
+                    .map_err(|_| refused(copy::NO_RANDOMNESS))?;
                 values.insert(name.clone(), value);
                 stored.created_values.insert(name.clone());
             }
@@ -386,7 +383,8 @@ impl PreviewService {
                 stored.taken_values.insert(name.clone());
                 values.insert(name, value);
             }
-            let bytes = serde_json::to_vec(&values).map_err(|_| refused(UNREADABLE_VALUES))?;
+            let bytes =
+                serde_json::to_vec(&values).map_err(|_| refused(copy::UNREADABLE_VALUES))?;
             self.values.write(&identity.repository_identity, &bytes)?;
         }
         let supplied = change.values_file.is_some() || !change.typed_values.is_empty();

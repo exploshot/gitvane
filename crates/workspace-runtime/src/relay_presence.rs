@@ -4,10 +4,9 @@ use std::time::Duration;
 
 use shared_errors::{Error, Result};
 use team_docs::{Anchor, RelayedPresence, SpaceId};
+use text_sources::copy;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
-
-use crate::presence::PRESENCE_LOCK_POISONED;
 
 const RECEIVED_FRAMES: usize = 256;
 const STALE_AFTER: Duration = Duration::from_secs(1);
@@ -37,7 +36,7 @@ impl RelayLink {
     fn waiting(&self) -> Result<MutexGuard<'_, Waiting>> {
         self.waiting
             .lock()
-            .map_err(|_| Error::Validation { reason: PRESENCE_LOCK_POISONED.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::PRESENCE_LOCK_POISONED.to_owned() })
     }
 
     pub(crate) fn post(&self, space: SpaceId, document: Anchor, frame: Vec<u8>) -> Result<()> {

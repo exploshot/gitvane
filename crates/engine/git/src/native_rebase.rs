@@ -9,6 +9,7 @@ use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft, render_conflic
 use shared_types::{
     CommitOutcome, DiscardOperation, RebaseExecution, RebaseRecoveryEntry, RebaseStepMessage,
 };
+use text_sources::copy;
 
 use crate::sequence_state::{AbortChoice, abort_keeping, changed_by_hand};
 use crate::{
@@ -41,9 +42,6 @@ const SKIP_FLAG: &str = "--skip";
 const ABORT_FLAG: &str = "--abort";
 const MISSING_CONFLICT_PATH: &str = "rebase conflict did not identify a path";
 const SOURCE_CHANGED: &str = "the source branch or tip changed before rebase";
-const NO_ACTIVE_REBASE: &str = "no paused rebase is recoverable in this repository";
-const OPERATION_IN_PROGRESS: &str = "complete the current Git operation before starting a rebase";
-const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the supported range";
 const NO_STEPS_APPLIED: u32 = 0;
 const PULL_REBASE_REFLOG_ACTION: &str = "pull --rebase";
 const HEAD_REFERENCE: &str = "HEAD";
@@ -192,7 +190,9 @@ fn run_native_rebase_with_autostash(
         return Err(Error::RebaseInProgress);
     }
     if repository_operation_in_progress(&repo)? {
-        return Err(Error::Validation { reason: OPERATION_IN_PROGRESS.to_owned() });
+        return Err(Error::Validation {
+            reason: copy::OPERATION_IN_PROGRESS_GIT_ENGINE.to_owned(),
+        });
     }
     let actual_head = repo
         .head()
@@ -263,7 +263,7 @@ fn run_native_rebase_with_autostash(
         let (applied, _) = repo
             .graph_ahead_behind(after, replay_base)
             .map_err(|error| git_err(OPERATION, error))?;
-        u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
+        u32::try_from(applied).map_err(|_| rebase_error(copy::APPLIED_COUNT_OVERFLOW.to_owned()))?
     };
     Ok(RebaseExecution {
         sequencer_head_oid: head_oid(&repo)?,
@@ -635,7 +635,7 @@ pub fn abort_native_rebase_keeping(
 
 fn require_native_rebase(repo: &Repository) -> Result<(), Error> {
     if !native_rebase_state(repo) {
-        return Err(Error::Validation { reason: NO_ACTIVE_REBASE.to_owned() });
+        return Err(Error::Validation { reason: copy::NO_ACTIVE_REBASE.to_owned() });
     }
     Ok(())
 }

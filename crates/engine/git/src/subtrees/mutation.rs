@@ -19,6 +19,7 @@ use shared_types::{
     SubtreeEntry, SubtreeProvenanceSkips, SubtreePullRequest, SubtreePushOutcome,
     SubtreePushRequest,
 };
+use text_sources::copy;
 
 use crate::conflicts::conflict_paths;
 use crate::credentials::CredentialSource;
@@ -51,9 +52,7 @@ const FORBIDDEN_FETCH_HEADERS: [&str; 6] =
 const REDACTED_FETCH_VALUE: &str = "[redacted]";
 const HEADER_SUFFIX: &str = ".extraheader";
 const AMBIENT_HEADER_KEY: &str = "http.extraheader";
-const FETCH_URL_REWRITTEN_REASON: &str = "subtree fetch URL was rewritten";
 const HTTP_PREFIX: &str = "http.";
-const PUSH_URL_REWRITTEN_REASON: &str = "subtree push URL was rewritten";
 const SPLIT_MESSAGE_NOT_UTF8_REASON: &str = "subtree split commit message is not UTF-8";
 const FETCH_REFLOG_MESSAGE: &str = "subtree fetch";
 const COMMIT_REFLOG_MESSAGE: &str = "subtree: commit fetched content";
@@ -307,7 +306,7 @@ fn push_address(
         .scheme;
     let local = matches!(scheme, SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative);
     if local && address != url.fetch_url {
-        return Err(Error::Validation { reason: PUSH_URL_REWRITTEN_REASON.to_string() });
+        return Err(Error::Validation { reason: copy::PUSH_URL_REWRITTEN_REASON.to_string() });
     }
     Ok((address, scheme))
 }
@@ -1180,7 +1179,7 @@ pub(super) fn perform_fetch(
     }
     let mut remote = repo.remote_anonymous(url).map_err(fault)?;
     if remote.url().map_err(fault)? != url {
-        return Err(Error::Validation { reason: FETCH_URL_REWRITTEN_REASON.to_owned() });
+        return Err(Error::Validation { reason: copy::FETCH_URL_REWRITTEN_REASON.to_owned() });
     }
     let headers =
         if over_ssh { Vec::new() } else { fetch_headers(operation, repo, url, configured)? };

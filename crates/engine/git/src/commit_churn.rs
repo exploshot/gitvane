@@ -1,5 +1,6 @@
 use shared_errors::{Error, Result};
 use shared_types::CommitNode;
+use text_sources::copy;
 
 use crate::history_stream::CommitHistorySnapshot;
 use crate::repository::{
@@ -8,7 +9,6 @@ use crate::repository::{
 
 const OPERATION: &str = "commit_churn";
 const MAX_RENAME_ADDED_FILES: usize = 1_000;
-const COUNT_OVERFLOW: &str = "commit churn exceeds the supported range";
 
 pub enum LineStatisticsPolicy {
     NonMergeCommits,
@@ -53,9 +53,9 @@ where
         diff.find_similar(Some(&mut renames)).map_err(|error| git_err(OPERATION, error))?;
         let stats = diff.stats().map_err(|error| git_err(OPERATION, error))?;
         let additions = u64::try_from(stats.insertions())
-            .map_err(|_| Error::Validation { reason: COUNT_OVERFLOW.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::COUNT_OVERFLOW.to_owned() })?;
         let deletions = u64::try_from(stats.deletions())
-            .map_err(|_| Error::Validation { reason: COUNT_OVERFLOW.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::COUNT_OVERFLOW.to_owned() })?;
         churn.push((additions, deletions));
     }
     checkpoint()?;

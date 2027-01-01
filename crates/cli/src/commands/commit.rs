@@ -28,7 +28,6 @@ const RESET_AUTHOR_HELP: &str = "Take over the author: your own identity and the
 const AUTHOR_FORM: &str = "write the author as Name <mail>";
 const NO_VERIFY_HELP: &str = "Skip pre-commit and commit-msg hooks";
 const LINT_HELP: &str = "Show advisory commit-message warnings";
-const UNFINISHED_LEAD: &str = "an operation is in progress; finish it with ";
 const CONTINUE_REBASE: &str = "gv rebase continue";
 const CONTINUE_CHERRY_PICK: &str = "gv cherry-pick --continue";
 const CONTINUE_REVERT: &str = "gv revert --continue";
@@ -215,9 +214,10 @@ async fn refuse_unfinished(target: &Target, command: &'static str) -> Result<(),
         (merging, CONTINUE_MERGE),
     ];
     match next.into_iter().find(|(unfinished, _)| *unfinished) {
-        Some((_, next)) => {
-            Err(Error::Validation { reason: format!("{UNFINISHED_LEAD}`{next}`") }.into())
+        Some((_, next)) => Err(Error::Validation {
+            reason: format!("{UNFINISHED_LEAD}`{next}`", UNFINISHED_LEAD = copy::UNFINISHED_LEAD),
         }
+        .into()),
         None => Ok(()),
     }
 }

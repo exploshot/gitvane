@@ -14,6 +14,7 @@ use shared_errors::{Error, UNDO_MAX_STEPS, UNDO_RETENTION_DAYS};
 use shared_types::{
     DiscardCaptureOutcome, UndoKind, UndoRefEffect, UndoStep, UndoStepStatus, UndoStepsListing,
 };
+use text_sources::copy;
 
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::ref_ledger::{UNDO_REF_PREFIX, UNDO_TAG_REF_PREFIX};
@@ -33,9 +34,6 @@ const UNDO_RETENTION_SECONDS: i64 = UNDO_RETENTION_DAYS * 24 * 60 * 60;
 const MILLIS_PER_SECOND: i64 = 1_000;
 const SIGNATURE_NAME: &str = "gitvane";
 const SIGNATURE_EMAIL: &str = "gitvane@localhost";
-const UNRESOLVED_REF: &str = "reference has neither a direct nor a symbolic target";
-const MEMORY_UNAVAILABLE: &str = "undo entry memory is unavailable";
-const MALFORMED_MANIFEST: &str = "undo entry manifest could not be parsed";
 const SHORT_OID_LENGTH: usize = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -117,7 +115,7 @@ static REMEMBERED: LazyLock<Mutex<HashMap<PathBuf, RememberedEntries>>> =
     LazyLock::new(Mutex::default);
 
 fn remembered() -> Result<MutexGuard<'static, HashMap<PathBuf, RememberedEntries>>, Error> {
-    REMEMBERED.lock().map_err(|_| invalid(MEMORY_UNAVAILABLE))
+    REMEMBERED.lock().map_err(|_| invalid(copy::MEMORY_UNAVAILABLE))
 }
 
 fn recall(
@@ -267,7 +265,7 @@ fn entry_id(reference: &Reference<'_>) -> Result<String, Error> {
     let name = reference.name().map_err(git_error)?;
     match name.strip_prefix(UNDO_REF_PREFIX) {
         Some(id) => Ok(id.to_owned()),
-        None => Err(invalid(MALFORMED_MANIFEST)),
+        None => Err(invalid(copy::MALFORMED_MANIFEST)),
     }
 }
 
@@ -285,14 +283,14 @@ fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<Option<Und
     }
     let text = commit.message().map_err(git_error)?;
     let mut message: UndoMessage =
-        serde_json::from_str(text).map_err(|_| invalid(MALFORMED_MANIFEST))?;
+        serde_json::from_str(text).map_err(|_| invalid(copy::MALFORMED_MANIFEST))?;
     if message.version != UNDO_MESSAGE_VERSION && message.version != SPLIT_UNDO_MESSAGE_VERSION {
         return Err(Error::Undo {
             reason: shared_errors::UndoRejection::UnsupportedFormat { version: message.version },
         });
     }
     if (message.version == SPLIT_UNDO_MESSAGE_VERSION) != message.split.is_some() {
-        return Err(invalid(MALFORMED_MANIFEST));
+        return Err(invalid(copy::MALFORMED_MANIFEST));
     }
     split::unrecorded(&mut message);
     Ok(Some(UndoEntry { id, oid: commit.id(), message }))
@@ -360,7 +358,7 @@ fn ref_value(reference: &Reference<'_>) -> Result<RefValueRecord, Error> {
     }
     match reference.target() {
         Some(oid) => Ok(RefValueRecord::Object { oid: oid.to_string() }),
-        None => Err(invalid(UNRESOLVED_REF)),
+        None => Err(invalid(copy::UNRESOLVED_REF)),
     }
 }
 
@@ -690,7 +688,7 @@ fn begin_undo_with_split(
     if let Some((ref_name, message)) = resumed {
         let entry_id = match ref_name.strip_prefix(UNDO_REF_PREFIX) {
             Some(id) => id.to_owned(),
-            None => return Err(invalid(MALFORMED_MANIFEST)),
+            None => return Err(invalid(copy::MALFORMED_MANIFEST)),
         };
         return Ok(Some(PendingUndo {
             discard_id: message.discard_id,
@@ -828,7 +826,7 @@ pub fn finish_undo(
         return drop_pending(&repo, &pending.ref_name, &pending.entry_id, environment);
     }
     let pop_after = if pending.kind == UndoKind::StashPop {
-        let after = stash_after.as_ref().ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+        let after = stash_after.as_ref().ok_or_else(|| invalid(copy::MALFORMED_MANIFEST))?;
         match removed_stash(&pending.stash_before, after) {
             Some(oid) => Some(pop::fingerprint(&repo, Oid::from_str(oid).map_err(git_error)?)?),
             None => None,
@@ -1073,7 +1071,7 @@ fn next_timestamp(repo: &Repository) -> Result<i64, Error> {
     for reference in crate::ref_ledger::refs_glob(OPERATION, repo, UNDO_REF_PREFIX)? {
         if let Some(entry) = read_entry_tolerant(repo, &reference) {
             let previous = entry.message.changed_at_ms.max(entry.message.created_at_ms);
-            let next = previous.checked_add(1).ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+            let next = previous.checked_add(1).ok_or_else(|| invalid(copy::MALFORMED_MANIFEST))?;
             timestamp = timestamp.max(next);
         }
     }

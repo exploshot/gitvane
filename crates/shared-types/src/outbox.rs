@@ -2,6 +2,7 @@ use crate::provider::{
     ProviderIssueCommentRequest, ProviderPullRequestAction, ProviderPullRequestActionRequest,
     ProviderReplyRequest, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewSubmit,
 };
+use text_sources::copy;
 
 const HEAD_MOVED_LABEL: &str = "headMoved";
 const OUTDATED_ANCHOR_LABEL: &str = "outdatedAnchor";
@@ -34,8 +35,6 @@ pub enum OutboxAnchorResolution {
     ReAnchor,
     SendAsGeneral,
 }
-
-const NOT_AN_ANCHORED_REPLY: &str = "only an anchored reply can be re-anchored or sent as general";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -144,7 +143,7 @@ impl OutboxOperation {
             }
             _ => {
                 return Err(shared_errors::Error::Validation {
-                    reason: NOT_AN_ANCHORED_REPLY.to_owned(),
+                    reason: copy::NOT_AN_ANCHORED_REPLY.to_owned(),
                 });
             }
         };

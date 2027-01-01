@@ -25,6 +25,7 @@ use shared_types::remote_protocol::{
     ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcFailureCode, RpcMethod, RpcOperation,
     RpcResponse,
 };
+use text_sources::copy;
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
@@ -37,9 +38,7 @@ use workspace_runtime::recent_repositories::{
     RemoteSessions, remote_recent_target,
 };
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
-use workspace_runtime::repository_registry::{
-    LabelPolicy, REPOSITORY_ALREADY_GRANTED, RegisteredRepository,
-};
+use workspace_runtime::repository_registry::{LabelPolicy, RegisteredRepository};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::remote_connections::{
@@ -72,8 +71,6 @@ const WATCH_RESULT_MISMATCH: &str = "remote watch restart result mismatch";
 const INDEX_RESULT_MISMATCH: &str = "remote index progress result mismatch";
 const TASK_ID_ENTROPY_BYTES: usize = 16;
 const OUTPUT_STATE: &str = "remote worker output";
-const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
-const SESSION_ALREADY_ADMITTED: &str = "remote reopen session already admitted";
 const CLONE_DESTINATION_MISMATCH: &str = "remote clone destination differs from the requested one";
 const CLONE_PROGRESS_OVERFLOW: &str =
     "remote clone progress overflowed before the job id was known";
@@ -85,8 +82,6 @@ pub type SessionFuture<'a, T> =
     Pin<Box<dyn Future<Output = std::result::Result<T, RemoteConnectError>> + Send + 'a>>;
 pub type RequestFuture<'a> =
     Pin<Box<dyn Future<Output = Result<RpcResponse<RepositoryResult>>> + Send + 'a>>;
-
-const SESSION_CLOSED_MID_WRITE: &str = "the remote session was closed before the answer";
 
 pub trait RemoteSession: Send + Sync {
     fn end_waiting(&self, _endpoint: &str) -> bool {
@@ -562,7 +557,9 @@ impl HeadlessSession {
             .iter()
             .any(|known| known.repository_path() == registered.repository_path)
         {
-            return Err(Error::Validation { reason: REPOSITORY_ALREADY_GRANTED.to_owned() }.into());
+            return Err(
+                Error::Validation { reason: copy::REPOSITORY_ALREADY_GRANTED.to_owned() }.into()
+            );
         }
         connection.admit_grant(grant_id.clone())?;
         catalog.add_repository(grant_id.clone(), registered.label, registered.repository_path)
@@ -638,7 +635,11 @@ impl RemoteSession for HeadlessSession {
                     return Error::RemotePeerClosed;
                 }
                 let (code, class) = remote_code(RpcFailureCode::OutcomeUnknown);
-                Error::RemoteCall { code, class, message: SESSION_CLOSED_MID_WRITE.to_owned() }
+                Error::RemoteCall {
+                    code,
+                    class,
+                    message: copy::SESSION_CLOSED_MID_WRITE.to_owned(),
+                }
             };
             let connection = self.connection.read().await;
             let live = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
@@ -1112,7 +1113,7 @@ impl SessionRemoteReopener {
         let mut state = self.state()?;
         if state.sessions.contains_key(&location) {
             return Err(RemoteConnectError::Protocol(Error::Validation {
-                reason: SESSION_ALREADY_ADMITTED.to_owned(),
+                reason: copy::SESSION_ALREADY_ADMITTED.to_owned(),
             }));
         }
         state.unreachable.remove(&location);
@@ -1426,7 +1427,9 @@ fn closed_peer_failure(report: std::result::Result<Option<String>, RemoteConnect
 }
 
 fn capacity_reached() -> RemoteConnectError {
-    RemoteConnectError::Protocol(Error::Validation { reason: SESSION_CAPACITY_REACHED.to_owned() })
+    RemoteConnectError::Protocol(Error::Validation {
+        reason: copy::SESSION_CAPACITY_REACHED.to_owned(),
+    })
 }
 
 impl ReconnectTarget for SessionRemoteReopener {

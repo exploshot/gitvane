@@ -37,6 +37,7 @@ use shared_types::{
     PackageSource,
 };
 use store::engine::Engine;
+use text_sources::copy;
 
 use crate::multiplan_imports::stable_id;
 use crate::reads::{ReadOperation, ReadResult};
@@ -44,9 +45,6 @@ use crate::reads::{ReadOperation, ReadResult};
 type Documents = BTreeMap<String, Vec<u8>>;
 
 pub const ORIGIN_WALK_COMMIT_CAP: usize = 2_000;
-const DOCUMENT_UNREADABLE: &str = "dependency document is truncated or not utf-8";
-const USAGE_LINE_INVALID: &str = "usage line number does not fit";
-const LIMIT_INVALID: &str = "dependency read limit does not fit in u64";
 const BUMP_PLAN_DIVERGES: &str = "the plan differs from the one derived from the current manifest";
 const LOCKFILE_NAME_COUNT: usize = 8;
 const UNCOMPARED_SOURCES: [PackageSource; 4] = [
@@ -56,8 +54,6 @@ const UNCOMPARED_SOURCES: [PackageSource; 4] = [
     PackageSource::Unsupported,
 ];
 pub const UNREADABLE_DEPENDENCY_DOCUMENT: [u8; 1] = [0xff];
-const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
-const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 const DEPENDENCY_INDEX_CAPACITY: usize = 4;
 const SINGLE_ENTRY: usize = 1;
 const ORIGIN_WALK_CAPACITY: usize = 8;
@@ -66,7 +62,6 @@ const USAGE_WAIT_TICK: Duration = Duration::from_millis(25);
 const DEPENDENCY_INDEX_POISONED: &str = "dependency index lock is poisoned";
 const PATH_SEPARATOR: char = '/';
 const CHECKED_OUT: &str = "HEAD";
-const USAGE_SLOT_MISSING: &str = "usage index has no slot for the package";
 
 type Cell<T> = Arc<Mutex<Option<Arc<T>>>>;
 type Bounded<K, T> = Mutex<VecDeque<(K, Cell<T>)>>;
@@ -219,7 +214,7 @@ impl DependencyIndex {
             let source = RevisionBlobSource::open(path)?;
             let (read, truncated) = read_documents(&source.revision(&entry.oid)?, missing)?;
             if truncated {
-                return Err(Error::Validation { reason: DOCUMENT_UNREADABLE.to_owned() });
+                return Err(Error::Validation { reason: copy::DOCUMENT_UNREADABLE.to_owned() });
             }
             documents.extend(read);
         }
@@ -627,11 +622,11 @@ pub fn read_usages(
     let (hits, slot_over_cap) = scan
         .index
         .usages(&query.identity, version.as_deref())
-        .ok_or_else(|| Error::Validation { reason: USAGE_SLOT_MISSING.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::USAGE_SLOT_MISSING.to_owned() })?;
     let mut usages = Vec::new();
     for hit in hits.into_iter().filter(|hit| within(&hit.path, &query.roots)) {
         let line = u32::try_from(hit.line)
-            .map_err(|_| Error::Validation { reason: USAGE_LINE_INVALID.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::USAGE_LINE_INVALID.to_owned() })?;
         usages.push(DependencyUsage {
             path: hit.path.clone(),
             line,
@@ -656,7 +651,7 @@ fn now_unix() -> Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
-        .map_err(|_| Error::Validation { reason: CLOCK_BEFORE_EPOCH.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::CLOCK_BEFORE_EPOCH.to_owned() })
 }
 
 fn cached_target(
@@ -729,13 +724,13 @@ pub fn read_bump_plan(
         .get(&identity.manifest_path)
         .ok_or_else(|| manifest_unknown(&identity.manifest_path))?;
     let text = std::str::from_utf8(bytes)
-        .map_err(|_| Error::Validation { reason: DOCUMENT_UNREADABLE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::DOCUMENT_UNREADABLE.to_owned() })?;
     plan_bump(row, text, &to)
 }
 
 fn working_documents(path: &str, manifest: &str) -> Result<(Documents, String)> {
     let limit = u64::try_from(MAX_REVISION_BYTES)
-        .map_err(|_| Error::Validation { reason: LIMIT_INVALID.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::LIMIT_INVALID.to_owned() })?;
     let root = std::path::Path::new(path);
     let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES[..LOCKFILE_NAME_COUNT].iter());
     let mut documents = Documents::new();
@@ -1231,7 +1226,7 @@ fn origin_at(
         commit_oid: commit.sha.clone(),
         summary: commit.summary.clone(),
         author_time: u64::try_from(commit.author_time)
-            .map_err(|_| Error::Validation { reason: ORIGIN_TIMESTAMP_INVALID.to_owned() })?,
+            .map_err(|_| Error::Validation { reason: copy::ORIGIN_TIMESTAMP_INVALID.to_owned() })?,
         truncated: window_truncated,
     }))
 }

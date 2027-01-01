@@ -1,5 +1,6 @@
 use super::*;
 use shared_errors::LfsDownloadRefusal;
+use text_sources::copy;
 use workspace_runtime::lfs_files::abandon_upload;
 use workspace_runtime::mutations::MutationResult;
 
@@ -42,7 +43,7 @@ impl LfsUploads {
         let repository = admission
             .local()
             .to_str()
-            .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
+            .ok_or_else(|| refusal(copy::REPOSITORY_IDENTITY_ENCODING))?
             .to_owned();
         let key = (admission.common().to_path_buf(), blob_oid.clone());
         let mut open = self.open();

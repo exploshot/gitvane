@@ -10,17 +10,14 @@ use shared_types::remote_protocol::RemoteGrantId;
 use shared_types::remote_workers::{
     WorkerOutcome, WorkerOutputFrame, WorkerOutputUpdate, WorkerProfile, WorkerStream,
 };
+use text_sources::copy;
 
 use crate::remote_connections::REMOTE_ENDPOINT_NOT_GRANTED;
 
 pub const MAX_UNACKNOWLEDGED_WORKER_OUTPUTS: u64 = 64;
-const REGISTRY_CLOSED: &str = "remote registry closed";
 const SUBSCRIBER_MISSING: &str = "remote worker output has no subscriber";
-const SUBSCRIBER_STALLED: &str = "remote worker output subscriber stalled";
 const SUBSCRIPTION_SUPERSEDED: &str = "remote worker output subscription superseded";
-const SUBSCRIPTIONS_EXHAUSTED: &str = "remote worker output subscriptions exhausted";
 const SUBSCRIPTION_UNACKNOWLEDGED: &str = "remote worker output still unacknowledged";
-const ACKNOWLEDGEMENT_OUT_OF_RANGE: &str = "remote worker output acknowledgement out of range";
 
 static NEXT_SUBSCRIPTION: AtomicU64 = AtomicU64::new(1);
 
@@ -53,14 +50,14 @@ impl OutputOwner {
         send: SendOutput,
     ) -> shared_errors::Result<RemoteWorkerSubscription> {
         if self.closed {
-            return Err(transport(REGISTRY_CLOSED));
+            return Err(transport(copy::REGISTRY_CLOSED));
         }
         if self.outstanding() > 0 {
             return Err(transport(SUBSCRIPTION_UNACKNOWLEDGED));
         }
         let id = NEXT_SUBSCRIPTION
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |id| id.checked_add(1))
-            .map_err(|_exhausted| transport(SUBSCRIPTIONS_EXHAUSTED))?;
+            .map_err(|_exhausted| transport(copy::SUBSCRIPTIONS_EXHAUSTED))?;
         *self = Self { subscription: Some(id), send: Some(send), ..Self::default() };
         Ok(RemoteWorkerSubscription { id, unacknowledged_limit: MAX_UNACKNOWLEDGED_WORKER_OUTPUTS })
     }
@@ -70,7 +67,9 @@ impl OutputOwner {
             return Err(transport(SUBSCRIPTION_SUPERSEDED));
         }
         if delivered < self.acknowledged || delivered > self.sent {
-            return Err(Error::Validation { reason: ACKNOWLEDGEMENT_OUT_OF_RANGE.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::ACKNOWLEDGEMENT_OUT_OF_RANGE.to_owned(),
+            });
         }
         self.acknowledged = delivered;
         Ok(())
@@ -78,13 +77,13 @@ impl OutputOwner {
 
     pub fn ready(&self) -> shared_errors::Result<()> {
         if self.closed {
-            return Err(transport(REGISTRY_CLOSED));
+            return Err(transport(copy::REGISTRY_CLOSED));
         }
         if self.send.is_none() {
             return Err(transport(SUBSCRIBER_MISSING));
         }
         if self.outstanding() >= MAX_UNACKNOWLEDGED_WORKER_OUTPUTS {
-            return Err(transport(SUBSCRIBER_STALLED));
+            return Err(transport(copy::SUBSCRIBER_STALLED));
         }
         Ok(())
     }
@@ -97,14 +96,15 @@ impl OutputOwner {
 
     pub fn deliver(&mut self, event: RemoteWorkerOutputEvent) -> Result<(), ConnectError> {
         if self.closed {
-            return Err(refused(REGISTRY_CLOSED));
+            return Err(refused(copy::REGISTRY_CLOSED));
         }
         let Some(send) = self.send.clone() else { return Ok(()) };
         if self.outstanding() >= MAX_UNACKNOWLEDGED_WORKER_OUTPUTS {
             self.send = None;
-            return Err(refused(SUBSCRIBER_STALLED));
+            return Err(refused(copy::SUBSCRIBER_STALLED));
         }
-        let sent = self.sent.checked_add(1).ok_or_else(|| refused(SUBSCRIPTIONS_EXHAUSTED))?;
+        let sent =
+            self.sent.checked_add(1).ok_or_else(|| refused(copy::SUBSCRIPTIONS_EXHAUSTED))?;
         if let Err(error) = send(event) {
             self.send = None;
             return Err(error);

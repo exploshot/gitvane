@@ -6,11 +6,10 @@ use shared_types::{
     ChangedFileRanges, ChangedLineRange, OverlapRelation, OverlapTruncated, OverlapUnavailable,
     OverlapUnavailableReason, Stack, Worktree, WorktreeOverlap, WorktreeOverlapReport,
 };
+use text_sources::copy;
 
 const MAX_ACTIVE_WORKTREES: usize = 128;
 const MAX_CACHED_DIFF_BYTES: usize = 512 * 1024;
-const INVALID_WORKTREE: &str = "worktree is not registered with the repository";
-const GENERATION_ENCODING: &str = "overlap generation cannot be encoded";
 
 #[derive(Default)]
 pub struct OverlapIndex {
@@ -38,7 +37,7 @@ impl OverlapIndex {
                 .get(&worktree.path)
                 .is_some_and(|record| record.branch_name == worktree.branch_name)
             {
-                return Err(Error::Validation { reason: INVALID_WORKTREE.to_owned() });
+                return Err(Error::Validation { reason: copy::INVALID_WORKTREE.to_owned() });
             }
         }
         let mut overlaps = Vec::new();
@@ -158,7 +157,7 @@ impl OverlapIndex {
         let entries: Vec<_> =
             change_digests.iter().map(|((owner, base), digest)| (owner, base, digest)).collect();
         let bytes = serde_json::to_vec(&(&entries, &overlaps, &unavailable, &truncated))
-            .map_err(|_| Error::Validation { reason: GENERATION_ENCODING.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::GENERATION_ENCODING.to_owned() })?;
         let generation = format!("{:x}", Sha256::digest(bytes));
         if let Some(previous) = &self.previous
             && previous.generation == generation
@@ -230,7 +229,7 @@ fn load_changed_ranges(
         Ok(engine_git::BoundedChangedRanges::Complete { files, bytes: byte_count }) => {
             record_truncation(&owner.path, &files, truncated);
             let bytes = serde_json::to_vec(&files)
-                .map_err(|_| Error::Validation { reason: GENERATION_ENCODING.to_owned() })?;
+                .map_err(|_| Error::Validation { reason: copy::GENERATION_ENCODING.to_owned() })?;
             change_digests.insert(key, format!("{:x}", Sha256::digest(&bytes)));
             cached_diffs
                 .insert((owner.path.clone(), base.to_owned()), Some((files.clone(), byte_count)));

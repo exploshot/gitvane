@@ -10,7 +10,7 @@ use gitvane_core::review_checkout::{
     DraftSubmission, fetch_recorded_base, submit_review_draft_for_checkout,
 };
 use gitvane_core::review_drafts::{
-    DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_HEAD_MOVED, change_review_draft_impl,
+    DraftChange, DraftLines, DraftPlace, change_review_draft_impl,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
     load_review_draft_impl, reconcile_review_draft_submission_impl,
     reopen_unconfirmed_review_draft_impl, settle_review_draft,
@@ -208,7 +208,7 @@ impl RepositoryRuntime {
             } = submit;
             if draft.head_oid != head_oid {
                 return Err(Error::ReviewHeadChanged {
-                    reason: REVIEW_DRAFT_HEAD_MOVED.to_owned(),
+                    reason: copy::REVIEW_DRAFT_HEAD_MOVED.to_owned(),
                 });
             }
             let submission = DraftSubmission {

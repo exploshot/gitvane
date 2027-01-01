@@ -18,14 +18,7 @@ use gitvane_core::notifications::NightBuildTally;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::automatic_reviews::follow_automatic_reviews;
-use gitvane_gpui::copy::UPDATE_INSTALL_FAILED;
-use gitvane_gpui::copy::{
-    CACHE_ENGINE_UNAVAILABLE, COMPANION_RESUME_FAILED, DESCRIPTOR_LIMIT_RAISE_FAILED,
-    ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
-    LFS_FILES_LEFT_AS_POINTERS, MODEL_SIGN_INS_NOT_REMOVED, MODEL_SIGN_INS_REMOVED,
-    RUN_HOST_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
-};
-use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
+use gitvane_gpui::copy;
 use gitvane_gpui::due_builds::follow_due_builds;
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::jobs::follow_lfs_checkouts;
@@ -91,13 +84,13 @@ fn startup_profile() -> RecentRepositoryProfile {
 }
 
 fn fail(stage: &str, error: impl Display) -> ! {
-    eprintln!("{WINDOW_TITLE}: {stage}: {error}");
+    eprintln!("{}: {stage}: {error}", copy::WINDOW_TITLE);
     std::process::exit(EXIT_STARTUP_FAILURE)
 }
 
 fn fail_on_data(data_dir: &Path, stage: &str, error: Error) {
     let Some(fault) = data_folder_fault(data_dir, &error) else { fail(stage, error) };
-    eprintln!("{WINDOW_TITLE}: {stage}: {error}");
+    eprintln!("{}: {stage}: {error}", copy::WINDOW_TITLE);
     let folder = data_dir.to_path_buf();
     let view = move || DataFolderNotice::new(folder, fault);
     notice_window(Some(theme::DATA_FOLDER_NOTICE_SIZE_PX), |_| false, view);
@@ -481,7 +474,7 @@ fn main() {
         })
         .detach();
         gpui_component::init(cx);
-        cx.set_app_identity(APP_IDENTIFIER, WINDOW_TITLE);
+        cx.set_app_identity(APP_IDENTIFIER, copy::WINDOW_TITLE);
         let messages = cx.new(|_| MessageCentre::new());
         gitvane_gpui::description_images::install(
             image_providers,
@@ -505,7 +498,7 @@ fn main() {
             window_bounds,
             display_id: display_id.flatten(),
             titlebar: Some(TitlebarOptions {
-                title: Some(WINDOW_TITLE.into()),
+                title: Some(copy::WINDOW_TITLE.into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(TRAFFIC_LIGHT_X_PX), px(TRAFFIC_LIGHT_Y_PX))),
             }),
@@ -537,7 +530,7 @@ fn main() {
                     pointer_messages.update(cx, |messages, cx| {
                         messages.push_lines(
                             MessageSeverity::Warning,
-                            LFS_FILES_LEFT_AS_POINTERS,
+                            copy::LFS_FILES_LEFT_AS_POINTERS,
                             &lines,
                             cx,
                         )
@@ -553,7 +546,12 @@ fn main() {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 if let Err(error) = companion.await {
                     let detail = Some(error.to_string());
-                    deliver_from_task(&companion_messages, COMPANION_RESUME_FAILED, detail, cx);
+                    deliver_from_task(
+                        &companion_messages,
+                        copy::COMPANION_RESUME_FAILED,
+                        detail,
+                        cx,
+                    );
                 }
             })
             .detach();
@@ -564,14 +562,19 @@ fn main() {
                 Ok(accounts) => old_copy_messages.update(cx, |messages, cx| {
                     messages.push_lines(
                         MessageSeverity::Warning,
-                        MODEL_SIGN_INS_REMOVED,
+                        copy::MODEL_SIGN_INS_REMOVED,
                         &accounts,
                         cx,
                     )
                 }),
                 Err(error) => {
                     let detail = Some(error.to_string());
-                    deliver_from_task(&old_copy_messages, MODEL_SIGN_INS_NOT_REMOVED, detail, cx)
+                    deliver_from_task(
+                        &old_copy_messages,
+                        copy::MODEL_SIGN_INS_NOT_REMOVED,
+                        detail,
+                        cx,
+                    )
                 }
             })
             .detach();
@@ -589,49 +592,67 @@ fn main() {
                 Ok(None) => {}
                 Err(error) => {
                     let detail = Some(error.to_string());
-                    deliver_from_task(&host_messages, RUN_HOST_FAILED, detail, cx)
+                    deliver_from_task(&host_messages, copy::RUN_HOST_FAILED, detail, cx)
                 }
             })
             .detach();
             WindowBoundsSaver::new(window_store, messages.clone(), restore).attach(window, cx);
             if let Err(error) = restored_window {
                 let detail = Some(error.to_string());
-                push_note(&messages, WINDOW_BOUNDS_RESTORE_FAILED, detail, cx);
+                push_note(&messages, copy::WINDOW_BOUNDS_RESTORE_FAILED, detail, cx);
             }
             report_install_outcome(&data_dir, &messages, cx);
             if let Some(error) = update_failure {
                 let detail = Some(error.to_string());
-                push_note(&messages, UPDATE_INSTALL_FAILED, detail, cx);
+                push_note(&messages, copy::UPDATE_INSTALL_FAILED, detail, cx);
             }
             match store::take_legacy_state_notice(&data_dir) {
                 Ok(Some(notice)) => push_severity(
                     &messages,
                     MessageSeverity::Warning,
-                    LEGACY_STATE_DISCARDED,
+                    copy::LEGACY_STATE_DISCARDED,
                     Some(texts::errors::shown_reason(notice.summary())),
                     None,
                     cx,
                 ),
                 Ok(None) => {}
-                Err(error) => {
-                    push_note(&messages, LEGACY_STATE_NOTICE_FAILED, Some(error.to_string()), cx)
-                }
+                Err(error) => push_note(
+                    &messages,
+                    copy::LEGACY_STATE_NOTICE_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                ),
             }
             if let Some(failure) = remote.resource_dir_failure() {
                 let detail = failure.to_owned();
-                push_note(&messages, REMOTE_RESOURCES_UNAVAILABLE, Some(detail), cx);
+                push_note(&messages, copy::REMOTE_RESOURCES_UNAVAILABLE, Some(detail), cx);
             }
             if let Some(failure) = cache_failure {
-                push_note(&messages, CACHE_ENGINE_UNAVAILABLE, Some(failure.to_string()), cx);
+                push_note(&messages, copy::CACHE_ENGINE_UNAVAILABLE, Some(failure.to_string()), cx);
             }
             if let Some(failure) = reconcile_failure {
-                push_note(&messages, ISSUE_CACHE_RECONCILE_FAILED, Some(failure.to_string()), cx);
+                push_note(
+                    &messages,
+                    copy::ISSUE_CACHE_RECONCILE_FAILED,
+                    Some(failure.to_string()),
+                    cx,
+                );
             }
             if let Some(failure) = descriptor_failure {
-                push_note(&messages, DESCRIPTOR_LIMIT_RAISE_FAILED, Some(failure.to_string()), cx);
+                push_note(
+                    &messages,
+                    copy::DESCRIPTOR_LIMIT_RAISE_FAILED,
+                    Some(failure.to_string()),
+                    cx,
+                );
             }
             for failure in binding_failures {
-                push_note(&messages, SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx);
+                push_note(
+                    &messages,
+                    copy::SHORTCUTS_BINDINGS_REJECTED,
+                    Some(failure.to_string()),
+                    cx,
+                );
             }
             let probe = FirstFrameProbe::new(clock, tracing_sink());
             let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
@@ -686,9 +707,12 @@ fn main() {
             );
             match installed {
                 Ok(()) => quit::route_window_close_through_drain(window, cx),
-                Err(failure) => {
-                    push_note(&messages, SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx)
-                }
+                Err(failure) => push_note(
+                    &messages,
+                    copy::SHORTCUTS_BINDINGS_REJECTED,
+                    Some(failure.to_string()),
+                    cx,
+                ),
             }
             cx.new(|cx| {
                 let mut shell = AppShell::with_registry(dashboard, messages, registry, cx)

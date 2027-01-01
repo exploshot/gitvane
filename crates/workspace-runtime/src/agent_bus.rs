@@ -8,6 +8,7 @@ use shared_types::agent_bus::{
     BusThreadId, DeliveryState, MailboxMode, PHONE_PRINCIPAL_PREFIX, SendBusMessageRequest,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
+use text_sources::copy;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -43,8 +44,6 @@ const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const INITIAL_REVISION: u64 = 0;
 const INITIAL_SUBSCRIPTION_ID: u64 = 0;
 const BUS_PAGE_PROBE: u32 = 1;
-
-const REVIEW_PULL_REQUEST_UNAVAILABLE: &str = "The provider pull request is not cached";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReviewBridgeOutcome {
@@ -140,11 +139,13 @@ pub async fn review_comment_runs(
         .find_pull_request_by_provider_repository_and_number(
             store::RecordId::parse(&key.provider_repository_id)?,
             i32::try_from(key.number).map_err(|_| Error::Validation {
-                reason: REVIEW_PULL_REQUEST_UNAVAILABLE.to_owned(),
+                reason: copy::REVIEW_PULL_REQUEST_UNAVAILABLE_WORKSPACE_RUNTIME.to_owned(),
             })?,
         )
         .await?
-        .ok_or_else(|| Error::Validation { reason: REVIEW_PULL_REQUEST_UNAVAILABLE.to_owned() })?;
+        .ok_or_else(|| Error::Validation {
+            reason: copy::REVIEW_PULL_REQUEST_UNAVAILABLE_WORKSPACE_RUNTIME.to_owned(),
+        })?;
     let repository_id = common
         .to_str()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: common.clone() })?

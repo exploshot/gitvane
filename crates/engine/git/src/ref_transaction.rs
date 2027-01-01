@@ -5,6 +5,7 @@ use std::{
 };
 
 use git2::{Error, ErrorCode, Oid, Reflog, Repository, Signature, Transaction};
+use text_sources::copy;
 
 use crate::{
     GitEnvironmentPolicy, pre_push_hook::run_hook, repository::git_err,
@@ -18,8 +19,6 @@ const PREPARING: &str = "preparing";
 const PREPARED: &str = "prepared";
 const COMMITTED: &str = "committed";
 const ABORTED: &str = "aborted";
-const CHANGED: &str = "reference changed while preparing transaction";
-const SYMBOLIC_UPDATE: &str = "expected a direct reference or an absent reference";
 const WORKTREES: &str = "worktrees";
 const HEAD_FILE: &str = "HEAD";
 const GITDIR_FILE: &str = "gitdir";
@@ -250,7 +249,7 @@ fn prepare_reference_deletion<'repo>(
     {
         return Err(git_err(
             HOOK,
-            Error::new(ErrorCode::Modified, git2::ErrorClass::Reference, CHANGED),
+            Error::new(ErrorCode::Modified, git2::ErrorClass::Reference, copy::CHANGED_GIT_ENGINE),
         ));
     }
     transaction.remove(&name)?;
@@ -288,7 +287,7 @@ pub(crate) fn discard_local_check_reference(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), SharedError> {
     if !name.starts_with(crate::local_check_worktree::TEMP_REF_PREFIX) {
-        return Err(SharedError::Validation { reason: CHANGED.to_owned() });
+        return Err(SharedError::Validation { reason: copy::CHANGED_GIT_ENGINE.to_owned() });
     }
     let discard = |run_hook| {
         let mut transaction = transaction(repo, environment, HOOK)?;
@@ -296,7 +295,7 @@ pub(crate) fn discard_local_check_reference(
         match repo.find_reference(name) {
             Ok(reference) if reference.target() == Some(expected) => {}
             Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
-            Ok(_) => return Err(git_err(HOOK, Error::from_str(CHANGED))),
+            Ok(_) => return Err(git_err(HOOK, Error::from_str(copy::CHANGED_GIT_ENGINE))),
             Err(error) => return Err(git_err(HOOK, error)),
         }
         transaction.remove(name)?;
@@ -481,7 +480,7 @@ pub(crate) fn update(
         Ok(reference) if reference.kind() == Some(git2::ReferenceType::Direct) => {
             reference.target()
         }
-        Ok(_) => return Err(SharedError::Validation { reason: SYMBOLIC_UPDATE.to_owned() }),
+        Ok(_) => return Err(SharedError::Validation { reason: copy::SYMBOLIC_UPDATE.to_owned() }),
         Err(error) if error.code() == ErrorCode::NotFound => None,
         Err(error) => return Err(git_err(HOOK, error)),
     };

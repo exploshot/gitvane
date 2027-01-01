@@ -1,6 +1,5 @@
 use shared_errors::{Error, Result};
-
-const INVALID_CHANGE_SIZE_STATUS: &str = "stored pull request change size status is invalid";
+use text_sources::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeSizeStatus {
@@ -20,7 +19,7 @@ impl ChangeSizeStatus {
         match value {
             "counted" => Ok(Self::Counted),
             "too_large" => Ok(Self::TooLarge),
-            _ => Err(Error::Validation { reason: INVALID_CHANGE_SIZE_STATUS.to_owned() }),
+            _ => Err(Error::Validation { reason: copy::INVALID_CHANGE_SIZE_STATUS.to_owned() }),
         }
     }
 }

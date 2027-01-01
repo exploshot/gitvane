@@ -8,17 +8,10 @@ use shared_types::remote_path::MAX_SSH_ABSOLUTE_PATH_BYTES;
 use shared_types::remote_protocol::{MAX_DETAIL_CHARACTERS, ProtocolText, RemoteGrantId};
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, MutexGuard};
+use text_sources::copy;
 
-const REGISTRY_UNAVAILABLE: &str = "repository registry is unavailable";
-const REGISTRY_FULL: &str = "repository registry has no free grant slot";
-const PATH_NOT_ABSOLUTE: &str = "repository path must be absolute";
-const PATH_TOO_LONG: &str = "repository path exceeds the supported length";
-const PATH_NOT_NORMALIZED: &str = "repository path must not contain relative components";
-const PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const FIRST_LABEL_SUFFIX: usize = 2;
 const LABEL_SUFFIX_SEPARATOR: &str = "-";
-const LABEL_IN_USE: &str = "repository label is already in use by another repository";
-pub const REPOSITORY_ALREADY_GRANTED: &str = "repository is already registered under another label";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,7 +38,7 @@ pub struct RepositoryRegistry {
 impl RepositoryRegistry {
     pub fn new(initial: Vec<RegisteredAdmission>) -> Result<Self> {
         if initial.len() > MAX_GRANTED_REPOSITORIES {
-            return Err(Error::Validation { reason: REGISTRY_FULL.to_owned() });
+            return Err(Error::Validation { reason: copy::REGISTRY_FULL.to_owned() });
         }
         Ok(Self { entries: Mutex::new(initial) })
     }
@@ -68,7 +61,7 @@ impl RepositoryRegistry {
         let canonical = canonical_repository_path(requested_path)?;
         let repository_path = canonical
             .to_str()
-            .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
+            .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })?
             .to_owned();
         let mut entries = self.entries()?;
         if let Some((known, _)) =
@@ -82,10 +75,10 @@ impl RepositoryRegistry {
                     grant_id: None,
                 });
             }
-            return Err(Error::Validation { reason: REPOSITORY_ALREADY_GRANTED.to_owned() });
+            return Err(Error::Validation { reason: copy::REPOSITORY_ALREADY_GRANTED.to_owned() });
         }
         if entries.len() >= MAX_GRANTED_REPOSITORIES {
-            return Err(Error::Validation { reason: REGISTRY_FULL.to_owned() });
+            return Err(Error::Validation { reason: copy::REGISTRY_FULL.to_owned() });
         }
         let label = unique_label(&entries, label, policy)?;
         scope.grant_repository_identity(
@@ -101,7 +94,7 @@ impl RepositoryRegistry {
     fn entries(&self) -> Result<MutexGuard<'_, Vec<RegisteredAdmission>>> {
         self.entries
             .lock()
-            .map_err(|_| Error::Validation { reason: REGISTRY_UNAVAILABLE.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::REGISTRY_UNAVAILABLE.to_owned() })
     }
 }
 
@@ -115,12 +108,12 @@ fn unique_label(
         return Ok(requested);
     }
     if policy == LabelPolicy::Exact {
-        return Err(Error::Validation { reason: LABEL_IN_USE.to_owned() });
+        return Err(Error::Validation { reason: copy::LABEL_IN_USE.to_owned() });
     }
     let candidate = (FIRST_LABEL_SUFFIX..FIRST_LABEL_SUFFIX + MAX_GRANTED_REPOSITORIES + 1)
         .map(|suffix| suffixed(requested.as_str(), suffix))
         .find(|candidate| !taken(candidate))
-        .ok_or_else(|| Error::Validation { reason: REGISTRY_FULL.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::REGISTRY_FULL.to_owned() })?;
     ProtocolText::try_from(candidate)
 }
 
@@ -134,13 +127,15 @@ fn suffixed(base: &str, suffix: usize) -> String {
 fn canonical_repository_path(requested: &str) -> Result<std::path::PathBuf> {
     let path = Path::new(requested);
     if !path.is_absolute() {
-        return Err(Error::Validation { reason: PATH_NOT_ABSOLUTE.to_owned() });
+        return Err(Error::Validation {
+            reason: copy::PATH_NOT_ABSOLUTE_WORKSPACE_RUNTIME.to_owned(),
+        });
     }
     if requested.len() > MAX_SSH_ABSOLUTE_PATH_BYTES {
-        return Err(Error::Validation { reason: PATH_TOO_LONG.to_owned() });
+        return Err(Error::Validation { reason: copy::PATH_TOO_LONG.to_owned() });
     }
     if path.components().any(|part| matches!(part, Component::ParentDir | Component::CurDir)) {
-        return Err(Error::Validation { reason: PATH_NOT_NORMALIZED.to_owned() });
+        return Err(Error::Validation { reason: copy::PATH_NOT_NORMALIZED.to_owned() });
     }
     std::fs::canonicalize(path).map_err(|_| Error::RepositoryNotFound { path: path.to_path_buf() })
 }

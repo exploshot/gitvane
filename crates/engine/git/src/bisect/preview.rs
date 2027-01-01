@@ -1,12 +1,11 @@
 use git2::ObjectType;
 use shared_errors::{BisectRejection, Error};
 use shared_types::bisect::{BisectPreview, BisectRequest};
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 
 const PREVIEW_OPERATION: &str = "preview_bisect";
-const NO_PARENT_DIRECTORY: &str = "repository has no parent directory";
-const PATH_NOT_UTF8: &str = "predicted worktree path is not valid UTF-8";
 
 pub fn preview_bisect(
     repo_path: &str,
@@ -48,11 +47,11 @@ pub fn preview_bisect(
     let main_checkout = crate::worktrees::main_checkout_root(&repo, PREVIEW_OPERATION)?;
     let parent = main_checkout
         .parent()
-        .ok_or_else(|| Error::Validation { reason: NO_PARENT_DIRECTORY.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NO_PARENT_DIRECTORY.to_owned() })?;
     let predicted_path = parent.join(&folder_name);
     let worktree_path = predicted_path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::PATH_NOT_UTF8.to_owned() })?
         .to_owned();
     Ok(BisectPreview {
         good: good_id.to_string(),

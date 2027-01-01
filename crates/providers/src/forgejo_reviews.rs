@@ -4,6 +4,7 @@ use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderCommentPermissions, ProviderThreadAnchor};
+use text_sources::copy;
 
 use crate::contract::{
     capability::ServerVersion, dto::*, identity::RepositoryIdentity,
@@ -23,10 +24,6 @@ use crate::provider_issues::{comment_rows, post_issue_comment as post_comment};
 use crate::wire;
 
 const MINIMUM_RANGE_MAJOR: u64 = 16;
-const RANGE_COMMENT_UNSUPPORTED: &str = "Before version 16, Forgejo review comments cover one line. Shorten the selected range to one line.";
-const FILE_COMMENT_UNSUPPORTED: &str =
-    "Forgejo review comments need a line. Select a line in the file.";
-const PENDING_REVIEW_ELSEWHERE: &str = "You have an unsent review on the Forgejo page, and Forgejo would publish it with this one. Submit or delete it there, then try again.";
 const COMMENT_ID_UNREAD: &str = "the comment id could not be read";
 const REVIEW_REQUESTS: usize = 4;
 const MAX_COMMENTED_REVIEWS: usize = 500;
@@ -62,7 +59,7 @@ impl ForgejoAdapter {
     async fn require_no_pending_review(&self, pull: &[String]) -> Result<()> {
         for row in self.review_rows(pull).await? {
             if parse_review(&row)?.verdict == ReviewVerdict::Pending && self.is_viewer(&row)? {
-                return Err(wire::invalid(PENDING_REVIEW_ELSEWHERE));
+                return Err(wire::invalid(copy::PENDING_REVIEW_ELSEWHERE));
             }
         }
         Ok(())
@@ -178,7 +175,7 @@ impl ForgejoAdapter {
         if version.is_some_and(|version| version.major >= MINIMUM_RANGE_MAJOR) {
             Ok(())
         } else {
-            Err(wire::invalid(RANGE_COMMENT_UNSUPPORTED))
+            Err(wire::invalid(copy::RANGE_COMMENT_UNSUPPORTED))
         }
     }
 
@@ -444,7 +441,7 @@ fn created_node(value: &Value) -> Result<MutatedNode> {
 
 fn thread_comment(draft: &ReviewThreadDraft<'_>) -> Result<DraftComment> {
     let ProviderThreadAnchor::Line { side, line, start_line, start_side } = draft.anchor else {
-        return Err(wire::invalid(FILE_COMMENT_UNSUPPORTED));
+        return Err(wire::invalid(copy::FILE_COMMENT_UNSUPPORTED));
     };
     if start_side.is_some_and(|start| start != *side) {
         return Err(wire::rejected(RANGE_FIELD));

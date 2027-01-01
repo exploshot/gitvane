@@ -3,7 +3,7 @@ use crate::copy;
 use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
-use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
+use crate::target::Target;
 use crate::views;
 use clap::{Args, Subcommand};
 use gitvane_core::preview_values::preview_values;
@@ -59,7 +59,6 @@ const RECENT_REMOVE_COMMAND: &str = "repo.recent.remove";
 const RECENT_PIN_COMMAND: &str = "repo.recent.pin";
 const RECENT_UNPIN_COMMAND: &str = "repo.recent.unpin";
 const RECENT_RELOCATE_COMMAND: &str = "repo.recent.relocate";
-const RECENT_ENTRIES_INVALID: &str = "invalid recent repository entries";
 const STATE_COMMAND: &str = "repo.state";
 const WATCH_COMMAND: &str = "repo.watch";
 const GRANT_LIST_COMMAND: &str = "repo.grant.list";
@@ -68,15 +67,9 @@ const GRANT_REGRANT_COMMAND: &str = "repo.grant.regrant";
 const SETTINGS_SHOW_COMMAND: &str = "repo.settings.show";
 const SETTINGS_SET_COMMAND: &str = "repo.settings.set";
 const SETTINGS_UNSET_COMMAND: &str = "repo.settings.unset";
-const SETTINGS_NOT_UNSETTABLE: &str = "agent settings cannot be unset; set a value instead";
 const SETTINGS_GET_COMMAND: &str = "repo.settings.get";
 const SETTINGS_PATH_COMMAND: &str = "repo.settings.path";
 const SETTINGS_PATH_ABOUT: &str = "Print the settings file path of the selected scope";
-const SETTINGS_APP_REMOTE_UNSUPPORTED: &str = "application settings are local-only";
-const SETTINGS_SIGNING_REMOTE_UNSUPPORTED: &str = "signing settings are local-only";
-const SETTINGS_UNKNOWN_KEY: &str = "unknown settings key";
-const SETTINGS_BAD_VALUE: &str = "invalid settings value";
-const SETTINGS_VALUE_SERIALIZATION: &str = "could not serialize setting value";
 const SETTINGS_DEFAULT_VALUE: &str = "default";
 const SETTINGS_RESET_ALL_VALUE: &str = "true";
 const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
@@ -104,23 +97,17 @@ const SETTINGS_APP_KEY_ALIASES: &[&str] = &[
 const SETTINGS_KEYBOARD_PREFIX: &str = "keyboard.";
 const SETTINGS_REPOSITORY_PREFIX: &str = "repository.";
 const AGENTS_RUNS_KEY: &str = "agents.runs";
-const AGENTS_RUNS_REMOTE_UNSUPPORTED: &str =
-    "the agent run choice and tool permissions are local-only; set them with gv on this computer";
 const AGENTS_TOOLS_PREFIX: &str = "agents.tools.";
 const AGENTS_NOTES_KEY: &str = "agents.notes";
 const AGENTS_NOTES_ON: &str = "on";
 const AGENTS_NOTES_OFF: &str = "off";
 const AGENTS_WEB_KEY: &str = "agents.web";
 const AGENTS_TOOLS_MIXED: &str = "mixed";
-const AGENTS_TOOLS_NEED_TERMINAL: &str =
-    "agents cannot change what they may do; changing a tool permission needs a terminal";
 const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
 const PATH_PROBE_COMMAND: &str = "repo.path.probe";
 const CONFIRM_FORK_COMMAND: &str = "repo.confirm_fork";
 const CONFIRM_FORK_ABOUT: &str =
     "Confirm that a commit from outside this repository may run agents and checks as you";
-const CONFIRM_FORK_REMOTE_UNSUPPORTED: &str =
-    "fork confirmation is local-only; confirm it with gv on this computer";
 const OPEN_ABOUT: &str = "Open and grant a repository, locally or on a running daemon";
 const IDENTITY_ABOUT: &str = "Show repository and commit identity";
 const STORE_ABOUT: &str = "Show the application store identity";
@@ -135,19 +122,15 @@ const AVAILABLE: &str = "available";
 const UNAVAILABLE: &str = "unavailable";
 const WATCH_OWNER: &str = "gv";
 const WATCH_GENERATION: u32 = 0;
-const WATCH_TIMEOUT: &str = "repository watch timed out";
-const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_CHANGE: &str = "change";
 const WATCH_ERROR: &str = "error";
 const WATCH_MISSING: &str = "unavailable (missing repository)";
 const WATCH_INVALID: &str = "unavailable (invalid repository)";
 const WATCH_PERMISSION: &str = "unavailable (permission denied)";
-const REMOTE_GRANT_REQUIRED: &str = "a remote repository open needs a grant label";
-const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for remote targets";
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
 
 fn remote_settings_refusal() -> Failure {
-    Error::Validation { reason: SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into()
+    Error::Validation { reason: copy::SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into()
 }
 
 fn is_agents_key(key: &str) -> bool {
@@ -158,15 +141,15 @@ fn is_agents_key(key: &str) -> bool {
 fn agents_tool_group(key: &str) -> Result<ToolGroup, Error> {
     key.strip_prefix(AGENTS_TOOLS_PREFIX)
         .and_then(ToolGroup::parse)
-        .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() })
 }
 
 fn agents_runs_remote_refusal() -> Failure {
-    Error::Validation { reason: AGENTS_RUNS_REMOTE_UNSUPPORTED.to_owned() }.into()
+    Error::Validation { reason: copy::AGENTS_RUNS_REMOTE_UNSUPPORTED.to_owned() }.into()
 }
 
 fn confirm_fork_remote_refusal() -> Failure {
-    Error::Validation { reason: CONFIRM_FORK_REMOTE_UNSUPPORTED.to_owned() }.into()
+    Error::Validation { reason: copy::CONFIRM_FORK_REMOTE_UNSUPPORTED.to_owned() }.into()
 }
 
 pub fn validate_settings_target(
@@ -473,11 +456,11 @@ fn resolved_repository(settings: &RepositorySettings) -> Result<serde_json::Valu
     for descriptor in repository_descriptors() {
         let resolved = settings
             .toggle(descriptor.id)
-            .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() })?;
         let pointer = format!("/{}", descriptor.id.key().replace('.', "/"));
         *value
             .pointer_mut(&pointer)
-            .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })? =
+            .ok_or_else(|| Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() })? =
             serde_json::Value::Bool(resolved);
     }
     Ok(value)
@@ -507,7 +490,7 @@ fn path_output(path: Result<std::path::PathBuf, Error>) -> Result<Output, Failur
     let path = path?;
     let text = path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
     Output::line(SETTINGS_PATH_COMMAND, &text, &text)
 }
 
@@ -519,7 +502,7 @@ impl SettingsCommand {
         if SettingsKey::parse(key)?.is_repository() {
             Ok(())
         } else {
-            Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
+            Err(Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() })
         }
     }
 }
@@ -615,7 +598,7 @@ macro_rules! settings_keys {
                             *key, parse_setting($value)?,
                         )
                         .ok_or_else(|| Error::Validation {
-                            reason: SETTINGS_UNKNOWN_KEY.to_owned(),
+                            reason: copy::SETTINGS_UNKNOWN_KEY.to_owned(),
                         })?;
                         $settings.repository.apply(operation);
                     }
@@ -802,9 +785,9 @@ impl SettingsKey {
         match self {
             Self::Repository(key) => settings
                 .toggle(*key)
-                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
+                .ok_or_else(|| Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() })
                 .and_then(|value| setting_value(&value)),
-            _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
+            _ => Err(Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() }),
         }
     }
 
@@ -820,10 +803,14 @@ impl SettingsKey {
             None
         } else if self.signing_config_key().is_some() {
             Some(
-                Error::Validation { reason: SETTINGS_SIGNING_REMOTE_UNSUPPORTED.to_owned() }.into(),
+                Error::Validation { reason: copy::SETTINGS_SIGNING_REMOTE_UNSUPPORTED.to_owned() }
+                    .into(),
             )
         } else {
-            Some(Error::Validation { reason: SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into())
+            Some(
+                Error::Validation { reason: copy::SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }
+                    .into(),
+            )
         }
     }
 
@@ -832,7 +819,9 @@ impl SettingsKey {
             return repository_descriptors()
                 .find(|descriptor| descriptor.id.key() == descriptor_key)
                 .map(|descriptor| Self::Repository(descriptor.id))
-                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() });
+                .ok_or_else(|| Error::Validation {
+                    reason: copy::SETTINGS_UNKNOWN_KEY.to_owned(),
+                });
         }
         let canonical = if SETTINGS_APP_KEY_ALIASES.iter().any(|alias| key.starts_with(alias)) {
             format!("app.{key}")
@@ -848,14 +837,14 @@ impl SettingsKey {
             None if key.starts_with(SETTINGS_KEYBOARD_PREFIX) => {
                 Ok(Self::KeyboardBinding(key[SETTINGS_KEYBOARD_PREFIX.len()..].to_owned()))
             }
-            None => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
+            None => Err(Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() }),
         }
     }
 
     fn parse_app(key: &str) -> Result<Self, Error> {
         match Self::parse(key)? {
             Self::Repository(_) => {
-                Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
+                Err(Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() })
             }
             other => Ok(other),
         }
@@ -878,7 +867,7 @@ impl SettingsKey {
     fn store_signing_value(&self, value: &str) -> Result<(), Error> {
         let config_key = self
             .signing_config_key()
-            .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() })?;
         engine_git::set_global_signing_value(config_key, value)
     }
 
@@ -912,7 +901,7 @@ impl SettingsKey {
 }
 
 fn invalid_setting() -> Error {
-    Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() }
+    Error::Validation { reason: copy::SETTINGS_BAD_VALUE.to_owned() }
 }
 
 fn parse_setting<T: std::str::FromStr>(value: &str) -> Result<T, Error> {
@@ -951,7 +940,7 @@ fn reporter_email(value: &str) -> Result<String, Error> {
 
 fn setting_value<T: Serialize>(value: &T) -> Result<serde_json::Value, Error> {
     serde_json::to_value(value)
-        .map_err(|_| Error::Validation { reason: SETTINGS_VALUE_SERIALIZATION.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::SETTINGS_VALUE_SERIALIZATION.to_owned() })
 }
 
 #[derive(Serialize)]
@@ -1013,10 +1002,10 @@ async fn open_remote(path: PathBuf, global: &GlobalArgs) -> Result<Output, Failu
     let label = global
         .grant
         .clone()
-        .ok_or_else(|| Error::Validation { reason: REMOTE_GRANT_REQUIRED.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::REMOTE_GRANT_REQUIRED.to_owned() })?;
     let repository_path = path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })?
         .to_owned();
     let operation = LiveOperation::RegisterRepository {
         label: ProtocolText::try_from(label)?,
@@ -1037,7 +1026,9 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
     if global.remote.is_some() {
         return match command {
             RepoCommand::Open { path } => open_remote(path, global).await,
-            _ => Err(Error::Validation { reason: REMOTE_GLOBAL_UNSUPPORTED.to_owned() }.into()),
+            _ => {
+                Err(Error::Validation { reason: copy::REMOTE_GLOBAL_UNSUPPORTED.to_owned() }.into())
+            }
         };
     }
     if let RepoCommand::Path { command } = command {
@@ -1084,7 +1075,10 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
             RecentCommand::Set { profile, entries } => {
                 let entries: Vec<RecentRepositoryEntry> =
                     serde_json::from_str(&entries).map_err(|error| Error::Validation {
-                        reason: format!("{RECENT_ENTRIES_INVALID}: {error}"),
+                        reason: format!(
+                            "{RECENT_ENTRIES_INVALID}: {error}",
+                            RECENT_ENTRIES_INVALID = copy::RECENT_ENTRIES_INVALID
+                        ),
                     })?;
                 workspace_runtime::recent_repositories::replace(&store, profile.into(), entries)
                     .await?;
@@ -1246,7 +1240,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             };
             let metadata =
                 engine_git::repository_metadata(local.path().to_str().ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
+                    Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() }
                 })?)?;
             let directory = data_dir::app_data_dir()?;
             let store = store::open_peer_sql_store(&directory)?;
@@ -1254,7 +1248,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 app: operational_settings::app_settings(&store)?,
                 signing: engine_git::get_signing_settings(
                     Some(local.path().to_str().ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                        reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?),
                     engine_git::GitEnvironmentPolicy::HonourCaller,
                 )?,
@@ -1282,7 +1276,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
                 SettingsCommand::Path => {
                     let common = metadata.common().to_str().ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                        reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?;
                     return path_output(store::repository_settings_path(&store, common));
                 }
@@ -1300,7 +1294,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 SettingsCommand::Get { key } if key.starts_with(AGENTS_TOOLS_PREFIX) => {
                     let group = agents_tool_group(&key)?.key();
                     let permission = settings.agents_tools.get(group).ok_or_else(|| {
-                        Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }
+                        Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() }
                     })?;
                     return setting_value_output(serde_json::Value::from(*permission));
                 }
@@ -1311,7 +1305,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     let choice =
                         gitvane_core::agent_run_choice_copy::parse_agent_run_choice(&value)
                             .ok_or_else(|| Error::Validation {
-                                reason: SETTINGS_BAD_VALUE.to_owned(),
+                                reason: copy::SETTINGS_BAD_VALUE.to_owned(),
                             })?;
                     set_repository_choice(&store, metadata.common(), choice)?;
                     settings.agents_runs =
@@ -1327,12 +1321,12 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                         AGENTS_NOTES_OFF => false,
                         _ => {
                             return Err(Error::Validation {
-                                reason: SETTINGS_BAD_VALUE.to_owned(),
+                                reason: copy::SETTINGS_BAD_VALUE.to_owned(),
                             }
                             .into());
                         }
                     };
-                    super::history::require_terminal(AGENTS_TOOLS_NEED_TERMINAL)?;
+                    super::history::require_terminal(copy::AGENTS_TOOLS_NEED_TERMINAL)?;
                     if key == AGENTS_WEB_KEY {
                         set_provider_web_allowed(&store, metadata.common(), allowed)?;
                         settings.agents_web = agents_notes_display(allowed);
@@ -1345,9 +1339,9 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 SettingsCommand::Set { key, value } if key.starts_with(AGENTS_TOOLS_PREFIX) => {
                     let group = agents_tool_group(&key)?;
                     let permission = ToolPermission::parse(&value).ok_or_else(|| {
-                        Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() }
+                        Error::Validation { reason: copy::SETTINGS_BAD_VALUE.to_owned() }
                     })?;
-                    super::history::require_terminal(AGENTS_TOOLS_NEED_TERMINAL)?;
+                    super::history::require_terminal(copy::AGENTS_TOOLS_NEED_TERMINAL)?;
                     set_tool_permission(&store, metadata.common(), group, permission)?;
                     settings.agents_tools.insert(group.key(), permission.key());
                     SETTINGS_SET_COMMAND
@@ -1369,7 +1363,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                             signing.store_signing_value(value)?;
                             settings.signing = engine_git::get_signing_settings(
                                 Some(local.path().to_str().ok_or_else(|| Error::Validation {
-                                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                                    reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
                                 })?),
                                 engine_git::GitEnvironmentPolicy::HonourCaller,
                             )?;
@@ -1381,9 +1375,10 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     SETTINGS_SET_COMMAND
                 }
                 SettingsCommand::Unset { key } if is_agents_key(&key) => {
-                    return Err(
-                        Error::Validation { reason: SETTINGS_NOT_UNSETTABLE.to_owned() }.into()
-                    );
+                    return Err(Error::Validation {
+                        reason: copy::SETTINGS_NOT_UNSETTABLE.to_owned(),
+                    }
+                    .into());
                 }
                 SettingsCommand::Unset { key } => {
                     let key = SettingsKey::parse(&key)?;
@@ -1392,7 +1387,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                         key.store_signing_value(&value)?;
                         settings.signing = engine_git::get_signing_settings(
                             Some(local.path().to_str().ok_or_else(|| Error::Validation {
-                                reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                                reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
                             })?),
                             engine_git::GitEnvironmentPolicy::HonourCaller,
                         )?;
@@ -1410,7 +1405,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             };
             let metadata =
                 engine_git::repository_metadata(local.path().to_str().ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
+                    Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() }
                 })?)?;
             let directory = data_dir::app_data_dir()?;
             let store = store::open_peer_sql_store(&directory)?;
@@ -1486,7 +1481,8 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
 async fn run_remote_settings(command: SettingsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         SettingsCommand::Path => {
-            Err(Error::Validation { reason: SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into())
+            Err(Error::Validation { reason: copy::SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }
+                .into())
         }
         SettingsCommand::Show => {
             let repository = target.repository_settings(RepositorySettingsOperation::Show).await?;
@@ -1523,11 +1519,12 @@ async fn set_remote_setting(
     key: SettingsKey,
     value: &str,
 ) -> Result<Output, Failure> {
-    let enabled =
-        value.parse().map_err(|_| Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() })?;
+    let enabled = value
+        .parse()
+        .map_err(|_| Error::Validation { reason: copy::SETTINGS_BAD_VALUE.to_owned() })?;
     let operation = key
         .repository_operation(enabled)
-        .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::SETTINGS_UNKNOWN_KEY.to_owned() })?;
     let repository = target.repository_settings(operation).await?;
     let text = repository_settings_text(&repository);
     Output::new(command, &RepositorySettingsScope { repository }, text)
@@ -1538,21 +1535,21 @@ async fn watch(target: &Target, timeout_seconds: u64) -> Result<Output, Failure>
     let path = local
         .path()
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     let service = RepositoryWatchService::new(move |event| {
-        sender.send(event).map_err(|_| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })
+        sender.send(event).map_err(|_| Error::Ipc { detail: copy::WATCH_OWNER_MISSING.to_owned() })
     });
     service.reset_owner(WATCH_OWNER, WATCH_OWNER)?;
     let request = service
         .begin_subscription(WATCH_OWNER, WATCH_OWNER)?
-        .ok_or_else(|| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })?;
+        .ok_or_else(|| Error::Ipc { detail: copy::WATCH_OWNER_MISSING.to_owned() })?;
     let subscription = service.subscribe(WATCH_OWNER, request, path, WATCH_GENERATION)?;
     let event = tokio::time::timeout(Duration::from_secs(timeout_seconds), receiver.recv())
         .await
-        .map_err(|_| Error::Validation { reason: WATCH_TIMEOUT.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::WATCH_TIMEOUT.to_owned() })
         .and_then(|event| {
-            event.ok_or_else(|| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })
+            event.ok_or_else(|| Error::Ipc { detail: copy::WATCH_OWNER_MISSING.to_owned() })
         });
     let cleanup = service.unsubscribe(WATCH_OWNER, WATCH_OWNER, subscription.subscription);
     let event = Failure::settle(event.map_err(Failure::from), cleanup)?;

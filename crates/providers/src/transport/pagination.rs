@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 
 use reqwest::{Url, header::HeaderMap};
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::transport::{
     headers::{
-        HeaderReading, MALFORMED_NUMERIC_HEADER, RATE_LIMIT_LIMIT_HEADERS,
-        RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS, first_numeric_header,
-        read_numeric_header,
+        HeaderReading, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
+        RATE_LIMIT_RESET_HEADERS, first_numeric_header, read_numeric_header,
     },
     origin::InstanceOrigin,
 };
@@ -28,8 +28,6 @@ pub(crate) const PAGE_PARAMETER: &str = "page";
 const ENTRY_SEPARATOR: char = ',';
 const PARAMETER_SEPARATOR: char = ';';
 const RELATION_PARAMETER: &str = "rel";
-const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
-const MALFORMED_LINK_HEADER: &str = "provider pagination header is malformed";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageCursor {
@@ -114,14 +112,14 @@ pub(crate) fn total_count(headers: &HeaderMap) -> Result<Option<u64>> {
     match read_numeric_header(headers, TOTAL_COUNT_HEADER) {
         HeaderReading::Absent => Ok(None),
         HeaderReading::Malformed => {
-            Err(Error::Validation { reason: MALFORMED_NUMERIC_HEADER.to_owned() })
+            Err(Error::Validation { reason: copy::MALFORMED_NUMERIC_HEADER.to_owned() })
         }
         HeaderReading::Value(total) => Ok(Some(total)),
     }
 }
 
 fn malformed() -> Error {
-    Error::Validation { reason: MALFORMED_LINK_HEADER.to_owned() }
+    Error::Validation { reason: copy::MALFORMED_LINK_HEADER.to_owned() }
 }
 
 fn split_quoted(value: &str, separator: u8) -> Result<Vec<&str>> {
@@ -188,7 +186,9 @@ pub fn next_page(headers: &HeaderMap, origin: &InstanceOrigin) -> Result<Option<
             if is_next {
                 let url = Url::parse(target).map_err(|_| malformed())?;
                 if !origin.contains(&url) {
-                    return Err(Error::Validation { reason: CROSS_ORIGIN_NEXT_PAGE.to_owned() });
+                    return Err(Error::Validation {
+                        reason: copy::CROSS_ORIGIN_NEXT_PAGE.to_owned(),
+                    });
                 }
                 if next.is_some() {
                     return Err(malformed());

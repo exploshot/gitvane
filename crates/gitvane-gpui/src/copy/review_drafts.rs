@@ -2,7 +2,6 @@ use super::diff_thread_range;
 
 pub use gitvane_core::review_drafts::{
     REVIEW_DRAFT_APPROVAL_ON_FILE, REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_COMMIT_GONE,
-    REVIEW_DRAFT_HEAD_MOVED, REVIEW_DRAFT_LINE_INVALID, REVIEW_DRAFT_LOCKED,
     REVIEW_DRAFT_STALE_UNDECIDED,
 };
 pub fn review_pending_count(count: usize) -> String {

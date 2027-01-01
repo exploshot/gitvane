@@ -9,6 +9,7 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackEdge, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,
 };
+use text_sources::copy;
 
 use crate::conflicts::{ConflictPathsError, conflicted_index_paths};
 use crate::repository::{git_err, open_repository};
@@ -20,9 +21,6 @@ pub const STACK_MERGE_DETECTION_MAX_COMMITS: usize = 20_000;
 
 const WALK_BOUND_RANGE: RangeInclusive<usize> = 1..=STACK_MERGE_DETECTION_MAX_COMMITS;
 const OPERATION: &str = "stack_merge_detection";
-const WALK_BOUND_REASON: &str = "stack merge detection walk bound is outside the supported range";
-const NON_CANONICAL_OID_REASON: &str = "commit OID must be a full lowercase hex object id";
-const NON_UTF8_PATH_REASON: &str = "a changed file path is not valid UTF-8 and cannot be reported";
 const MEMPACK_BACKEND_PRIORITY: i32 = 1_000;
 const COMMIT_INFO_CACHE_CAPACITY: usize = STACK_MERGE_DETECTION_MAX_COMMITS;
 
@@ -114,7 +112,7 @@ struct BranchCommit {
 impl StackMergeDetector {
     pub fn open(repo_path: &str, max_walk_commits: usize) -> Result<Self, Error> {
         if !WALK_BOUND_RANGE.contains(&max_walk_commits) {
-            return Err(Error::Validation { reason: WALK_BOUND_REASON.to_string() });
+            return Err(Error::Validation { reason: copy::WALK_BOUND_REASON.to_string() });
         }
         let repository = open_repository(repo_path)?;
         redirect_object_writes_to_memory(&repository)?;
@@ -740,7 +738,7 @@ impl StackMergeDetector {
     fn canonical_commit(&self, value: &str) -> Result<Oid, Error> {
         let oid = validated_oid(value)?;
         if oid.to_string() != value {
-            return Err(Error::Validation { reason: NON_CANONICAL_OID_REASON.to_string() });
+            return Err(Error::Validation { reason: copy::NON_CANONICAL_OID_REASON.to_string() });
         }
         Ok(self.find_commit(oid)?.id())
     }
@@ -782,7 +780,7 @@ fn path_strings(paths: &BTreeSet<PathBuf>) -> Result<Vec<String>, Error> {
         .iter()
         .map(|path| match path.to_str() {
             Some(value) => Ok(value.to_string()),
-            None => Err(Error::Validation { reason: NON_UTF8_PATH_REASON.to_string() }),
+            None => Err(Error::Validation { reason: copy::NON_UTF8_PATH_REASON.to_string() }),
         })
         .collect()
 }
@@ -790,7 +788,7 @@ fn path_strings(paths: &BTreeSet<PathBuf>) -> Result<Vec<String>, Error> {
 fn conflicting_paths(index: &Index) -> Result<Vec<String>, Error> {
     let paths = conflicted_index_paths(index, OPERATION).map_err(|error| match error {
         ConflictPathsError::NonUtf8(_) => {
-            Error::Validation { reason: NON_UTF8_PATH_REASON.to_string() }
+            Error::Validation { reason: copy::NON_UTF8_PATH_REASON.to_string() }
         }
         ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
     })?;

@@ -5,6 +5,7 @@ use providers::contract::identity;
 use shared_errors::{Error, Result, ReviewCaptureRejection};
 use shared_types::provider::ProviderChangedFile;
 use shared_types::{DiffFileStatus, WorkspaceReview};
+use text_sources::copy;
 use workspace_runtime::repository_scope::RepositoryScope;
 use workspace_runtime::review_inventory::{LocalReviewFile, ReviewCommitFetchOutcome};
 
@@ -15,8 +16,6 @@ use crate::review_analysis_start::{
 };
 
 const LINKED_PATH_UNAVAILABLE: &str = "linked repository path is unavailable";
-const LINE_COUNT_INVALID: &str = "local review line count is out of range";
-const COMPARISON_INTERRUPTED: &str = "local review comparison was interrupted";
 
 fn rejected(reason: ReviewCaptureRejection) -> Error {
     Error::ReviewCapture { reason }
@@ -74,7 +73,7 @@ pub async fn prepare_review_comparison(
         })
     })
     .await
-    .map_err(|_| Error::Validation { reason: COMPARISON_INTERRUPTED.to_owned() })?
+    .map_err(|_| Error::Validation { reason: copy::COMPARISON_INTERRUPTED.to_owned() })?
 }
 
 pub fn missing_from_provider(
@@ -101,7 +100,7 @@ pub fn missing_from_provider(
 fn provider_file_of(file: LocalReviewFile) -> Result<ProviderChangedFile> {
     let count = |value: usize| {
         u64::try_from(value)
-            .map_err(|_| Error::Validation { reason: LINE_COUNT_INVALID.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::LINE_COUNT_INVALID.to_owned() })
     };
     Ok(ProviderChangedFile {
         additions: Some(count(file.additions)?),

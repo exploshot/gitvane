@@ -15,9 +15,9 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use team_docs::{DeviceId, DeviceKey, ReplicaDocument, SignedUpdate, VerifiedUpdate, rejected};
+use text_sources::copy;
 
 const COMMAND_NAME: &str = "team_document_sync";
-const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const SETTLEMENT_OPERATION: &str = "team_document_sync";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,10 +205,9 @@ where
             move |context| {
                 scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;
-                let path = admission
-                    .canonical()
-                    .to_str()
-                    .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+                let path = admission.canonical().to_str().ok_or_else(|| Error::Validation {
+                    reason: copy::NON_UTF8_REPOSITORY_PATH.to_owned(),
+                })?;
                 let publication = LazyPublication::new(gate.as_ref(), Arc::clone(&admission));
                 let checkpoint = |phase| {
                     scope.validate_repository_admission(&admission)?;
@@ -416,7 +415,7 @@ pub(crate) fn repository_key(admission: &RepositoryAdmission) -> Result<String, 
         .common()
         .to_str()
         .map(str::to_owned)
-        .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_owned() })
 }
 
 pub async fn team_document_peer(
@@ -514,7 +513,9 @@ impl PeerDocumentReplica {
 
     pub fn later_generations(&self, document: &str) -> Result<Vec<String>, Error> {
         let path = self.template.admission.canonical().to_str();
-        let path = path.ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+        let path = path.ok_or_else(|| Error::Validation {
+            reason: copy::NON_UTF8_REPOSITORY_PATH.to_owned(),
+        })?;
         later_generations(&self.store, path, document)
     }
 

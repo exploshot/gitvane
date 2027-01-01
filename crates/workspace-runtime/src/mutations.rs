@@ -43,23 +43,15 @@ use shared_types::{WorktreeLockRequest, WorktreeRemoveWithBranchRequest, Worktre
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use text_sources::copy;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
-const EDIT_ONLY_IN_JUJUTSU: &str = "editing a commit in place needs a Jujutsu repository";
 const HEAD_MOVED_SINCE_ASKED: &str =
     "HEAD or the current branch moved since the question; nothing was changed";
-const PICK_ALREADY_THERE: &str =
-    "this commit adds no change here, being empty or already on the branch: skip it or abort";
-const KEPT_BRANCHES_NEED_A_PLAIN_REBASE: &str =
-    "only a rebase without a new base can leave other branches in place";
 const DELETE_WORKTREE_FILES: &str = "delete_worktree_files";
-const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const MARKERS_NOT_ASKED: &str = "this operation does not ask about conflict markers";
-const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
-const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
 const MERGE_MODES_CONFLICT: &str = "no_ff and ff_only cannot both be set";
 const MERGE_AWAITS_RESOLUTION: &str = "merge awaits resolution";
-const REVERT_TARGET_UNSUPPORTED: &str = "changes can be reverted only from a commit diff";
 
 pub type HeadState = (Option<String>, Option<String>);
 
@@ -851,7 +843,7 @@ impl MutationResult {
             _ => None,
         }
     }
-    crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+    crate::result_accessors::result_accessors!(copy::RESULT_MISMATCH;
         into_store_lfs_object => StoreLfsObject: bool,
         into_fill_lfs_pointers => FillLfsPointers: usize,
         into_save_working_file => SaveWorkingFile: WorkingFileSave,
@@ -1162,7 +1154,7 @@ pub fn guarded_mutation_path(
     match path.to_str() {
         Some(path) => Ok((path, guard)),
         None => {
-            let primary = Error::Validation { reason: PATH_NOT_UTF8.to_string() };
+            let primary = Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_string() };
             Err(crate::lease_gate::settlement(primary, guard.release()))
         }
     }
@@ -1302,10 +1294,10 @@ where
                 let progress = |completed: usize, total: usize| {
                     context.checkpoint_mutation_safe_point()?;
                     let completed = u32::try_from(completed).map_err(|_| Error::Validation {
-                        reason: PURGE_PROGRESS_OVERFLOW.to_owned(),
+                        reason: copy::PURGE_PROGRESS_OVERFLOW.to_owned(),
                     })?;
                     let total = u32::try_from(total).map_err(|_| Error::Validation {
-                        reason: PURGE_PROGRESS_OVERFLOW.to_owned(),
+                        reason: copy::PURGE_PROGRESS_OVERFLOW.to_owned(),
                     })?;
                     context.report(completed, Some(total))?;
                     checkpoint()
@@ -1405,7 +1397,7 @@ fn explain_empty_pick(
 ) -> Result<CherryPickOutcome, Error> {
     match outcome {
         Err(Error::Git { .. }) if stopped_empty(path)? => {
-            Err(Error::Validation { reason: PICK_ALREADY_THERE.to_owned() })
+            Err(Error::Validation { reason: copy::PICK_ALREADY_THERE.to_owned() })
         }
         outcome => outcome,
     }
@@ -1481,7 +1473,7 @@ fn dispatch_mutation(
     };
     match operation {
         MutationOperation::KeepConflictMarkers { .. } => {
-            Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() })
+            Err(Error::Validation { reason: copy::RESULT_MISMATCH.to_owned() })
         }
         MutationOperation::Undo { request } => {
             engine_git::apply_undo(path, &request, environment).map(MutationResult::Undo)
@@ -1576,9 +1568,9 @@ fn dispatch_mutation(
             keep_other_branches,
         } => {
             let result = match newbase_oid {
-                Some(_) if keep_other_branches => {
-                    Err(Error::Validation { reason: KEPT_BRANCHES_NEED_A_PLAIN_REBASE.to_owned() })
-                }
+                Some(_) if keep_other_branches => Err(Error::Validation {
+                    reason: copy::KEPT_BRANCHES_NEED_A_PLAIN_REBASE.to_owned(),
+                }),
                 Some(newbase_oid) => engine_git::run_native_rebase_onto(
                     path,
                     &upstream_oid,
@@ -2131,7 +2123,7 @@ fn dispatch_mutation(
                 .map(MutationResult::CheckoutCommit)
         }
         MutationOperation::EditCommit { .. } => {
-            Err(Error::Validation { reason: EDIT_ONLY_IN_JUJUTSU.to_owned() })
+            Err(Error::Validation { reason: copy::EDIT_ONLY_IN_JUJUTSU.to_owned() })
         }
         MutationOperation::CreateBranch { request } => {
             engine_git::create_branch(path, &request, environment).map(MutationResult::CreateBranch)
@@ -2240,10 +2232,10 @@ fn dispatch_mutation(
         }
         MutationOperation::MergeWithChanges { request, operation } => {
             let MutationOperation::StartMerge { revision, no_ff, .. } = operation.as_ref() else {
-                return Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() });
+                return Err(Error::Validation { reason: copy::RESULT_MISMATCH.to_owned() });
             };
             if engine_git::resolve_revision(path, revision)? != request.target {
-                return Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() });
+                return Err(Error::Validation { reason: copy::RESULT_MISMATCH.to_owned() });
             }
             engine_git::with_integration_changes(
                 path,
@@ -2338,7 +2330,7 @@ fn revert_range(target: &DiffTarget) -> Result<(Option<&str>, &str), Error> {
     match target {
         DiffTarget::TreeToTree { old_sha, new_sha } => Ok((Some(old_sha), new_sha)),
         DiffTarget::EmptyTreeToTree { new_sha } => Ok((None, new_sha)),
-        _ => Err(Error::Validation { reason: REVERT_TARGET_UNSUPPORTED.to_owned() }),
+        _ => Err(Error::Validation { reason: copy::REVERT_TARGET_UNSUPPORTED.to_owned() }),
     }
 }
 

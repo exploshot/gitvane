@@ -11,6 +11,7 @@ use shared_types::{
     CommitIdentity, IdentityValues, SigningFormat, SigningSettings, SourcedSigningValue,
 };
 use store::SqlStore;
+use text_sources::copy;
 
 use crate::settings_document::{SettingDisplay, SettingValue};
 
@@ -20,7 +21,6 @@ const NOREPLY_HOSTS: [(&str, char, &str); 2] = [
     ("github.com", '+', "users.noreply.github.com"),
     ("gitlab.com", '-', "users.noreply.gitlab.com"),
 ];
-const PATH_UNREADABLE: &str = "the repository path is not valid UTF-8";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SigningKey {
@@ -155,7 +155,7 @@ pub fn load(repository: Option<&Path>) -> Result<Vec<SigningRow>> {
 }
 
 fn readable(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| Error::Validation { reason: PATH_UNREADABLE.to_owned() })
+    path.to_str().ok_or_else(|| Error::Validation { reason: copy::NOT_UTF8_GIT_ENGINE.to_owned() })
 }
 
 pub fn current_identity(repository: Option<&Path>) -> Result<(IdentityValues, IdentityValues)> {

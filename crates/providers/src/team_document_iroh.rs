@@ -15,6 +15,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 pub use team_docs::{DeviceId, PresenceExchange};
 use team_docs::{DeviceKey, MAX_PRESENCE_PAYLOAD_BYTES, rejected};
+use text_sources::copy;
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
 use crate::companion_iroh::{COMPANION_ALPN, CompanionGate, CompanionService, close_internal};
@@ -26,7 +27,6 @@ const PRESENCE_ALPN: &[u8] = b"gitvane/team-presence/1";
 const LIVE_PRESENCE_ALPN: &[u8] = b"gitvane/space-presence/1";
 const RESTING_ALPNS: [&[u8]; 3] = [ALPN, PRESENCE_ALPN, LIVE_PRESENCE_ALPN];
 const LOCAL_HOST: &str = "local team document endpoint";
-const RELAY_URL_INVALID: &str = "team document relay url is invalid";
 pub const TEAM_RELAY_URL_ENV: &str = "GITVANE_TEAM_RELAY_URL";
 const CLOSE_DONE: u32 = 0;
 const CLOSE_REFUSED: u32 = 1;
@@ -105,7 +105,8 @@ enum RelayRoute {
 }
 
 fn relay_url(raw: &str) -> Result<RelayUrl> {
-    RelayUrl::from_str(raw).map_err(|_| Error::Validation { reason: RELAY_URL_INVALID.to_owned() })
+    RelayUrl::from_str(raw)
+        .map_err(|_| Error::Validation { reason: copy::RELAY_URL_INVALID.to_owned() })
 }
 
 pub struct TeamDocumentEndpoint {

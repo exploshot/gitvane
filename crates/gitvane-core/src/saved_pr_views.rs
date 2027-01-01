@@ -6,6 +6,7 @@ use shared_types::saved_pr_view_ipc::{
     SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage, SavedPrViewRejectionDto,
     SavedPrViewResultRow, SavedPrViewResults,
 };
+use text_sources::copy;
 
 use crate::inbox_filters::rejection_reason;
 
@@ -20,10 +21,7 @@ const PRESET_SLOTS: [u8; store::DEFAULT_PRESET_COUNT] = [
 ];
 
 const UNKNOWN_PROVIDER_ACCOUNT: &str = "provider account is not registered in this store";
-const MATCH_COUNT_UNREPRESENTABLE: &str = "saved view match count is unrepresentable as u32";
 const STORED_VIEW_UNSCOPED: &str = "stored saved view carries no provider account";
-const ORDER_LIMIT_UNREPRESENTABLE: &str = "saved view order bound is unrepresentable as usize";
-const RESULT_REPOSITORY_MISMATCH: &str = "saved view rows lost repository identity";
 
 fn preset_ids(account_id: &store::RecordId) -> Result<Vec<store::RecordId>, Error> {
     let mut ids = Vec::with_capacity(PRESET_SLOTS.len());
@@ -172,7 +170,7 @@ pub async fn reorder_saved_pr_views_impl(
 ) -> Result<(), Error> {
     let account = resolve_account(store, &provider_account_id).await?;
     let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: ORDER_LIMIT_UNREPRESENTABLE.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::ORDER_LIMIT_UNREPRESENTABLE.to_string() })?;
     if ordered_ids.len() > limit {
         return Err(Error::SavedPrView {
             reason: SavedPrViewRejection::OrderTooLarge { requested: ordered_ids.len(), limit },
@@ -196,7 +194,7 @@ pub async fn preview_saved_pr_view_matches_impl(
     let count =
         store.count_pull_requests_matching_filter_for_accounts(vec![account.id], filter).await?;
     let matched = u32::try_from(count.matched)
-        .map_err(|_| Error::Validation { reason: MATCH_COUNT_UNREPRESENTABLE.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::MATCH_COUNT_UNREPRESENTABLE.to_string() })?;
     Ok(SavedPrViewMatchPreview {
         matched,
         truncated: count.truncated,
@@ -213,7 +211,7 @@ async fn matches_for_accounts(
     let matches =
         store.list_pull_requests_matching_filter_for_accounts(account_ids, filter).await?;
     if matches.pull_requests.len() != matches.repositories.len() {
-        return Err(Error::Validation { reason: RESULT_REPOSITORY_MISMATCH.to_string() });
+        return Err(Error::Validation { reason: copy::RESULT_REPOSITORY_MISMATCH.to_string() });
     }
     let rows = matches
         .pull_requests

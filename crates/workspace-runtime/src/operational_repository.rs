@@ -8,12 +8,10 @@ use shared_types::RepositoryIdentityError;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use text_sources::copy;
 
 const OPEN_OPERATION: &str = "open_repository";
-const PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const LOCK_POISONED: &str = "repository grant lock is poisoned";
-const MULTIPLE_STALE_GRANTS: &str = "multiple stale repository grants at path";
-const GRANT_EPOCH_EXHAUSTED: &str = "repository grant epoch is exhausted";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,7 +41,7 @@ impl GrantLedger {
         let epoch = self
             .latest
             .checked_add(1)
-            .ok_or_else(|| Error::Validation { reason: GRANT_EPOCH_EXHAUSTED.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::GRANT_EPOCH_EXHAUSTED.to_owned() })?;
         self.latest = epoch;
         self.epochs.insert(identity.to_owned(), epoch);
         Ok(epoch)
@@ -107,8 +105,9 @@ pub fn open_repository_tracked(
         None => canonical,
     };
     let identity = repository_identity_from_directory(&canonical)?;
-    let text =
-        canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+    let text = canonical
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
     let mut ledger = lock_grants()?;
     let grants = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?.grants;
     let prior_scope = scope.snapshot_entry(&identity)?;
@@ -146,7 +145,7 @@ pub fn open_repository_tracked(
             let canonical_path = text.to_owned();
             (epoch, PriorDurableGrant::Rekeyed { recorded_identity, canonical_path })
         }
-        _ => return Err(Error::Validation { reason: MULTIPLE_STALE_GRANTS.to_owned() }),
+        _ => return Err(Error::Validation { reason: copy::MULTIPLE_STALE_GRANTS.to_owned() }),
     };
     let rollback = GrantRollback { identity: identity_text, epoch, scope: prior_scope, durable };
     Ok(TrackedOpen { canonical, rollback })
@@ -193,8 +192,9 @@ fn regrant_grant(
     canonical: &Path,
     source: GrantSource,
 ) -> Result<u64> {
-    let text =
-        canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+    let text = canonical
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
     let previous = scope.lookup(&identity)?;
     scope.grant_repository_identity(identity.clone(), canonical, source)?;
     let result = confirm_grant(scope, canonical).and_then(|()| {
@@ -244,8 +244,9 @@ fn record_grant(
     canonical: &Path,
     grantee: store::DurableGrantee,
 ) -> Result<u64> {
-    let text =
-        canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+    let text = canonical
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
     let previous = scope.lookup(&identity)?;
     if previous.as_ref().is_some_and(|entry| {
         entry.canonical.as_path() == canonical && entry.granted == GrantSource::UserDialog
@@ -281,8 +282,9 @@ fn record_grant(
 }
 
 fn require_recorded_grant(store: &store::SqlStore, identity: &str, canonical: &Path) -> Result<()> {
-    let text =
-        canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+    let text = canonical
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
     let recorded = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?
         .grants
         .iter()

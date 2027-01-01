@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::RwLockReadGuard;
 use std::sync::RwLockWriteGuard;
 use std::sync::{Arc, RwLock};
+use text_sources::copy;
 
 #[cfg(unix)]
 use std::os::fd::{AsFd, OwnedFd};
@@ -21,9 +22,6 @@ const REPOSITORY_GRANT_GENERATION_EXHAUSTED: &str = "repository grant generation
 
 const REPOSITORY_SCOPE_IDENTITY_OPERATION: &str = "repository_scope_identity";
 const REPOSITORY_SCOPE_METADATA_OPERATION: &str = "repository_scope_metadata";
-
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
-const RECORDED_REPOSITORY_IDENTITY_INVALID: &str = "recorded repository identity is invalid";
 
 const GIT_DIRECTORY: &str = ".git";
 
@@ -49,10 +47,10 @@ fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_error
             }
         }
         RepositoryIdentityError::NotUtf8 { .. } => {
-            shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_string() }
+            shared_errors::Error::Validation { reason: copy::REPOSITORY_PATH_NOT_UTF8.to_string() }
         }
         RepositoryIdentityError::MalformedRecorded => shared_errors::Error::Validation {
-            reason: RECORDED_REPOSITORY_IDENTITY_INVALID.to_owned(),
+            reason: copy::RECORDED_REPOSITORY_IDENTITY_INVALID.to_owned(),
         },
     }
 }
@@ -557,7 +555,7 @@ impl RepositoryScope {
         granted: GrantSource,
     ) -> shared_errors::Result<PreparedScopeEntry> {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
-            reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+            reason: copy::REPOSITORY_PATH_NOT_UTF8.to_string(),
         })?;
         let endpoint = parse_repository_endpoint(text)?;
         let granted_common = match engine_git::repository_identity(text)
@@ -675,7 +673,7 @@ impl RepositoryScope {
             return Ok(());
         }
         let text = worktree_path.to_str().ok_or_else(|| shared_errors::Error::Validation {
-            reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+            reason: copy::REPOSITORY_PATH_NOT_UTF8.to_string(),
         })?;
         let worktree_common =
             engine_git::repository_identity(text).map_err(|_| refuse_repository(worktree_path))?;
@@ -952,7 +950,7 @@ impl RepositoryScope {
             Err(error) => return Err(self.unresolvable_worktree(path, error)),
         };
         let target = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
-            reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+            reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
         let common = engine_git::repository_identity(target)
             .map_err(|error| self.listed_worktree_failure(&canonical, error))?;
@@ -970,9 +968,10 @@ impl RepositoryScope {
             if !matches!(grant.granted_common, Some(ref bound) if bound == &common) {
                 continue;
             }
-            let source = entry.canonical.to_str().ok_or_else(|| {
-                shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
-            })?;
+            let source =
+                entry.canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+                    reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                })?;
             let source_common = match engine_git::repository_identity(source) {
                 Ok(source_common) => source_common,
                 Err(error) => {
@@ -1312,7 +1311,7 @@ impl RepositoryScope {
             .canonicalize()
             .map_err(|error| classify_registered_repository_metadata_error(path, error, true))?;
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
-            reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+            reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
         let reusable = RepositoryIdentity::from_directory(&canonical)
             .map_err(map_repository_identity_error)?

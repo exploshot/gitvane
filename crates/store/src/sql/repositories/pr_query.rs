@@ -7,7 +7,7 @@ use shared_errors::{Error, Result};
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::pr_query::PrQueryRangeField;
 use shared_types::pr_query::repository_matches_pattern;
-use shared_types::{PR_QUERY_EMPTY_GROUP, PrQuery, PrQueryReview};
+use shared_types::{PrQuery, PrQueryReview};
 
 use crate::engine::Snapshot;
 use crate::sql::db_models::{PullRequestFilterView, StoredPullRequest};
@@ -249,7 +249,7 @@ impl<'a> QueryEvaluator<'a> {
         all: bool,
     ) -> Result<bool> {
         if children.is_empty() {
-            return Err(Error::Validation { reason: PR_QUERY_EMPTY_GROUP.to_string() });
+            return Err(Error::Validation { reason: copy::PR_QUERY_EMPTY_GROUP.to_string() });
         }
         for child in children {
             if self.evaluate(repository, pull_request, child)? != all {

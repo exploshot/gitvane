@@ -25,9 +25,6 @@ const LOCAL_COMMAND: &str = "clone.local";
 const REMOTE_COMMAND: &str = "clone.remote";
 pub const PROGRESS_COMMAND: &str = "clone.progress";
 const CANCEL_COMMAND: &str = "clone.cancel";
-const CONSENT_REQUIRED: &str = "local clone requires --yes to approve the destination";
-const PROGRESS_CHANNEL_CLOSED: &str = "local clone progress ended before completion";
-const PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
 
 struct LocalProgressPublisher(mpsc::UnboundedSender<CloneJobUpdate>);
 
@@ -37,7 +34,9 @@ pub fn controller_configured(global: &GlobalArgs) -> bool {
 
 impl CloneProgressPublisher for LocalProgressPublisher {
     fn publish(&self, _: RemoteCloneJobId, update: CloneJobUpdate) -> shared_errors::Result<()> {
-        self.0.send(update).map_err(|_| Error::Ipc { detail: PROGRESS_DELIVERY_FAILED.to_owned() })
+        self.0
+            .send(update)
+            .map_err(|_| Error::Ipc { detail: copy::PROGRESS_DELIVERY_FAILED.to_owned() })
     }
 }
 
@@ -88,7 +87,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
                 return run_foreground_local(url, destination, yes, depth, |_| Ok(())).await;
             }
             if !yes {
-                return Err(Error::Validation { reason: CONSENT_REQUIRED.to_owned() }.into());
+                return Err(Error::Validation { reason: copy::CONSENT_REQUIRED.to_owned() }.into());
             }
             let request = clone_request(url, destination, depth)?;
             let (result, warning) = live_client::request(
@@ -163,7 +162,7 @@ pub async fn run_foreground_local(
     mut emit: impl FnMut(&Output) -> Result<(), Failure>,
 ) -> Result<Output, Failure> {
     if !yes {
-        return Err(Error::Validation { reason: CONSENT_REQUIRED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::CONSENT_REQUIRED.to_owned() }.into());
     }
     let mut signals = Signals::listen()?;
     let request = clone_request(url, destination, depth)?;
@@ -238,7 +237,7 @@ async fn await_completion(
 }
 
 fn progress_channel_closed() -> Failure {
-    Error::Ipc { detail: PROGRESS_CHANNEL_CLOSED.to_owned() }.into()
+    Error::Ipc { detail: copy::PROGRESS_CHANNEL_CLOSED.to_owned() }.into()
 }
 
 fn progress_output(progress: &CloneProgressUpdate) -> Result<Output, Failure> {

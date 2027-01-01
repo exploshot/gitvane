@@ -3,6 +3,7 @@ use shared_types::provider::{
     ProviderMergeMethod as Method, ProviderMergeMode as Mode, ProviderMergeOptions,
     ProviderPullRequestAction as Action,
 };
+use text_sources::copy;
 
 use crate::contract::{
     dto::{MergeQueueStanding, WriteOutcome},
@@ -29,7 +30,6 @@ use options::{
 
 const REMOVED_BY_MERGE: &str = "merged";
 
-const MERGE_UNAVAILABLE: &str = "the requested merge action is unavailable";
 const RECEIPT_MISMATCH: &str = "merge action receipt";
 const INCOMPLETE_RULES: &str = "incomplete branch rules";
 const MERGEABLE_CHECK_ATTEMPTS: u32 = 4;
@@ -408,7 +408,10 @@ impl GithubAdapter {
                 })
                 .await
             }
-            _ => Err(wire::invalid(MERGE_UNAVAILABLE).with_dispatch_phase(DispatchPhase::PreSend)),
+            _ => {
+                Err(wire::invalid(copy::MERGE_UNAVAILABLE)
+                    .with_dispatch_phase(DispatchPhase::PreSend))
+            }
         }
     }
 }

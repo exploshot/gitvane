@@ -1,8 +1,8 @@
 use std::path::Path;
+use text_sources::copy;
 
 const PROBE_REPOSITORY_PATH_OPERATION: &str = "probe_repository_path";
 const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 pub fn canonicalize_repository_path(path: &str) -> shared_errors::Result<String> {
     let canonical = Path::new(path).canonicalize().map_err(|error| shared_errors::Error::Repo {
         operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
@@ -10,7 +10,7 @@ pub fn canonicalize_repository_path(path: &str) -> shared_errors::Result<String>
         detail: error.to_string(),
     })?;
     canonical.into_os_string().into_string().map_err(|_| shared_errors::Error::Validation {
-        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+        reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
     })
 }
 

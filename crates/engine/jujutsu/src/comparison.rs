@@ -17,13 +17,13 @@ use jj_lib::repo_path::RepoPath;
 use jj_lib::store::Store;
 use shared_errors::{Error, JujutsuRefusal};
 use shared_types::{DiffFileStatus, DiffFileSummary, DiffTarget};
+use text_sources::copy;
 
 use crate::beside_git::unreadable_git;
 use crate::read::{contained, refused, unreadable};
 use crate::{Checkpoint, JujutsuRepository};
 
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
-const NO_STAGING_AREA: &str = "a Jujutsu repository has no staging area";
 const SUBMODULE_COMMIT: &str = "Subproject commit ";
 
 #[derive(Clone, Debug)]
@@ -80,7 +80,7 @@ impl JujutsuRepository {
                     (self.tree_named(sha).await?, self.working_files().await?.now)
                 }
                 DiffTarget::IndexToHead | DiffTarget::TreeToIndex { .. } => {
-                    return Err(Error::Validation { reason: NO_STAGING_AREA.to_owned() });
+                    return Err(Error::Validation { reason: copy::NO_STAGING_AREA.to_owned() });
                 }
             };
             Ok(JujutsuComparison::without_renames(before, after))

@@ -11,6 +11,7 @@ pub use graphql::{
 use graphql::{graphql_cost, graphql_error_category, validate_graphql_envelope};
 use list_pages::ListPageCache;
 pub(crate) use pages::{MAX_PROVIDER_CURSOR_TOKEN_BYTES, PROVIDER_CURSOR_PARAMETER};
+use text_sources::copy;
 
 mod exchange;
 mod graphql;
@@ -117,8 +118,6 @@ const CACHED_GITHUB_PULLS: usize = 3;
 pub const MAX_CACHED_GITHUB_FILE_PAGES: usize = CACHED_GITHUB_PULLS
     * crate::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING.div_ceil(DEFAULT_PAGE_SIZE as usize);
 const MAX_CACHED_DETAIL_PAGES: usize = 32;
-const POISONED_GITHUB_LIMITERS: &str = "provider request concurrency limiters are unavailable";
-const INVALID_API_ROUTE: &str = "provider request is outside the configured API origin";
 const PATH_PLACEHOLDER: &str = "{value}";
 const CODE_SEARCH_SEGMENT: &str = "code";
 const NOTIFICATIONS_SEGMENT: &str = "notifications";
@@ -162,9 +161,10 @@ impl<'a> ApiRoute<'a> {
         {
             origin.ghes_rest_prefix()?
         } else {
-            return Err(invalid(INVALID_API_ROUTE));
+            return Err(invalid(copy::INVALID_API_ROUTE));
         };
-        let path = url.path().strip_prefix(base_path).ok_or_else(|| invalid(INVALID_API_ROUTE))?;
+        let path =
+            url.path().strip_prefix(base_path).ok_or_else(|| invalid(copy::INVALID_API_ROUTE))?;
         Ok(Self { kind, segments: path.split('/').filter(|segment| !segment.is_empty()).collect() })
     }
 
@@ -249,18 +249,9 @@ fn is_route_segment(route: &[&str], index: usize) -> bool {
     }
 }
 const WRITE_REFUSAL_DETAIL_MAX_CHARS: usize = 512;
-const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
-const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
-const MALFORMED_REDIRECT_LOCATION: &str =
-    "provider job log redirect location is missing or malformed";
-const NON_TEXT_REDIRECT_LOCATION: &str = "provider job log redirect location is not valid text";
-const UNTRUSTED_REDIRECT_HOST: &str =
-    "provider job log redirect targets a host outside the trusted allowlist";
 const GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX: &str = ".blob.core.windows.net";
 pub const CLOUD_GITHUB_API_ORIGIN: &str = "https://api.github.com:443";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
-const REQUEST_NOT_ENCODABLE: &str = "provider request could not be encoded";
-const RESPONSE_NOT_DECODABLE: &str = "provider response could not be decoded";
 const DECODE_ERROR_MAX_CHARS: usize = 200;
 
 pub fn is_cloud_github_api(origin: &crate::transport::origin::InstanceOrigin) -> bool {
@@ -383,10 +374,13 @@ impl GraphQlResponse {
                     .filter(|character| !character.is_control() && !is_bidi_control(*character))
                     .take(DECODE_ERROR_MAX_CHARS)
                     .collect();
-                invalid(&format!("{RESPONSE_NOT_DECODABLE}: {detail}"))
+                invalid(&format!(
+                    "{RESPONSE_NOT_DECODABLE}: {detail}",
+                    RESPONSE_NOT_DECODABLE = copy::RESPONSE_NOT_DECODABLE
+                ))
             })?
             .data
-            .ok_or_else(|| invalid(RESPONSE_NOT_DECODABLE))?;
+            .ok_or_else(|| invalid(copy::RESPONSE_NOT_DECODABLE))?;
         Ok((data, self.rate_limit))
     }
 }
@@ -529,7 +523,7 @@ fn github_requests_for(scope: &AccountScope) -> Result<Arc<Semaphore>> {
     let mut limiters = LIMITERS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
-        .map_err(|_| invalid(POISONED_GITHUB_LIMITERS))?;
+        .map_err(|_| invalid(copy::POISONED_GITHUB_LIMITERS))?;
     if let Some(limiter) = limiters.get(scope).and_then(Weak::upgrade) {
         return Ok(limiter);
     }
@@ -573,10 +567,10 @@ impl ApiClient {
     pub async fn wait_for_retry_backoff(&self, retry: u32) -> Result<()> {
         let ceiling = BackoffPolicy::bounded().ceiling_for(retry);
         let ceiling_millis = u64::try_from(ceiling.as_millis())
-            .map_err(|_| Error::Validation { reason: RETRY_DELAY_OUT_OF_RANGE.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::RETRY_DELAY_OUT_OF_RANGE.to_owned() })?;
         let delay_millis = self.jitter.millis_upto(ceiling_millis)?;
         if delay_millis > ceiling_millis {
-            return Err(Error::Validation { reason: RETRY_JITTER_OUT_OF_RANGE.to_owned() });
+            return Err(Error::Validation { reason: copy::UNTRUSTED_JITTER.to_owned() });
         }
         self.sleeper.sleep(Duration::from_millis(delay_millis)).await;
         Ok(())
@@ -1016,18 +1010,19 @@ fn missing_native_stack(response: &HttpResponse) -> Result<bool> {
 }
 
 fn redirect_location(headers: &HeaderMap) -> Result<Url> {
-    let location = headers.get(LOCATION).ok_or_else(|| invalid(MALFORMED_REDIRECT_LOCATION))?;
-    let location = location.to_str().map_err(|_| invalid(NON_TEXT_REDIRECT_LOCATION))?;
+    let location =
+        headers.get(LOCATION).ok_or_else(|| invalid(copy::MALFORMED_REDIRECT_LOCATION))?;
+    let location = location.to_str().map_err(|_| invalid(copy::NON_TEXT_REDIRECT_LOCATION))?;
     if location.is_empty() || location.len() > origin::MAX_REQUEST_URL_BYTES {
-        return Err(invalid(MALFORMED_REDIRECT_LOCATION));
+        return Err(invalid(copy::MALFORMED_REDIRECT_LOCATION));
     }
-    let url = Url::parse(location).map_err(|_| invalid(MALFORMED_REDIRECT_LOCATION))?;
+    let url = Url::parse(location).map_err(|_| invalid(copy::MALFORMED_REDIRECT_LOCATION))?;
     if url.scheme() != origin::HTTPS_SCHEME
         || !url.username().is_empty()
         || url.password().is_some()
         || url.host_str().is_none()
     {
-        return Err(invalid(MALFORMED_REDIRECT_LOCATION));
+        return Err(invalid(copy::MALFORMED_REDIRECT_LOCATION));
     }
     Ok(url)
 }
@@ -1037,12 +1032,12 @@ fn redirect_target(
     headers: &HeaderMap,
 ) -> Result<Url> {
     let url = redirect_location(headers)?;
-    let host = url.host_str().ok_or_else(|| invalid(MALFORMED_REDIRECT_LOCATION))?;
+    let host = url.host_str().ok_or_else(|| invalid(copy::MALFORMED_REDIRECT_LOCATION))?;
     if instance.kind() != ProviderKind::GitHub
         || instance.deployment() != crate::contract::identity::Deployment::Cloud
         || !host.to_ascii_lowercase().ends_with(GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX)
     {
-        return Err(invalid(UNTRUSTED_REDIRECT_HOST));
+        return Err(invalid(copy::UNTRUSTED_REDIRECT_HOST));
     }
     Ok(url)
 }

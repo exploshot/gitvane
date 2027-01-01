@@ -37,9 +37,6 @@ const SSH_CONFIG_CODE: &str = "ssh_config";
 const SSH_SPECS_CODE: &str = "ssh_host_specs";
 const SSH_CONFIG_TASK: &str = "SSH config listing task failed";
 const CONSENT_DISCOVERY_CODE: &str = "remote_connect";
-const CONSENT_REQUEST_INVALID: &str = "invalid consent request JSON";
-const CONSENT_TEXT_FAILED: &str = "consent text rendering failed";
-const CONNECT_INTENT_INVALID: &str = "invalid remote connection intent JSON";
 const CONNECT_PROBE_KIND: &str = "probe";
 
 #[derive(Serialize)]
@@ -276,7 +273,7 @@ pub async fn run(command: RemoteHostCommand) -> Result<Output, Failure> {
 
 pub(crate) fn live_connection(args: ConnectionArgs) -> Result<LiveConnection, Failure> {
     let intent: RemoteConnectIntent = serde_json::from_str(&args.intent)
-        .map_err(|_| Error::Validation { reason: CONNECT_INTENT_INVALID.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::CONNECT_INTENT_INVALID.to_owned() })?;
     Ok(LiveConnection {
         intent,
         artifact_dir: args.artifact_dir,
@@ -287,7 +284,7 @@ pub(crate) fn live_connection(args: ConnectionArgs) -> Result<LiveConnection, Fa
 
 pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnection, Failure> {
     let intent: RemoteConnectIntent = serde_json::from_str(&args.intent)
-        .map_err(|_| Error::Validation { reason: CONNECT_INTENT_INVALID.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::CONNECT_INTENT_INVALID.to_owned() })?;
     let transport = release_transport(args.artifact_dir, args.resource_dir)?;
     remote_connections::connect_headless_staged(&transport.config, intent)
         .await
@@ -349,12 +346,13 @@ async fn consent(command: ConsentCommand) -> Result<Output, Failure> {
                 .map_err(consent_failure)?;
             let preview = ConsentPreview { target, request };
             let text = serde_json::to_string_pretty(&preview)
-                .map_err(|_| Error::Ipc { detail: CONSENT_TEXT_FAILED.to_owned() })?;
+                .map_err(|_| Error::Ipc { detail: copy::CONSENT_TEXT_FAILED.to_owned() })?;
             Output::line(CONSENT_PREPARE_COMMAND, &preview, &text)
         }
         ConsentCommand::Grant { request, artifact_dir, resource_dir } => {
-            let approved: ConsentPreview = serde_json::from_str(&request)
-                .map_err(|_| Error::Validation { reason: CONSENT_REQUEST_INVALID.to_owned() })?;
+            let approved: ConsentPreview = serde_json::from_str(&request).map_err(|_| {
+                Error::Validation { reason: copy::CONSENT_REQUEST_INVALID.to_owned() }
+            })?;
             let service = consent_service(Some(artifact_dir), resource_dir)?;
             let grant = service
                 .grant_revalidated(
@@ -366,7 +364,7 @@ async fn consent(command: ConsentCommand) -> Result<Output, Failure> {
                 .await
                 .map_err(consent_failure)?;
             let text = serde_json::to_string_pretty(&grant)
-                .map_err(|_| Error::Ipc { detail: CONSENT_TEXT_FAILED.to_owned() })?;
+                .map_err(|_| Error::Ipc { detail: copy::CONSENT_TEXT_FAILED.to_owned() })?;
             Output::line(CONSENT_GRANT_COMMAND, &grant, &text)
         }
         ConsentCommand::Revoke { host } => {

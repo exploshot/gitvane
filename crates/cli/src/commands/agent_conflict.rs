@@ -45,7 +45,6 @@ const DRAFT_COMMAND: &str = "agent.conflict.draft";
 const DISCARD_COMMAND: &str = "agent.conflict.discard";
 const ACCEPT_COMMAND: &str = "agent.conflict.accept";
 const HEADLESS_HOST: &str = "persistent conflict agent run host";
-const DAEMON_HOST_MISSING: &str = "no running daemon grants this repository";
 const UNAVAILABLE_TEXT: &str = "unavailable";
 const DISCARDED_TEXT: &str = "discarded";
 const ACCEPTED_TEXT: &str = "accepted";
@@ -170,7 +169,7 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
                     }
                     let remote = Remote::discover_for_repository(local.path(), true)
                         .await?
-                        .ok_or(Error::RemoteTransport { reason: DAEMON_HOST_MISSING })?;
+                        .ok_or(Error::RemoteTransport { reason: copy::DAEMON_HOST_MISSING })?;
                     let run = remote
                         .conflict_dispatch(operation_id, branch_name, account_id, model_id)
                         .await?;

@@ -34,6 +34,7 @@ use shared_types::remote_protocol::{
 use shared_types::remote_workers::{
     WorkerControlOperation, WorkerControlResult, WorkerProfileId, WorkerTaskId, WorkerTaskInput,
 };
+use text_sources::copy;
 use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
@@ -47,7 +48,6 @@ const RESOLVE_KNOWN_HOSTS: &str = "resolve_known_hosts";
 const REMOTE_CLONE_RESULT_MISMATCH: &str = "remote clone result mismatch";
 const SSH_BINARY_NAME: &str = "ssh";
 const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh binary";
-const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
 pub const SSH_CANDIDATE_INSPECTION_OPERATION: &str = "inspect ssh candidate";
 pub(crate) const REMOTE_ENDPOINT_NOT_GRANTED: &str =
     "remote endpoint not granted by connected host";
@@ -636,7 +636,7 @@ pub fn discover_ssh_binary_from_candidates(
             }
         }
     }
-    Err(Error::Validation { reason: SSH_BINARY_MISSING.to_owned() })
+    Err(Error::Validation { reason: copy::SSH_BINARY_MISSING.to_owned() })
 }
 
 fn is_executable_file(candidate: &Path) -> std::io::Result<bool> {

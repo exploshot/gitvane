@@ -4,6 +4,7 @@ use std::path::Path;
 use git2::{BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Repository, Sort, Tree};
 use shared_errors::Error;
 use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
+use text_sources::copy;
 
 use crate::pathspecs::PathspecSet;
 use crate::repository::{git_err, open_repository};
@@ -21,9 +22,7 @@ pub(crate) const LARGE_FILE: &str = "file exceeds the inspection size limit";
 const BINARY_FILE: &str = "binary file cannot be inspected";
 const MISSING_FILE: &str = "path is absent at this revision";
 const HISTORY_LIMIT: &str = "file history exceeds the commit limit";
-const NON_UTF8_PATH: &str = "tracked path is not UTF-8";
 const INVALID_TEXT: &str = "file is not UTF-8 text";
-const LINE_MISSING: &str = "blame line is missing";
 const TOO_MANY_LINES: &str = "it has more than 10,000 lines, so GitVane does not show who changed each line; its history shows the changes";
 const MAX_TRACKED_FILES: usize = 1_000_000;
 const TOO_MANY_FILES: &str = "repository has too many tracked files";
@@ -36,7 +35,7 @@ pub(crate) fn refused(path: &str, reason: &'static str) -> Error {
 pub(crate) fn utf8_path(raw: &[u8]) -> Result<String, Error> {
     std::str::from_utf8(raw)
         .map(str::to_owned)
-        .map_err(|_| refused(&String::from_utf8_lossy(raw), NON_UTF8_PATH))
+        .map_err(|_| refused(&String::from_utf8_lossy(raw), copy::NON_UTF8_PATH))
 }
 
 pub(crate) fn entry<'tree>(
@@ -394,7 +393,7 @@ pub fn file_blame(
     for (index, content) in source.lines().enumerate() {
         checkpoint()?;
         let number = index + 1;
-        let hunk = blame.get_line(number).ok_or_else(|| refused(path, LINE_MISSING))?;
+        let hunk = blame.get_line(number).ok_or_else(|| refused(path, copy::LINE_MISSING))?;
         let sha: Oid = hunk.final_commit_id();
         let origin = repo.find_commit(sha).map_err(|error| git_err(OPERATION, error))?;
         let original_path = hunk

@@ -14,15 +14,12 @@ use workspace_runtime::mutations::MutationOperation;
 const RESET_COMMAND: &str = "reset";
 const REVERT_COMMAND: &str = "revert";
 const OPERANDS_HELP: &str = "With --mode: the branch to reset and the target commit, branch name or full object id; without: paths to remove from the index, leaving the worktree";
-const MODE_REQUIRED: &str =
-    "operand resolves as a revision; to reset a branch pass --mode <soft|mixed|hard> BRANCH REV";
 const BRANCH_REV_REQUIRED: &str = "--mode requires exactly a branch and a revision";
 const EXPECTED_OID_HELP: &str = "Require this branch tip and a clean worktree; resets the branch in whichever worktree holds it";
 const CONFIRM_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
 const MODE_HELP: &str = "Reset mode";
 const REVERT_REV_HELP: &str = "Commit to revert";
 const MAINLINE_HELP: &str = "1-based parent index to use as the mainline for a merge commit";
-const REVERT_REV_REQUIRED: &str = "a revision or revert control flag is required";
 const REVERT_CONTINUE_HELP: &str = "Continue a paused revert after resolving conflicts";
 const REVERT_ABORT_HELP: &str = "Abort a paused revert and restore the original state";
 const REVERT_NO_COMMIT_HELP: &str = "Stage the inverse changes without creating a commit";
@@ -93,7 +90,7 @@ async fn reset_paths(operands: &[String], target: &Target) -> Result<Output, Fai
                 Some(revision)
                     if resolve_revision(target, RESET_COMMAND, revision).await.is_ok() =>
                 {
-                    Err(Error::Validation { reason: MODE_REQUIRED.to_owned() }.into())
+                    Err(Error::Validation { reason: copy::MODE_REQUIRED.to_owned() }.into())
                 }
                 _ => Err(failure),
             }
@@ -123,8 +120,9 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
         let text = format!("{}\n", copy::cherry_pick_forgotten(&outcome.commit_oid));
         return Output::new(REVERT_COMMAND, &result, text);
     }
-    let rev =
-        args.rev.ok_or_else(|| Error::Validation { reason: REVERT_REV_REQUIRED.to_owned() })?;
+    let rev = args
+        .rev
+        .ok_or_else(|| Error::Validation { reason: copy::REVERT_REV_REQUIRED.to_owned() })?;
     let commit_oid = resolve_revision(target, REVERT_COMMAND, &rev).await?;
     let request = RevertRequest { commit_oid, mainline_parent_index: args.mainline };
     if args.no_commit {

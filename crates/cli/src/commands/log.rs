@@ -27,10 +27,6 @@ const PATCH_SELECTION: &str = "-p cannot be combined with --graph or paths";
 const PATCH_BOUND: &str = "-p shows at most 500 commits; narrow with -n or a range";
 pub const DEFAULT_LIMIT: u32 = 50;
 const BLAME_COMMAND: &str = "blame";
-const LOG_FOLLOW_OPTIONS_ERROR: &str =
-    "file history does not accept graph, page, filter or ref options";
-const PICKAXE_OPTIONS_ERROR: &str =
-    "pickaxe search cannot be combined with log filters or pagination";
 const LOG_AUTHOR_HELP: &str = "Select commits whose author matches this Git pattern";
 const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION)";
 const LOG_EVERY_PARENT_HELP: &str = "With -p, show a merge's patch against every parent";
@@ -150,13 +146,13 @@ pub async fn dispatch(target: &Target, args: LogArgs) -> Result<Output, Failure>
     };
     if let Some(pattern) = pickaxe_string.or(pickaxe_regex) {
         if selects || followed.is_some() {
-            return Err(validation(PICKAXE_OPTIONS_ERROR).into());
+            return Err(validation(copy::PICKAXE_OPTIONS_ERROR).into());
         }
         return search(target, HistorySearchRequest { mode, pattern, path }, oneline).await;
     }
     if let Some(path) = followed.or(path) {
         if selects || oneline {
-            return Err(validation(LOG_FOLLOW_OPTIONS_ERROR).into());
+            return Err(validation(copy::LOG_FOLLOW_OPTIONS_ERROR).into());
         }
         return follow(target, &path).await;
     }
@@ -227,18 +223,11 @@ const HIDDEN_REF_PREFIX: char = '^';
 const RANGE_SEPARATOR: &str = "..";
 const SYMMETRIC_RANGE_SEPARATOR: &str = "...";
 const RANGE_DEFAULT_REVISION: &str = "HEAD";
-const RANGE_SIDE_HIDDEN: &str = "range sides must be plain revisions, not ^revision";
-const SYMMETRIC_RANGE_UNSUPPORTED: &str = "symmetric A...B ranges are not supported; use A..B";
-const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
-const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
-const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
-const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
 const MALFORMED_SELECTION: &str = "malformed log selection";
 const PATH_CURSOR_KIND: &str = "path-history";
 const PATH_HISTORY_OPERATION: &str = "log";
 const PATH_CURSOR_INVALID: &str = "path history cursor is invalid";
 const PATH_CURSOR_MALFORMED: &str = "path history cursor is malformed";
-const PATH_CURSOR_INPUT_BOUND: &str = "path history cursor exceeds the input bound";
 const PATH_CURSOR_SELECTION_CHANGED: &str = "path history selection changed";
 const PATH_CURSOR_HISTORY_CHANGED: &str = "path history or repository changed";
 const PATH_CURSOR_POSITION_INVALID: &str = "path history cursor position is invalid";
@@ -269,12 +258,12 @@ fn expand_ranges(refs: Vec<String>) -> Result<Vec<String>, Error> {
             continue;
         }
         if reference.contains(SYMMETRIC_RANGE_SEPARATOR) {
-            return Err(validation(SYMMETRIC_RANGE_UNSUPPORTED));
+            return Err(validation(copy::SYMMETRIC_RANGE_UNSUPPORTED));
         }
         match reference.split_once(RANGE_SEPARATOR) {
             Some((from, to)) => {
                 if from.starts_with(HIDDEN_REF_PREFIX) || to.starts_with(HIDDEN_REF_PREFIX) {
-                    return Err(validation(RANGE_SIDE_HIDDEN));
+                    return Err(validation(copy::RANGE_SIDE_HIDDEN));
                 }
                 let from = if from.is_empty() { RANGE_DEFAULT_REVISION } else { from };
                 let to = if to.is_empty() { RANGE_DEFAULT_REVISION } else { to };
@@ -356,19 +345,24 @@ struct WalkOptions {
 }
 
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
-    let limit: u32 = value.parse().map_err(|_| validation(LIMIT_NOT_A_NUMBER))?;
+    let limit: u32 = value.parse().map_err(|_| validation(copy::LIMIT_NOT_A_NUMBER))?;
     let bound = engine_git::GraphPageLimits::default().max_page_nodes;
     if limit == 0 || limit > bound {
-        return Err(Error::Validation { reason: format!("{LIMIT_OUT_OF_RANGE} (1..={bound})") });
+        return Err(Error::Validation {
+            reason: format!(
+                "{LIMIT_OUT_OF_RANGE} (1..={bound})",
+                LIMIT_OUT_OF_RANGE = copy::LIMIT_OUT_OF_RANGE
+            ),
+        });
     }
     Ok(limit)
 }
 
 pub fn parse_cursor(value: &str) -> Result<GraphCursor, Error> {
     let (snapshot_id, position) =
-        value.split_once(CURSOR_SEPARATOR).ok_or_else(|| validation(MALFORMED_CURSOR))?;
+        value.split_once(CURSOR_SEPARATOR).ok_or_else(|| validation(copy::MALFORMED_CURSOR))?;
     if snapshot_id.is_empty() || position.is_empty() {
-        return Err(validation(MALFORMED_CURSOR));
+        return Err(validation(copy::MALFORMED_CURSOR));
     }
     Ok(GraphCursor { snapshot_id: snapshot_id.to_owned(), position: position.to_owned() })
 }
@@ -586,7 +580,7 @@ async fn path_history(
     for reference in &refs {
         if let Some(reference) = reference.strip_prefix(HIDDEN_REF_PREFIX) {
             if reference.is_empty() {
-                return Err(validation(EMPTY_HIDDEN_REF).into());
+                return Err(validation(copy::EMPTY_HIDDEN_REF).into());
             }
             hidden.push(resolve_revision(target, COMMAND, reference).await?);
         } else {
@@ -617,7 +611,7 @@ async fn path_history(
                 return Err(cursor_rejected(&cursor.snapshot_id, PATH_CURSOR_INVALID).into());
             }
             if cursor_hint(&cursor).len() > target.request_limit() {
-                return Err(validation(PATH_CURSOR_INPUT_BOUND).into());
+                return Err(validation(copy::PATH_CURSOR_INPUT_BOUND).into());
             }
             let (offset, encoded) = cursor
                 .position
@@ -683,13 +677,13 @@ async fn path_history(
         .then(|| {
             let bytes = encode_json(&selection, PATH_CURSOR_SERIALIZATION_FAILED)?;
             if bytes.len() > target.request_limit() {
-                return Err(validation(PATH_CURSOR_INPUT_BOUND).into());
+                return Err(validation(copy::PATH_CURSOR_INPUT_BOUND).into());
             }
             let position =
                 format!("{}{}{}", end, SELECTION_SEPARATOR, URL_SAFE_NO_PAD.encode(bytes));
             let cursor = GraphCursor { snapshot_id: PATH_CURSOR_KIND.to_owned(), position };
             if cursor_hint(&cursor).len() > target.request_limit() {
-                return Err(validation(PATH_CURSOR_INPUT_BOUND).into());
+                return Err(validation(copy::PATH_CURSOR_INPUT_BOUND).into());
             }
             Ok::<_, Failure>(cursor)
         })
@@ -1064,7 +1058,7 @@ async fn seed_filter(
             Some(rest) if !rest.is_empty() => {
                 hidden.push(resolve_revision(target, COMMAND, rest).await?);
             }
-            Some(_) => return Err(validation(EMPTY_HIDDEN_REF).into()),
+            Some(_) => return Err(validation(copy::EMPTY_HIDDEN_REF).into()),
             None => positive.push(resolve_revision(target, COMMAND, reference).await?),
         }
     }

@@ -10,6 +10,7 @@ use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use shared_errors::Error;
+use text_sources::copy;
 
 pub const MAX_SUBSCRIPTIONS: usize = shared_types::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
 const NATIVE_RECURSION: bool = !cfg!(target_os = "linux");
@@ -17,16 +18,9 @@ const GIT_ENTRY: &str = ".git";
 const MAX_REF_CHANGES: usize = 4096;
 const MAX_ERROR_CHARACTERS: usize = 256;
 const TOPOLOGY_RESYNC: &str = "Native watch topology changed; resynchronization required";
-const ERR_RECOVERY_ROOT_NO_PARENT: &str = "repository recovery-ref root has no parent directory";
-const ERR_ANCESTOR_SYMLINK: &str = "repository watch ancestor path must not be a symlink";
-const ERR_ANCESTOR_NOT_DIR: &str = "repository watch ancestor path must be a directory";
 const ERR_EVENT_PATH_METADATA: &str = "inspect repository watcher event path";
-#[cfg(not(unix))]
-const ERR_IDENTITY_UNSUPPORTED_PLATFORM: &str =
-    "repository recovery-ref watch identity is unsupported on this platform";
 const ERR_IO_FAILURE_PREFIX: &str = "repository watcher io failure";
 const ERR_TERMINAL_EMIT_COMBINED_SUFFIX: &str = "; also failed to emit terminal watch event: ";
-const ERR_REF_CHANGES_LOCK_POISONED: &str = "repository watcher ref-change lock poisoned";
 const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(100);
 const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
 const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);
@@ -89,7 +83,6 @@ pub fn emit_gap_remaining(
 
 const MAX_OWNER_ID_LENGTH: usize = 128;
 const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = *b"-_";
-const ERR_WINDOW_MISMATCH: &str = "repository watcher owner belongs to another window";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -170,10 +163,10 @@ fn dir_state(path: &std::path::Path) -> Result<Option<DirectoryIdentity>, Error>
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => {
             if metadata.file_type().is_symlink() {
-                return Err(invalid(ERR_ANCESTOR_SYMLINK));
+                return Err(invalid(copy::ERR_ANCESTOR_SYMLINK));
             }
             if !metadata.is_dir() {
-                return Err(invalid(ERR_ANCESTOR_NOT_DIR));
+                return Err(invalid(copy::ERR_ANCESTOR_NOT_DIR));
             }
             Ok(Some(DirectoryIdentity { dev: metadata.dev(), ino: metadata.ino() }))
         }
@@ -184,7 +177,7 @@ fn dir_state(path: &std::path::Path) -> Result<Option<DirectoryIdentity>, Error>
 
 #[cfg(not(unix))]
 fn dir_state(_path: &std::path::Path) -> Result<Option<DirectoryIdentity>, Error> {
-    Err(invalid(ERR_IDENTITY_UNSUPPORTED_PLATFORM))
+    Err(invalid(copy::ERR_IDENTITY_UNSUPPORTED_PLATFORM))
 }
 
 impl Drop for Subscription {
@@ -344,7 +337,7 @@ impl RepositoryWatchService {
                 return Err(invalid("repository watcher is shut down"));
             }
             if state.owners.get(owner).is_some_and(|current| current.window != window) {
-                return Err(invalid(ERR_WINDOW_MISMATCH));
+                return Err(invalid(copy::ERR_WINDOW_MISMATCH));
             }
             if !state.owners.contains_key(owner) && state.owners.len() >= MAX_SUBSCRIPTIONS {
                 evict_idle_owner(&mut state)?;
@@ -377,7 +370,7 @@ impl RepositoryWatchService {
             return Ok(None);
         };
         if current.window != window {
-            return Err(invalid(ERR_WINDOW_MISMATCH));
+            return Err(invalid(copy::ERR_WINDOW_MISMATCH));
         }
         let ticket = next_ticket(&mut state)?;
         let current = state
@@ -445,7 +438,7 @@ impl RepositoryWatchService {
             let recovery_root = engine_git::repository_recovery_ref_watch_root(repo_path)?;
             let recovery_parent = recovery_root
                 .parent()
-                .ok_or_else(|| invalid(ERR_RECOVERY_ROOT_NO_PARENT))?
+                .ok_or_else(|| invalid(copy::ERR_RECOVERY_ROOT_NO_PARENT))?
                 .to_path_buf();
             Some((recovery_parent, recovery_root))
         } else {
@@ -632,7 +625,7 @@ impl RepositoryWatchService {
                                     Err(_) => {
                                         record_callback_error(
                                             &callback_error,
-                                            ERR_REF_CHANGES_LOCK_POISONED,
+                                            copy::ERR_REF_CHANGES_LOCK_POISONED,
                                         );
                                         callback_topology.store(true, Ordering::Release);
                                     }
@@ -772,7 +765,7 @@ impl RepositoryWatchService {
         let removed = {
             let mut state = lock(&self.state)?;
             if state.owners.get(owner).is_some_and(|current| current.window != window) {
-                return Err(invalid(ERR_WINDOW_MISMATCH));
+                return Err(invalid(copy::ERR_WINDOW_MISMATCH));
             }
             let matching = state
                 .owners
@@ -851,7 +844,7 @@ fn validate_request(
     request: &RepositoryWatchRequest,
 ) -> Result<(), Error> {
     if state.owners.get(&request.owner).is_some_and(|owner| owner.window != window) {
-        return Err(invalid(ERR_WINDOW_MISMATCH));
+        return Err(invalid(copy::ERR_WINDOW_MISMATCH));
     }
     if state.closed
         || !state.owners.get(&request.owner).is_some_and(|owner| owner.ticket == request.ticket)
@@ -1393,7 +1386,7 @@ fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, Error> {
     mutex.lock().map_err(|_| invalid("repository watcher state lock poisoned"))
 }
 fn lock_ref_changes(mutex: &RefChanges) -> Result<MutexGuard<'_, Option<BTreeSet<String>>>, Error> {
-    mutex.lock().map_err(|_| invalid(ERR_REF_CHANGES_LOCK_POISONED))
+    mutex.lock().map_err(|_| invalid(copy::ERR_REF_CHANGES_LOCK_POISONED))
 }
 fn invalid(detail: &str) -> Error {
     Error::Ipc { detail: detail.to_string() }

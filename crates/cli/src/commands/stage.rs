@@ -1,4 +1,5 @@
 use super::git::loss_text;
+use crate::copy;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
@@ -18,8 +19,6 @@ use workspace_runtime::reads::ReadOperation;
 pub(super) const STAGE_COMMAND: &str = "stage";
 pub(super) const UNSTAGE_COMMAND: &str = "unstage";
 pub(super) const RESTORE_COMMAND: &str = "restore";
-pub(super) const RESTORE_CONFIRM_REQUIRED: &str =
-    "restore discards working-tree changes and requires --yes";
 const RESTORE_CONFIRM_HELP: &str = "Confirm discarding the working-tree changes";
 pub const RESTORE_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
 pub const PATH_HELP: &str = "File path relative to the current directory";
@@ -238,7 +237,9 @@ pub async fn restore(args: RestoreArgs, target: &Target) -> Result<Output, Failu
     let loss = loss_text(target, operation).await;
     if !yes {
         return Err(Failure::LocalWithWarning {
-            error: Box::new(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }),
+            error: Box::new(Error::Validation {
+                reason: copy::RESTORE_CONFIRM_REQUIRED.to_owned(),
+            }),
             warning: loss,
         });
     }

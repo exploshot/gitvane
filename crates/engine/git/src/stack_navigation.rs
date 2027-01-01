@@ -5,11 +5,9 @@ use shared_types::{
     ObservedBranchTip, StackEdge, StackNavigationJoin, StackNavigationLink,
     StackNavigationPosition, StackNavigationView, compare_names,
 };
+use text_sources::copy;
 
 use crate::stack_graph::{JoinMergeGate, ValidatedStack, join_gate_query, observed_tip};
-
-const POSITION_OUT_OF_RANGE_REASON: &str =
-    "stack navigation position does not fit the wire contract";
 
 pub fn stack_navigation_view<G: JoinMergeGate + ?Sized>(
     validated: &ValidatedStack,
@@ -119,5 +117,5 @@ fn linked_branches<'a>(
 
 fn wire_position(value: usize) -> Result<u32, Error> {
     u32::try_from(value)
-        .map_err(|_| Error::Validation { reason: POSITION_OUT_OF_RANGE_REASON.to_string() })
+        .map_err(|_| Error::Validation { reason: copy::POSITION_OUT_OF_RANGE_REASON.to_string() })
 }

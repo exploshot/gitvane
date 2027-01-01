@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::thread;
 use std::time::{Duration, Instant};
+use text_sources::copy;
 
 const ADVISORY: &str = "gitvane-lease.json";
 const ADVISORY_LOCK: &str = "gitvane-lease.lock";
@@ -19,8 +20,6 @@ const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STOP_REQUEST_TEMP_PREFIX: &str = "gitvane-lease-stop-tmp";
 const STOP_REQUEST_RANDOM_BYTES: usize = 16;
-const STATE_UNAVAILABLE: &str = "remote worker control is unavailable";
-const STOP_REQUEST_INVALID: &str = "remote worker stop request is malformed";
 const STOP_REQUEST_BYTES: usize = 32;
 const OWNER_LEASE_ID_BYTES: usize = STOP_REQUEST_BYTES;
 const PUBLICATION_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -232,7 +231,7 @@ fn validate_stop_request(bytes: &[u8]) -> Result<()> {
     if bytes.len() != STOP_REQUEST_BYTES
         || !bytes.iter().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
     {
-        return Err(Error::Validation { reason: STOP_REQUEST_INVALID.to_owned() });
+        return Err(Error::Validation { reason: copy::STOP_REQUEST_INVALID.to_owned() });
     }
     Ok(())
 }
@@ -270,5 +269,5 @@ fn verify_current_path_identity(admission: &RepositoryAdmission) -> Result<()> {
 }
 
 fn unavailable() -> Error {
-    Error::Validation { reason: STATE_UNAVAILABLE.to_owned() }
+    Error::Validation { reason: copy::STATE_UNAVAILABLE.to_owned() }
 }

@@ -9,9 +9,10 @@ use shared_errors::Error;
 use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase,
 };
+use text_sources::copy;
 use workspace_runtime::jobs::{
-    GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET, MutationInterruption,
-    RUNNING_MUTATION_NOT_INTERRUPTIBLE, SchedulerLimits, issue_job_sequence, named_job,
+    GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET, MutationInterruption, SchedulerLimits,
+    issue_job_sequence, named_job,
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -357,7 +358,7 @@ async fn a_running_mutation_without_a_safe_point_still_refuses_cancellation() {
         })
         .unwrap_err();
     assert!(
-        matches!(&refused, Error::Validation { reason } if reason == RUNNING_MUTATION_NOT_INTERRUPTIBLE),
+        matches!(&refused, Error::Validation { reason } if reason == copy::RUNNING_MUTATION_NOT_INTERRUPTIBLE),
         "expected the running-mutation refusal, found {refused:?}"
     );
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Running));

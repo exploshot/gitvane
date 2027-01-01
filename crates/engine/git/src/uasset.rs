@@ -7,6 +7,7 @@ use shared_types::{
     BlobRefusal, DiffBlob, UassetAbsence, UassetPackageSummary, UassetSummaryRead, UassetThumbnail,
     WorkingBlob, WorkingFileUnavailable,
 };
+use text_sources::copy;
 
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
@@ -63,7 +64,6 @@ const EXPORT_SCRIPT_OFFSET_BYTES: usize = 16;
 
 const UASSET_READ_OPERATION: &str = "uasset_summary_read";
 const UASSET_HEADER_OPERATION: &str = "uasset_summary_header";
-const UASSET_OBJECT_TYPE_REASON: &str = "uasset preview object must be a blob";
 
 struct Cursor<'a> {
     bytes: &'a [u8],
@@ -645,9 +645,6 @@ fn since_epoch(moment: SystemTime) -> Option<(i64, i64)> {
     Some((i64::try_from(elapsed.as_secs()).ok()?, i64::from(elapsed.subsec_nanos())))
 }
 
-const TABLE_LFS_ABSENT_REASON: &str = "the Git LFS content of this file is not on this computer";
-const TABLE_LFS_DAMAGED_REASON: &str = "the Git LFS object of this file is damaged";
-
 pub(crate) enum BlobContent {
     Bytes(Vec<u8>),
     Refused(BlobRefusal),
@@ -705,7 +702,7 @@ pub(crate) fn blob_content(
             Err(error) => return Err(git_err(UASSET_HEADER_OPERATION, error)),
         };
         if kind != ObjectType::Blob {
-            return Err(Error::Validation { reason: UASSET_OBJECT_TYPE_REASON.to_string() });
+            return Err(Error::Validation { reason: copy::UASSET_OBJECT_TYPE_REASON.to_string() });
         }
         if size > limit {
             return refused(BlobRefusal::TooLarge { size: size as u64 });
@@ -740,9 +737,11 @@ pub fn read_table_blob(repo_path: &str, source: &DiffBlob) -> Result<Option<Stri
     match blob_content(repo_path, source, crate::text_table::MAX_TEXT_TABLE_BYTES)? {
         BlobContent::Bytes(bytes) => Ok(String::from_utf8(bytes).ok()),
         BlobContent::Refused(BlobRefusal::LfsNotDownloaded { .. }) => {
-            refused(TABLE_LFS_ABSENT_REASON)
+            refused(copy::TABLE_LFS_ABSENT_REASON)
         }
-        BlobContent::Refused(BlobRefusal::LfsDamaged { .. }) => refused(TABLE_LFS_DAMAGED_REASON),
+        BlobContent::Refused(BlobRefusal::LfsDamaged { .. }) => {
+            refused(copy::TABLE_LFS_DAMAGED_REASON)
+        }
         BlobContent::Refused(_) => Ok(None),
     }
 }

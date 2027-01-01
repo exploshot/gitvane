@@ -22,8 +22,6 @@ const RUN_ABOUT: &str = "Build and execute a rebase onto an upstream";
 const CONTINUE_ABOUT: &str = "Continue a paused rebase";
 const CONTINUE_MESSAGE_HELP: &str =
     "New commit message for a step that rewrites one (reword, fixup -c, merge -c)";
-const MESSAGE_NOT_TAKEN: &str =
-    "no step of this rebase is waiting for a commit message; continue without --message";
 const SKIP_ABOUT: &str = "Skip the paused commit and continue rebasing";
 const ABORT_ABOUT: &str = "Abort a paused rebase and restore the original head";
 const RECOVERIES_ABOUT: &str = "List recoverable rebase sequencer states";
@@ -37,14 +35,9 @@ const RECOVERIES_COMMAND: &str = "rebase.recoveries";
 const UPSTREAM_HELP: &str = "Upstream branch, commit or full object id";
 const ONTO_HELP: &str = "New base branch, commit or full object id";
 const HEAD_ALIAS: &str = "HEAD";
-const AMBIGUOUS_PAUSE: &str =
-    "both a native rebase and an older paused rebase are recoverable in this repository";
-const MULTIPLE_LEGACY_PAUSES: &str =
-    "more than one paused rebase is recoverable in this repository";
 const KEEP_CHANGES_HELP: &str =
     "Abort although changes made by hand are lost, and keep them with the discarded changes";
 const CONFIRM_WITHOUT_BACKUP_HELP: &str = "Abort even though not every change can be saved";
-const LEGACY_SKIP_UNSUPPORTED: &str = "skip requires a paused native rebase";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RebaseCommand {
@@ -190,7 +183,7 @@ async fn paused(target: &Target, command: &'static str) -> Result<Option<RebaseP
         if listing.entries.iter().any(|entry| {
             matches!(entry, RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort)
         }) {
-            return Err(Error::Validation { reason: AMBIGUOUS_PAUSE.to_owned() }.into());
+            return Err(Error::Validation { reason: copy::AMBIGUOUS_PAUSE.to_owned() }.into());
         }
         return Ok(None);
     }
@@ -205,7 +198,7 @@ async fn paused(target: &Target, command: &'static str) -> Result<Option<RebaseP
         (Some(pause), None) => Ok(Some(pause)),
         (None, _) => Ok(None),
         (Some(_), Some(_)) => {
-            Err(Error::Validation { reason: MULTIPLE_LEGACY_PAUSES.to_owned() }.into())
+            Err(Error::Validation { reason: copy::MULTIPLE_LEGACY_PAUSES.to_owned() }.into())
         }
     }
 }
@@ -222,7 +215,7 @@ async fn continue_rebase(target: &Target, message: Option<String>) -> Result<Out
         return Output::new(CONTINUE_COMMAND, &result, text);
     };
     if message.is_some() {
-        let reason = MESSAGE_NOT_TAKEN.to_owned();
+        let reason = copy::MESSAGE_NOT_TAKEN.to_owned();
         return Err(Error::Validation { reason }.into());
     }
     let result = target.mutate(MutationOperation::ContinueRebase { pause }).await?;
@@ -236,7 +229,7 @@ async fn waiting_step(target: &Target, message: String) -> Result<RebaseStepMess
     expect_read!(result, WaitingRebaseStep(waiting), CONTINUE_COMMAND);
     match waiting {
         Some(waiting) => Ok(RebaseStepMessage { commit: waiting.commit, message }),
-        None => Err(Error::Validation { reason: MESSAGE_NOT_TAKEN.to_owned() }.into()),
+        None => Err(Error::Validation { reason: copy::MESSAGE_NOT_TAKEN.to_owned() }.into()),
     }
 }
 
@@ -269,7 +262,7 @@ async fn abort_rebase(
 
 async fn skip_rebase(target: &Target) -> Result<Output, Failure> {
     if paused(target, SKIP_COMMAND).await?.is_some() {
-        return Err(Error::Validation { reason: LEGACY_SKIP_UNSUPPORTED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::LEGACY_SKIP_UNSUPPORTED.to_owned() }.into());
     }
     let result = target.mutate(MutationOperation::SkipNativeRebase {}).await?;
     expect_mutation!(&result, SkipNativeRebase(outcome), SKIP_COMMAND);

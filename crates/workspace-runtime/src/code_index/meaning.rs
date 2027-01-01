@@ -4,6 +4,7 @@ use std::path::Path;
 use engine_git::CodeIndexReader;
 use shared_errors::{Error, Result};
 use store::{CODE_EMBEDDING_MODEL_BUDGET_BYTES, CodeEmbedding, CodeIndexStore, EmbeddingModel};
+use text_sources::copy;
 
 use super::search::{Candidate, LiveChunk, SearchView, by_score};
 use super::{CodeIndexService, holds_config_secret, is_secret_path, namespace, secret_lines};
@@ -14,8 +15,6 @@ const TEXTS_PER_REQUEST: usize = 16;
 const MAX_EMBEDDED_BYTES: usize = 8 * 1024;
 const BYTES_PER_DIMENSION: u64 = 2;
 const ROW_OVERHEAD_BYTES: u64 = 80;
-const TOO_MANY_VECTORS: &str = "code vector count exceeds supported units";
-const UNREADABLE_QUERY_VECTOR: &str = "the service returned no vector for the query";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeaningAccess {
@@ -137,7 +136,7 @@ impl CodeIndexService {
         }
         let vectors = meaning.vectors(&model, &[query.to_owned()])?;
         let Some(wanted) = vectors.first() else {
-            return Err(Error::Validation { reason: UNREADABLE_QUERY_VECTOR.to_owned() });
+            return Err(Error::Validation { reason: copy::UNREADABLE_QUERY_VECTOR.to_owned() });
         };
         let mut closest = Vec::new();
         for chunk in view.live_chunks() {
@@ -153,7 +152,7 @@ impl CodeIndexService {
 }
 
 fn too_many() -> Error {
-    Error::Validation { reason: TOO_MANY_VECTORS.to_owned() }
+    Error::Validation { reason: copy::TOO_MANY_VECTORS.to_owned() }
 }
 
 fn sendable_text(reader: &CodeIndexReader, chunk: &LiveChunk<'_>) -> Result<Option<String>> {

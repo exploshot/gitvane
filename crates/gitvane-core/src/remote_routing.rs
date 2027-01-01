@@ -2,6 +2,7 @@ use shared_errors::{Error, LoreRefusal, Result};
 use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_protocol::{RpcFailureCode, RpcResponse};
 use shared_types::{JobId, RepositoryEndpoint};
+use text_sources::copy;
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -12,7 +13,6 @@ use crate::live_jobs::rpc_failure;
 use crate::remote_connections::remote_code;
 
 const RESULT_MISMATCH: &str = "remote result mismatch";
-const PULL_JOB_REQUIRED: &str = "remote pulls require a job identity";
 
 pub fn unsupported() -> Error {
     Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }
@@ -98,7 +98,7 @@ pub fn transport_request(
             | TransportOperation::PullWithChanges { .. }
     );
     if pull && job.is_none() {
-        return Err(Error::Validation { reason: PULL_JOB_REQUIRED.to_owned() });
+        return Err(Error::Validation { reason: copy::PULL_JOB_REQUIRED.to_owned() });
     }
     Ok(RepositoryOperation::Transport(operation.clone()))
 }

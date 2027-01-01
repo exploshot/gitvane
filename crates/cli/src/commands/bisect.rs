@@ -27,8 +27,6 @@ const STOP_CONSENT: &str = "Stopping a bisect requires --yes";
 const RUN_CONSENT: &str = "Running a command for each tested commit requires --yes";
 const RUN_AGENTS_REFUSED: &str = "bisect.run is withheld from agents";
 const RUN_CANCELLED_EXIT_CODE: u8 = 130;
-const RUN_COMMAND_REQUIRED: &str = "a command is required after --";
-const RUN_GUEST_UNAVAILABLE: &str = "the repository's run method is unavailable";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BisectCommand {
@@ -365,7 +363,7 @@ async fn run_automatic(
             .join(" "),
     };
     if command.trim().is_empty() {
-        return Err(Error::Validation { reason: RUN_COMMAND_REQUIRED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::RUN_COMMAND_REQUIRED.to_owned() }.into());
     }
     let local = target.local()?;
     let states = target.read(ReadOperation::BisectStates {}).await?.into_bisect_states()?;
@@ -378,7 +376,7 @@ async fn run_automatic(
     let guest =
         repository_check_guest(&sql, &common, gitvane_core::flow_start::installed_worker_backend)?;
     let Some(guest) = guest else {
-        return Err(Error::Validation { reason: RUN_GUEST_UNAVAILABLE.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::RUN_GUEST_UNAVAILABLE.to_owned() }.into());
     };
     let (cancel, cancellation) = BisectRunCancellation::channel(None);
     let setup = BisectRunSetup {

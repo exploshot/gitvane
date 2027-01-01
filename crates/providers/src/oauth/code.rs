@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use reqwest::Url;
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use super::config::{
     GITHUB_CALLBACK_PATH, GITLAB_AUTHORIZE_URL, GITLAB_CALLBACK_PATH, GITLAB_REDIRECT_URI,
@@ -25,7 +26,6 @@ const CODE_PARAMETER: &str = "code";
 const STATE_PARAMETER: &str = "state";
 const ERROR_PARAMETER: &str = "error";
 const ACCESS_DENIED: &str = "access_denied";
-pub const REJECTED_CALLBACK: &str = "provider OAuth callback was rejected";
 const REJECTED_EXCHANGE: &str = "GitLab rejected the authorization code exchange";
 const REVOKED_REFRESH: &str = "GitLab refused the refresh token; reconnect the account";
 
@@ -92,7 +92,7 @@ fn callback_kind(path: &str) -> Option<ProviderKind> {
 }
 
 pub fn parse_callback(raw: &str) -> Result<CallbackOutcome> {
-    let rejected = || Error::Validation { reason: REJECTED_CALLBACK.to_owned() };
+    let rejected = || Error::Validation { reason: copy::REJECTED_CALLBACK.to_owned() };
     if raw.is_empty() || raw.len() > MAX_CALLBACK_BYTES || raw.chars().any(char::is_control) {
         return Err(rejected());
     }

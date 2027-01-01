@@ -12,10 +12,9 @@ use shared_types::{
     DependencyPolicyState, PolicyGroup, PolicyKind,
 };
 use store::{SqlStore, get_dependency_policy_state, update_dependency_policy_state};
+use text_sources::copy;
 use workspace_runtime::repository_settings::identity;
 
-const UNKNOWN_POLICY: &str = "no dependency policy in that group";
-const ACCEPTED_ADVISORY_REQUIRED: &str = "an accepted risk names its advisories";
 pub(crate) const MILLIS_PER_DAY: i64 = 86_400_000;
 
 fn head_of(draft: &DependencyPolicyDraft, today: i64) -> DependencyPolicy {
@@ -63,7 +62,7 @@ fn build(draft: &DependencyPolicyDraft, today: i64) -> Result<Vec<DependencyPoli
     if draft.kind == PolicyKind::Waiver {
         let accepted = waivers_of(draft, &head)?;
         if accepted.is_empty() {
-            return Err(Error::Validation { reason: ACCEPTED_ADVISORY_REQUIRED.to_owned() });
+            return Err(Error::Validation { reason: copy::ACCEPTED_ADVISORY_REQUIRED.to_owned() });
         }
         return Ok(accepted);
     }
@@ -178,7 +177,7 @@ fn ensure_group(state: &DependencyPolicyState, group: &PolicyGroup) -> Result<()
     if state.policies.iter().any(|policy| policy.in_group(group)) {
         Ok(())
     } else {
-        Err(Error::Validation { reason: UNKNOWN_POLICY.to_owned() })
+        Err(Error::Validation { reason: copy::UNKNOWN_POLICY.to_owned() })
     }
 }
 

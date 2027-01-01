@@ -5,17 +5,11 @@ use shared_errors::{Error, Result};
 use shared_types::{
     CommitNode, GraphCursor, GraphHoverLineage, GraphLayoutEdge, GraphLayoutRow, GraphPage,
 };
+use text_sources::copy;
 
 const SNAPSHOT_MOVED: &str = "history page belongs to another snapshot";
-const NODE_LIMIT_EXCEEDED: &str = "history page exceeds the node limit";
-const DUPLICATE_COMMIT: &str = "history page repeats a loaded commit";
-const LAYOUT_MISMATCH: &str = "history page layout does not match its commits";
-const ROW_OUTSIDE_PAGE: &str = "history page layout row lies outside its page";
 const REACH_BLOCK_ROWS: usize = 256;
 const MAX_GRAPH_LANES: usize = u16::MAX as usize;
-const LANE_OVERFLOW: &str = "history page lane exceeds the graph lane limit";
-const OPEN_LANES_INVALID: &str = "history page open lanes do not match its commits";
-const PREPEND_MISALIGNED: &str = "history page does not end where the loaded rows begin";
 
 #[derive(Debug, Default)]
 pub struct GraphRows {
@@ -139,7 +133,7 @@ pub(crate) fn open_lanes_valid(page: &GraphPage) -> bool {
 
 fn placed(row: GraphLayoutRow, row_number: usize, floor: usize) -> Result<GraphLayoutRow> {
     if row.edges.iter().any(|edge| edge.parent_row < floor) {
-        return Err(Error::Validation { reason: ROW_OUTSIDE_PAGE.to_owned() });
+        return Err(Error::Validation { reason: copy::ROW_OUTSIDE_PAGE.to_owned() });
     }
     Ok(GraphLayoutRow { row: row_number, ..row })
 }
@@ -300,10 +294,10 @@ impl GraphRows {
             });
         }
         if self.nodes.len() + page.nodes.len() > node_limit {
-            return Err(Error::Validation { reason: NODE_LIMIT_EXCEEDED.to_owned() });
+            return Err(Error::Validation { reason: copy::NODE_LIMIT_EXCEEDED.to_owned() });
         }
         if page.layout.len() != page.nodes.len() {
-            return Err(Error::Validation { reason: LAYOUT_MISMATCH.to_owned() });
+            return Err(Error::Validation { reason: copy::LAYOUT_MISMATCH.to_owned() });
         }
         let mut incoming = HashSet::new();
         if page
@@ -311,7 +305,7 @@ impl GraphRows {
             .iter()
             .any(|node| self.index.contains_key(&node.sha) || !incoming.insert(&node.sha))
         {
-            return Err(Error::Validation { reason: DUPLICATE_COMMIT.to_owned() });
+            return Err(Error::Validation { reason: copy::DUPLICATE_COMMIT.to_owned() });
         }
         Ok(())
     }
@@ -320,7 +314,7 @@ impl GraphRows {
         for row in rows {
             let widest = row.edges.iter().map(|edge| edge.parent_lane).fold(row.lane, usize::max);
             if widest >= MAX_GRAPH_LANES {
-                return Err(Error::Validation { reason: LANE_OVERFLOW.to_owned() });
+                return Err(Error::Validation { reason: copy::LANE_OVERFLOW.to_owned() });
             }
             self.lane_count = self.lane_count.max(widest + 1);
         }
@@ -330,14 +324,14 @@ impl GraphRows {
     pub fn prepend(&mut self, page: GraphPage, node_limit: usize) -> Result<()> {
         self.admit(&page, node_limit)?;
         if !open_lanes_valid(&page) {
-            return Err(Error::Validation { reason: OPEN_LANES_INVALID.to_owned() });
+            return Err(Error::Validation { reason: copy::OPEN_LANES_INVALID.to_owned() });
         }
         let count = page.nodes.len();
         let start = self
             .origin
             .checked_sub(count)
             .filter(|start| page.layout.first().is_none_or(|row| row.row == *start))
-            .ok_or_else(|| Error::Validation { reason: PREPEND_MISALIGNED.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::PREPEND_MISALIGNED.to_owned() })?;
         let rows = page
             .layout
             .into_iter()
@@ -362,7 +356,7 @@ impl GraphRows {
     pub fn append(&mut self, mut page: GraphPage, node_limit: usize) -> Result<()> {
         self.admit(&page, node_limit)?;
         if !open_lanes_valid(&page) {
-            return Err(Error::Validation { reason: OPEN_LANES_INVALID.to_owned() });
+            return Err(Error::Validation { reason: copy::OPEN_LANES_INVALID.to_owned() });
         }
         let first = self.nodes.len();
         let origin = self.origin;

@@ -22,6 +22,7 @@ use shared_types::{
     LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
     PutLocalCheckDefinitionRequest, RemoveLocalCheckDefinitionRequest, RunLocalChecksOutcome,
 };
+use text_sources::copy;
 
 use crate::agent_runs::{require_fork_confirmation, resolve_repository_choice};
 use crate::flow_execution::FlowProgress;
@@ -33,24 +34,18 @@ const HEARTBEAT_SECS: u64 = 1;
 const STOP_WINDOW_SECS: u64 = 5;
 const TEARDOWN_WINDOW_SECS: u64 = 30;
 const OUTPUT_UPDATES: usize = agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES;
-const INVALID_DEFINITIONS: &str = "local check definition set is invalid";
-const INVALID_REPOSITORY_IDENTITY: &str = "local check repository identity is not UTF-8";
-const INVALID_HEAD_OID: &str = "local check head oid is invalid";
 const COMMIT_OID_BYTES: usize = 40;
-const CLOCK_UNAVAILABLE: &str = "local check timestamp is unavailable";
 const WORKER_FAILURE: &str = "local check worker failed";
 const GUEST_SHELL: &str = "/bin/sh";
 pub const GUEST_SHELL_NAME: &str = "sh";
 const MAX_PULL_REQUEST_ID_BYTES: usize = engine_git::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
-const CHECK_LOCATION_CHANGED: &str =
-    "The repository run location changed. Reopen the form before running.";
 const CHECK_WORKTREE_UNAVAILABLE: &str = "check worktree is unavailable";
 
 fn definition_repository_identity(repository_path: &str) -> Result<LocalRepositoryIdentity, Error> {
     let identity = engine_git::repository_identity(repository_path)?;
-    let identity = identity
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_IDENTITY.to_owned() })?;
+    let identity = identity.to_str().ok_or_else(|| Error::Validation {
+        reason: copy::INVALID_REPOSITORY_IDENTITY.to_owned(),
+    })?;
     Ok(LocalRepositoryIdentity::new(identity))
 }
 
@@ -128,7 +123,7 @@ fn check_guest(
 ) -> Result<Option<Arc<dyn LocalCheckGuest>>, Error> {
     let isolation = resolve_repository_choice(store, common)?;
     if expected.is_some_and(|expected| expected != isolation) {
-        return Err(Error::Validation { reason: CHECK_LOCATION_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::CHECK_LOCATION_CHANGED.to_owned() });
     }
     let guest = match isolation {
         IsolationClass::Host => Some(BackendGuest {
@@ -339,17 +334,17 @@ async fn run_local_check_suite_contained_inner(
         || pr_id.len() > MAX_PULL_REQUEST_ID_BYTES
         || checks.len() > MAX_LOCAL_CHECK_DEFINITIONS
     {
-        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_DEFINITIONS.to_owned() });
     }
     if head_oid.len() != COMMIT_OID_BYTES || !head_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return Err(Error::Validation { reason: INVALID_HEAD_OID.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_HEAD_OID.to_owned() });
     }
     let mut names = BTreeSet::new();
     for check in &checks {
         store::validate_local_check_definition(&check.definition)?;
         if !names.insert(&check.definition.name) {
-            return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_DEFINITIONS.to_owned() });
         }
     }
     let started_at = timestamp()?;
@@ -371,13 +366,13 @@ async fn run_local_check_suite_contained_inner(
 
 fn validate_definition_set(definitions: &[LocalCheckDefinition]) -> Result<(), Error> {
     if definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS {
-        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_DEFINITIONS.to_owned() });
     }
     let mut names = BTreeSet::new();
     for definition in definitions {
         store::validate_local_check_definition(definition)?;
         if !names.insert(definition.name.clone()) {
-            return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_DEFINITIONS.to_owned() });
         }
     }
     Ok(())
@@ -798,7 +793,8 @@ fn owned_worker_error(error: WorkerError) -> Error {
 fn timestamp() -> Result<i64, Error> {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: CLOCK_UNAVAILABLE.to_owned() })?
+        .map_err(|_| Error::Validation { reason: copy::CLOCK_UNAVAILABLE_3.to_owned() })?
         .as_millis();
-    i64::try_from(millis).map_err(|_| Error::Validation { reason: CLOCK_UNAVAILABLE.to_owned() })
+    i64::try_from(millis)
+        .map_err(|_| Error::Validation { reason: copy::CLOCK_UNAVAILABLE_3.to_owned() })
 }

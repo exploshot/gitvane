@@ -9,6 +9,7 @@ use shared_types::{
     IssueTransition, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
     TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
 };
+use text_sources::copy;
 use workspace_runtime::reads::IssuePrefixSources;
 
 pub use crate::issue_trackers::triage::TriageAction;
@@ -56,9 +57,6 @@ const TRANSLITERATIONS: [(&str, &str); 22] = [
 ];
 const KEY_SEPARATOR: char = '-';
 pub const PROVIDER_ISSUE_PREFIX: char = '#';
-const INVALID_ISSUE_ID: &str = "issue id is not a tracker key";
-const STORAGE_TASK_FAILED: &str = "issue intake storage task failed";
-const OPEN_FAILED: &str = "could not open the issue in the browser";
 
 pub type IssueSource = (String, String);
 pub type IssueCursor = BTreeMap<IssueSource, u32>;
@@ -149,7 +147,7 @@ pub fn work_branch_name(issue_id: &str, summary: &str) -> Result<String> {
 }
 
 fn work_reference(issue_id: &str) -> Result<String> {
-    let invalid = || Error::Validation { reason: INVALID_ISSUE_ID.to_owned() };
+    let invalid = || Error::Validation { reason: copy::INVALID_ISSUE_ID.to_owned() };
     match issue_id.strip_prefix(PROVIDER_ISSUE_PREFIX) {
         Some(number) => valid_key_number(number).then(|| number.to_owned()).ok_or_else(invalid),
         None => issue_id
@@ -171,7 +169,7 @@ pub async fn read_tracker_bindings(
         crate::issue_trackers::bindings_from_sources(&store, &repo_path, &sources)
     })
     .await
-    .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
+    .map_err(|_| Error::Validation { reason: copy::STORAGE_TASK_FAILED.to_owned() })?
 }
 
 pub async fn stored_tracker_bindings(
@@ -187,7 +185,7 @@ pub async fn stored_tracker_bindings(
         store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
     })
     .await
-    .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })??;
+    .map_err(|_| Error::Validation { reason: copy::STORAGE_TASK_FAILED.to_owned() })??;
     let bound = stored.iter().any(|binding| {
         binding.connection_id == connection_id && binding.prefixes.contains(&prefix)
     });
@@ -335,7 +333,10 @@ impl IssueIntake {
             move |_, _| async move { Ok::<_, Error>(configured) },
             |url| {
                 crate::browser::open(&url).map_err(|error| Error::Validation {
-                    reason: format!("{OPEN_FAILED}: {error}"),
+                    reason: format!(
+                        "{OPEN_FAILED}: {error}",
+                        OPEN_FAILED = copy::OPEN_FAILED_GITVANE_CORE
+                    ),
                 })
             },
         )

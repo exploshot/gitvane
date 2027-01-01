@@ -10,6 +10,7 @@ use shared_types::{
     ForeignStackTool, Stack, StackId, StackImportPreview, StackImportRecord, StackMembershipChoice,
     StackUnimportableItem,
 };
+use text_sources::copy;
 
 use crate::stack_graph::rejected;
 use crate::stack_repository::{STACK_ANCESTRY_MAX_COMMITS, StackRepository};
@@ -21,8 +22,6 @@ pub const FOREIGN_STACK_PULL_REQUEST_INFO_MAX_BYTES: u64 = 16_777_216;
 pub const FOREIGN_STACK_MAX_PULL_REQUESTS: usize = 16_384;
 pub const FOREIGN_STACK_DATABASE_MAX_BYTES: u64 = 67_108_864;
 pub const FOREIGN_STACK_TEXT_MAX_BYTES: usize = 1_024;
-
-const TOOL_NOT_DETECTED_REASON: &str = "no stack metadata of the requested tool was found";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ForeignStackDetection {
@@ -92,7 +91,7 @@ pub fn preview_foreign_stack_import(
 ) -> Result<StackImportPreview, Error> {
     let repository = StackRepository::open(request.repo_path, STACK_ANCESTRY_MAX_COMMITS)?;
     let Some(read) = read_foreign(&repository, request.tool)? else {
-        return Err(Error::Validation { reason: TOOL_NOT_DETECTED_REASON.to_string() });
+        return Err(Error::Validation { reason: copy::TOOL_NOT_DETECTED_REASON.to_string() });
     };
     assembly::build_preview(
         &repository,

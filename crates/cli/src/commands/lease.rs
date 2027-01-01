@@ -1,4 +1,5 @@
 use crate::GlobalArgs;
+use crate::copy;
 use crate::output::write_output;
 use crate::reply::{EXIT_SUCCESS, Failure, Output, Reply, to_value};
 use crate::repo_error;
@@ -33,7 +34,6 @@ const BREAK_COMMAND: &str = "lease.break";
 const RELEASE_COMMAND: &str = "lease.release";
 const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
-const CHILD_MISSING: &str = "lease child command is missing";
 const CHILD_FAILED: &str = "lease child command failed";
 const CHILD_SETUP_OPERATION: &str = "cli_child_setup";
 pub const STDIN_DRAIN_BUFFER_BYTES: usize = 8_192;
@@ -240,8 +240,9 @@ fn run_child(
     json: bool,
 ) -> Result<ChildRecord, Error> {
     let mut arguments = command.into_iter();
-    let program =
-        arguments.next().ok_or_else(|| Error::Validation { reason: CHILD_MISSING.to_owned() })?;
+    let program = arguments
+        .next()
+        .ok_or_else(|| Error::Validation { reason: copy::CHILD_MISSING.to_owned() })?;
     let mut child = shared_types::child_environment::command(program);
     child
         .args(arguments)

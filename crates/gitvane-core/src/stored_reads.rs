@@ -6,14 +6,12 @@ use shared_types::provider::{ProviderIssueState, ProviderJobLog, ProviderReposit
 use store::SqlStore;
 use store::issue_cache;
 pub use store::issue_cache::Stored;
+use text_sources::copy;
 
 use crate::provider_service::ProviderService;
 
 pub const LOG_TAIL_BYTES: usize = 256 * 1024;
 pub const LOG_LINE_OVERHEAD_BYTES: usize = 32;
-
-const ITEM_UNREADABLE: &str = "The stored copy cannot be named";
-const CLOCK_UNAVAILABLE: &str = "System clock is unavailable";
 
 #[derive(Debug, Clone, Serialize)]
 pub enum StoredItem {
@@ -27,7 +25,7 @@ pub enum StoredItem {
 impl StoredItem {
     fn name(&self) -> Result<String> {
         serde_json::to_string(self)
-            .map_err(|_| Error::Validation { reason: ITEM_UNREADABLE.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::ITEM_UNREADABLE.to_owned() })
     }
 }
 
@@ -46,7 +44,7 @@ pub fn sign_in_needed(error: &Error) -> bool {
 
 pub fn now_millis() -> Result<i64> {
     workspace_runtime::unix_millis::now()
-        .map_err(|_| Error::Validation { reason: CLOCK_UNAVAILABLE.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::CLOCK_UNAVAILABLE.to_owned() })
 }
 
 fn without_cache<T>(outcome: Result<T>, absent: T) -> Result<T> {

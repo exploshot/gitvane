@@ -5,6 +5,7 @@ use shared_types::remote_protocol::{
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
+use text_sources::copy;
 
 const WORKTREE_OCCUPIED: &str = "Worktree is occupied by an agent lease";
 const GIT_COMMAND_FAILED: &str = "Git command failed";
@@ -33,7 +34,6 @@ use shared_types::remote_protocol::{
     RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure,
     RpcFailureCode, RpcRequest, RpcResponse, RpcSuccess, RpcTypedFailure, ServerWelcome,
 };
-use shared_types::remote_workers::WORKER_OUTPUT_FOREIGN_SESSION;
 use tokio::net::UnixStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
@@ -479,7 +479,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                     output = async { match &mut worker_receiver { Some(workers) => workers.receiver.recv().await, None => std::future::pending().await } } => {
                         let output = output.ok_or_else(|| transport(WORKER_OUTPUT_STREAM_CLOSED))?;
                         if output.frame.session_id() != &welcome.session_id || output.frame.incarnation() != &welcome.incarnation {
-                            return Err(transport(WORKER_OUTPUT_FOREIGN_SESSION));
+                            return Err(transport(copy::WORKER_OUTPUT_FOREIGN_SESSION));
                         }
                         send(&mut socket, connection::message(output.frame.encode()?)?).await?;
                         output.written();

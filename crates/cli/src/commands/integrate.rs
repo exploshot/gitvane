@@ -24,10 +24,6 @@ const CONTINUE_MERGE_COMMAND: &str = "branch.integrate.continue-merge";
 const ABORT_MERGE_COMMAND: &str = "branch.integrate.abort-merge";
 const CONTINUE_REBASE_COMMAND: &str = "branch.integrate.continue-rebase";
 const ABORT_REBASE_COMMAND: &str = "branch.integrate.abort-rebase";
-const INVALID_SESSION: &str = "invalid branch integration session JSON";
-const INVALID_RESOLUTIONS: &str = "invalid conflict resolutions JSON";
-const REBASE_SESSION_REQUIRED: &str = "a paused rebase session is required";
-const CONFIRM_REQUIRED: &str = "pass --confirm after inspecting the integration preview";
 const DEFAULT_MOVED_OFFSET: u32 = 0;
 const DEFAULT_MOVED_LIMIT: u32 = 100;
 
@@ -154,7 +150,9 @@ pub async fn run(command: IntegrateCommand, target: &Target) -> Result<Output, F
             confirm,
         } => {
             if !confirm {
-                return Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into());
+                return Err(
+                    Error::Validation { reason: copy::CONFIRM_REQUIRED_4.to_owned() }.into()
+                );
             }
             integrate(
                 target,
@@ -328,7 +326,7 @@ fn session_text(
 
 async fn current_session(target: &Target, json: &str) -> Result<BranchIntegrationSession, Failure> {
     let session: BranchIntegrationSession = serde_json::from_str(json)
-        .map_err(|_| Error::Validation { reason: INVALID_SESSION.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::INVALID_SESSION.to_owned() })?;
     if session.unavailable_reason.is_some() {
         return Err(Error::RepositoryPathUnavailable {
             path: std::path::PathBuf::from(&session.worktree_path),
@@ -408,7 +406,7 @@ async fn resolve(
     json: &str,
 ) -> Result<Output, Failure> {
     let resolutions: Vec<ConflictResolution> = serde_json::from_str(json)
-        .map_err(|_| Error::Validation { reason: INVALID_RESOLUTIONS.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::INVALID_RESOLUTIONS.to_owned() })?;
     let resolved_paths: Vec<String> = resolutions.iter().map(|item| item.path.clone()).collect();
     let result = target
         .mutate(MutationOperation::ResolveBranchIntegrationConflicts {
@@ -467,7 +465,7 @@ fn rebase_parts(
 ) -> Result<(String, shared_types::RebasePause), Failure> {
     match (&session.source_worktree_path, &session.pause) {
         (Some(path), Some(pause)) => Ok((path.clone(), pause.clone())),
-        _ => Err(Error::Validation { reason: REBASE_SESSION_REQUIRED.to_owned() }.into()),
+        _ => Err(Error::Validation { reason: copy::REBASE_SESSION_REQUIRED.to_owned() }.into()),
     }
 }
 

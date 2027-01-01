@@ -21,6 +21,7 @@ use shared_types::provider::*;
 use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewResolution, WorkspaceReview,
 };
+use text_sources::copy;
 
 use crate::pr_fact_refresh::{
     FactRefreshConnection, FactRefreshEmitter, FactRefreshQueue, PrFactRefreshEvent,
@@ -45,13 +46,6 @@ use crate::stack_submission::SubmissionConnection;
 
 const MAX_CONNECTIONS: usize = 16;
 const MAX_SETTLED_HEADS: usize = 4_096;
-const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
-const SIGN_IN_ASIDE_TASK_FAILED: &str = "moving the saved sign-ins aside did not finish";
-const PROVIDER_PROFILE_LIST_TASK_FAILED: &str = "Provider profile listing task failed";
-const PROVIDER_RESTORE_TASK_FAILED: &str = "Provider restoration task failed";
-const PROVIDER_RESTORE_MUTATIONS_MISSING: &str = "Provider restoration mutation log is missing";
-pub const OAUTH_TOKEN_OVERRIDE_UNSUPPORTED: &str =
-    "token flags cannot override a connected OAuth provider account";
 pub const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,7 +259,7 @@ pub use providers::credential_store::{
 pub async fn set_unopened_sign_ins_aside() -> Result<Option<std::path::PathBuf>, Error> {
     tokio::task::spawn_blocking(providers::credential_store::set_unopened_aside)
         .await
-        .map_err(|_| invalid(SIGN_IN_ASIDE_TASK_FAILED))?
+        .map_err(|_| invalid(copy::SIGN_IN_ASIDE_TASK_FAILED))?
 }
 
 pub struct ProviderConnections {
@@ -608,7 +602,7 @@ impl ProviderService {
         let database = Arc::clone(&self.database);
         tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
             .await
-            .map_err(|_| invalid(PROVIDER_PROFILE_LIST_TASK_FAILED))?
+            .map_err(|_| invalid(copy::PROVIDER_PROFILE_LIST_TASK_FAILED))?
     }
 
     pub async fn cached_accounts(&self) -> Result<ProviderAccountListing, Error> {
@@ -701,7 +695,7 @@ impl ProviderService {
                 let loaded =
                     tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
                         .await
-                        .map_err(|_| invalid(PROVIDER_RESTORE_TASK_FAILED))??;
+                        .map_err(|_| invalid(copy::PROVIDER_RESTORE_TASK_FAILED))??;
                 if let Some(connection_id) = token_override_connection_id {
                     let profile = loaded
                         .profiles
@@ -709,7 +703,7 @@ impl ProviderService {
                         .find(|profile| profile.account.connection_id == connection_id)
                         .ok_or(Error::ProviderAccountNotConnected)?;
                     if profile.token_kind == ProviderTokenKind::OAuth {
-                        return Err(invalid(OAUTH_TOKEN_OVERRIDE_UNSUPPORTED));
+                        return Err(invalid(copy::OAUTH_TOKEN_OVERRIDE_UNSUPPORTED));
                     }
                 }
                 let credentials = Arc::clone(&self.credentials);
@@ -727,7 +721,7 @@ impl ProviderService {
                     )
                 })
                 .await
-                .map_err(|_| invalid(PROVIDER_RESTORE_TASK_FAILED))?
+                .map_err(|_| invalid(copy::PROVIDER_RESTORE_TASK_FAILED))?
             }
             .await;
             let mut state = self.state.lock().await;
@@ -741,7 +735,7 @@ impl ProviderService {
             let mutations = state
                 .restore_mutations
                 .take()
-                .ok_or_else(|| invalid(PROVIDER_RESTORE_MUTATIONS_MISSING))?;
+                .ok_or_else(|| invalid(copy::PROVIDER_RESTORE_MUTATIONS_MISSING))?;
             restored.account_ids = retained_account_ids(&state, &restored);
             retain_mutated_accounts(&state, &mut restored, &mutations);
             *state = restored;
@@ -1642,7 +1636,7 @@ impl ProviderCommandSource for ProviderService {
                 .sql
                 .find_provider_repository_by_remote_id(account_id, remote_id)
                 .await?
-                .ok_or_else(|| invalid(core::BROWSER_REVIEW_TARGET_NOT_CACHED))?;
+                .ok_or_else(|| invalid(copy::BROWSER_REVIEW_TARGET_NOT_CACHED))?;
             Ok(repository.full_path)
         })
     }
@@ -1764,7 +1758,7 @@ fn account_listing(state: &ProviderConnections) -> Result<ProviderAccountListing
                 .account_ids
                 .get(&connection.account.connection_id)
                 .cloned()
-                .ok_or_else(|| invalid(ACCOUNT_NOT_REGISTERED))?;
+                .ok_or_else(|| invalid(copy::ACCOUNT_NOT_REGISTERED))?;
             let compatibility =
                 crate::provider_accounts::account_compatibility(&connection.account)?;
             Ok(ProviderAccountView::new(connection.account.clone(), provider_account_id)

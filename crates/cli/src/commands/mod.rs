@@ -98,6 +98,7 @@ pub mod version;
 pub mod worktree;
 
 use crate::GlobalArgs;
+use crate::copy;
 use crate::lfs_checkout::{load_remote_files, naming_left_files};
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -187,8 +188,6 @@ const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
 const REMOTE_VALUE: &str = "REMOTE";
 const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
-const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
-const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const PREVIEW_ABOUT: &str =
     "Inspect and manage pull request previews, configuration and source mapping";
@@ -202,7 +201,6 @@ const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and
 const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
 const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
 const GIT_ABOUT: &str = "Edit files, patches, rebases and conflicts";
-const AGENT_BUS_LOCAL_ONLY: &str = "agent bus commands require a local session";
 const AGENT_LAUNCH_PROFILE_LOCAL_ONLY: &str = "local-task launch profile requires a local session";
 const MCP_CONFLICT_AUTHORIZATION_HELP: &str =
     "Advertise conflict dispatch and accept tools to this MCP session";
@@ -735,7 +733,7 @@ fn log_stream_arguments(command: Command) -> Result<LogStreamArguments, Failure>
 }
 
 fn log_stream_selection_error() -> Failure {
-    shared_errors::Error::Validation { reason: LOG_STREAM_SELECTION_ERROR.to_owned() }.into()
+    shared_errors::Error::Validation { reason: copy::LOG_STREAM_SELECTION_ERROR.to_owned() }.into()
 }
 
 pub async fn stream_log(
@@ -834,9 +832,10 @@ where
     Closed: Future<Output = Result<(), shared_errors::Error>>,
 {
     if matches!(&command, Command::Mcp { .. }) {
-        return Err(
-            shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into()
-        );
+        return Err(shared_errors::Error::Validation {
+            reason: copy::MCP_DISPATCH_ERROR.to_owned(),
+        }
+        .into());
     }
     if let Command::Schema = command {
         return schema::run();
@@ -930,7 +929,7 @@ where
     if let Command::Agent { command: agent::AgentCommand::Bus { command } } = &command {
         if global.remote.is_some() {
             return Err(shared_errors::Error::Validation {
-                reason: AGENT_BUS_LOCAL_ONLY.to_owned(),
+                reason: copy::AGENT_BUS_LOCAL_ONLY.to_owned(),
             }
             .into());
         }
@@ -1072,7 +1071,8 @@ async fn dispatch(
         }
         Command::Store { command } => storage::run(command),
         Command::Mcp { .. } => {
-            Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
+            Err(shared_errors::Error::Validation { reason: copy::MCP_DISPATCH_ERROR.to_owned() }
+                .into())
         }
         Command::Agent { command } => on_heap(|| agent::run(command, target, global.json)).await,
         Command::Job { command } => on_heap(|| job::run(command, target)).await,

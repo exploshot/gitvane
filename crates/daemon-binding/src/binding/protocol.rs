@@ -1,4 +1,5 @@
 use super::*;
+use text_sources::copy;
 
 impl ReadHandler for DaemonReadBinding {
     type Operation = RepositoryOperation;
@@ -6,17 +7,17 @@ impl ReadHandler for DaemonReadBinding {
 
     fn session_opened(&self, welcome: &ServerWelcome) -> Result<()> {
         if welcome.protocol_version != REMOTE_PROTOCOL_VERSION {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(refusal(copy::SESSION_REFUSED));
         }
         let mut sessions = lock(&self.sessions)?;
         if self.lifecycle.closed.load(Ordering::Acquire) {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(refusal(copy::SESSION_REFUSED));
         }
         if sessions.len() >= MAX_SESSIONS {
-            return Err(refusal(CAPACITY));
+            return Err(refusal(copy::CAPACITY));
         }
         if sessions.contains_key(&welcome.session_id) {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(refusal(copy::SESSION_REFUSED));
         }
         let mut grants = BTreeMap::new();
         for (label, admission) in self.repositories.snapshot()? {
@@ -29,19 +30,19 @@ impl ReadHandler for DaemonReadBinding {
                         admission
                             .local()
                             .to_str()
-                            .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
+                            .ok_or_else(|| refusal(copy::REPOSITORY_IDENTITY_ENCODING))?
                             .to_owned(),
                         Some(label),
                     ),
                 )
                 .is_some()
             {
-                return Err(refusal(RANDOM_FAILED));
+                return Err(refusal(copy::RANDOM_FAILED));
             }
         }
         let host_grant = RemoteGrantId::try_from(random_id()?)?;
         if grants.contains_key(&host_grant) {
-            return Err(refusal(RANDOM_FAILED));
+            return Err(refusal(copy::RANDOM_FAILED));
         }
         let (invalidations, invalidation_receiver) = invalidation_channel();
         let (worker_output, worker_output_receiver) = worker_frame_channel();
@@ -88,7 +89,7 @@ impl ReadHandler for DaemonReadBinding {
         if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
             || session.incarnation != welcome.incarnation
         {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(refusal(copy::SESSION_REFUSED));
         }
         let grants = lock(&session.grants)?;
         ensure_active(&session)?;
@@ -139,7 +140,7 @@ impl ReadHandler for DaemonReadBinding {
         let session = lock(&self.sessions)?
             .get(session_id)
             .cloned()
-            .ok_or_else(|| refusal(SESSION_REFUSED))?;
+            .ok_or_else(|| refusal(copy::SESSION_REFUSED))?;
         let abort = {
             let workers = lock(&session.workers)?;
             workers.active.get(&id).map(|entry| Arc::clone(&entry.abort))
@@ -236,7 +237,7 @@ impl ReadHandler for DaemonReadBinding {
                 RepositoryOperation::Mutation(
                     MutationOperation::UpdateSubmoduleToRecordedCommit { .. },
                 ) => {}
-                _ => return Err(refusal(LOCAL_SOURCE_REFUSED)),
+                _ => return Err(refusal(copy::LOCAL_SOURCE_REFUSED)),
             }
         }
         let submodule_source = match &request.params {
@@ -321,7 +322,7 @@ impl ReadHandler for DaemonReadBinding {
                     binding.lease_control(&bound, operation, &stop)
                 })
                 .await
-                .map_err(|_| refusal(CONTROL_JOIN_FAILED))?
+                .map_err(|_| refusal(copy::CONTROL_JOIN_FAILED))?
                 .map(RepositoryResult::LeaseControl);
             }
             RepositoryOperation::WorkerControl(operation) => {
@@ -342,7 +343,7 @@ impl ReadHandler for DaemonReadBinding {
                     binding.worker_control(authority, operation)
                 })
                 .await
-                .map_err(|_| refusal(CONTROL_JOIN_FAILED))?
+                .map_err(|_| refusal(copy::CONTROL_JOIN_FAILED))?
                 .map(RepositoryResult::WorkerControl);
                 guard.armed = false;
                 return result;
@@ -519,7 +520,7 @@ impl ReadHandler for DaemonReadBinding {
                     let credentials = self
                         .transport_credentials
                         .as_ref()
-                        .ok_or_else(|| refusal(SESSION_REFUSED))?;
+                        .ok_or_else(|| refusal(copy::SESSION_REFUSED))?;
                     execute_admitted_guarded_transport(
                         TransportAuthority::new(
                             scope,
@@ -548,12 +549,14 @@ impl ReadHandler for DaemonReadBinding {
                 | RepositoryOperation::JobProgress(_)
                 | RepositoryOperation::JobCancel(_)
                 | RepositoryOperation::LeaseControl(_)
-                | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
-                RepositoryOperation::AgentRun(_) => Err(refusal(SESSION_REFUSED)),
+                | RepositoryOperation::WorkerControl(_) => Err(refusal(copy::SESSION_REFUSED)),
+                RepositoryOperation::AgentRun(_) => Err(refusal(copy::SESSION_REFUSED)),
                 RepositoryOperation::Flow(_)
                 | RepositoryOperation::LocalCheck(_)
-                | RepositoryOperation::PullRequestSnapshot(_) => Err(refusal(SESSION_REFUSED)),
-                RepositoryOperation::ConflictDispatch { .. } => Err(refusal(SESSION_REFUSED)),
+                | RepositoryOperation::PullRequestSnapshot(_) => {
+                    Err(refusal(copy::SESSION_REFUSED))
+                }
+                RepositoryOperation::ConflictDispatch { .. } => Err(refusal(copy::SESSION_REFUSED)),
             }
         };
         cancellable(&self.scheduler, &job, method, pull, cancellation, future).await

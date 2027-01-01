@@ -24,6 +24,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use text_sources::copy;
 
 const LEASE_ID_BYTES: usize = 16;
 const RUNTIME_LEASE_OWNER: &str = "runtime";
@@ -389,7 +390,6 @@ impl MutationAdmission for LeaseMutationAdmission {
         )
     }
 }
-const NO_CLEANUP_RECOVERY_SLOT: &str = "mutation result cannot carry retained lease files";
 pub(crate) const QUEUED_RUN_OWNER_PREFIX: &str = "agent-queued-";
 const RUN_LOCK_FILE_PREFIX: &str = "gitvane-lease-run-";
 const RUN_LOCK_FILE_SUFFIX: &str = ".lock";
@@ -504,7 +504,7 @@ pub(crate) fn discard_removed_worktrees(
     }
     result
         .cleanup_recovery_mut()
-        .ok_or_else(|| Error::Validation { reason: NO_CLEANUP_RECOVERY_SLOT.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::NO_CLEANUP_RECOVERY_SLOT.to_owned() })?
         .extend(retained);
     Ok(())
 }

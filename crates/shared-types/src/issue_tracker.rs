@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
+use text_sources::copy;
 use url::Url;
 
 pub const MAX_REPOSITORY_ISSUE_PREFIXES: usize = 16;
@@ -7,15 +8,11 @@ const TRACKER_CONNECTION_ID_LIMIT: usize = 64;
 const TRACKER_CONNECTION_LABEL_LIMIT: usize = 128;
 const TRACKER_CONNECTION_URL_LIMIT: usize = 2048;
 const JIRA_CLOUD_HOST_SUFFIX: &str = ".atlassian.net";
-const BAD_CONNECTION_NAME: &str = "the issue tracker connection id or name is invalid";
 const BAD_ADDRESS: &str = "the issue tracker address must look like https://host/path, \
                            without spaces, sign-in, query or fragment";
-const BAD_ADDRESS_HOST: &str = "a Jira Cloud address ends in .atlassian.net";
-const TRACKER_ADDRESS_TOO_LONG: &str = "issue tracker address is too long";
 const TRACKER_ID_SEPARATOR: char = '-';
 const TRACKER_SCHEME_PREFIX: &str = "https://";
 const TRACKER_PLACEHOLDER: &str = "x";
-const UNKNOWN_LINK_TYPE: &str = "unknown issue link type";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,7 +61,7 @@ impl TrackerLinkType {
         Self::ALL
             .into_iter()
             .find(|link| link.command() == name)
-            .ok_or_else(|| Error::Validation { reason: UNKNOWN_LINK_TYPE.to_owned() })
+            .ok_or_else(|| Error::Validation { reason: copy::UNKNOWN_LINK_TYPE.to_owned() })
     }
 }
 
@@ -115,7 +112,7 @@ pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<Url
         || connection.label.trim() != connection.label
         || connection.label.chars().any(char::is_control)
     {
-        return Err(invalid_tracker_connection(BAD_CONNECTION_NAME));
+        return Err(invalid_tracker_connection(copy::BAD_CONNECTION_NAME));
     }
     let raw = &connection.base_url;
     if raw.is_empty()
@@ -152,7 +149,7 @@ pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<Url
         || connection.source == TrackerSource::Jira
             && !base.host_str().is_some_and(|host| host.ends_with(JIRA_CLOUD_HOST_SUFFIX))
     {
-        return Err(invalid_tracker_connection(BAD_ADDRESS_HOST));
+        return Err(invalid_tracker_connection(copy::BAD_ADDRESS_HOST));
     }
     Ok(base)
 }
@@ -199,7 +196,7 @@ pub fn derive_tracker_connection(
     if connection.connection_id.len() > TRACKER_CONNECTION_ID_LIMIT
         || connection.label.len() > TRACKER_CONNECTION_LABEL_LIMIT
     {
-        return Err(Error::Validation { reason: TRACKER_ADDRESS_TOO_LONG.to_owned() });
+        return Err(Error::Validation { reason: copy::TRACKER_ADDRESS_TOO_LONG.to_owned() });
     }
     Ok(connection)
 }

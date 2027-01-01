@@ -6,6 +6,7 @@ use semver::Version;
 use shared_errors::{Error, Result};
 use shared_types::app_update::{AppUpdatePreferences, UpdateChannel, VersionCheckSettings};
 use store::{SqlStore, get_app_settings, get_app_update_preferences, put_app_update_preferences};
+use text_sources::copy;
 use url::Url;
 use workspace_runtime::operational_settings::update_app_settings;
 
@@ -25,8 +26,6 @@ const PACKAGE_PROGRAMS: &str = "/usr/bin";
 const DISK_IMAGE_SUFFIX: &str = ".dmg";
 const DEBIAN_SUFFIX: &str = ".deb";
 const MAX_NOTE_CHARS: usize = 32 * 1024;
-const TAG_INVALID: &str = "the release tag of this build is not a version";
-const EXECUTABLE_UNKNOWN: &str = "the location of this program is unknown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
@@ -199,12 +198,12 @@ pub fn choose_update(
 }
 
 pub async fn check_for_update(tag: &str, channel: UpdateChannel) -> Result<UpdateCheck> {
-    let own =
-        tag_version(tag).ok_or_else(|| Error::Validation { reason: TAG_INVALID.to_owned() })?;
+    let own = tag_version(tag)
+        .ok_or_else(|| Error::Validation { reason: copy::TAG_INVALID.to_owned() })?;
     let installation = Installation {
         platform: Platform::current(),
         executable: std::env::current_exe()
-            .map_err(|_| Error::Validation { reason: EXECUTABLE_UNKNOWN.to_owned() })?,
+            .map_err(|_| Error::Validation { reason: copy::EXECUTABLE_UNKNOWN.to_owned() })?,
     };
     Ok(match list_app_releases().await? {
         AppReleaseList::NotPublished => UpdateCheck::NotPublished,

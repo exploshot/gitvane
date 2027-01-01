@@ -56,7 +56,6 @@
   "crates/gitvane-gpui/src/model/diff_syntax.rs": 122,
   "crates/gitvane-gpui/src/model/engine.rs": 16,
   "crates/gitvane-gpui/src/model/excalidraw.rs": 52,
-  "crates/gitvane-gpui/src/model/feedback.rs": 1,
   "crates/gitvane-gpui/src/model/history_purge.rs": 1,
   "crates/gitvane-gpui/src/model/issue_ranges.rs": 4,
   "crates/gitvane-gpui/src/model/issues.rs": 3,

@@ -10,6 +10,7 @@ use jiff::fmt::strtime;
 use jiff::tz::{Offset, TimeZone};
 use shared_errors::Error;
 use shared_types::BranchRef;
+use text_sources::copy;
 use unicode_width::UnicodeWidthStr;
 
 use crate::branches::list_branch_refs_bounded;
@@ -25,10 +26,7 @@ const DATE_KEY: &str = "log.date";
 const DEFAULT_ABBREVIATION: usize = 7;
 const MIN_ABBREVIATION: usize = 4;
 const UNKNOWN_ABBREVIATION: &str = "core.abbrev is not supported";
-const UNKNOWN_DATE_STYLE: &str = "date style is not supported";
 const UNKNOWN_PLACEHOLDER: &str = "unknown format placeholder %";
-const FORMAT_TOO_LARGE: &str = "formatted log exceeds the remote response budget";
-const FORMAT_NOT_TEXT: &str = "format produces bytes that are not UTF-8";
 const MAX_FORMATTED_BYTES: usize = shared_types::remote_protocol::MAX_RESPONSE_BYTES / 8;
 const OBJECTS_DIRECTORY: &str = "objects";
 const PACK_DIRECTORY: &str = "pack";
@@ -243,7 +241,7 @@ pub fn format_commits(
         let mut expanded = Substituted::default();
         let limit = MAX_FORMATTED_BYTES - total;
         if !reader.expand(&mut expanded, template.as_bytes(), limit)? {
-            return Err(Error::Validation { reason: FORMAT_TOO_LARGE.to_owned() });
+            return Err(Error::Validation { reason: copy::FORMAT_TOO_LARGE.to_owned() });
         }
         if let Some(name) = expanded.unknown {
             return Err(Error::Validation { reason: format!("{UNKNOWN_PLACEHOLDER}{name}") });
@@ -251,7 +249,7 @@ pub fn format_commits(
         total += expanded.content.len();
         formatted.push(
             String::from_utf8(expanded.content)
-                .map_err(|_| Error::Validation { reason: FORMAT_NOT_TEXT.to_owned() })?,
+                .map_err(|_| Error::Validation { reason: copy::FORMAT_NOT_TEXT.to_owned() })?,
         );
     }
     Ok(formatted)
@@ -736,7 +734,7 @@ impl DateStyle {
             "raw" => "%s %z",
             "unix" => "%s",
             automatic if automatic.starts_with("auto:") => DEFAULT_LAYOUT,
-            _ => return Err(Error::Validation { reason: UNKNOWN_DATE_STYLE.to_owned() }),
+            _ => return Err(Error::Validation { reason: copy::UNKNOWN_DATE_STYLE.to_owned() }),
         };
         Ok(Self::Layout { layout: layout.to_owned(), local })
     }

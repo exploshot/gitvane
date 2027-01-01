@@ -4,6 +4,7 @@ use shared_errors::Error;
 use std::path::{Component, Path};
 #[cfg(unix)]
 use std::time::{Duration, Instant};
+use text_sources::copy;
 
 const OPERATION: &str = "checkout_refused";
 const ADMIN_DIRECTORY: &str = "worktrees";
@@ -26,7 +27,6 @@ const SYMBOLIC_PREFIX: &str = "ref: ";
 const MAX_HEAD_BYTES: usize = 4096;
 #[cfg(unix)]
 const MAX_RESERVATIONS: usize = 4096;
-const INVALID_HEAD: &str = "worktree administrative HEAD is invalid";
 
 pub(crate) fn lock(repo_path: &str) -> Result<std::fs::File, Error> {
     lock_common(&repository_identity(repo_path)?)
@@ -164,7 +164,7 @@ fn validate_reservation_name(name: &str) -> Result<(), Error> {
     if !matches!(Path::new(name).components().next(), Some(Component::Normal(_)))
         || Path::new(name).components().count() != 1
     {
-        return Err(refusal(INVALID_HEAD));
+        return Err(refusal(copy::INVALID_HEAD));
     }
     Ok(())
 }
@@ -172,15 +172,15 @@ fn validate_reservation_name(name: &str) -> Result<(), Error> {
 pub(crate) fn head_reference(common: &Path, name: &str) -> Result<Option<String>, Error> {
     validate_reservation_name(name)?;
     let bytes = read_head(common, name)?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| refusal(INVALID_HEAD))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| refusal(copy::INVALID_HEAD))?;
     let head = text.trim_end_matches(['\r', '\n']);
     if let Some(reference) = head.strip_prefix(SYMBOLIC_PREFIX) {
         if !git2::Reference::is_valid_name(reference) {
-            return Err(refusal(INVALID_HEAD));
+            return Err(refusal(copy::INVALID_HEAD));
         }
         Ok(Some(reference.to_owned()))
     } else {
-        crate::validation::parse_oid(head).map_err(|_| refusal(INVALID_HEAD))?;
+        crate::validation::parse_oid(head).map_err(|_| refusal(copy::INVALID_HEAD))?;
         Ok(None)
     }
 }
@@ -206,14 +206,14 @@ fn read_head(common: &Path, name: &str) -> Result<Vec<u8>, Error> {
     let file = std::fs::File::from(descriptor);
     let metadata = file.metadata().map_err(|error| refusal(error.to_string()))?;
     if !metadata.is_file() || metadata.len() > MAX_HEAD_BYTES as u64 {
-        return Err(refusal(INVALID_HEAD));
+        return Err(refusal(copy::INVALID_HEAD));
     }
     let mut bytes = Vec::new();
     file.take(MAX_HEAD_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| refusal(error.to_string()))?;
     if bytes.is_empty() || bytes.len() > MAX_HEAD_BYTES {
-        return Err(refusal(INVALID_HEAD));
+        return Err(refusal(copy::INVALID_HEAD));
     }
     Ok(bytes)
 }
@@ -241,7 +241,7 @@ pub(crate) fn reservation_names(common: &Path) -> Result<Vec<String>, Error> {
     let mut names = Vec::new();
     for entry in directory {
         let entry = entry.map_err(|error| refusal(error.to_string()))?;
-        let name = entry.file_name().to_str().map_err(|_| refusal(INVALID_HEAD))?;
+        let name = entry.file_name().to_str().map_err(|_| refusal(copy::INVALID_HEAD))?;
         if name == "." || name == ".." {
             continue;
         }

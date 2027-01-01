@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use team_docs::{DeviceId, DeviceKey, encode_hex};
+use text_sources::copy;
 use uuid::Uuid;
 
 use reqwest::{
@@ -43,7 +44,6 @@ const BEARER_PREFIX: &str = "Bearer ";
 const INVALID_ORIGIN: &str = "GitVane account relay url is invalid";
 const MALFORMED_REPLY: &str = "GitVane account relay response is malformed";
 const OVERSIZED_REPLY: &str = "GitVane account relay response exceeds its size limit";
-const MALFORMED_CREDENTIAL: &str = "stored GitVane device credential is malformed";
 const INVALID_DEVICE_ID: &str = "GitVane device id is invalid";
 
 #[derive(Debug, Clone)]
@@ -499,7 +499,7 @@ impl OsGitVaneAccountStore {
         match self.inspect()? {
             StoredAccount::Absent => Ok(None),
             StoredAccount::Malformed => {
-                Err(Error::Validation { reason: MALFORMED_CREDENTIAL.to_owned() })
+                Err(Error::Validation { reason: copy::MALFORMED_CREDENTIAL.to_owned() })
             }
             StoredAccount::Present(credential) => Ok(Some(credential)),
         }

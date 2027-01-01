@@ -17,7 +17,6 @@ const SKIP_HELP: &str = "Skip the current commit and continue cherry-picking";
 pub(super) const QUIT_HELP: &str =
     "Forget the open sequence; HEAD, index and files stay as they are";
 const YES_HELP: &str = "Abort even if applied commits or staged changes are lost";
-const ABORT_CONFIRM_REQUIRED: &str = "this abort takes back commits that are already applied or drops staged changes: use --quit to forget the sequence and keep them, or pass --yes";
 const BLANK_REVISION: &str = "cherry-pick revision must not be blank";
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -59,7 +58,9 @@ impl AbortConsent {
             command
         );
         if open_sequence == Some(OpenSequence::AbortDiscards) {
-            return Err(Error::Validation { reason: ABORT_CONFIRM_REQUIRED.to_owned() }.into());
+            return Err(
+                Error::Validation { reason: copy::ABORT_CONFIRM_REQUIRED.to_owned() }.into()
+            );
         }
         Ok(())
     }

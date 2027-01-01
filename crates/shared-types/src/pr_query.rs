@@ -3,25 +3,19 @@ use std::fmt;
 
 use serde::de::{self, DeserializeSeed, EnumAccess, SeqAccess, VariantAccess, Visitor};
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 pub const PR_QUERY_MAX_DEPTH: usize = 8;
 pub const PR_QUERY_MAX_CLAUSES: usize = 64;
 pub const PR_QUERY_MAX_TEXT_BYTES: usize = 4_096;
 pub const PR_QUERY_MAX_LABEL_BYTES: usize = 256;
-pub const PR_QUERY_EMPTY_GROUP: &str = "pull request query group needs at least one clause";
 
 pub fn repository_matches_pattern(display_name: &str, pattern: &str) -> bool {
     display_name.to_lowercase().contains(&pattern.to_lowercase())
 }
 
 const ROOT_DEPTH: usize = 1;
-const TOO_DEEP: &str = "pull request query nesting exceeds its budget";
-const TOO_MANY_CLAUSES: &str = "pull request query clause count exceeds its budget";
-const EMPTY_TEXT: &str = "pull request query text must not be empty";
 const OVERSIZED_TEXT: &str = "pull request query text exceeds its stored budget";
-const CONTROL_TEXT: &str = "pull request query text must not contain control characters";
-const EMPTY_RANGE: &str = "pull request query range needs at least one bound";
-const INVERTED_RANGE: &str = "pull request query range minimum exceeds its maximum";
 const ENCODE_FAILURE: &str = "pull request query could not be encoded";
 const DECODE_FAILURE: &str = "pull request query could not be decoded";
 const UNHANDLED_VARIANT: &str = "pull request query clause kind has no decoder";
@@ -54,9 +48,9 @@ pub struct PrQueryRange {
 impl PrQueryRange {
     pub fn validated(&self) -> Result<()> {
         match (self.min, self.max) {
-            (None, None) => Err(Error::Validation { reason: EMPTY_RANGE.to_string() }),
+            (None, None) => Err(Error::Validation { reason: copy::EMPTY_RANGE.to_string() }),
             (Some(min), Some(max)) if min > max => {
-                Err(Error::Validation { reason: INVERTED_RANGE.to_string() })
+                Err(Error::Validation { reason: copy::INVERTED_RANGE.to_string() })
             }
             _ => Ok(()),
         }
@@ -208,10 +202,10 @@ impl<'de> DeserializeSeed<'de> for PrQuerySeed<'_> {
         D: serde::Deserializer<'de>,
     {
         if self.depth > PR_QUERY_MAX_DEPTH {
-            return Err(de::Error::custom(TOO_DEEP));
+            return Err(de::Error::custom(copy::TOO_DEEP));
         }
         if self.clauses.get() >= PR_QUERY_MAX_CLAUSES {
-            return Err(de::Error::custom(TOO_MANY_CLAUSES));
+            return Err(de::Error::custom(copy::TOO_MANY_CLAUSES));
         }
         self.clauses.set(self.clauses.get() + 1);
         deserializer.deserialize_enum(
@@ -355,7 +349,7 @@ impl<'de> Visitor<'de> for PrQueryGroupVisitor<'_> {
             clauses.push(clause);
         }
         if clauses.is_empty() {
-            return Err(de::Error::custom(PR_QUERY_EMPTY_GROUP));
+            return Err(de::Error::custom(copy::PR_QUERY_EMPTY_GROUP));
         }
         Ok(clauses)
     }
@@ -436,16 +430,18 @@ impl PrQuery {
 
     fn walk(&self, depth: usize, clauses: &mut usize) -> Result<()> {
         if depth > PR_QUERY_MAX_DEPTH {
-            return Err(Error::Validation { reason: TOO_DEEP.to_string() });
+            return Err(Error::Validation { reason: copy::TOO_DEEP.to_string() });
         }
         *clauses += 1;
         if *clauses > PR_QUERY_MAX_CLAUSES {
-            return Err(Error::Validation { reason: TOO_MANY_CLAUSES.to_string() });
+            return Err(Error::Validation { reason: copy::TOO_MANY_CLAUSES.to_string() });
         }
         match self {
             Self::And(group) | Self::Or(group) => {
                 if group.is_empty() {
-                    return Err(Error::Validation { reason: PR_QUERY_EMPTY_GROUP.to_string() });
+                    return Err(Error::Validation {
+                        reason: copy::PR_QUERY_EMPTY_GROUP.to_string(),
+                    });
                 }
                 for clause in group {
                     clause.walk(depth + 1, clauses)?;
@@ -488,7 +484,7 @@ impl PrQuery {
 
 fn validate_text(value: &str, budget: usize) -> Result<()> {
     if value.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_TEXT.to_string() });
+        return Err(Error::Validation { reason: copy::EMPTY_TEXT.to_string() });
     }
     if value.len() > budget {
         return Err(Error::Validation {
@@ -496,7 +492,7 @@ fn validate_text(value: &str, budget: usize) -> Result<()> {
         });
     }
     if value.chars().any(char::is_control) {
-        return Err(Error::Validation { reason: CONTROL_TEXT.to_string() });
+        return Err(Error::Validation { reason: copy::CONTROL_TEXT.to_string() });
     }
     Ok(())
 }

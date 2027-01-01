@@ -2,6 +2,7 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_fact_presence::PullRequestFactPresence;
 use shared_types::{PullRequestDisplay, PullRequestMergeability};
+use text_sources::copy;
 
 use crate::contract::{
     capability::CapabilityOutcome,
@@ -19,14 +20,12 @@ use crate::contract::{
 use crate::forgejo::{ForgejoAdapter, PULLS_SEGMENT};
 use crate::github::{borrow_path, login_or_ghost, parse_change_request};
 use crate::gitlab_sync::{
-    MAX_SYNC_DESCRIPTION_BYTES, REPOSITORY_IDENTITY_CHANGED, parse_actor_display, parse_labels,
-    parse_reviewers,
+    MAX_SYNC_DESCRIPTION_BYTES, parse_actor_display, parse_labels, parse_reviewers,
 };
 use crate::transport::pagination::{FIRST_PROVIDER_PAGE_NUMBER, MAX_PROVIDER_PAGE_NUMBER};
 use crate::wire;
 
 const LOGIN_FIELD: &str = "login";
-const INVALID_CHECKPOINT: &str = "pull request sync checkpoint is invalid";
 
 impl ForgejoAdapter {
     pub async fn sync_pull_requests(
@@ -84,7 +83,7 @@ fn checkpoint_page(raw: &str) -> Result<u32> {
     raw.parse::<u32>()
         .ok()
         .filter(|page| (FIRST_PROVIDER_PAGE_NUMBER..=MAX_PROVIDER_PAGE_NUMBER).contains(page))
-        .ok_or_else(|| Error::Validation { reason: INVALID_CHECKPOINT.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::INVALID_CHECKPOINT.to_owned() })
 }
 
 pub(crate) fn parse_record(
@@ -94,7 +93,10 @@ pub(crate) fn parse_record(
 ) -> std::result::Result<PullRequestSyncItem, ParseFailure> {
     let target = wire::object(wire::object(value, "base")?, "repo")?;
     if wire::count(target, "id")?.to_string() != repository_id.as_str() {
-        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() }.into());
+        return Err(Error::Validation {
+            reason: copy::REPOSITORY_IDENTITY_CHANGED_PROVIDERS.to_owned(),
+        }
+        .into());
     }
     let number = skippable(
         wire::count(value, "number").and_then(checked_pr_number),

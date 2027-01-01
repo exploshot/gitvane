@@ -6,13 +6,11 @@ use shared_types::{
     RepositoryEndpoint, Worktree, WorktreeUnavailableReason, parse_repository_endpoint,
     repository_endpoint_uri,
 };
-
-pub const WORKTREE_STATE_MISSING: &str = "The worktree state read returned no state";
-const NOT_REMOTE_ENDPOINT: &str = "worktree listing endpoint is not remote";
+use text_sources::copy;
 
 fn mark_current(endpoint: &str, listed: Vec<Worktree>) -> Result<Vec<Worktree>> {
     let RepositoryEndpoint::Remote { host, port, .. } = parse_repository_endpoint(endpoint)? else {
-        return Err(Error::Validation { reason: NOT_REMOTE_ENDPOINT.to_owned() });
+        return Err(Error::Validation { reason: copy::NOT_REMOTE_ENDPOINT.to_owned() });
     };
     listed
         .into_iter()
@@ -38,7 +36,7 @@ pub fn remote_worktree_listing(path: &Path, read: Result<Vec<Worktree>>) -> Resu
     };
     let listed = read?;
     if !listed.iter().any(|worktree| worktree.is_current) {
-        return Err(Error::Validation { reason: WORKTREE_STATE_MISSING.to_owned() });
+        return Err(Error::Validation { reason: copy::WORKTREE_STATE_MISSING.to_owned() });
     }
     mark_current(endpoint, listed)
 }

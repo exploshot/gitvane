@@ -20,6 +20,7 @@ use shared_errors::Error;
 use shared_types::{
     CommitIdentity, CommitMoveDirection, HistoryEdit, RebaseAction, RebasePlan, RebaseStep,
 };
+use text_sources::copy;
 
 use crate::JujutsuRepository;
 use crate::change::{Applied, described};
@@ -37,7 +38,6 @@ const NOT_LINEAR: &str = "the range has a merge commit or a commit without one c
 const OLDEST: &str = "the commit is already the oldest on the branch";
 const ONTO_ITSELF: &str = "the new base is part of the range that moves";
 const REPLACED: &str = "the commit was replaced or removed since it was shown";
-const STALE_SPLIT: &str = "the files changed since the blocks were listed; list them again";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JujutsuRewrite {
@@ -614,5 +614,5 @@ fn refused(commit: &Commit, detail: &str) -> Error {
 }
 
 fn stale() -> Error {
-    Error::Validation { reason: STALE_SPLIT.to_owned() }
+    Error::Validation { reason: copy::STALE_SPLIT.to_owned() }
 }

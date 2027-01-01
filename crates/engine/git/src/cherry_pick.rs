@@ -1,6 +1,7 @@
 use git2::{Oid, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{CherryPickOutcome, CommitOutcome};
+use text_sources::copy;
 
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, RawIdentity, commit_index,
@@ -20,11 +21,8 @@ pub const OPERATION: &str = "cherry_pick";
 const EMPTY_REVISIONS: &str = "cherry-pick requires at least one revision";
 const INVALID_REVISION: &str = "cherry-pick revision is invalid";
 const MERGE_UNSUPPORTED: &str = "cherry-pick requires a non-merge commit";
-const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const UNBORN_HEAD: &str = "cherry-pick requires a committed HEAD";
 const MISSING_IDENTITY: &str = "cherry-pick requires a configured committer identity";
-const NO_ACTIVE_CHERRY_PICK: &str = "no paused cherry-pick is recoverable in this repository";
-const NO_OPEN_SEQUENCE: &str = "no cherry-pick or revert sequence is waiting in this repository";
 const EMPTY_RESULT: &str = "the previous cherry-pick is now empty";
 const REFLOG_TAG: &str = "cherry-pick";
 const MERGE_MSG_FILE: &str = "MERGE_MSG";
@@ -45,7 +43,7 @@ pub fn cherry_pick_commits(
     let repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     if repository_operation_in_progress(&repo)? {
-        return Err(validation_error(ACTIVE_OPERATION));
+        return Err(validation_error(copy::ACTIVE_OPERATION));
     }
     head_outcome(&repo)?;
     let commits = resolve_commits(&repo, revisions)?;
@@ -129,7 +127,7 @@ fn continue_resumed_sequence(
     environment: GitEnvironmentPolicy,
 ) -> Result<CherryPickOutcome, Error> {
     if SequencerFiles::read(repo)?.is_none() {
-        return Err(validation_error(NO_ACTIVE_CHERRY_PICK));
+        return Err(validation_error(copy::NO_ACTIVE_CHERRY_PICK));
     }
     // git also refuses here.
     if crate::sequencer::read_sequencer_options(repo)?.no_commit {
@@ -189,7 +187,7 @@ pub fn forget_sequence(
     let change = OpenChange::begin(OPERATION)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     if pending_sequence(&repo)?.is_none() {
-        return Err(validation_error(NO_OPEN_SEQUENCE));
+        return Err(validation_error(copy::NO_OPEN_SEQUENCE));
     }
     crate::operation_state::remove_branch_state(&repo, environment)?;
     SequencerFiles::remove(&repo)?;
@@ -357,7 +355,7 @@ fn open_active(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Rep
     let repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     if !is_cherry_pick(&repo)? {
-        return Err(validation_error(NO_ACTIVE_CHERRY_PICK));
+        return Err(validation_error(copy::NO_ACTIVE_CHERRY_PICK));
     }
     Ok(repo)
 }

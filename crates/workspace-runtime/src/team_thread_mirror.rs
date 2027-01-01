@@ -12,17 +12,17 @@ use store::{
 use team_docs::{
     ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument, ThreadOrigin, rejected,
 };
+use text_sources::copy;
 
 use crate::branch_review::scoped_document_name;
 
 const LEGACY_NAME_SEPARATOR: char = '/';
 const IDENTITY_SEPARATOR: char = '\0';
-const RECORD_NOT_CACHED: &str = "thread document identity record is not in the local cache";
 const SNAPSHOT_HISTORY_DIVISOR: usize = 2;
 const MAX_SNAPSHOT_BYTES: usize = MAX_TEAM_DOCUMENT_BYTES / SNAPSHOT_HISTORY_DIVISOR;
 
 fn not_cached(table: &'static str) -> Error {
-    Error::RecordNotFound { table, detail: RECORD_NOT_CACHED.to_owned() }
+    Error::RecordNotFound { table, detail: copy::RECORD_NOT_CACHED.to_owned() }
 }
 
 fn scoped_thread_name(repository: &str, number: u64) -> String {

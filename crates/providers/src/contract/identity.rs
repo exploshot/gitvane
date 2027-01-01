@@ -2,6 +2,7 @@ use std::fmt;
 
 use shared_errors::{Error, Result};
 pub use shared_types::provider::{ProviderDeployment as Deployment, ProviderKind};
+use text_sources::copy;
 
 use crate::transport::origin::InstanceOrigin;
 
@@ -12,9 +13,6 @@ pub const MAX_LOCATOR_SEGMENT_BYTES: usize = 255;
 const PATH_SEPARATOR: char = '/';
 const PARENT_SEGMENT: &str = "..";
 const CURRENT_SEGMENT: &str = ".";
-const INVALID_ACCOUNT: &str = "provider account name is invalid";
-const INVALID_LOCATOR: &str = "provider repository path is invalid";
-const INVALID_REMOTE_ID: &str = "provider repository identifier is invalid";
 const MINIMUM_LOCATOR_DEPTH: usize = 2;
 const FLAT_NAMESPACE_DEPTH: usize = 1;
 
@@ -29,7 +27,7 @@ impl AccountId {
                 character.is_control() || character.is_whitespace() || character == PATH_SEPARATOR
             });
         if !acceptable {
-            return Err(Error::Validation { reason: INVALID_ACCOUNT.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_ACCOUNT.to_owned() });
         }
         Ok(Self(raw.to_owned()))
     }
@@ -116,7 +114,7 @@ pub struct RepositoryLocator {
 
 impl RepositoryLocator {
     pub fn parse(raw: &str) -> Result<Self> {
-        let malformed = || Error::Validation { reason: INVALID_LOCATOR.to_owned() };
+        let malformed = || Error::Validation { reason: copy::INVALID_LOCATOR.to_owned() };
         let segments: Vec<&str> = raw.split(PATH_SEPARATOR).collect();
         let acceptable = segments.len() >= MINIMUM_LOCATOR_DEPTH
             && segments.len() <= MAX_NAMESPACE_SEGMENTS
@@ -159,10 +157,11 @@ impl RepositoryLocator {
 
     pub fn require_flat(&self) -> Result<(&str, &str)> {
         if self.namespace.len() != FLAT_NAMESPACE_DEPTH {
-            return Err(Error::Validation { reason: INVALID_LOCATOR.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_LOCATOR.to_owned() });
         }
-        let owner =
-            self.owner().ok_or_else(|| Error::Validation { reason: INVALID_LOCATOR.to_owned() })?;
+        let owner = self
+            .owner()
+            .ok_or_else(|| Error::Validation { reason: copy::INVALID_LOCATOR.to_owned() })?;
         Ok((owner, &self.name))
     }
 }
@@ -178,7 +177,7 @@ impl RemoteRepositoryId {
                 byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || byte == b'='
             });
         if !acceptable {
-            return Err(Error::Validation { reason: INVALID_REMOTE_ID.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_REMOTE_ID.to_owned() });
         }
         Ok(Self(raw.to_owned()))
     }

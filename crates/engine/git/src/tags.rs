@@ -7,6 +7,7 @@ use git2::{ErrorCode, Object, ObjectType, Oid, Repository, Tag};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{TagCreateOutcome, TagCreateRequest};
+use text_sources::copy;
 
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::open_change::OpenChange;
@@ -16,13 +17,9 @@ use crate::tag_sort::TagSort;
 use crate::validation::validated_oid;
 
 const MAX_TAG_MESSAGE_BYTES: usize = 16 * 1024;
-const INVALID_TAG_NAME: &str = "tag name is not a valid reference name";
-const INVALID_TAG_MESSAGE: &str = "annotated tag message must not contain NUL";
-const TAG_MESSAGE_TOO_LONG: &str = "annotated tag message exceeds the maximum length";
 const LIST_TAGS: &str = "list_tags";
 const DELETE_TAG: &str = "delete_tag";
 const CREATE_TAG: &str = "create_tag";
-const SIGNED_TAG_REQUIRES_MESSAGE: &str = "signed tags require an annotation message";
 const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
 const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
 const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
@@ -34,10 +31,8 @@ const EDITOR_FALLBACK_VARIABLE: &str = "EDITOR";
 const EDITOR_CONFIG_KEY: &str = "core.editor";
 const DEFAULT_EDITOR: &str = "vi";
 const TAG_EDIT_MESSAGE_FILE: &str = "TAG_EDITMSG";
-const TAG_MESSAGE_EMPTY: &str = "tag message is empty";
 const EDITOR_SHELL: &str = "sh";
 const EDITOR_SHELL_FLAG: &str = "-c";
-const EDITOR_FAILED: &str = "the tag message editor exited with a failure";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -209,13 +204,13 @@ pub fn create_tag(
     let annotation_message = match &request.annotation {
         Some(annotation) => Some(validated_tag_message(&annotation.message)?.to_owned()),
         None if request.sign => {
-            return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_owned() });
+            return Err(Error::Validation { reason: copy::SIGNED_TAG_REQUIRES_MESSAGE.to_owned() });
         }
         None if sign && environment == GitEnvironmentPolicy::HonourCaller => {
             Some(edited_tag_message(&repo, environment, &config, &request.tag_name)?)
         }
         None if sign => {
-            return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_owned() });
+            return Err(Error::Validation { reason: copy::SIGNED_TAG_REQUIRES_MESSAGE.to_owned() });
         }
         None => None,
     };
@@ -276,10 +271,10 @@ fn ensure_tag_absent(repo: &Repository, tag_name: &str) -> Result<(), Error> {
 
 fn validated_tag_name(tag_name: &str) -> Result<(), Error> {
     if tag_name.as_bytes().contains(&0) {
-        return Err(Error::Validation { reason: INVALID_TAG_NAME.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_TAG_NAME.to_string() });
     }
     if !Tag::is_valid_name(tag_name) {
-        return Err(Error::Validation { reason: INVALID_TAG_NAME.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_TAG_NAME.to_string() });
     }
     Ok(())
 }
@@ -299,10 +294,10 @@ fn resolve_tag_target<'repo>(
 
 fn validated_tag_message(message: &str) -> Result<&str, Error> {
     if message.as_bytes().contains(&0) {
-        return Err(Error::Validation { reason: INVALID_TAG_MESSAGE.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_TAG_MESSAGE.to_string() });
     }
     if message.len() > MAX_TAG_MESSAGE_BYTES {
-        return Err(Error::Validation { reason: TAG_MESSAGE_TOO_LONG.to_string() });
+        return Err(Error::Validation { reason: copy::TAG_MESSAGE_TOO_LONG.to_string() });
     }
     Ok(message)
 }
@@ -336,7 +331,7 @@ fn edited_tag_message(
         .status()
         .map_err(|error| failed(error.to_string()))?;
     if !status.success() {
-        return Err(Error::Validation { reason: EDITOR_FAILED.to_owned() });
+        return Err(Error::Validation { reason: copy::EDITOR_FAILED.to_owned() });
     }
     let edited = std::fs::read(&path).map_err(|error| failed(error.to_string()))?;
     let message = crate::commit_message::clean_message(
@@ -345,10 +340,10 @@ fn edited_tag_message(
         &comment,
     );
     if message.is_empty() {
-        return Err(Error::Validation { reason: TAG_MESSAGE_EMPTY.to_owned() });
+        return Err(Error::Validation { reason: copy::TAG_MESSAGE_EMPTY.to_owned() });
     }
     let message = String::from_utf8(message)
-        .map_err(|_| Error::Validation { reason: INVALID_TAG_MESSAGE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::INVALID_TAG_MESSAGE.to_owned() })?;
     validated_tag_message(&message)?;
     let _ = std::fs::remove_file(&path);
     Ok(message)

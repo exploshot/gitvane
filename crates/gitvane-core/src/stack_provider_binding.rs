@@ -9,6 +9,7 @@ use shared_types::{
     ForeignStackTool, Stack, StackId, StackImportBindingHint, StackImportOutcome,
     StackImportPreview, StackImportVerificationReason,
 };
+use text_sources::copy;
 
 use crate::stack_commands::{StackExecutionScope, confirm_stack_import_impl};
 use crate::stack_convert::{stack_to_stored, stack_with_import_to_dto};
@@ -20,8 +21,6 @@ use crate::stack_submission::{SubmissionProvider, bound_repositories, load_stack
 use crate::stack_submission_session::CredentialWarningSink;
 
 const MAX_BIND_PROVIDER_PAGES: usize = 100;
-const PAGE_LIMIT_EXCEEDED: &str = "provider pull request list exceeded the binding page limit";
-const NON_UTF8_REPOSITORY_PATH: &str = "stack binding repository path is not UTF-8";
 const BIND_PREVIEW_COMMAND: &str = "preview_stack_provider_binding";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -47,9 +46,9 @@ pub fn preview_stack_provider_binding_impl(
     canonical: &Path,
     stack_id: &str,
 ) -> Result<StackProviderBindPreview> {
-    let identity = canonical
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
+    let identity = canonical.to_str().ok_or_else(|| Error::Validation {
+        reason: copy::NON_UTF8_REPOSITORY_PATH_GITVANE_CORE.to_owned(),
+    })?;
     let original = block_on(load_stack(store, identity, stack_id))?;
     if original.nodes.is_empty() {
         return Err(Error::Stack {
@@ -107,7 +106,9 @@ pub fn preview_stack_provider_binding_impl(
             }
         }
         if !complete {
-            return Err(Error::Validation { reason: PAGE_LIMIT_EXCEEDED.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::PAGE_LIMIT_EXCEEDED_GITVANE_CORE.to_owned(),
+            });
         }
     }
     let hints: Vec<_> = observations
@@ -291,9 +292,9 @@ pub fn confirm_stack_provider_binding_impl(
     if live != preview {
         return Err(stale(&preview.original.id));
     }
-    let identity = canonical
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
+    let identity = canonical.to_str().ok_or_else(|| Error::Validation {
+        reason: copy::NON_UTF8_REPOSITORY_PATH_GITVANE_CORE.to_owned(),
+    })?;
     let stack_id = &preview.original.id;
     if block_on(store.stack_revision(identity.to_owned()))? != preview.store_revision {
         return Err(stale(stack_id));

@@ -8,6 +8,7 @@ use shared_types::{
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
     pull_request_fact_presence::PullRequestFactPresence,
 };
+use text_sources::copy;
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome},
@@ -37,7 +38,6 @@ use pull_request_sync_page::{
     PullRequestSyncPageRepositoryPullRequestsNodesReviewRequestsNodesRequestedReviewer as SyncReviewer,
 };
 
-const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for cloud sync";
 const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
 const CI_COUNT_FIELD: &str = "count";
@@ -379,7 +379,9 @@ impl GithubAdapter {
         let database_id = remote.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
         let database_id = u64::try_from(database_id).map_err(|_| wire::rejected("databaseId"))?;
         if RemoteRepositoryId::from_number(database_id) != *repository.remote_id() {
-            return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::REPOSITORY_IDENTITY_CHANGED_PROVIDERS.to_owned(),
+            });
         }
         let pull_request = remote.pull_request.ok_or_else(|| wire::rejected("pullRequest"))?;
         let pull_request_number =
@@ -909,7 +911,9 @@ fn parse_sync_page(
         .ok_or_else(|| wire::rejected("databaseId"))
         .and_then(|id| u64::try_from(id).map_err(|_| wire::rejected("databaseId")))?;
     if RemoteRepositoryId::from_number(repository_id) != *repository.remote_id() {
-        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+        return Err(Error::Validation {
+            reason: copy::REPOSITORY_IDENTITY_CHANGED_PROVIDERS.to_owned(),
+        });
     }
     let pull_requests = remote.pull_requests;
     let nodes = pull_requests.nodes.ok_or_else(|| wire::rejected("pullRequests.nodes"))?;

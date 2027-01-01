@@ -11,6 +11,7 @@ use shared_types::automatic_review::{
 use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::ProviderRepository;
 use store::{PullRequestState, PullRequestSyncScope, RecordId, SqlStore};
+use text_sources::copy;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::automatic_review::{
     ReviewClaim, ReviewRuns, ReviewStanding, ReviewSubject, automatic_review_settings,
@@ -32,8 +33,6 @@ use crate::review_checkout::{
 const LOCK_FILE: &str = "automatic-reviews.lock";
 const SETTLE_MS: i64 = 60 * 1000;
 const RETRY_MS: i64 = 10 * 60 * 1000;
-const TIME_UNKNOWN: &str = "The time of the check is outside the calendar";
-const BASE_UNKNOWN: &str = "The provider did not name the base commit of the pull request";
 
 type Key = (String, String);
 
@@ -274,7 +273,7 @@ impl AutomaticReviews {
             (offered, *trigger != ReviewTrigger::ReviewRequested, fact.number)
         });
         let now = jiff::Timestamp::from_millisecond(now_ms)
-            .map_err(|_| Error::Validation { reason: TIME_UNKNOWN.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::TIME_UNKNOWN.to_owned() })?;
         let day = day_of(now);
         for (trigger, fact) in waiting {
             let Some(common) = local_clone(store, &fact.identity).await? else {
@@ -464,7 +463,7 @@ pub async fn prepare(
                 let base_oid = change
                     .base_oid
                     .clone()
-                    .ok_or_else(|| Error::Validation { reason: BASE_UNKNOWN.to_owned() })?;
+                    .ok_or_else(|| Error::Validation { reason: copy::BASE_UNKNOWN.to_owned() })?;
                 let subject = subject(trigger, base_oid, change.head_oid.clone());
                 let skip = skip_before_fetch(services, &path, change.from_fork, &day)?;
                 let claim = if skip.is_some() {

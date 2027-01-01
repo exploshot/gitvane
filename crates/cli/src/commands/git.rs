@@ -26,8 +26,6 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
-const CONFIRM_REQUIRED: &str = "this operation requires --yes after reviewing its plan or diff";
-const INVALID_JSON: &str = "invalid structured request";
 const STRUCTURED_TEXT_OPERATION: &str = "cli_structured_text";
 const FILE_READ: &str = "git.file.read";
 const FILE_SAVE: &str = "git.file.save";
@@ -44,7 +42,6 @@ const DIFF_MERGE_BASE: &str = "git.diff.merge-base";
 const HUNK_DISCARD: &str = "git.hunk.discard";
 const FILE_REVERT: &str = "git.file.revert";
 const FILE_REVERT_ABOUT: &str = "Undo one committed file change in the working tree";
-const FILE_REVERT_NO_PATH: &str = "the selected diff file has no path";
 const FILE_RANGE_HELP: &str = "Committed OLD..NEW range to revert this file from";
 const HUNK_REVERT: &str = "git.hunk.revert";
 const HISTORY_APPLY: &str = "git.history-edit.apply";
@@ -94,8 +91,6 @@ const BASE_HELP: &str = "First commit object id";
 const HEAD_HELP: &str = "Second commit object id";
 const INPUT_FILE_HELP: &str = "Read input from a file, or - for standard input";
 const INPUT_OPERATION: &str = "cli_input";
-const INPUT_TOO_LARGE: &str = "input exceeds the command limit";
-const INPUT_NOT_UTF8: &str = "input is not UTF-8";
 const MCP_INPUT_OUTSIDE_GRANT: &str = "MCP input file must be inside the granted repository";
 const MCP_INPUT_NOT_REGULAR: &str = "MCP input file must be a regular file";
 const JSON_OVERHEAD_BYTES: usize = 1024 * 1024;
@@ -319,8 +314,12 @@ pub enum ConflictPlanCommand {
 }
 
 fn json_request<T: DeserializeOwned>(value: &str) -> Result<T, Failure> {
-    serde_json::from_str(value)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_JSON}: {error}") }.into())
+    serde_json::from_str(value).map_err(|error| {
+        Error::Validation {
+            reason: format!("{INVALID_JSON}: {error}", INVALID_JSON = copy::INVALID_JSON),
+        }
+        .into()
+    })
 }
 
 fn read_input(
@@ -350,10 +349,10 @@ fn read_input(
             };
             read_bounded(source, limit)?
         }
-        _ => return Err(Error::Validation { reason: INVALID_JSON.to_owned() }.into()),
+        _ => return Err(Error::Validation { reason: copy::INVALID_JSON.to_owned() }.into()),
     };
     if text.len() > limit {
-        return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::INPUT_TOO_LARGE_3.to_owned() }.into());
     }
     Ok(text)
 }
@@ -441,10 +440,10 @@ pub(crate) fn read_bounded(source: impl Read, limit: usize) -> Result<String, Fa
         .read_to_end(&mut bytes)
         .map_err(|error| repo_error(INPUT_OPERATION, None, error))?;
     if bytes.len() > limit {
-        return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::INPUT_TOO_LARGE_3.to_owned() }.into());
     }
     String::from_utf8(bytes)
-        .map_err(|_| Error::Validation { reason: INPUT_NOT_UTF8.to_owned() }.into())
+        .map_err(|_| Error::Validation { reason: copy::INPUT_NOT_UTF8.to_owned() }.into())
 }
 
 pub(crate) fn read_text_file(
@@ -458,7 +457,11 @@ pub(crate) fn read_text_file(
 }
 
 pub(super) fn confirmed(yes: bool) -> Result<(), Failure> {
-    if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
+    if yes {
+        Ok(())
+    } else {
+        Err(Error::Validation { reason: copy::CONFIRM_REQUIRED_3.to_owned() }.into())
+    }
 }
 
 fn branches_above_note(
@@ -551,7 +554,7 @@ pub(crate) async fn warn_rewrite_of(
         return Ok(());
     }
     Err(Failure::LocalWithWarning {
-        error: Box::new(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }),
+        error: Box::new(Error::Validation { reason: copy::CONFIRM_REQUIRED_3.to_owned() }),
         warning: views::sanitize(&warning),
     })
 }
@@ -592,9 +595,9 @@ async fn file(
                 .read(ReadOperation::DiffFile { target: diff_target.clone(), path: path.clone() })
                 .await?;
             expect_read!(result, DiffFile(file), FILE_REVERT);
-            let (path, source_path) = file
-                .path_and_source()
-                .ok_or_else(|| Error::Validation { reason: FILE_REVERT_NO_PATH.to_owned() })?;
+            let (path, source_path) = file.path_and_source().ok_or_else(|| Error::Validation {
+                reason: copy::FILE_REVERT_NO_PATH.to_owned(),
+            })?;
             let result = target
                 .mutate(MutationOperation::RevertFile {
                     target: diff_target,

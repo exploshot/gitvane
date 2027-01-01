@@ -4,6 +4,7 @@ use std::path::{Component, Path};
 use git2::{ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::diff::resolve_tree;
 use crate::mode_evidence::is_blob_mode;
@@ -18,13 +19,6 @@ pub const MAX_MANIFEST_TREE_ENTRIES_WALKED: usize = 50_000;
 pub const MAX_MANIFEST_TREE_DEPTH: usize = 32;
 pub const MAX_MANIFEST_MATCHES: usize = 64;
 pub const VENDORED_TREE_DIRECTORY_NAMES: [&str; 3] = ["node_modules", "vendor", "target"];
-
-const BLOB_TOO_LARGE: &str = "anchor source blob exceeds the reconciliation read budget";
-const MANIFEST_BLOB_TOO_LARGE: &str = "manifest blob exceeds the read size cap";
-const TREE_ENTRY_NOT_BLOB: &str = "anchor source tree entry is not a blob";
-const PATH_NOT_REPOSITORY_RELATIVE: &str =
-    "anchor source path is not a repository-relative path without traversal";
-const MANIFEST_PATH_NOT_UTF8: &str = "revision tree entry name is not valid UTF-8";
 
 const PATH_SEPARATOR: u8 = b'/';
 const WINDOWS_PATH_SEPARATOR: u8 = b'\\';
@@ -85,13 +79,13 @@ fn repository_relative_path(candidate: &str) -> Result<&Path, Error> {
     let unsafe_component =
         path.components().any(|component| !matches!(component, Component::Normal(_)));
     if unsafe_segment || unsafe_component {
-        return Err(Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() });
+        return Err(Error::Validation { reason: copy::PATH_NOT_REPOSITORY_RELATIVE.to_string() });
     }
     Ok(path)
 }
 
 fn resolve_agent_setup_symlink(source: &str, target: &str) -> Result<String, Error> {
-    let invalid = || Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() };
+    let invalid = || Error::Validation { reason: copy::PATH_NOT_REPOSITORY_RELATIVE.to_string() };
     if target.is_empty()
         || target.starts_with('/')
         || target.contains('\\')
@@ -240,7 +234,9 @@ impl RevisionBlobReader<'_> {
         if visited.len() >= MAX_AGENT_SETUP_SYMLINK_DEPTH
             || !visited.insert(repo_relative_path.to_owned())
         {
-            return Err(Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() });
+            return Err(Error::Validation {
+                reason: copy::PATH_NOT_REPOSITORY_RELATIVE.to_string(),
+            });
         }
         match self.tree.get_path(relative_path) {
             Ok(entry) => Ok(Some(entry)),
@@ -269,13 +265,14 @@ impl RevisionBlobReader<'_> {
             return Ok(None);
         };
         if !is_blob_mode(entry.filemode()) && entry.filemode() != i32::from(git2::FileMode::Link) {
-            return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() });
+            return Err(Error::Validation { reason: copy::TREE_ENTRY_NOT_BLOB.to_string() });
         }
         let object = self.agent_setup_object(&entry)?;
         let blob = bounded_agent_setup_blob(&object)?;
         let bytes = if entry.filemode() == i32::from(git2::FileMode::Link) {
-            let target = std::str::from_utf8(blob.content())
-                .map_err(|_| Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() })?;
+            let target = std::str::from_utf8(blob.content()).map_err(|_| Error::Validation {
+                reason: copy::MANIFEST_PATH_NOT_UTF8.to_string(),
+            })?;
             let resolved = resolve_agent_setup_symlink(repo_relative_path, target)?;
             self.agent_setup_resolved_bytes(&resolved, visited)?
         } else {
@@ -306,7 +303,7 @@ impl RevisionBlobReader<'_> {
         } else if entry.filemode() == i32::from(git2::FileMode::Link) {
             b"symlink".as_slice()
         } else {
-            return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() });
+            return Err(Error::Validation { reason: copy::TREE_ENTRY_NOT_BLOB.to_string() });
         };
         let object = self.agent_setup_object(&entry)?;
         let blob = bounded_agent_setup_blob(&object)?;
@@ -315,12 +312,13 @@ impl RevisionBlobReader<'_> {
         digest.update([NUL_BYTE]);
         digest.update(blob.content());
         if kind == b"symlink" {
-            let target = std::str::from_utf8(blob.content())
-                .map_err(|_| Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() })?;
+            let target = std::str::from_utf8(blob.content()).map_err(|_| Error::Validation {
+                reason: copy::MANIFEST_PATH_NOT_UTF8.to_string(),
+            })?;
             let resolved = resolve_agent_setup_symlink(repo_relative_path, target)?;
             let target_digest =
                 self.agent_setup_input_digest(&resolved, visited)?.ok_or_else(|| {
-                    Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() }
+                    Error::Validation { reason: copy::PATH_NOT_REPOSITORY_RELATIVE.to_string() }
                 })?;
             digest.update(target_digest.as_bytes());
         }
@@ -352,8 +350,9 @@ impl RevisionBlobReader<'_> {
             let name = match entry.name() {
                 Ok(name) => name,
                 Err(_) => {
-                    failure =
-                        Some(Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() });
+                    failure = Some(Error::Validation {
+                        reason: copy::MANIFEST_PATH_NOT_UTF8.to_string(),
+                    });
                     return TreeWalkResult::Abort;
                 }
             };
@@ -424,7 +423,7 @@ impl RevisionBlobReader<'_> {
             match error {
                 Error::CodeIndexSkipped {
                     reason: shared_errors::CodeIndexSkip::Oversize { .. },
-                } => Error::Validation { reason: BLOB_TOO_LARGE.to_owned() },
+                } => Error::Validation { reason: copy::BLOB_TOO_LARGE.to_owned() },
                 error => error,
             }
         })
@@ -452,7 +451,9 @@ impl RevisionBlobReader<'_> {
             .map_err(|err| git_err("anchor_source_tree_entry_object", err))?;
         let blob = match object.as_blob() {
             Some(blob) => blob,
-            None => return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() }),
+            None => {
+                return Err(Error::Validation { reason: copy::TREE_ENTRY_NOT_BLOB.to_string() });
+            }
         };
         if blob.is_binary() {
             return Ok(None);
@@ -487,8 +488,9 @@ impl RevisionBlobReader<'_> {
                         }
                     }
                     Err(_) => {
-                        failure =
-                            Some(Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() });
+                        failure = Some(Error::Validation {
+                            reason: copy::MANIFEST_PATH_NOT_UTF8.to_string(),
+                        });
                         return TreeWalkResult::Abort;
                     }
                 }
@@ -512,8 +514,9 @@ impl RevisionBlobReader<'_> {
             let name = match entry.name() {
                 Ok(name) => name,
                 Err(_) => {
-                    failure =
-                        Some(Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() });
+                    failure = Some(Error::Validation {
+                        reason: copy::MANIFEST_PATH_NOT_UTF8.to_string(),
+                    });
                     return TreeWalkResult::Abort;
                 }
             };
@@ -568,7 +571,7 @@ impl RevisionBlobReader<'_> {
         for entry in object.as_tree().into_iter().flat_map(Tree::iter) {
             if is_blob_mode(entry.filemode()) && entry.name_bytes().ends_with(suffix.as_bytes()) {
                 let name = entry.name().map_err(|_| Error::Validation {
-                    reason: MANIFEST_PATH_NOT_UTF8.to_string(),
+                    reason: copy::MANIFEST_PATH_NOT_UTF8.to_string(),
                 })?;
                 names.push(name.to_owned());
             }
@@ -608,10 +611,12 @@ impl RevisionBlobReader<'_> {
             .map_err(|err| git_err("anchor_source_manifest_blob_object", err))?;
         let blob = match object.as_blob() {
             Some(blob) => blob,
-            None => return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() }),
+            None => {
+                return Err(Error::Validation { reason: copy::TREE_ENTRY_NOT_BLOB.to_string() });
+            }
         };
         if blob.content().len() > MAX_MANIFEST_BLOB_BYTES {
-            return Err(Error::Validation { reason: MANIFEST_BLOB_TOO_LARGE.to_string() });
+            return Err(Error::Validation { reason: copy::MANIFEST_BLOB_TOO_LARGE.to_string() });
         }
         Ok(Some(blob.content().to_vec()))
     }
@@ -622,9 +627,9 @@ fn bounded_agent_setup_blob<'a, 'r>(
 ) -> Result<&'a git2::Blob<'r>, Error> {
     let blob = object
         .as_blob()
-        .ok_or_else(|| Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::TREE_ENTRY_NOT_BLOB.to_string() })?;
     if blob.content().len() > MAX_AGENT_SETUP_INPUT_BYTES {
-        return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
+        return Err(Error::Validation { reason: copy::BLOB_TOO_LARGE.to_string() });
     }
     Ok(blob)
 }

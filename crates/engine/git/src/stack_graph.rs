@@ -5,10 +5,9 @@ use shared_types::{
     ObservedBranchTip, STACK_SCHEMA_VERSION, Stack, StackEdge, StackNode, StackNodeOutcome,
     StackReconciliation,
 };
+use text_sources::copy;
 
 use crate::validation::{local_branch_name_is_valid, validated_oid};
-
-const INVALID_SUBTREE_ROOT: &str = "subtree root is not a stack member";
 
 pub const STACK_MAX_NODES: usize = 256;
 pub const STACK_MAX_EDGES: usize = 1024;
@@ -77,7 +76,7 @@ pub fn stack_subtree_branches(
         return Ok(validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect());
     };
     if !validated.ordered_nodes().iter().any(|node| node.branch_name == root) {
-        return Err(Error::Validation { reason: INVALID_SUBTREE_ROOT.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_SUBTREE_ROOT.to_string() });
     }
     let mut branches = BTreeSet::from([root.to_string()]);
     for node in validated.ordered_nodes() {

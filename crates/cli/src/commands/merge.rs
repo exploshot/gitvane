@@ -22,7 +22,6 @@ const STASH_HELP: &str = "Stash local changes, merge, then leave them stashed";
 const CARRY_HELP: &str = "Carry local changes across the merge";
 const INCLUDE_UNTRACKED_HELP: &str =
     "Agree to stash all untracked files if any would be overwritten";
-const INVALID_SESSION: &str = "invalid merge recovery session JSON";
 const SESSION_HELP: &str =
     "Expected session JSON from merge status; defaults to the current session";
 const RESOLUTION_HELP: &str = "Include a staged resolution edit outside the merge; repeat for each exact repository-relative path (no pathspecs)";
@@ -210,7 +209,7 @@ async fn expected_session(
 ) -> Result<MergeRecoveryToken, Failure> {
     match json {
         Some(json) => serde_json::from_str(&json)
-            .map_err(|_| Error::Validation { reason: INVALID_SESSION.to_owned() }.into()),
+            .map_err(|_| Error::Validation { reason: copy::INVALID_SESSION_CLI.to_owned() }.into()),
         None => recovery_state(target).await?.session().cloned().ok_or_else(|| {
             Error::MergeRecovery { reason: MergeRecoveryRejection::NotActive }.into()
         }),

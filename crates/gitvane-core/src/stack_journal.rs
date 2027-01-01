@@ -7,10 +7,11 @@ use shared_types::{
     NewDroppedEntityChange, StackId, StackOperation, StackOperationId, StackOperationState,
     StackOperationStep, StackStepState,
 };
+use text_sources::copy;
 
 use crate::stack_convert::{
-    STEP_ORDINAL_OUT_OF_RANGE, stack_operation_state_to_stored, stack_operation_step_to_stored,
-    stack_operation_to_stored, stack_step_state_to_stored,
+    stack_operation_state_to_stored, stack_operation_step_to_stored, stack_operation_to_stored,
+    stack_step_state_to_stored,
 };
 
 const NO_TOKIO_RUNTIME: &str = "stack operation journal requires an active tokio runtime";
@@ -152,8 +153,9 @@ impl engine_git::StackOperationJournal for SqlStackOperationJournal {
         updated_at_unix_ms: i64,
     ) -> Result<()> {
         let id = Self::parse_operation_id(operation_id)?;
-        let ordinal = i32::try_from(ordinal)
-            .map_err(|_| Error::Validation { reason: STEP_ORDINAL_OUT_OF_RANGE.to_string() })?;
+        let ordinal = i32::try_from(ordinal).map_err(|_| Error::Validation {
+            reason: copy::STEP_ORDINAL_OUT_OF_RANGE.to_string(),
+        })?;
         let stored_state = stack_step_state_to_stored(state);
         block_on(self.store.set_stack_operation_step_state(
             id,

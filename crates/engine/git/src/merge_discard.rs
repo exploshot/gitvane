@@ -8,6 +8,7 @@ use shared_types::{
     DiscardOperation, MergeCleanup, MergeOutcome, MergeStatus, SwitchReturnOutcome,
     SwitchReturnStatus,
 };
+use text_sources::copy;
 
 use crate::discard::{DiscardRequest, Files, capture_around, marked_changes};
 use crate::git_environment::GitEnvironmentPolicy;
@@ -19,7 +20,6 @@ use crate::reset::{PathSet, diff_paths, reset_hard_affected_paths, resized_paths
 
 const OPERATION: &str = "merge_discard";
 const INDEX_STAGE_MASK: u16 = 0x3000;
-const NOT_IN_MERGE: &str = "repository is not in a merge";
 const MERGE_STATE_REMAINS: &str = "merge state remains after discarding the merge";
 
 fn git_error(error: git2::Error) -> Error {
@@ -35,7 +35,7 @@ pub(crate) fn discard_merge(
     let change = OpenChange::begin(OPERATION)?;
     let mut repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
-        return Err(Error::Validation { reason: NOT_IN_MERGE.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_STATE_GIT_ENGINE.to_owned() });
     }
     let saved = has_merge_autostash(&repo)?;
     let merged = untouched_merge_paths(&mut repo, environment)?;

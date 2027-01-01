@@ -1,4 +1,5 @@
 use super::REMOTE_VALUE;
+use crate::copy;
 use crate::lfs_checkout::{LfsPushArgs, with_push_permission};
 use crate::reply::{
     Failure, Output, expect_mutation, expect_read, expect_variant, with_files_in_the_way_hint,
@@ -36,15 +37,8 @@ const SET_UPSTREAM_COMMAND: &str = "push.set_upstream";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
 const FULL_REF_PREFIX: &str = "refs/";
-const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
-const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
-const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
-const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
 const SET_UPSTREAM_NON_BRANCH_DESTINATION: &str =
     "--set-upstream requires a branch destination, not a full ref";
-const PUSH_BRANCH_REQUIRED: &str = "push to a remote requires a branch";
-const NO_PUSH_REMOTES: &str = "repository has no remote to push to";
-const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 const UPSTREAM_FETCH_ADVISORY: &str = "upstream fetch failed";
 const OID_VALUE: &str = "OID";
 const FETCH_REMOTE_HELP: &str =
@@ -143,10 +137,10 @@ impl TokenArgs {
             (Some(name), None) => Ok(EnvFileCredentialSource::from_env(remote, intent, name)?),
             (None, Some(path)) => Ok(EnvFileCredentialSource::from_file(remote, intent, path)?),
             (None, None) => {
-                Err(Error::Validation { reason: TOKEN_SOURCE_MISSING.to_owned() }.into())
+                Err(Error::Validation { reason: copy::TOKEN_SOURCE_MISSING.to_owned() }.into())
             }
             (Some(_), Some(_)) => {
-                Err(Error::Validation { reason: TOKEN_FLAGS_CONFLICT.to_owned() }.into())
+                Err(Error::Validation { reason: copy::TOKEN_FLAGS_CONFLICT.to_owned() }.into())
             }
         }
     }
@@ -215,7 +209,7 @@ pub async fn fetch(target: &Target, args: FetchArgs) -> Result<Output, Failure> 
         target.read(ReadOperation::ConfiguredFetchRefspecs { remote_name: remote.clone() }).await?;
     expect_read!(configured, ConfiguredFetchRefspecs(refspecs), FETCH_COMMAND);
     if refspecs.is_empty() {
-        return Err(Error::Validation { reason: FETCH_REFSPEC_REQUIRED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::FETCH_REFSPEC_REQUIRED.to_owned() }.into());
     }
     let request = FetchRequest { remote_name: remote, refspecs, prune, download_tags: !no_tags };
     let operation = match unshallow {
@@ -395,7 +389,7 @@ pub async fn pull(
         && outcome.status == PullStatus::Refused
         && outcome.refusal_reason == Some(PullRefusalReason::Diverged)
     {
-        return Err(Error::Validation { reason: PULL_POLICY_REQUIRED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::PULL_POLICY_REQUIRED.to_owned() }.into());
     }
     let output =
         Output::new(PULL_COMMAND, result, views::pull(outcome))?.with_warning(response.warning);
@@ -459,7 +453,7 @@ pub async fn push(target: &Target, args: PushArgs) -> Result<Output, Failure> {
             publish_request(target, remote_name, expected_remote_oid, no_verify).await?
         }
         (Some(_), None) => {
-            return Err(Error::Validation { reason: PUSH_BRANCH_REQUIRED.to_owned() }.into());
+            return Err(Error::Validation { reason: copy::PUSH_BRANCH_REQUIRED.to_owned() }.into());
         }
         _ => {
             let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
@@ -511,7 +505,7 @@ async fn push_all_remotes(
     let remotes = target.read(ReadOperation::Remotes {}).await?;
     expect_read!(remotes, Remotes(remotes), PUSH_ALL_REMOTES_COMMAND);
     if remotes.is_empty() {
-        return Err(Error::Validation { reason: NO_PUSH_REMOTES.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::NO_PUSH_REMOTES.to_owned() }.into());
     }
     let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
     expect_read!(configured, ConfiguredPushTarget(configured), PUSH_ALL_REMOTES_COMMAND);
@@ -607,7 +601,7 @@ fn split_push_refspec(branch: String) -> Result<(String, String), Failure> {
         Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
             Ok((source.to_owned(), destination.to_owned()))
         }
-        Some(_) => Err(Error::Validation { reason: INVALID_PUSH_REFSPEC.to_owned() }.into()),
+        Some(_) => Err(Error::Validation { reason: copy::INVALID_PUSH_REFSPEC.to_owned() }.into()),
         None => Ok((branch.clone(), branch)),
     }
 }

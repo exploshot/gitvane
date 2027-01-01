@@ -23,9 +23,9 @@ use shared_types::microvm::SessionDescription;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::Path;
 use std::sync::Arc;
+use text_sources::copy;
 
 pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
-const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -200,7 +200,7 @@ fn bounded_read(result: AgentRunResult) -> Result<AgentRunResult> {
     let bytes = serde_json::to_vec(&result)
         .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
     if bytes.len() > MAX_AGENT_RUN_RESULT_BYTES {
-        return Err(Error::Validation { reason: RESULT_TOO_LARGE.to_owned() });
+        return Err(Error::Validation { reason: copy::RESULT_TOO_LARGE.to_owned() });
     }
     Ok(result)
 }

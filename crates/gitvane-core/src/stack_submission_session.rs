@@ -18,6 +18,7 @@ use shared_types::provider::{
 use shared_types::{
     ProviderRepositoryKey, StackOperation, StackOperationKind, StackStepAction, StackStepState,
 };
+use text_sources::copy;
 use workspace_runtime::app_data::DataDirectory;
 use workspace_runtime::dashboard_session::DashboardSession;
 
@@ -32,13 +33,8 @@ use crate::stack_journal::block_on;
 use crate::stack_submission::{SubmissionConnection, SubmissionProvider};
 use crate::stack_submission_recovery;
 
-const UNCERTAIN_SUBMISSION_MISSING: &str = "no uncertain submission exists for this stack";
-const UNCERTAIN_SUBMISSION_AMBIGUOUS: &str =
-    "more than one uncertain submission exists for this stack";
-const CREDENTIAL_STATE_UNAVAILABLE: &str = "provider credential selection state is unavailable";
 const SCHEME_SEPARATOR: &str = "://";
 const PATH_SEPARATOR: char = '/';
-const CONNECTION_MISMATCH: &str = "stack submission connection names another account";
 
 pub type CredentialWarningSink = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -113,7 +109,7 @@ impl SubmissionProvider for LinkedSubmissionProvider {
     fn connection<'a>(&'a self, id: &'a str) -> ProviderFuture<'a, Arc<dyn SubmissionConnection>> {
         Box::pin(async move {
             if id != self.account.connection_id {
-                return Err(Error::Validation { reason: CONNECTION_MISMATCH.to_owned() });
+                return Err(Error::Validation { reason: copy::CONNECTION_MISMATCH.to_owned() });
             }
             let connection: Arc<dyn SubmissionConnection> = self.connection.clone();
             Ok(connection)
@@ -204,10 +200,9 @@ impl ProviderFirstSource {
         &self,
         request: &engine_git::CredentialRequest,
     ) -> Result<Arc<dyn engine_git::CredentialSource>> {
-        let mut selected = self
-            .selected
-            .lock()
-            .map_err(|_| Error::Validation { reason: CREDENTIAL_STATE_UNAVAILABLE.to_owned() })?;
+        let mut selected = self.selected.lock().map_err(|_| Error::Validation {
+            reason: copy::CREDENTIAL_STATE_UNAVAILABLE.to_owned(),
+        })?;
         if let Some((cached, source)) = selected.as_ref()
             && cached == request.url()
         {
@@ -508,7 +503,7 @@ impl UncertainSubmission {
             StackStepAction::LeasePush { .. } => Ok(false),
             StackStepAction::CreateChangeRequest { .. }
             | StackStepAction::SubmissionRetargetBase { .. } => Ok(true),
-            _ => Err(Error::Validation { reason: UNCERTAIN_SUBMISSION_MISSING.to_owned() }),
+            _ => Err(Error::Validation { reason: copy::UNCERTAIN_SUBMISSION_MISSING.to_owned() }),
         }
     }
 }
@@ -525,18 +520,20 @@ pub async fn find_uncertain_submission(
             && candidate.operation.kind == StackOperationKind::Submit
             && candidate.operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
     });
-    let candidate = matching
-        .next()
-        .ok_or_else(|| Error::Validation { reason: UNCERTAIN_SUBMISSION_MISSING.to_owned() })?;
+    let candidate = matching.next().ok_or_else(|| Error::Validation {
+        reason: copy::UNCERTAIN_SUBMISSION_MISSING.to_owned(),
+    })?;
     if matching.next().is_some() {
-        return Err(Error::Validation { reason: UNCERTAIN_SUBMISSION_AMBIGUOUS.to_owned() });
+        return Err(Error::Validation { reason: copy::UNCERTAIN_SUBMISSION_AMBIGUOUS.to_owned() });
     }
     let step = candidate
         .operation
         .steps
         .iter()
         .find(|step| step.state == StackStepState::Uncertain)
-        .ok_or_else(|| Error::Validation { reason: UNCERTAIN_SUBMISSION_MISSING.to_owned() })?;
+        .ok_or_else(|| Error::Validation {
+            reason: copy::UNCERTAIN_SUBMISSION_MISSING.to_owned(),
+        })?;
     Ok(UncertainSubmission {
         operation_id: candidate.operation.id.as_str().to_owned(),
         ordinal: step.ordinal,

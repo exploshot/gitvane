@@ -5,6 +5,7 @@ use reqwest::StatusCode;
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{PrInboxBucket, PrInboxStateScope};
+use text_sources::copy;
 
 use crate::contract::{
     capability::CapabilityOutcome,
@@ -27,7 +28,6 @@ const SEARCH_PATH: [&str; 3] = ["repos", "issues", "search"];
 const DETAIL_REQUESTS: usize = 4;
 const START_OF_DAY: &str = "T00:00:00Z";
 const MAX_HELD_ROWS: usize = 4_000;
-const HELD_ROWS_POISONED: &str = "pull request inbox row cache lock failed";
 
 type InboxRowKey = (PrInboxBucket, PrInboxStateScope, InboxRepositoryRef, u64);
 type InboxRow = (Timestamp, Option<PullRequestInboxItem>);
@@ -144,7 +144,7 @@ impl ForgejoAdapter {
     }
 
     fn held_row(&self, key: &InboxRowKey, updated_at: &Timestamp) -> Result<Option<InboxRow>> {
-        let rows = self.inbox_rows.lock().map_err(|_| wire::invalid(HELD_ROWS_POISONED))?;
+        let rows = self.inbox_rows.lock().map_err(|_| wire::invalid(copy::HELD_ROWS_POISONED))?;
         Ok(rows.get(key).filter(|(held_at, _)| held_at == updated_at).cloned())
     }
 
@@ -154,7 +154,8 @@ impl ForgejoAdapter {
         updated_at: Timestamp,
         item: Option<PullRequestInboxItem>,
     ) -> Result<Option<PullRequestInboxItem>> {
-        let mut rows = self.inbox_rows.lock().map_err(|_| wire::invalid(HELD_ROWS_POISONED))?;
+        let mut rows =
+            self.inbox_rows.lock().map_err(|_| wire::invalid(copy::HELD_ROWS_POISONED))?;
         if rows.len() >= MAX_HELD_ROWS {
             rows.clear();
         }

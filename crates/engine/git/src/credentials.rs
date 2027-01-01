@@ -7,6 +7,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use shared_errors::{AccessRefusal, Error, Result};
 use shared_types::automatic_fetch::AutomaticFetchChoice;
+use text_sources::copy;
 
 const ERASED_SECRET_BYTE: u8 = 0;
 pub(crate) const SCHEME_SEPARATOR: &str = "://";
@@ -26,18 +27,8 @@ pub(crate) const IPV6_LITERAL_CLOSE: char = ']';
 const MIN_PORT: u16 = 1;
 const MAX_HOST_LENGTH: usize = 253;
 const MAX_HOST_LABEL_LENGTH: usize = 63;
-const MALFORMED_REMOTE_URL: &str =
-    "remote URL must not be empty or contain NUL or control characters";
-const AMBIGUOUS_REMOTE_AUTHORITY: &str =
-    "remote URL authority must not contain a backslash, ?, # or a space";
 const AMBIGUOUS_AUTHORITY_CHARACTERS: [char; 4] = ['\\', '?', '#', ' '];
-pub const UNSUPPORTED_REMOTE_SCHEME: &str =
-    "remote URL scheme is not supported; use an https://, ssh:// or scp-style remote";
-const MALFORMED_REMOTE_HOST: &str = "remote URL host is malformed";
 const IPV6_STAND_IN: &str = "localhost";
-const UNSUPPORTED_IPV6_HOST: &str =
-    "remote URL host is an IPv6 literal, which is not supported; use a hostname";
-const MALFORMED_REMOTE_PORT: &str = "remote URL port is out of range";
 const SSH_AGENT_UNAVAILABLE: &str = "the SSH agent cannot be reached; start it, then retry";
 const SSH_CREDENTIAL_UNSUPPORTED: &str = "credential source did not authorize SSH transport";
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
@@ -74,8 +65,6 @@ pub enum GitCredential {
 
 const BASIC_AUTH_SCHEME: &str = "Basic ";
 const BASIC_AUTH_SEPARATOR: u8 = b':';
-const NON_HTTPS_CREDENTIAL: &str =
-    "only a username and password credential carries an authorization header";
 
 pub struct SecretHeader(Vec<u8>);
 
@@ -101,7 +90,7 @@ impl Drop for SecretHeader {
 impl GitCredential {
     pub fn basic_authorization(&self) -> Result<SecretHeader> {
         let GitCredential::UserPassPlaintext { username, secret } = self else {
-            return Err(Error::Validation { reason: NON_HTTPS_CREDENTIAL.to_owned() });
+            return Err(Error::Validation { reason: copy::NON_HTTPS_CREDENTIAL.to_owned() });
         };
         let mut plain = Vec::with_capacity(username.len() + 1 + secret.0.len());
         plain.extend_from_slice(username.as_bytes());
@@ -142,7 +131,7 @@ impl RemoteIdentity {
 
     pub fn parse(url: &str) -> Result<Self> {
         if url.is_empty() || url.as_bytes().contains(&0) || url.chars().any(char::is_control) {
-            return Err(Error::Validation { reason: MALFORMED_REMOTE_URL.to_string() });
+            return Err(Error::Validation { reason: copy::MALFORMED_REMOTE_URL.to_string() });
         }
         match url.split_once(SCHEME_SEPARATOR) {
             Some((scheme_name, remainder)) => {
@@ -150,7 +139,7 @@ impl RemoteIdentity {
                 let authority = up_to(remainder, PATH_SEPARATOR);
                 if authority.contains(AMBIGUOUS_AUTHORITY_CHARACTERS) {
                     return Err(Error::Validation {
-                        reason: AMBIGUOUS_REMOTE_AUTHORITY.to_string(),
+                        reason: copy::AMBIGUOUS_REMOTE_AUTHORITY.to_string(),
                     });
                 }
                 let authority = without_ipv6_literal(authority)?;
@@ -161,7 +150,7 @@ impl RemoteIdentity {
             None => {
                 if !url.contains(PORT_SEPARATOR) {
                     return Err(Error::Validation {
-                        reason: UNSUPPORTED_REMOTE_SCHEME.to_string(),
+                        reason: copy::UNSUPPORTED_REMOTE_SCHEME.to_string(),
                     });
                 }
                 let authority = without_ipv6_literal(up_to(url, PORT_SEPARATOR))?;
@@ -350,7 +339,7 @@ fn scheme_from_name(name: &str) -> Result<RemoteScheme> {
     match name {
         HTTPS_SCHEME => Ok(RemoteScheme::Https),
         SSH_SCHEME => Ok(RemoteScheme::Ssh),
-        _ => Err(Error::Validation { reason: UNSUPPORTED_REMOTE_SCHEME.to_string() }),
+        _ => Err(Error::Validation { reason: copy::UNSUPPORTED_REMOTE_SCHEME.to_string() }),
     }
 }
 
@@ -379,7 +368,7 @@ fn ipv6_host(url: &str) -> Option<(String, Ipv6Addr)> {
 
 fn without_ipv6_literal(authority: &str) -> Result<&str> {
     if authority.contains(IPV6_LITERAL_OPEN) || authority.contains(IPV6_LITERAL_CLOSE) {
-        return Err(Error::Validation { reason: UNSUPPORTED_IPV6_HOST.to_string() });
+        return Err(Error::Validation { reason: copy::UNSUPPORTED_IPV6_HOST.to_string() });
     }
     Ok(authority)
 }
@@ -409,11 +398,11 @@ pub(crate) fn after_userinfo(authority: &str) -> &str {
 fn split_host_and_port(host_and_port: &str, fallback: u16) -> Result<(&str, u16)> {
     match host_and_port.rsplit_once(PORT_SEPARATOR) {
         Some((host, port_text)) => {
-            let port = port_text
-                .parse::<u16>()
-                .map_err(|_| Error::Validation { reason: MALFORMED_REMOTE_PORT.to_string() })?;
+            let port = port_text.parse::<u16>().map_err(|_| Error::Validation {
+                reason: copy::MALFORMED_REMOTE_PORT.to_string(),
+            })?;
             if port < MIN_PORT {
-                return Err(Error::Validation { reason: MALFORMED_REMOTE_PORT.to_string() });
+                return Err(Error::Validation { reason: copy::MALFORMED_REMOTE_PORT.to_string() });
             }
             Ok((host, port))
         }
@@ -423,7 +412,7 @@ fn split_host_and_port(host_and_port: &str, fallback: u16) -> Result<(&str, u16)
 
 fn validated_host(host: &str) -> Result<String> {
     if host.is_empty() || host.len() > MAX_HOST_LENGTH {
-        return Err(Error::Validation { reason: MALFORMED_REMOTE_HOST.to_string() });
+        return Err(Error::Validation { reason: copy::MALFORMED_REMOTE_HOST.to_string() });
     }
     for label in host.split(HOST_LABEL_SEPARATOR) {
         let accepted = !label.is_empty()
@@ -434,7 +423,7 @@ fn validated_host(host: &str) -> Result<String> {
                 .chars()
                 .all(|value| value.is_ascii_alphanumeric() || value == HOST_LABEL_HYPHEN);
         if !accepted {
-            return Err(Error::Validation { reason: MALFORMED_REMOTE_HOST.to_string() });
+            return Err(Error::Validation { reason: copy::MALFORMED_REMOTE_HOST.to_string() });
         }
     }
     Ok(host.to_ascii_lowercase())

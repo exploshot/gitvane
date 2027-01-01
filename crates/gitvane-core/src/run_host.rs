@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+use text_sources::copy;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
@@ -67,7 +68,6 @@ const PRIVATE_FILE_MODE: u32 = 0o600;
 const LOG_EXTENSION: &str = "log";
 const REPOSITORY_LABEL: &str = "repository";
 const TOKEN_UNREADABLE: &str = "daemon token could not be read";
-const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
 const APPLICATION_RESOURCES: &str = "Applications/GitVane.app/Contents/Resources";
 const SYSTEM_ROOT: &str = "/";
 const HOME_ENV: &str = "HOME";
@@ -982,7 +982,7 @@ pub fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES]> {
         .and_then(|file| file.take((TOKEN_BYTES + 1) as u64).read_to_end(&mut bytes))
         .map_err(|_| Error::CredentialFile { reason: TOKEN_UNREADABLE })?;
     <[u8; TOKEN_BYTES]>::try_from(bytes.as_slice())
-        .map_err(|_| Error::Validation { reason: TOKEN_INVALID.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::TOKEN_INVALID.to_owned() })
 }
 
 pub fn client_hello() -> Result<ClientHello> {

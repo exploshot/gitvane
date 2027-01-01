@@ -6,8 +6,7 @@ use shared_types::pull_request_inbox::{
     SavedPrInboxFilterRejectionDto,
 };
 use shared_types::saved_pr_view_ipc::{SavedPrViewOrigin, SavedPrViewRejectionReason};
-
-const FILTER_LIMIT_UNREPRESENTABLE: &str = "saved inbox filter bound is unrepresentable as u32";
+use text_sources::copy;
 
 pub fn validated_query(query: &PrQuery) -> Result<(), Error> {
     query.validated()?;
@@ -42,8 +41,9 @@ pub async fn list_saved_pr_inbox_filters_impl(
     store: &store::SqlStore,
 ) -> Result<SavedPrInboxFilterPage, Error> {
     let load = store.load_saved_pr_inbox_filters().await?;
-    let limit = u32::try_from(store::SAVED_PR_INBOX_FILTER_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: FILTER_LIMIT_UNREPRESENTABLE.to_string() })?;
+    let limit = u32::try_from(store::SAVED_PR_INBOX_FILTER_LIST_LIMIT).map_err(|_| {
+        Error::Validation { reason: copy::FILTER_LIMIT_UNREPRESENTABLE.to_string() }
+    })?;
     let filters = load.filters.into_iter().map(saved_filter_dto).collect();
     let rejected = load
         .rejected

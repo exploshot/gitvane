@@ -21,6 +21,7 @@ test = false
 musl-cross = ["dep:openssl"]
 
 [dependencies]
+text-sources = { workspace = true }
 agents = { workspace = true }
 agent-mcp = { workspace = true }
 daemon-binding = { path = "../daemon-binding" }

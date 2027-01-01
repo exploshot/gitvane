@@ -1,4 +1,5 @@
 use refs::RestackRepository;
+use text_sources::copy;
 #[cfg(target_os = "macos")]
 mod checkout;
 mod pause;
@@ -64,21 +65,7 @@ pub(crate) use replay::{commit_like, conflicted_paths};
 pub const STACK_RESTACK_SCOPE_EXCLUDED_REF_PREFIX: &str = "refs/ngg/stack-scope-excluded/";
 
 const OPERATION: &str = "stack_restack";
-const OPERATION_STACK_MISMATCH: &str = "stack operation does not belong to this restack";
-const PAUSE_PATH_MISMATCH: &str =
-    "recorded pause worktree path does not match its derived location";
-const FOREIGN_STEP_ACTION: &str = "restack operation carries a step that is not a ref update";
-const ORDINAL_OVERFLOW: &str = "stack operation step ordinal exceeds its bound";
 const PREVIEW_SCRATCH_ODB_PRIORITY: i32 = 1_000;
-const PAUSE_WITHOUT_STOP: &str = "restack pause has no matching stop in the replayed outcomes";
-const STOP_WITHOUT_PAUSE: &str = "restack outcomes stop at a node that no pause owns";
-const COMPLETION_EMPTY_PLAN: &str = "restack completion has no stack nodes";
-const PAUSE_UNRECOVERABLE: &str =
-    "an interrupted restack owes a node that no durable pause site accounts for";
-const CANCELLED_PAUSE_MISMATCH: &str = "cancelled restack pause points to a different branch tip";
-const STEP_ORIGIN_MISSING: &str = "restack step has no original branch update";
-const PROVISIONAL_REF_MISSING: &str = "a deferred restack branch has no matching provisional ref";
-const DROPPED_CAPTURE_LOST: &str = "restack dropped entity capture was lost";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestackDroppedEntity {
@@ -123,14 +110,16 @@ fn capture_dropped_entities<T>(
     let dropped_entities = DROPPED_CAPTURE.with_borrow_mut(|capture| capture.take());
     match dropped_entities {
         Some(dropped_entities) => (result, dropped_entities),
-        None => (Err(Error::Validation { reason: DROPPED_CAPTURE_LOST.to_string() }), Vec::new()),
+        None => {
+            (Err(Error::Validation { reason: copy::DROPPED_CAPTURE_LOST.to_string() }), Vec::new())
+        }
     }
 }
 
 fn captured_dropped_entities() -> Result<Vec<RestackDroppedEntity>, Error> {
     DROPPED_CAPTURE.with_borrow_mut(|capture| match capture {
         Some(entities) => Ok(entities.clone()),
-        None => Err(Error::Validation { reason: DROPPED_CAPTURE_LOST.to_string() }),
+        None => Err(Error::Validation { reason: copy::DROPPED_CAPTURE_LOST.to_string() }),
     })
 }
 
@@ -255,11 +244,9 @@ pub struct StackResolutionKey {
     pub theirs_tree: Oid,
 }
 
-const INVALID_RECORDED_TREE: &str = "recorded stack resolution has invalid tree oid";
-
 fn validate_stack_resolution_oid(value: &str) -> Result<(), Error> {
     if !crate::validation::is_full_oid_hex(value) {
-        return Err(Error::Validation { reason: INVALID_RECORDED_TREE.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_RECORDED_TREE.to_string() });
     }
     Ok(())
 }
@@ -466,7 +453,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
             })
             .collect();
         let ordinal = u32::try_from(steps.len())
-            .map_err(|_| Error::Validation { reason: ORDINAL_OVERFLOW.to_string() })?;
+            .map_err(|_| Error::Validation { reason: copy::ORDINAL_OVERFLOW.to_string() })?;
         let mut excluded_steps = ref_update_steps(
             operation_id,
             &excluded,
@@ -479,7 +466,11 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
                 StackStepAction::RefUpdate { backup_ref, .. } => {
                     *backup_ref = scope_excluded_ref(operation_id, &step.branch_name);
                 }
-                _ => return Err(Error::Validation { reason: FOREIGN_STEP_ACTION.to_string() }),
+                _ => {
+                    return Err(Error::Validation {
+                        reason: copy::FOREIGN_STEP_ACTION.to_string(),
+                    });
+                }
             }
         }
         steps.extend(excluded_steps);
@@ -694,7 +685,7 @@ fn clear_abort_residue(
 ) -> Result<StackOperation, Error> {
     validate_operation_id(&operation.id)?;
     if operation.stack_id != validated.stack().id || operation.kind != StackOperationKind::Restack {
-        return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
+        return Err(Error::Validation { reason: copy::OPERATION_STACK_MISMATCH.to_string() });
     }
     let repository = RestackRepository::open(context.repo_path, context.environment)?;
     let _reservation = lock_common(repository.commondir())?;
@@ -851,10 +842,10 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
     }
     validate_operation_id(&operation.id)?;
     if operation.stack_id != validated.stack().id || operation.kind != StackOperationKind::Restack {
-        return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
+        return Err(Error::Validation { reason: copy::OPERATION_STACK_MISMATCH.to_string() });
     }
     if validated.ordered_nodes().is_empty() && !operation.steps.is_empty() {
-        return Err(Error::Validation { reason: COMPLETION_EMPTY_PLAN.to_string() });
+        return Err(Error::Validation { reason: copy::COMPLETION_EMPTY_PLAN.to_string() });
     }
     if operation
         .steps
@@ -922,7 +913,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         if operation.stack_id != validated.stack().id
             || operation.kind != StackOperationKind::Restack
         {
-            return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
+            return Err(Error::Validation { reason: copy::OPERATION_STACK_MISMATCH.to_string() });
         }
         if matches!(operation.state, StackOperationState::Completed | StackOperationState::Aborted)
             || (resumption == Resumption::Advance
@@ -1053,7 +1044,9 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             if let Some(original) = cancelled
                 && original != line.original_tip
             {
-                return Err(Error::Validation { reason: CANCELLED_PAUSE_MISMATCH.to_string() });
+                return Err(Error::Validation {
+                    reason: copy::CANCELLED_PAUSE_MISMATCH.to_string(),
+                });
             }
             if site.is_none() && (cancelled.is_none() || self.settled_tip(line)?.is_some()) {
                 continue;
@@ -1101,7 +1094,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 continue;
             }
             if ref_tip(&self.repository, &self.backup_of(line))?.is_some() {
-                return Err(Error::Validation { reason: PAUSE_UNRECOVERABLE.to_string() });
+                return Err(Error::Validation { reason: copy::PAUSE_UNRECOVERABLE.to_string() });
             }
         }
         Ok(pauses)
@@ -1119,7 +1112,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         if pause.worktree_path
             != pause_path(self.context.worktree_root, &self.operation.id, branch_name)?
         {
-            return Err(Error::Validation { reason: PAUSE_PATH_MISMATCH.to_string() });
+            return Err(Error::Validation { reason: copy::PAUSE_PATH_MISMATCH.to_string() });
         }
         let line = self
             .lines
@@ -1215,7 +1208,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                             Some(*target)
                         } else {
                             return Err(Error::Validation {
-                                reason: PROVISIONAL_REF_MISSING.to_string(),
+                                reason: copy::PROVISIONAL_REF_MISSING.to_string(),
                             });
                         }
                     }
@@ -1721,7 +1714,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
 
     fn next_ordinal(&self) -> Result<u32, Error> {
         u32::try_from(self.operation.steps.len())
-            .map_err(|_| Error::Validation { reason: ORDINAL_OVERFLOW.to_string() })
+            .map_err(|_| Error::Validation { reason: copy::ORDINAL_OVERFLOW.to_string() })
     }
 
     fn transition(&mut self, state: StackOperationState) -> Result<(), Error> {
@@ -1889,7 +1882,7 @@ fn ref_update(step: &StackOperationStep) -> Result<RefUpdate<'_>, Error> {
         | StackStepAction::UnstackPullRequest { .. }
         | StackStepAction::AddToNativeStack { .. }
         | StackStepAction::CreateNativeStack { .. } => {
-            Err(Error::Validation { reason: FOREIGN_STEP_ACTION.to_string() })
+            Err(Error::Validation { reason: copy::FOREIGN_STEP_ACTION.to_string() })
         }
     }
 }
@@ -1927,7 +1920,7 @@ fn first_expected_oid<'o>(
         .steps
         .iter()
         .find(|step| step.branch_name == branch_name)
-        .ok_or_else(|| Error::Validation { reason: STEP_ORIGIN_MISSING.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::STEP_ORIGIN_MISSING.to_string() })?;
     Ok(ref_update(first)?.expected_oid)
 }
 
@@ -2074,7 +2067,7 @@ fn stop_of<'s>(stops: &'s [Stop], branch_name: &str) -> Result<&'s Stop, Error> 
     stops
         .iter()
         .find(|stop| stop.branch_name == branch_name)
-        .ok_or_else(|| Error::Validation { reason: PAUSE_WITHOUT_STOP.to_string() })
+        .ok_or_else(|| Error::Validation { reason: copy::PAUSE_WITHOUT_STOP.to_string() })
 }
 
 fn require_pause_per_stop(pauses: &[StackPause], stops: &[Stop]) -> Result<(), Error> {
@@ -2082,7 +2075,7 @@ fn require_pause_per_stop(pauses: &[StackPause], stops: &[Stop]) -> Result<(), E
     if stops.iter().all(|stop| paused.contains(stop.branch_name.as_str())) {
         return Ok(());
     }
-    Err(Error::Validation { reason: STOP_WITHOUT_PAUSE.to_string() })
+    Err(Error::Validation { reason: copy::STOP_WITHOUT_PAUSE.to_string() })
 }
 
 fn replayed_preview_matches(expected: &StackPreview, observed: &StackPreview, stop: &Stop) -> bool {
@@ -2373,7 +2366,7 @@ fn ref_update_steps(
             let ordinal = u32::try_from(offset)
                 .ok()
                 .and_then(|offset| first_ordinal.checked_add(offset))
-                .ok_or_else(|| Error::Validation { reason: ORDINAL_OVERFLOW.to_string() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::ORDINAL_OVERFLOW.to_string() })?;
             Ok(StackOperationStep {
                 ordinal,
                 branch_name: branch_move.branch_name.clone(),

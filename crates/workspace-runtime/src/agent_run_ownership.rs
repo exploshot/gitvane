@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot};
+use text_sources::copy;
 
 const PAGE_LIMIT: usize = store::AGENT_RUN_PAGE_LIMIT as usize;
 pub const MAX_AGENT_RUN_RESULT_BYTES: usize = 120 * 1024;
@@ -10,9 +11,6 @@ const CURSOR_PREFIX: &str = "v2:";
 const REVISION_PREFIX: &str = "v1:";
 const SHA256_HEX_BYTES: usize = 64;
 const MCP_FIELD_SHRINK_DIVISOR: usize = 2;
-const CURSOR_INVALID: &str = "agent worktree ownership cursor is invalid";
-const OFFSET_INVALID: &str = "agent worktree ownership field offset is invalid";
-const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -211,7 +209,7 @@ pub fn ownership_field(
         return Ok(OwnershipFieldResult::Changed { field: selected_field });
     }
     if offset > value.len() || !value.is_char_boundary(offset) {
-        return Err(Error::Validation { reason: OFFSET_INVALID.to_owned() });
+        return Err(Error::Validation { reason: copy::OFFSET_INVALID.to_owned() });
     }
     let mut end = value.len().min(offset.saturating_add(MAX_FIELD_BYTES));
     while !value.is_char_boundary(end) {
@@ -219,7 +217,7 @@ pub fn ownership_field(
     }
     let chunk = value
         .get(offset..end)
-        .ok_or_else(|| Error::Validation { reason: OFFSET_INVALID.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::OFFSET_INVALID.to_owned() })?;
     Ok(OwnershipFieldResult::Available {
         chunk: chunk.to_owned(),
         revision: current_revision,
@@ -276,7 +274,7 @@ fn encode_cursor(path: &str) -> String {
 }
 
 fn validate_cursor(cursor: &str) -> Result<&str> {
-    let invalid = || Error::Validation { reason: CURSOR_INVALID.to_owned() };
+    let invalid = || Error::Validation { reason: copy::CURSOR_INVALID.to_owned() };
     let encoded = cursor.strip_prefix(CURSOR_PREFIX).ok_or_else(invalid)?;
     if encoded.len() != SHA256_HEX_BYTES
         || !encoded.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -293,5 +291,5 @@ fn serialized_size<T: Serialize>(value: &T) -> Result<usize> {
 }
 
 fn result_too_large() -> Error {
-    Error::Validation { reason: RESULT_TOO_LARGE.to_owned() }
+    Error::Validation { reason: copy::RESULT_TOO_LARGE.to_owned() }
 }

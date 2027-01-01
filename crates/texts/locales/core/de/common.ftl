@@ -1,3 +1,11 @@
+blocking-worker-failed = Die Arbeit an der Gast-Schicht ist abgestürzt.
 connection-origin-changed = Entferne die Verbindung, bevor du ihre Adresse änderst.
 invalid-recorded-tree = Die gespeicherte Lösung im Stack hat eine ungültige Tree-ID.
+jira-connection-required = Die Verbindung ist kein Jira Cloud.
+non-utf8-repository-path = Der Pfad des Repositorys ist kein gültiges UTF-8.
+not-utf8-git-engine = Der Pfad des Repositorys ist kein gültiges UTF-8.
+progress-delivery-failed = Der Fortschritt konnte nicht übermittelt werden.
+pull-request-not-cached = Der Pull Request ist nicht im lokalen Cache.
+pull-request-number-invalid-gitvane-core = Die Pull-Request-Nummer lässt sich nicht darstellen.
+repository-path-not-utf8 = Der Pfad des Repositorys ist kein UTF-8.
 snapshot-not-cached = Der Stand des Pull Requests ist nicht im Cache.

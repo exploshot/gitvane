@@ -29,26 +29,15 @@ use shared_types::{
     ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewOrderRuleTable,
     ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress, WorkspaceReview,
 };
+use text_sources::copy;
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 use workspace_runtime::review_inventory::{
     ReviewCommitFetchOutcome, ReviewInventoryFence, ReviewInventorySelection,
     ReviewInventorySnapshot, fetch_review_commits, select_review_inventory,
 };
 
-const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
 const REVIEW_ANALYSIS_TASK_ENDED: &str = "review analysis task ended";
-const REVIEW_HEAD_CHANGED: &str = "review head changed during precompute";
 const REVIEW_ANALYSIS_RECORD_TABLE: &str = "review_analysis";
-const REVIEW_ANALYSIS_NOT_PUBLISHED: &str = "Review analysis was not published";
-const REVIEW_REPOSITORY_PATH_UNAVAILABLE: &str = "review repository path is unavailable";
-const REVIEW_PUBLICATION_GENERATION_MISSING: &str =
-    "review analysis publication generation is missing";
-const REVIEW_FILE_COUNT_OUT_OF_RANGE: &str = "review file count exceeds progress range";
-const REVIEW_STACK_COUNT_OUT_OF_RANGE: &str = "review stack count exceeds progress range";
-const REVIEW_PENDING_STACK_COUNT_OUT_OF_RANGE: &str =
-    "review pending stack count exceeds progress range";
-const REVIEW_PENDING_STACK_COUNT_INVALID: &str = "review pending stack count is invalid";
-const REVIEW_COMPLETE_PATCH_ABSENT: &str = "Complete provider review patch is absent";
 const REVIEW_CACHE_HEAL_RETRIES: usize = 1;
 const REVIEW_BRANCH_REF_PREFIX: &str = "refs/heads/";
 
@@ -333,8 +322,11 @@ fn coverage(
 ) -> Result<ProviderPatchCoverage, Error> {
     match file.coverage {
         ReviewPatchCoverage::Complete => {
-            let patch =
-                file.file.patch.as_deref().ok_or_else(|| invalid(REVIEW_COMPLETE_PATCH_ABSENT))?;
+            let patch = file
+                .file
+                .patch
+                .as_deref()
+                .ok_or_else(|| invalid(copy::REVIEW_COMPLETE_PATCH_ABSENT))?;
             let (hunk_count, line_count) = patch_counts(patch);
             Ok(ProviderPatchCoverage::Complete { hunk_count, line_count })
         }
@@ -505,7 +497,7 @@ async fn publish(
     let (scope, generation, reconciliation_digest) = tokio::task::spawn_blocking(move || {
         let analyze = |path: &std::path::Path| {
             let workdir =
-                path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
+                path.to_str().ok_or_else(|| invalid(copy::REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
             let reconciled = reconcile_review_capture(workdir, capture)?;
             let inventory = reconciled.inventory;
             let local_evidence = reconciled.local_evidence;
@@ -518,17 +510,17 @@ async fn publish(
                               stacks_done: Option<usize>,
                               stacks_total: Option<usize>| {
                 let files_done = u32::try_from(files_done)
-                    .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
+                    .map_err(|_| invalid(copy::REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
                 let files_total = u32::try_from(files_total)
-                    .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
+                    .map_err(|_| invalid(copy::REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
                 let stacks_done = stacks_done
                     .map(u32::try_from)
                     .transpose()
-                    .map_err(|_| invalid(REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
+                    .map_err(|_| invalid(copy::REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
                 let stacks_total = stacks_total
                     .map(u32::try_from)
                     .transpose()
-                    .map_err(|_| invalid(REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
+                    .map_err(|_| invalid(copy::REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
                 sink_worker(ReviewRepositoryProgress {
                     phase: ReviewRepositoryPhase::Analyzing,
                     stage: Some(if stacks_done.is_some() {
@@ -559,9 +551,9 @@ async fn publish(
                     ))?;
                 generation = Some(manifest.generation.clone());
                 let file_count = u32::try_from(inventory.files.len())
-                    .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
+                    .map_err(|_| invalid(copy::REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
                 let stack_count = u32::try_from(manifest.stack_ids.len())
-                    .map_err(|_| invalid(REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
+                    .map_err(|_| invalid(copy::REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
                 sink_worker(ReviewRepositoryProgress {
                     phase: ReviewRepositoryPhase::Analyzing,
                     stage: Some(ReviewAnalysisStage::BuildingStacks),
@@ -578,7 +570,7 @@ async fn publish(
             let publish_sink = Arc::clone(&sink_worker);
             let mut publish = |pages: Vec<shared_types::ReviewAnalysisPage>| {
                 let file_count = u32::try_from(inventory.files.len())
-                    .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
+                    .map_err(|_| invalid(copy::REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
                 let tapped = page_worker.as_ref().map(|_| pages.clone());
                 let published = publish_handle.block_on(
                     publish_store.publish_review_analysis_stacks(inventory.scope.clone(), pages),
@@ -587,12 +579,12 @@ async fn publish(
                     tapped.into_iter().try_for_each(|page| tap(page))?;
                 }
                 let stack_count = u32::try_from(published.stack_ids.len())
-                    .map_err(|_| invalid(REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
+                    .map_err(|_| invalid(copy::REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
                 let pending = u32::try_from(published.pending_stack_ids.len())
-                    .map_err(|_| invalid(REVIEW_PENDING_STACK_COUNT_OUT_OF_RANGE))?;
+                    .map_err(|_| invalid(copy::REVIEW_PENDING_STACK_COUNT_OUT_OF_RANGE))?;
                 let completed = stack_count
                     .checked_sub(pending)
-                    .ok_or_else(|| invalid(REVIEW_PENDING_STACK_COUNT_INVALID))?;
+                    .ok_or_else(|| invalid(copy::REVIEW_PENDING_STACK_COUNT_INVALID))?;
                 persisted.set(completed);
                 if completed == stack_count {
                     final_stack_persisted_at.set(Some(Instant::now()));
@@ -626,7 +618,7 @@ async fn publish(
                 );
             }
             let generation =
-                generation.ok_or_else(|| invalid(REVIEW_PUBLICATION_GENERATION_MISSING))?;
+                generation.ok_or_else(|| invalid(copy::REVIEW_PUBLICATION_GENERATION_MISSING))?;
             Ok((analysis.scope, generation, comparison.reconciliation_digest))
         };
         match repository {
@@ -725,7 +717,7 @@ async fn prepare_repository(
     let identity =
         managed_review_identity(&connection.adapter, &target.account, &target.repository)?;
     let number = u64::try_from(target.pull_request.number)
-        .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
+        .map_err(|_| invalid(copy::REVIEW_NUMBER_OUT_OF_RANGE))?;
     let request = crate::review_analysis::managed_review_request(
         &identity,
         &scope.base_oid,
@@ -830,7 +822,7 @@ pub(crate) async fn probe_linked_commits(
     tokio::task::spawn_blocking(move || {
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
-            let path = admitted_path(&admission, REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
+            let path = admitted_path(&admission, copy::REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
             let probe = match engine_git::missing_review_commits(path, &commit_oids) {
                 Ok(missing) if missing.is_empty() => LinkedCommitsProbe::Present,
                 Ok(_) => LinkedCommitsProbe::Missing,
@@ -857,7 +849,7 @@ pub(crate) async fn fetch_linked_commits(
     let identity =
         managed_review_identity(&connection.adapter, &target.account, &target.repository)?;
     let number = u64::try_from(target.pull_request.number)
-        .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
+        .map_err(|_| invalid(copy::REVIEW_NUMBER_OUT_OF_RANGE))?;
     let source_ref = providers::review_capture::change_request_head_ref(
         connection.adapter.scope().instance().kind(),
         number,
@@ -874,7 +866,7 @@ pub(crate) async fn fetch_linked_commits(
     tokio::task::spawn_blocking(move || {
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
-            let path = admitted_path(&admission, REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
+            let path = admitted_path(&admission, copy::REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
             let credentials =
                 crate::stack_submission_session::provider_first_credentials_for_account(
                     &store,
@@ -975,7 +967,7 @@ pub async fn start_review_analysis(
             tokio::task::spawn_blocking(move || {
                 scope.validate_repository_admission(&admission)?;
                 admission.with_binding(|| {
-                    let path = admitted_path(&admission, REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
+                    let path = admitted_path(&admission, copy::REVIEW_REPOSITORY_PATH_UNAVAILABLE)?;
                     let selection = select_review_inventory(&fence, Some(path))?;
                     scope.validate_repository_admission(&admission)?;
                     Ok(selection)
@@ -1048,7 +1040,7 @@ pub async fn start_review_analysis(
     }
     progress(&sink, ReviewRepositoryPhase::Analyzing)?;
     let expected_file_count = u32::try_from(captured.inventory_provenance.expected_file_count)
-        .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
+        .map_err(|_| invalid(copy::REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
     sink(ReviewRepositoryProgress {
         phase: ReviewRepositoryPhase::Analyzing,
         stage: Some(ReviewAnalysisStage::ProcessingFiles),
@@ -1104,10 +1096,10 @@ pub async fn start_review_analysis(
     let manifest =
         store.get_review_analysis_manifest(scope).await?.ok_or_else(|| Error::RecordNotFound {
             table: REVIEW_ANALYSIS_RECORD_TABLE,
-            detail: REVIEW_ANALYSIS_NOT_PUBLISHED.to_owned(),
+            detail: copy::REVIEW_ANALYSIS_NOT_PUBLISHED.to_owned(),
         })?;
     if manifest.scope.head_oid != target.pull_request.head_oid.as_str() {
-        return Err(Error::ReviewHeadChanged { reason: REVIEW_HEAD_CHANGED.to_owned() });
+        return Err(Error::ReviewHeadChanged { reason: copy::REVIEW_HEAD_CHANGED_3.to_owned() });
     }
     progress(&sink, ReviewRepositoryPhase::Complete)?;
     Ok(manifest)

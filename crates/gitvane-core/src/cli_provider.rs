@@ -23,6 +23,7 @@ use store::{
     LocalDirectoryPath, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, ProviderAccountRecord,
     ProviderRepositoryRecord, PullRequestSyncScope, RecordId, SqlStore,
 };
+use text_sources::copy;
 
 use crate::new_pull_request::{PullRequestRequests, send_requests};
 use crate::provider_accounts::session_dependencies;
@@ -39,22 +40,11 @@ use crate::review_drafts::{
 
 const ACCOUNT_NOT_LINKED: &str = "no provider account is linked to this repository";
 const PROFILE_NOT_CONNECTED: &str = "the linked provider account has no connected profile";
-const AMBIGUOUS_PROFILE: &str = "more than one connected profile matches the linked account";
-const REPOSITORY_NOT_CACHED: &str = "provider repository is not cached; sync it first";
 const LINK_UNVERIFIED: &str =
     "provider repository is not cached; link this repository from GitVane first";
-const AMBIGUOUS_LINK: &str = "more than one provider repository matches this repository's remotes";
-const LINKED_ELSEWHERE: &str = "this repository is linked to another provider repository";
-const PROVIDER_REPOSITORY_LINKED_ELSEWHERE: &str =
-    "the provider repository is linked to another local repository";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const LOCAL_REPOSITORY_NOT_CACHED: &str = "the current repository is not registered";
-const REPOSITORY_UNAVAILABLE: &str = "the repository is unavailable";
-const DRAFT_REPOSITORY_MISMATCH: &str = "review draft belongs to another repository";
 const DRAFT_NOT_FOUND: &str = "review draft was not found";
 const DRAFT_COMMENT_NOT_FOUND: &str = "draft comment was not found in this review draft";
-const NO_DEFAULT_BRANCH: &str = "the provider repository reports no default branch";
-const READ_ONLY_REQUESTS: &str = "the account may not set reviewers or labels";
 const CREATED_PULL_REQUEST_MISMATCH: &str =
     "the provider created a pull request that does not match the request";
 const PULL_REQUEST_NOT_IN_REPOSITORY: &str = "pull request is not in this repository";
@@ -174,7 +164,7 @@ pub async fn find_linked_account(
     let (linked, linked_remote_id) = match resolve_forward_link(sql, discovery).await?.resolution {
         ForwardRepositoryLinkResolution::Resolved { repository } => (repository, None),
         ForwardRepositoryLinkResolution::Unavailable => {
-            return Err(invalid(REPOSITORY_UNAVAILABLE));
+            return Err(invalid(copy::REPOSITORY_UNAVAILABLE));
         }
         ForwardRepositoryLinkResolution::Superseded { full_path, .. } => {
             return Err(Error::ProviderRepositoryIdentityChanged { full_path });
@@ -196,10 +186,10 @@ pub async fn find_linked_account(
             (selected, Some(remote_id))
         }
         ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { .. } => {
-            return Err(invalid(LINKED_ELSEWHERE));
+            return Err(invalid(copy::LINKED_ELSEWHERE));
         }
         ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { .. } => {
-            return Err(invalid(PROVIDER_REPOSITORY_LINKED_ELSEWHERE));
+            return Err(invalid(copy::PROVIDER_REPOSITORY_LINKED_ELSEWHERE));
         }
     };
     let account = sql
@@ -216,7 +206,7 @@ pub async fn find_linked_account(
     let profile = match matching.len() {
         0 => return Err(missing(PROVIDER_ACCOUNT_TABLE, PROFILE_NOT_CONNECTED)),
         1 => matching.remove(0),
-        _ => return Err(invalid(AMBIGUOUS_PROFILE)),
+        _ => return Err(invalid(copy::AMBIGUOUS_PROFILE)),
     };
     Ok(LinkedAccountLookup::Linked(Box::new(LinkedAccount {
         profile,
@@ -230,7 +220,7 @@ pub(crate) async fn persisted_link_profile(
     sql: &SqlStore,
     canonical_git_dir: &Path,
 ) -> Result<Option<ProviderProfile>> {
-    let path = canonical_git_dir.to_str().ok_or_else(|| invalid(REPOSITORY_UNAVAILABLE))?;
+    let path = canonical_git_dir.to_str().ok_or_else(|| invalid(copy::REPOSITORY_UNAVAILABLE))?;
     let path = LocalDirectoryPath::parse(path)?;
     let Some(repository) = sql.find_repository_by_canonical_git_dir(path).await? else {
         return Ok(None);
@@ -262,15 +252,15 @@ async fn resolve_existing_link(
     let path = LocalDirectoryPath::parse(canonical_git_dir)?;
     let repository = sql.find_repository_by_canonical_git_dir(path).await?;
     let Some(repository) = repository else {
-        return Err(invalid(AMBIGUOUS_LINK));
+        return Err(invalid(copy::AMBIGUOUS_LINK));
     };
     let link = sql.find_repository_provider_link_by_local_repository(repository.id).await?;
     let Some(link) = link else {
-        return Err(invalid(AMBIGUOUS_LINK));
+        return Err(invalid(copy::AMBIGUOUS_LINK));
     };
     let linked_repository = sql.find_provider_repository(link.provider_repository_id).await?;
     let Some(linked_repository) = linked_repository else {
-        return Err(invalid(AMBIGUOUS_LINK));
+        return Err(invalid(copy::AMBIGUOUS_LINK));
     };
     let same_account: Vec<_> = candidates
         .into_iter()
@@ -283,7 +273,7 @@ async fn resolve_existing_link(
     let selected = match (same_path.next(), same_path.next(), same_account.as_slice()) {
         (Some(selected), None, _) => selected.clone(),
         (None, None, [only]) => only.clone(),
-        _ => return Err(invalid(AMBIGUOUS_LINK)),
+        _ => return Err(invalid(copy::AMBIGUOUS_LINK)),
     };
     Ok((selected, linked_repository.remote_repository_id))
 }
@@ -314,7 +304,7 @@ impl LinkedAccount {
                 .await?
             }
         };
-        cached.ok_or_else(|| missing(PROVIDER_REPOSITORY_TABLE, REPOSITORY_NOT_CACHED))
+        cached.ok_or_else(|| missing(PROVIDER_REPOSITORY_TABLE, copy::REPOSITORY_NOT_CACHED))
     }
 
     pub async fn list(
@@ -414,7 +404,7 @@ impl LinkedAccount {
                 full_path: self.full_path.clone(),
             });
         }
-        summary.default_branch.ok_or_else(|| invalid(NO_DEFAULT_BRANCH))
+        summary.default_branch.ok_or_else(|| invalid(copy::NO_DEFAULT_BRANCH))
     }
 
     pub(crate) async fn request_for(
@@ -426,7 +416,7 @@ impl LinkedAccount {
         requests: &PullRequestRequests,
     ) -> Result<()> {
         if !connection.can_review {
-            return Err(Error::Validation { reason: READ_ONLY_REQUESTS.to_owned() });
+            return Err(Error::Validation { reason: copy::READ_ONLY_REQUESTS.to_owned() });
         }
         let identity = self.repository_identity(sql, connection).await?;
         send_requests(&connection.adapter, &identity, number, head, requests).await
@@ -500,7 +490,7 @@ impl LinkedAccount {
         if request.repository.remote_id != cached.remote_repository_id
             || !request.repository.full_path.eq_ignore_ascii_case(&cached.full_path)
         {
-            return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
+            return Err(invalid(copy::DRAFT_REPOSITORY_MISMATCH));
         }
         require_draft_for_checkout_impl(sql, common_git_dir, &request.review_draft_id).await?;
         connection.adapter.verify_connection().await?;
@@ -517,7 +507,7 @@ impl LinkedAccount {
         request: SubmitReviewDraftRequest,
     ) -> Result<ReconcileReviewDraftSubmissionOutcome> {
         if request.repository.full_path != self.full_path {
-            return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
+            return Err(invalid(copy::DRAFT_REPOSITORY_MISMATCH));
         }
         require_draft_for_checkout_impl(sql, common_git_dir, &request.review_draft_id).await?;
         connection.adapter.verify_connection().await?;
@@ -526,7 +516,7 @@ impl LinkedAccount {
 }
 
 async fn local_repository_id(sql: &SqlStore, common_git_dir: &Path) -> Result<RecordId> {
-    let path = common_git_dir.to_str().ok_or_else(|| invalid(REPOSITORY_PATH_NOT_UTF8))?;
+    let path = common_git_dir.to_str().ok_or_else(|| invalid(copy::REPOSITORY_PATH_NOT_UTF8))?;
     let directory = LocalDirectoryPath::parse(path)?;
     let repository = sql
         .find_repository_by_canonical_git_dir(directory)
@@ -546,7 +536,7 @@ pub async fn require_draft_for_checkout_impl(
         .await?
         .ok_or_else(|| missing(store::engine::REVIEW_DRAFTS.name(), DRAFT_NOT_FOUND))?;
     if draft.local_repository_id != repository_id {
-        return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
+        return Err(invalid(copy::DRAFT_REPOSITORY_MISMATCH));
     }
     Ok(draft)
 }
@@ -586,7 +576,7 @@ pub async fn save_draft_for_checkout_impl(
 ) -> Result<ReviewDraftDto> {
     let repository_id = local_repository_id(sql, common_git_dir).await?;
     if RecordId::parse(&request.local_repository_id)? != repository_id {
-        return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
+        return Err(invalid(copy::DRAFT_REPOSITORY_MISMATCH));
     }
     save_review_draft_impl(sql, request).await
 }

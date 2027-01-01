@@ -2,6 +2,7 @@ use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderActorKind, ProviderPullRequestEvent, ProviderPullRequestEventKind,
 };
+use text_sources::copy;
 
 use crate::contract::capability::{Capability, CapabilityOutcome};
 use crate::contract::identity::{RemoteRepositoryId, RepositoryIdentity};
@@ -13,7 +14,6 @@ use crate::transport::GitHubPullRequestTimelineRequest;
 use crate::wire;
 
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for the timeline";
-const REPOSITORY_IDENTITY_CHANGED: &str = "pull request timeline repository identity changed";
 const TIMELINE_ITEM_LIMIT: usize = MAX_PULL_REQUEST_EVENTS - 1;
 
 type Actor = (String, Option<ProviderActorKind>);
@@ -118,7 +118,9 @@ impl GithubAdapter {
         let database_id = remote.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
         let database_id = u64::try_from(database_id).map_err(|_| wire::rejected("databaseId"))?;
         if RemoteRepositoryId::from_number(database_id) != *repository.remote_id() {
-            return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::REPOSITORY_IDENTITY_CHANGED_3.to_owned(),
+            });
         }
         let pull_request = remote.pull_request.ok_or_else(|| wire::rejected("pullRequest"))?;
         let found = u64::try_from(pull_request.number).map_err(|_| wire::rejected("number"))?;

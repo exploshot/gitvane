@@ -12,6 +12,7 @@ use rusqlite::{Connection, OpenFlags};
 use rustix::fs::{Mode, OFlags, open, openat};
 use shared_errors::Error;
 use tempfile::NamedTempFile;
+use text_sources::copy;
 
 use super::{FOREIGN_STACK_TEXT_MAX_BYTES, tool_busy};
 use shared_types::ForeignStackTool;
@@ -29,14 +30,6 @@ const TABLE_PRESENT_QUERY: &str =
 const TABLE_COLUMNS_QUERY: &str = "SELECT name FROM pragma_table_info(?1) ORDER BY cid";
 const TABLE_SHAPE_QUERY: &str =
     "SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1) ORDER BY cid";
-const NOT_REGULAR_FILE_REASON: &str = "foreign stack metadata is not a regular file";
-const OVERSIZED_REASON: &str = "foreign stack metadata exceeds its size bound";
-#[cfg(not(unix))]
-const NOFOLLOW_UNAVAILABLE_REASON: &str =
-    "foreign stack metadata cannot be opened without following symlinks";
-const NOT_SQLITE_REASON: &str = "foreign stack database is not an SQLite 3 file";
-const DATABASE_REASON: &str = "foreign stack database could not be read";
-const TEXT_BOUND_REASON: &str = "foreign stack text field exceeds its length bound";
 
 pub(crate) struct TableColumn {
     pub(crate) name: String,
@@ -56,7 +49,7 @@ impl DatabaseCopy {
             ._file
             .path()
             .to_str()
-            .ok_or_else(|| Error::Validation { reason: DATABASE_REASON.to_string() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::DATABASE_REASON.to_string() })?;
         diesel::SqliteConnection::establish(path).map_err(diesel_err)
     }
 }
@@ -110,12 +103,16 @@ pub(crate) fn read_bounded_beneath(
     .map_err(|err| metadata_open_err(root, err))?;
     let parent = relative
         .parent()
-        .ok_or_else(|| Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NOT_REGULAR_FILE_REASON.to_string() })?;
     for component in parent.components() {
         let name = match component {
             Component::Normal(name) => name,
             Component::CurDir => continue,
-            _ => return Err(Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() }),
+            _ => {
+                return Err(Error::Validation {
+                    reason: copy::NOT_REGULAR_FILE_REASON.to_string(),
+                });
+            }
         };
         directory = openat(
             &directory,
@@ -127,7 +124,7 @@ pub(crate) fn read_bounded_beneath(
     }
     let name = relative
         .file_name()
-        .ok_or_else(|| Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::NOT_REGULAR_FILE_REASON.to_string() })?;
     let file = openat(
         &directory,
         name,
@@ -144,25 +141,25 @@ pub(crate) fn read_bounded_beneath(
     _relative: &Path,
     _max_bytes: u64,
 ) -> Result<Vec<u8>, Error> {
-    Err(Error::Validation { reason: NOFOLLOW_UNAVAILABLE_REASON.to_string() })
+    Err(Error::Validation { reason: copy::NOFOLLOW_UNAVAILABLE_REASON.to_string() })
 }
 
 fn read_bounded_file(file: File, path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error> {
     let metadata = file.metadata().map_err(|err| repo_err(path, &err))?;
     if !metadata.is_file() {
-        return Err(Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() });
+        return Err(Error::Validation { reason: copy::NOT_REGULAR_FILE_REASON.to_string() });
     }
     if metadata.len() > max_bytes {
-        return Err(Error::Validation { reason: OVERSIZED_REASON.to_string() });
+        return Err(Error::Validation { reason: copy::OVERSIZED_REASON.to_string() });
     }
     let mut bytes = Vec::new();
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|err| repo_err(path, &err))?;
     let length = u64::try_from(bytes.len())
-        .map_err(|_| Error::Validation { reason: OVERSIZED_REASON.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::OVERSIZED_REASON.to_string() })?;
     if length > max_bytes {
-        return Err(Error::Validation { reason: OVERSIZED_REASON.to_string() });
+        return Err(Error::Validation { reason: copy::OVERSIZED_REASON.to_string() });
     }
     Ok(bytes)
 }
@@ -170,7 +167,7 @@ fn read_bounded_file(file: File, path: &Path, max_bytes: u64) -> Result<Vec<u8>,
 #[cfg(unix)]
 fn metadata_open_err(path: &Path, err: rustix::io::Errno) -> Error {
     if err == rustix::io::Errno::LOOP || err == rustix::io::Errno::NOTDIR {
-        Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() }
+        Error::Validation { reason: copy::NOT_REGULAR_FILE_REASON.to_string() }
     } else {
         repo_err(path, &std::io::Error::from(err))
     }
@@ -182,7 +179,7 @@ fn open_metadata_file(path: &Path) -> Result<File, Error> {
     {
         Ok(file) => Ok(file),
         Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
-            Err(Error::Validation { reason: NOT_REGULAR_FILE_REASON.to_string() })
+            Err(Error::Validation { reason: copy::NOT_REGULAR_FILE_REASON.to_string() })
         }
         Err(err) => Err(repo_err(path, &err)),
     }
@@ -190,18 +187,18 @@ fn open_metadata_file(path: &Path) -> Result<File, Error> {
 
 #[cfg(not(unix))]
 fn open_metadata_file(_path: &Path) -> Result<File, Error> {
-    Err(Error::Validation { reason: NOFOLLOW_UNAVAILABLE_REASON.to_string() })
+    Err(Error::Validation { reason: copy::NOFOLLOW_UNAVAILABLE_REASON.to_string() })
 }
 
 pub(crate) fn open_database_copy(mut copy: Vec<u8>) -> Result<DatabaseCopy, Error> {
     if copy.len() < SQLITE_HEADER_BYTES || !copy.starts_with(SQLITE_HEADER_MAGIC) {
-        return Err(Error::Validation { reason: NOT_SQLITE_REASON.to_string() });
+        return Err(Error::Validation { reason: copy::NOT_SQLITE_REASON.to_string() });
     }
     for offset in [SQLITE_WRITE_VERSION_OFFSET, SQLITE_READ_VERSION_OFFSET] {
         match copy[offset] {
             SQLITE_ROLLBACK_JOURNAL_VERSION => {}
             SQLITE_WAL_VERSION => copy[offset] = SQLITE_ROLLBACK_JOURNAL_VERSION,
-            _ => return Err(Error::Validation { reason: NOT_SQLITE_REASON.to_string() }),
+            _ => return Err(Error::Validation { reason: copy::NOT_SQLITE_REASON.to_string() }),
         }
     }
     let mut file = NamedTempFile::new().map_err(|err| temp_err(&err))?;
@@ -245,16 +242,20 @@ pub(crate) fn table_shape(connection: &Connection, table: &str) -> Result<Vec<Ta
 }
 
 pub(crate) fn sqlite_err(err: rusqlite::Error) -> Error {
-    Error::Validation { reason: format!("{DATABASE_REASON}: {err}") }
+    Error::Validation {
+        reason: format!("{DATABASE_REASON}: {err}", DATABASE_REASON = copy::DATABASE_REASON),
+    }
 }
 
 pub(crate) fn diesel_err(err: impl std::fmt::Display) -> Error {
-    Error::Validation { reason: format!("{DATABASE_REASON}: {err}") }
+    Error::Validation {
+        reason: format!("{DATABASE_REASON}: {err}", DATABASE_REASON = copy::DATABASE_REASON),
+    }
 }
 
 pub(crate) fn bounded_text(value: String) -> Result<String, Error> {
     if value.len() > FOREIGN_STACK_TEXT_MAX_BYTES {
-        return Err(Error::Validation { reason: TEXT_BOUND_REASON.to_string() });
+        return Err(Error::Validation { reason: copy::TEXT_BOUND_REASON.to_string() });
     }
     Ok(value)
 }

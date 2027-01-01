@@ -9,17 +9,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use store::guest_layer_cache::{GuestLayerCache, GuestLayerImport};
+use text_sources::copy;
 
 pub const IMPORT_CHUNK_BYTES: usize = 192 * 1024;
 const IMPORT_CHUNK_BASE64_BYTES: usize = IMPORT_CHUNK_BYTES.div_ceil(3) * 4;
 const SESSION_IDLE_LIMIT: Duration = Duration::from_secs(900);
 const SESSION_REPLACEABLE_AFTER: Duration = Duration::from_secs(60);
 const TOKEN_BYTES: usize = 16;
-const CHUNK_TOO_LARGE: &str = "guest layer import chunk exceeds the size cap";
-const INVALID_ENCODING: &str = "guest layer import chunk is not valid base64";
-const BLOB_TOO_LARGE: &str = "guest layer import blob exceeds the size cap";
-const TOKEN_UNAVAILABLE: &str = "guest layer import token generation failed";
-const UNKNOWN_SESSION: &str = "guest layer import session is unknown or expired";
 
 pub struct StartedImport {
     pub token: String,
@@ -104,7 +100,7 @@ impl LayerImports {
         .map_err(|_| worker_failed())??;
         let mut random = [0_u8; TOKEN_BYTES];
         getrandom::fill(&mut random)
-            .map_err(|_| Error::Validation { reason: TOKEN_UNAVAILABLE.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::TOKEN_UNAVAILABLE.to_owned() })?;
         let token = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         self.live()?.insert(
             token.clone(),
@@ -127,19 +123,21 @@ impl LayerImports {
         max_blob_bytes: u64,
     ) -> Result<()> {
         if encoded.len() > IMPORT_CHUNK_BASE64_BYTES {
-            return Err(Error::Validation { reason: CHUNK_TOO_LARGE.to_owned() });
+            return Err(Error::Validation { reason: copy::CHUNK_TOO_LARGE.to_owned() });
         }
         let bytes = STANDARD
             .decode(encoded)
-            .map_err(|_| Error::Validation { reason: INVALID_ENCODING.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::INVALID_ENCODING.to_owned() })?;
         if offset.checked_add(bytes.len() as u64).is_none_or(|end| end > max_blob_bytes) {
-            return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::BLOB_TOO_LARGE_WORKSPACE_RUNTIME.to_owned(),
+            });
         }
         let (import, appending) = {
             let mut sessions = self.live()?;
             let session = sessions
                 .get_mut(token)
-                .ok_or_else(|| Error::Validation { reason: UNKNOWN_SESSION.to_owned() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::UNKNOWN_SESSION.to_owned() })?;
             session.last_used = Instant::now();
             (Arc::clone(&session.import), Arc::clone(&session.appending))
         };
@@ -156,7 +154,7 @@ impl LayerImports {
     pub fn take(&self, token: &str) -> Result<ImportSession> {
         self.live()?
             .remove(token)
-            .ok_or_else(|| Error::Validation { reason: UNKNOWN_SESSION.to_owned() })
+            .ok_or_else(|| Error::Validation { reason: copy::UNKNOWN_SESSION.to_owned() })
     }
 
     fn live(&self) -> Result<MutexGuard<'_, BTreeMap<String, ImportSession>>> {

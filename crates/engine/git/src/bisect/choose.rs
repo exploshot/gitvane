@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use git2::{Oid, Repository};
 use shared_errors::Error;
+use text_sources::copy;
 
 use super::paths::Paths;
 use super::read::{BisectRangeQuery, READ_OPERATION};
@@ -11,7 +12,6 @@ use crate::log_walk::{LogOrder, LogRange, LogWalker};
 use crate::repository::git_err;
 use crate::validation::canonical_oid;
 
-const INVALID_RANGE: &str = "a bisect range takes full commit ids only";
 const LOST_COMMIT: &str = "bisect walk lost a commit";
 const HALF_TOLERANCE: u32 = 1024;
 const RANDOM_MULTIPLIER: u32 = 1_103_515_245;
@@ -53,9 +53,12 @@ fn nodes(
     query: &BisectRangeQuery<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<Node>, Error> {
-    canonical_oid(query.bad, INVALID_RANGE)?;
-    let good: HashSet<Oid> =
-        query.good.iter().map(|oid| canonical_oid(oid, INVALID_RANGE)).collect::<Result<_, _>>()?;
+    canonical_oid(query.bad, copy::INVALID_RANGE_GIT_ENGINE)?;
+    let good: HashSet<Oid> = query
+        .good
+        .iter()
+        .map(|oid| canonical_oid(oid, copy::INVALID_RANGE_GIT_ENGINE))
+        .collect::<Result<_, _>>()?;
     super::validate_bisect_paths(query.paths)?;
     let positive = [query.bad.to_owned()];
     let filter = LogFilter::default();
@@ -81,7 +84,7 @@ fn nodes(
         let (parents, changed) = simplify(repo, *oid, parents, &good, &included, &paths)?;
         simplified.insert(*oid, (parents, changed));
     }
-    let bad = canonical_oid(query.bad, INVALID_RANGE)?;
+    let bad = canonical_oid(query.bad, copy::INVALID_RANGE_GIT_ENGINE)?;
     let mut pending = vec![bad];
     let mut reachable = HashSet::new();
     while let Some(oid) = pending.pop() {
@@ -231,7 +234,7 @@ pub(super) fn choose(
             / u64::from(square_root(RANDOM_MODULUS));
         let mut index = usize::try_from(index)
             .map_err(|error| Error::Git { operation: READ_OPERATION, detail: error.to_string() })?;
-        let bad = canonical_oid(query.bad, INVALID_RANGE)?;
+        let bad = canonical_oid(query.bad, copy::INVALID_RANGE_GIT_ENGINE)?;
         if available.get(index) == Some(&bad) && index > 0 {
             index -= 1;
         }

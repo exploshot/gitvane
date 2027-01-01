@@ -4,6 +4,7 @@ use shared_errors::{Error, Result};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use text_sources::copy;
 
 const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const ROOT_UID: u32 = 0;
@@ -12,7 +13,6 @@ const UNTRUSTED_SOCKET_ACCESS: Mode = Mode::RWXG.union(Mode::RWXO);
 const STICKY_BIT: u32 = 0o1000;
 const MODE_BITS: u32 = 0o7777;
 const PRIVATE_MODE: u32 = 0o700;
-const INVALID_AGENT: &str = "configured host SSH agent socket is unavailable or unsafe";
 
 pub struct HostSshAgent {
     socket: Option<SocketIdentity>,
@@ -35,7 +35,7 @@ impl HostSshAgent {
 }
 
 fn validate_socket(path: &Path) -> Result<(Dev, u64)> {
-    let invalid = || Error::Validation { reason: INVALID_AGENT.to_owned() };
+    let invalid = || Error::Validation { reason: copy::INVALID_AGENT.to_owned() };
     if !path.is_absolute() {
         return Err(invalid());
     }
@@ -54,7 +54,7 @@ fn validate_socket(path: &Path) -> Result<(Dev, u64)> {
 }
 
 fn agent_parent(path: &Path, owner: u32) -> Result<File> {
-    let invalid = || Error::Validation { reason: INVALID_AGENT.to_owned() };
+    let invalid = || Error::Validation { reason: copy::INVALID_AGENT.to_owned() };
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut directory = File::from(open("/", flags, Mode::empty()).map_err(|_| invalid())?);
     let root = directory.metadata().map_err(|_| invalid())?;

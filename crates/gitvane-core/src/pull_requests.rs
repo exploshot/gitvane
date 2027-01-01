@@ -8,13 +8,12 @@ use shared_types::pull_request_ipc::{
     PrSyncSummary,
 };
 use store::PULL_REQUEST_SYNC_STATE_TABLE;
+use text_sources::copy;
 
 const _: () =
     assert!(shared_types::PULL_REQUEST_LIST_LIMIT as i64 == store::PULL_REQUEST_LIST_LIMIT);
 const _: () =
     assert!(shared_types::MAX_PULL_REQUEST_PAGE_SIZE as usize == store::MAX_PULL_REQUEST_PAGE_SIZE);
-
-const WINDOW_ARITHMETIC_OVERFLOW: &str = "page window calculation overflowed";
 
 pub fn stack_designation(
     name: Option<&str>,
@@ -174,7 +173,9 @@ pub fn validate_page_bounds(page: u32, limit: u32) -> Result<(), Error> {
     }
     let window_start = match (page as u64).checked_mul(limit as u64) {
         Some(product) => product,
-        None => return Err(Error::Validation { reason: WINDOW_ARITHMETIC_OVERFLOW.to_string() }),
+        None => {
+            return Err(Error::Validation { reason: copy::WINDOW_ARITHMETIC_OVERFLOW.to_string() });
+        }
     };
     if window_start > shared_types::PULL_REQUEST_LIST_LIMIT as u64 {
         return Err(Error::Validation { reason: window_limit_exceeded_message() });

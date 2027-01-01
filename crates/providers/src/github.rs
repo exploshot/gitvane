@@ -11,6 +11,7 @@ use shared_types::{
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, ViewerTeam, ViewerTeams,
     ViewerTeamsOutcome,
 };
+use text_sources::copy;
 use tokio::sync::Mutex;
 
 use crate::contract::{
@@ -67,8 +68,6 @@ const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
 const GITHUB_COMMENTS_SEGMENT: &str = "comments";
 const GITHUB_TIMELINE_SEGMENT: &str = "timeline";
 const REVIEW_REQUEST_ROW: &str = "REQUEST_REVIEW";
-const GITHUB_NOTHING_TO_RERUN: &str =
-    "the newest run of every workflow on the pull request head neither failed nor was cancelled";
 pub(crate) const MAX_REQUESTED_REVIEWERS: usize = 15;
 pub(crate) const MAX_PULL_REQUEST_LABELS: usize = 100;
 const MAX_GITHUB_LOGIN_BYTES: usize = 39;
@@ -1504,7 +1503,9 @@ impl GithubAdapter {
             runs.extend(ended.map(|run| (run.id, endpoint)));
         }
         if runs.is_empty() {
-            return pre_send(Err(Error::Validation { reason: GITHUB_NOTHING_TO_RERUN.to_owned() }));
+            return pre_send(Err(Error::Validation {
+                reason: copy::GITHUB_NOTHING_TO_RERUN.to_owned(),
+            }));
         }
         let mut fault = None;
         for (run_id, endpoint) in runs {

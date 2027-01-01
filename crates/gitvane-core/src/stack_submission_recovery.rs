@@ -6,16 +6,10 @@ use shared_types::{
     StackOperation, StackOperationKind, StackOperationState, StackStepAction, StackStepState,
     StackSubmissionRemoteTip,
 };
+use text_sources::copy;
 
 use crate::stack_convert::stored_stack_operation_to_dto;
 use crate::stack_journal::block_on;
-
-const OPERATION_NOT_FOUND: &str = "stack submission operation is not present in this repository";
-const INVALID_RECOVERY_OPERATION: &str = "operation is not a failed stack submission";
-const INVALID_RECOVERY_STEP: &str = "operation has no single uncertain submission write";
-const INVALID_REMOTE_OBSERVATION: &str = "remote observation does not match the uncertain branch";
-const RECOVERY_CLOCK_FAILURE: &str = "stack submission recovery time could not be represented";
-const CREATE_RECOVERY_UNRESOLVED: &str = "provider pull request creation is still uncertain";
 
 pub fn classify_submission_tip(
     observed: &StackSubmissionRemoteTip,
@@ -32,7 +26,7 @@ pub fn classify_submission_tip(
 }
 
 fn now_unix_ms() -> Result<i64> {
-    workspace_runtime::unix_millis::now().map_err(|_| invalid(RECOVERY_CLOCK_FAILURE))
+    workspace_runtime::unix_millis::now().map_err(|_| invalid(copy::RECOVERY_CLOCK_FAILURE))
 }
 
 fn recovery_operation(
@@ -40,14 +34,15 @@ fn recovery_operation(
     repo_path: &Path,
     operation_id: &str,
 ) -> Result<(String, store::RecordId, StackOperation)> {
-    let path = repo_path.to_str().ok_or_else(|| invalid(INVALID_RECOVERY_OPERATION))?;
+    let path = repo_path.to_str().ok_or_else(|| invalid(copy::INVALID_RECOVERY_OPERATION))?;
     let identity_path = engine_git::repository_identity(path)?;
-    let identity = identity_path.to_str().ok_or_else(|| invalid(INVALID_RECOVERY_OPERATION))?;
+    let identity =
+        identity_path.to_str().ok_or_else(|| invalid(copy::INVALID_RECOVERY_OPERATION))?;
     let record_id = store::RecordId::parse(operation_id)?;
     let record = block_on(store.find_stack_operation(record_id.clone(), identity.to_owned()))?
         .ok_or_else(|| Error::RecordNotFound {
             table: store::STACK_OPERATION_TABLE,
-            detail: OPERATION_NOT_FOUND.to_string(),
+            detail: copy::OPERATION_NOT_FOUND.to_string(),
         })?;
     let operation = stored_stack_operation_to_dto(record)?;
     Ok((identity.to_owned(), record_id, operation))
@@ -60,7 +55,7 @@ fn resolve_submission_step(
     ordinal: u32,
     state: StackStepState,
 ) -> Result<StackOperation> {
-    let ordinal = i32::try_from(ordinal).map_err(|_| invalid(INVALID_RECOVERY_STEP))?;
+    let ordinal = i32::try_from(ordinal).map_err(|_| invalid(copy::INVALID_RECOVERY_STEP))?;
     let record = block_on(store.resolve_uncertain_submission_step(
         record_id,
         identity.to_owned(),
@@ -81,13 +76,13 @@ pub fn recover_uncertain_submission(
     operation_id: &str,
     credentials: &dyn engine_git::CredentialSource,
 ) -> Result<StackOperation> {
-    let path = repo_path.to_str().ok_or_else(|| invalid(INVALID_RECOVERY_OPERATION))?;
+    let path = repo_path.to_str().ok_or_else(|| invalid(copy::INVALID_RECOVERY_OPERATION))?;
     let (identity, record_id, operation) = recovery_operation(store, repo_path, operation_id)?;
     if operation.kind != StackOperationKind::Submit {
-        return Err(invalid(INVALID_RECOVERY_OPERATION));
+        return Err(invalid(copy::INVALID_RECOVERY_OPERATION));
     }
     let StackOperationState::Failed { detail } = &operation.state else {
-        return Err(invalid(INVALID_RECOVERY_OPERATION));
+        return Err(invalid(copy::INVALID_RECOVERY_OPERATION));
     };
     let uncertain: Vec<_> =
         operation.steps.iter().filter(|step| step.state == StackStepState::Uncertain).collect();
@@ -121,22 +116,22 @@ pub fn recover_uncertain_submission(
         }
     }
     let [step] = uncertain.as_slice() else {
-        return Err(invalid(INVALID_RECOVERY_STEP));
+        return Err(invalid(copy::INVALID_RECOVERY_STEP));
     };
     let StackStepAction::LeasePush { remote_name, layer, lease_fence } = &step.action else {
-        return Err(invalid(INVALID_RECOVERY_STEP));
+        return Err(invalid(copy::INVALID_RECOVERY_STEP));
     };
     if step.branch_name != layer.branch_name {
-        return Err(invalid(INVALID_RECOVERY_STEP));
+        return Err(invalid(copy::INVALID_RECOVERY_STEP));
     }
     let branches = vec![layer.branch_name.clone()];
     let observations =
         engine_git::observe_remote_branch_tips(path, remote_name, &branches, credentials)?;
     let [observed] = observations.as_slice() else {
-        return Err(invalid(INVALID_REMOTE_OBSERVATION));
+        return Err(invalid(copy::INVALID_REMOTE_OBSERVATION));
     };
     if observed.branch_name != layer.branch_name {
-        return Err(invalid(INVALID_REMOTE_OBSERVATION));
+        return Err(invalid(copy::INVALID_REMOTE_OBSERVATION));
     }
     let state = classify_submission_tip(&observed.tip, &layer.tip_oid, lease_fence);
     resolve_submission_step(store, record_id, &identity, step.ordinal, state)
@@ -163,7 +158,7 @@ pub fn recover_uncertain_submission_with_provider(
             || step.branch_name != *branch_name
             || projected_base.branch_name != *branch_name
         {
-            return Err(invalid(INVALID_RECOVERY_OPERATION));
+            return Err(invalid(copy::INVALID_RECOVERY_OPERATION));
         }
         let stack = block_on(crate::stack_submission::load_stack(
             store,
@@ -174,9 +169,9 @@ pub fn recover_uncertain_submission_with_provider(
             .nodes
             .iter()
             .find(|node| node.branch_name == *branch_name)
-            .ok_or_else(|| invalid(INVALID_RECOVERY_STEP))?;
+            .ok_or_else(|| invalid(copy::INVALID_RECOVERY_STEP))?;
         if node.provider_binding.as_ref() != Some(binding) {
-            return Err(invalid(INVALID_RECOVERY_STEP));
+            return Err(invalid(copy::INVALID_RECOVERY_STEP));
         }
         let repositories =
             block_on(crate::stack_submission::bound_repositories(store, provider, &stack))?;
@@ -194,7 +189,7 @@ pub fn recover_uncertain_submission_with_provider(
             || request.head_oid != binding.last_seen_head_oid
             || request.state != ChangeRequestState::Open
         {
-            return Err(invalid(INVALID_REMOTE_OBSERVATION));
+            return Err(invalid(copy::INVALID_REMOTE_OBSERVATION));
         }
         let state = if request.target.ref_name == projected_base.target_branch {
             StackStepState::Applied
@@ -213,7 +208,7 @@ pub fn recover_uncertain_submission_with_provider(
         || step.branch_name != *branch_name
         || provider.creation_target() != Some((account_id.clone(), repository.clone()))
     {
-        return Err(invalid(INVALID_RECOVERY_OPERATION));
+        return Err(invalid(copy::INVALID_RECOVERY_OPERATION));
     }
     let stack = block_on(crate::stack_submission::load_stack(
         store,
@@ -224,12 +219,12 @@ pub fn recover_uncertain_submission_with_provider(
         .nodes
         .iter()
         .find(|node| node.branch_name == *branch_name)
-        .ok_or_else(|| invalid(INVALID_RECOVERY_STEP))?;
+        .ok_or_else(|| invalid(copy::INVALID_RECOVERY_STEP))?;
     let repositories =
         block_on(crate::stack_submission::bound_repositories(store, provider, &stack))?;
     let bound = repositories
         .get(&(account_id.clone(), repository.clone()))
-        .ok_or_else(|| invalid(INVALID_RECOVERY_STEP))?;
+        .ok_or_else(|| invalid(copy::INVALID_RECOVERY_STEP))?;
     let requests = block_on(crate::stack_submission::open_requests(bound))?;
     let mut matching = requests.into_iter().filter(|candidate| {
         crate::stack_submission::is_open_request_of(candidate, bound, branch_name)
@@ -237,7 +232,7 @@ pub fn recover_uncertain_submission_with_provider(
             && candidate.head_oid == node.tip_oid
     });
     let (Some(request), None) = (matching.next(), matching.next()) else {
-        return Err(invalid(CREATE_RECOVERY_UNRESOLVED));
+        return Err(invalid(copy::CREATE_RECOVERY_UNRESOLVED));
     };
     let binding = crate::stack_submission::created_change_request_binding(
         repository,
@@ -254,7 +249,7 @@ pub fn recover_uncertain_submission_with_provider(
             &binding,
         )?;
     } else if node.provider_binding.as_ref() != Some(&binding) {
-        return Err(invalid(CREATE_RECOVERY_UNRESOLVED));
+        return Err(invalid(copy::CREATE_RECOVERY_UNRESOLVED));
     }
     resolve_submission_step(store, record_id, &identity, step.ordinal, StackStepState::Applied)
 }

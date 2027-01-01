@@ -10,11 +10,11 @@ use shared_types::preview_images::{
     PreviewImageStatus, PreviewImagesState,
 };
 use store::guest_layer_cache::{GuestLayerCache, PreviewImageRecord};
+use text_sources::copy;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, JobContext, named_job_for_scope};
 use workspace_runtime::preview_images::{PreviewImagePlan, image_architecture};
 
 const FETCH_JOB: &str = "preview-image-fetch";
-const WORKER_FAILED: &str = "preview image blocking worker failed";
 const MAX_REFUSED_HOSTS: usize = 8;
 const FETCH_TIME_LIMIT: Duration = Duration::from_secs(60 * 60);
 const BYTES_PER_PROGRESS_UNIT: u64 = 1024 * 1024;
@@ -42,7 +42,9 @@ impl PreviewImages {
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || operation(&GuestLayerCache::new(&data_dir)?))
             .await
-            .map_err(|_| Error::Validation { reason: WORKER_FAILED.to_owned() })?
+            .map_err(|_| Error::Validation {
+                reason: copy::WORKER_FAILED_GITVANE_CORE.to_owned(),
+            })?
     }
 
     async fn record(&self, plan: &PreviewImagePlan) -> Result<PreviewImageRecord> {

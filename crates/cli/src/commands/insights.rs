@@ -31,7 +31,6 @@ const ACTIVITY_COMMAND: &str = "insights.activity";
 const CI_COMMAND: &str = "insights.ci";
 const PR_PAGE_LIMIT: u32 = shared_types::MAX_PULL_REQUEST_PAGE_SIZE;
 const PR_MAX_PAGES: u32 = shared_types::PULL_REQUEST_LIST_LIMIT / PR_PAGE_LIMIT;
-const INVALID_PULL_REQUEST_NUMBER: &str = "cached pull request number is invalid";
 const PRS_COMMAND: &str = "insights.prs";
 const PRS_ABOUT: &str = "Summarize synced pull request flow for this repository";
 const PR_INSIGHTS_CURRENT_DIRECTORY: &str = "pr_insights_current_directory";
@@ -316,7 +315,7 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
                 {
                     selected = Some(u64::try_from(matched.number).map_err(|_| {
                         shared_errors::Error::Validation {
-                            reason: INVALID_PULL_REQUEST_NUMBER.to_owned(),
+                            reason: copy::INVALID_PULL_REQUEST_NUMBER.to_owned(),
                         }
                     })?);
                     break;
@@ -403,9 +402,6 @@ const COUPLING_COMMAND: &str = "insights.coupling";
 const COUPLING_ABOUT: &str = "Show files that usually change with a repository path";
 const PERCENT_SCALE: f64 = 100.0;
 const DEFAULT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
-const SECONDS_OUT_OF_RANGE: &str = "current time is outside the hotspot window range";
-const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
-const UNSUPPORTED_INSIGHTS_COMMAND: &str = "unsupported insights command";
 
 const COMMAND: &str = "insights.messages";
 const INDEX_WAIT: Duration = Duration::from_secs(3);
@@ -491,7 +487,7 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             activity(from_day, through_day, group_by, target).await
         }
         InsightsCommand::Ci { .. } | InsightsCommand::Prs => {
-            Err(Error::Validation { reason: UNSUPPORTED_INSIGHTS_COMMAND.to_owned() }.into())
+            Err(Error::Validation { reason: copy::UNSUPPORTED_INSIGHTS_COMMAND.to_owned() }.into())
         }
         InsightsCommand::Size { refs } => {
             let result =
@@ -791,12 +787,12 @@ fn window_start(since: Option<i64>) -> Result<i64, Error> {
         None => {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .map_err(|_| Error::Validation { reason: SECONDS_OUT_OF_RANGE.to_owned() })?;
+                .map_err(|_| Error::Validation { reason: copy::SECONDS_OUT_OF_RANGE.to_owned() })?;
             let seconds = i64::try_from(now.as_secs())
-                .map_err(|_| Error::Validation { reason: SECONDS_OUT_OF_RANGE.to_owned() })?;
+                .map_err(|_| Error::Validation { reason: copy::SECONDS_OUT_OF_RANGE.to_owned() })?;
             seconds
                 .checked_sub(DEFAULT_WINDOW_SECONDS)
-                .ok_or_else(|| Error::Validation { reason: SECONDS_OUT_OF_RANGE.to_owned() })
+                .ok_or_else(|| Error::Validation { reason: copy::SECONDS_OUT_OF_RANGE.to_owned() })
         }
     }
 }
@@ -840,7 +836,9 @@ pub async fn run_history(command: InsightsCommand, target: &Target) -> Result<Ou
             present_owners(gaps)
         }
         InsightsCommand::Coupling { path } => coupling(path, target).await,
-        _ => Err(Error::Validation { reason: UNSUPPORTED_INSIGHTS_COMMAND.to_owned() }.into()),
+        _ => {
+            Err(Error::Validation { reason: copy::UNSUPPORTED_INSIGHTS_COMMAND.to_owned() }.into())
+        }
     }
 }
 
@@ -876,7 +874,9 @@ pub fn present_coupling(
                     relation.support,
                     relation.path_commits,
                 )
-                .ok_or_else(|| Error::Validation { reason: INVALID_COUPLING_COUNTS.to_owned() })?;
+                .ok_or_else(|| Error::Validation {
+                    reason: copy::INVALID_COUPLING_COUNTS.to_owned(),
+                })?;
                 lines.push(copy::insights_coupling_line(
                     &relation.companion,
                     format!("{:.0}", score * PERCENT_SCALE),

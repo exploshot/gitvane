@@ -2,12 +2,10 @@ use providers::contract::identity::RepositoryLocator;
 use shared_errors::Error;
 use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::provider::{ProviderAccountView, ProviderKind};
+use text_sources::copy;
 
 use crate::provider_commands::{account_instance, repository_browser_url};
 use crate::provider_environment::ProviderEnvironment;
-
-const PULL_REQUEST_NOT_SYNCED: &str = "The pull request is not synced on this device";
-const PULL_REQUEST_NUMBER_NEGATIVE: &str = "The pull request number is negative";
 
 pub struct ResolvedProviderPullRequest {
     pub connection_id: String,
@@ -22,7 +20,7 @@ pub async fn resolve_provider_pull_request(
     environment: &ProviderEnvironment,
     identity: ProviderPrIdentity,
 ) -> Result<ResolvedProviderPullRequest, Error> {
-    let not_synced = || Error::Validation { reason: PULL_REQUEST_NOT_SYNCED.to_owned() };
+    let not_synced = || Error::Validation { reason: copy::PULL_REQUEST_NOT_SYNCED.to_owned() };
     let (account, repository) = resolve_provider_repository(
         environment,
         &identity.provider_account_id,
@@ -38,7 +36,7 @@ pub async fn resolve_provider_pull_request(
         .await?
         .ok_or_else(not_synced)?;
     let number = u64::try_from(record.number)
-        .map_err(|_| Error::Validation { reason: PULL_REQUEST_NUMBER_NEGATIVE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::PULL_REQUEST_NUMBER_NEGATIVE.to_owned() })?;
     let web_url = repository_browser_url(
         &account_instance(&account)?,
         &RepositoryLocator::parse(&repository.full_path)?,

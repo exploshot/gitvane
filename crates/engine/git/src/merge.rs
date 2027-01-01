@@ -5,6 +5,7 @@ pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
+use text_sources::copy;
 
 use crate::StructuralPolicy;
 use crate::autostash::{self, AutostashEnd, AutostashFile};
@@ -28,12 +29,7 @@ const MERGE: &str = "merge";
 const NO_FF: &str = "--no-ff";
 const FF_ONLY: &str = "--ff-only";
 const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
-const INVALID_MESSAGE: &str = "merge message contains NUL";
-const BLANK_MESSAGE: &str = "merge message is blank";
-const INVALID_STATE: &str = "repository is not in a merge";
-const MERGE_ALREADY_ACTIVE: &str = "repository already has an operation in progress";
 const NOT_FAST_FORWARD: &str = "the current tip is not an ancestor of the target";
-const UNRELATED_HISTORIES: &str = "refusing to merge unrelated histories";
 const COMMENT_CHAR: &str = "#";
 const NO_FF_MODE: &str = "no-ff";
 const HEAD_SHORTHAND_OPERATION: &str = "merge_head_shorthand";
@@ -99,14 +95,14 @@ fn run_merge(
     policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
     if message.is_some_and(|value| value.contains('\0')) {
-        return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_MESSAGE_GIT_ENGINE.to_owned() });
     }
     let change = OpenChange::begin(MERGE)?;
     let _environment = hook_reflog_action(format!("{MERGE} {revision}"));
     let mut repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     if repository_operation_in_progress(&repo)? {
-        return Err(Error::Validation { reason: MERGE_ALREADY_ACTIVE.to_owned() });
+        return Err(Error::Validation { reason: copy::MERGE_ALREADY_ACTIVE.to_owned() });
     }
     let target = resolve_target(&repo, revision)?;
     let before = {
@@ -140,7 +136,7 @@ fn run_merge(
     let no_ff = flag == Some(NO_FF);
     let merge_bases = repo.merge_bases(before, target).map_err(|error| git_err(MERGE, error))?;
     if merge_bases.is_empty() {
-        return Err(Error::Validation { reason: UNRELATED_HISTORIES.to_owned() });
+        return Err(Error::Validation { reason: copy::UNRELATED_HISTORIES.to_owned() });
     }
     prepare_merge_checkout(&repo, environment, target, &merge_bases)?;
     create_merge_autostash(&mut repo, environment)?;
@@ -524,19 +520,19 @@ pub fn continue_merge(
     policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
     if message.is_some_and(|value| value.contains('\0')) {
-        return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_MESSAGE_GIT_ENGINE.to_owned() });
     }
     if message.is_some_and(|value| value.trim().is_empty()) {
-        return Err(Error::Validation { reason: BLANK_MESSAGE.to_owned() });
+        return Err(Error::Validation { reason: copy::BLANK_MESSAGE.to_owned() });
     }
     let change = OpenChange::begin(MERGE)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     if repo.state() != RepositoryState::Merge {
-        return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_STATE_GIT_ENGINE.to_owned() });
     }
     let state = MergeState::read(&repo)?
-        .ok_or_else(|| Error::Validation { reason: INVALID_STATE.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::INVALID_STATE_GIT_ENGINE.to_owned() })?;
     let mut index = repo.index().map_err(|error| git_err(MERGE, error))?;
     index.read(true).map_err(|error| git_err(MERGE, error))?;
     if index.has_conflicts() {
@@ -673,7 +669,7 @@ pub(crate) fn abort_merge_over(
     // GIT_CONFIG_GLOBAL); abort must match.
     let mut repo = crate::caller_config::open(repo_path, environment)?;
     if repo.state() != RepositoryState::Merge {
-        return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_STATE_GIT_ENGINE.to_owned() });
     }
     let pre_abort_head = repo
         .head()

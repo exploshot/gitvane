@@ -12,7 +12,6 @@ use workspace_runtime::reads::ReadOperation;
 const LIST_COMMAND: &str = "undo.list";
 const UNDO_COMMAND: &str = "undo";
 const REDO_COMMAND: &str = "redo";
-const CONFIRM_REQUIRED: &str = "published commits require --yes in scripts";
 const PROMPT_OPERATION: &str = "undo_confirmation";
 
 pub async fn run(
@@ -65,7 +64,7 @@ pub async fn run(
         Err(Failure::Local(Error::Undo {
             reason: UndoRejection::NeedsConfirmation { remotes },
         })) if !yes => {
-            super::history::require_terminal(CONFIRM_REQUIRED)?;
+            super::history::require_terminal(copy::CONFIRM_REQUIRED_6)?;
             let mut stderr = io::stderr().lock();
             writeln!(stderr, "{}", views::sanitize(&remotes.join(", "))).map_err(prompt_error)?;
             write!(stderr, "{} ", copy::ASK_UNDO_PUBLISHED).map_err(prompt_error)?;

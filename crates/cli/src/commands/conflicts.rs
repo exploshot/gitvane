@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
@@ -24,9 +25,6 @@ const OURS_HELP: &str = "Resolve using our side of the conflict";
 const THEIRS_HELP: &str = "Resolve using their side of the conflict";
 const BOTH_OURS_FIRST_HELP: &str = "Resolve using both sides, our side first";
 const BOTH_THEIRS_FIRST_HELP: &str = "Resolve using both sides, their side first";
-const CHOICE_REQUIRED: &str =
-    "pass exactly one of --ours, --theirs, --both-ours-first or --both-theirs-first";
-const NO_CONFLICT_AT_PATH: &str = "no conflict at path";
 const CONFLICT_OPERATION: &str = "mergeConflicts";
 const CONFLICT_LIST_LIMIT_OPERATION: &str = "cli_conflicts_list";
 const BASE64_ENCODING: &str = "base64";
@@ -228,14 +226,14 @@ async fn resolve(target: &Target, args: ResolveArgs) -> Result<Output, Failure> 
     let result = target.read(ReadOperation::MergeConflicts {}).await?;
     expect_read!(&result, MergeConflicts(conflicts), RESOLVE_COMMAND);
     let conflict = conflicts.iter().find(|conflict| conflict.path == path).ok_or_else(|| {
-        Error::Conflict { path: PathBuf::from(&path), detail: NO_CONFLICT_AT_PATH.to_owned() }
+        Error::Conflict { path: PathBuf::from(&path), detail: copy::NO_CONFLICT_AT_PATH.to_owned() }
     })?;
     let choice = match (args.ours, args.theirs, args.both_ours_first, args.both_theirs_first) {
         (true, false, false, false) => ConflictResolutionChoice::Ours,
         (false, true, false, false) => ConflictResolutionChoice::Theirs,
         (false, false, true, false) => both_choice(conflict, true)?,
         (false, false, false, true) => both_choice(conflict, false)?,
-        _ => return Err(Error::Validation { reason: CHOICE_REQUIRED.to_owned() }.into()),
+        _ => return Err(Error::Validation { reason: copy::CHOICE_REQUIRED.to_owned() }.into()),
     };
     let resolutions = vec![ConflictResolution {
         path: path.clone(),

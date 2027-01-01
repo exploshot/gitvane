@@ -1,3 +1,4 @@
+pub use text_sources::copy::*;
 pub const REMOTE: &str = "* remote";
 pub const FETCH: &str = "  Fetch URL";
 pub const PUSH: &str = "  Push  URL";
@@ -7,7 +8,6 @@ pub const AMBIGUOUS_HEAD: &str =
     "  HEAD branch (remote HEAD is ambiguous, may be one of the following):\n";
 pub const TRACKED: &str = "tracked";
 pub const NEW: &str = "new (next fetch will store in remotes/";
-pub const STALE: &str = "stale (use 'git remote prune' to remove)";
 pub const REMOTE_BRANCH: &str = "  Remote branch:\n";
 pub const REMOTE_BRANCHES: &str = "  Remote branches:\n";
 pub const PULL_BRANCH: &str = "  Local branch configured for 'git pull':\n";

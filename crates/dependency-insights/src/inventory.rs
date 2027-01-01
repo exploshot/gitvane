@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use shared_errors::Result;
 use shared_types::dependency_insights::*;
+use text_sources::copy;
 
 use crate::cargo::StandardCargoDocumentParser;
 use crate::compare::{IdentityKey, compare_dependencies_with, identity_key};
@@ -11,8 +12,6 @@ use crate::sbom::package_of;
 use crate::tree::assign_users;
 
 pub const MAX_WALK_DEPTH: u32 = 32;
-const INVALID_LOCKFILE_USERS: &str = "lockfile names too many users of a package";
-const MISSING_LOCKFILE: &str = "lockfile graph is absent from the revision documents";
 
 pub(crate) struct LockNode {
     pub name: String,
@@ -102,7 +101,8 @@ impl LockGraphs {
                 })
                 .collect();
             let used_by = users.get(&key).map_or(0, BTreeSet::len);
-            node.used_by = u32::try_from(used_by).map_err(|_| invalid(INVALID_LOCKFILE_USERS))?;
+            node.used_by =
+                u32::try_from(used_by).map_err(|_| invalid(copy::INVALID_LOCKFILE_USERS))?;
             node.requires = requires.into_iter().collect();
         }
         Ok(())
@@ -166,7 +166,7 @@ pub fn inventory_with_direct(
         }
     }
     for (path, group) in groups {
-        let graph = graphs.graphs.get(path).ok_or_else(|| invalid(MISSING_LOCKFILE))?;
+        let graph = graphs.graphs.get(path).ok_or_else(|| invalid(copy::MISSING_LOCKFILE))?;
         let limit = MAX_DEPENDENCY_INSIGHTS.saturating_sub(nodes.len());
         nodes.extend(walk(graph, path, &group, limit, &mut truncated));
     }

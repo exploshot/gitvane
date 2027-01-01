@@ -4,6 +4,7 @@ use std::path::Path;
 use git2::{ErrorCode, Oid, Repository};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
+use text_sources::copy;
 
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
@@ -48,7 +49,6 @@ const TARGET_NAMESPACE: &str = "reference must be in refs/heads/";
 const TARGET_SYNTAX: &str = "branch name does not satisfy Git branch name syntax";
 const TARGET_MISSING: &str = "local branch reference does not exist";
 const TARGET_SYMBOLIC: &str = "local branch reference must be direct, not symbolic";
-const UNRELATED_HISTORIES: &str = "refusing to merge unrelated histories";
 const SQUASH_MSG_FILE: &str = "SQUASH_MSG";
 const FORCE_OVERRIDE_DIRTY_WORKTREE: u8 = 1;
 
@@ -239,7 +239,7 @@ where
         .merge_bases(expected_target, expected_head)
         .map_err(|error| git_err("find_local_merge_merge_base", error))?;
     if bases.is_empty() {
-        return Err(Error::Validation { reason: UNRELATED_HISTORIES.to_owned() });
+        return Err(Error::Validation { reason: copy::UNRELATED_HISTORIES.to_owned() });
     }
     let merge_request = MergeRequest {
         base: MergeBase::Commits(bases.iter().copied().collect()),

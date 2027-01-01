@@ -5,10 +5,10 @@ use providers::jira::JiraClient;
 use shared_errors::{Error, Result};
 use shared_types::{IssueTransition, TrackerConnection, TrackerSource};
 use store::jira_triage::{self, DEFAULT_ISSUE_LIMIT, IssueWindow, Snapshot};
+use text_sources::copy;
 
 use super::{
-    CONNECTION_NOT_CONFIGURED, JIRA_CONNECTION_REQUIRED, TrackerService, blocking_store, invalid,
-    previous_connection_at_origin, require_connection_impl,
+    TrackerService, blocking_store, invalid, previous_connection_at_origin, require_connection_impl,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,12 +25,12 @@ impl TrackerService {
         connection: &TrackerConnection,
     ) -> Result<TrackerConnection> {
         if connection.source != TrackerSource::Jira {
-            return Err(invalid(JIRA_CONNECTION_REQUIRED));
+            return Err(invalid(copy::JIRA_CONNECTION_REQUIRED));
         }
         let validated = ValidatedTrackerConnection::new(connection)?;
         previous_connection_at_origin(self, validated.connection())
             .await?
-            .ok_or_else(|| invalid(CONNECTION_NOT_CONFIGURED))
+            .ok_or_else(|| invalid(copy::CONNECTION_NOT_CONFIGURED))
     }
 
     pub(super) async fn triage_client(&self, connection: &TrackerConnection) -> Result<JiraClient> {

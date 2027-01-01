@@ -24,6 +24,7 @@ use store::{
     APP_IDENTIFIER, AgentRunRecord, copy_durable_store, durable_store_holders,
     restore_durable_store,
 };
+use text_sources::copy;
 
 use workspace_runtime::app_data::DATA_DIR_ENV_VAR;
 use workspace_runtime::repository_lease_admin::inspect_live_run_repository_lease;
@@ -70,29 +71,20 @@ const DITTO: &str = "/usr/bin/ditto";
 const OPEN: &str = "/usr/bin/open";
 const PS: &str = "/bin/ps";
 
-const NOT_NEWER: &str = "the update is not newer than this version";
 const NO_CHECKSUM: &str = "SHA256SUMS does not list the disk image";
-const WRONG_CHECKSUM: &str = "the download does not match SHA256SUMS";
-const WRONG_IDENTIFIER: &str = "the downloaded app is not GitVane";
-const WRONG_VERSION: &str = "the downloaded app is not the offered version";
-const WRONG_PROCESSOR: &str = "the downloaded app is not made for this processor";
 const TOOL_FAILED: &str = "a macOS tool failed";
 const TOOL_SILENT: &str = "a macOS tool did not finish in time and was stopped";
 const LOCK_UNAVAILABLE: &str = "this user cannot use the update lock, remove it to install";
-const FILES_FAILED: &str = "the update files could not be changed";
-const RECORD_UNREADABLE: &str = "the update record could not be read";
-const ALREADY_INSTALLING: &str = "another GitVane is installing an update";
 const RUNS_AT_WORK: &str =
     "agent runs are still going; let them finish or stop them, then install again";
 const STORE_IN_USE: &str = "close these first, they use your GitVane data";
-const NOTHING_TO_GO_BACK: &str = "there is no update to go back from";
 
 fn refused(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
 fn files(error: std::io::Error) -> Error {
-    refused(&format!("{FILES_FAILED}: {error}"))
+    refused(&format!("{FILES_FAILED}: {error}", FILES_FAILED = copy::FILES_FAILED))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,16 +247,16 @@ impl UpdateRequest {
     }
 
     fn require_newer(&self) -> Result<()> {
-        let offered = Version::parse(&self.version).map_err(|_| refused(NOT_NEWER))?;
+        let offered = Version::parse(&self.version).map_err(|_| refused(copy::NOT_NEWER))?;
         match tag_version(&self.installed_tag) {
             Some(installed) if offered > installed => Ok(()),
-            Some(_) | None => Err(refused(NOT_NEWER)),
+            Some(_) | None => Err(refused(copy::NOT_NEWER)),
         }
     }
 }
 
 fn sibling(app: &Path, name: &str) -> Result<PathBuf> {
-    Ok(app.parent().ok_or_else(|| refused(FILES_FAILED))?.join(name))
+    Ok(app.parent().ok_or_else(|| refused(copy::FILES_FAILED))?.join(name))
 }
 
 fn remove_if_present(path: &Path) -> Result<()> {
@@ -290,7 +282,7 @@ fn lock_install(app: &Path) -> Result<File> {
         .open(&path)
         .map_err(|error| refused(&format!("{LOCK_UNAVAILABLE} {}: {error}", path.display())))?;
     flock(&lock, FlockOperation::NonBlockingLockExclusive)
-        .map_err(|_| refused(ALREADY_INSTALLING))?;
+        .map_err(|_| refused(copy::ALREADY_INSTALLING))?;
     Ok(lock)
 }
 
@@ -446,7 +438,7 @@ fn require_checksum(work: &Path) -> Result<()> {
     let actual: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     match actual == expected {
         true => Ok(()),
-        false => Err(refused(WRONG_CHECKSUM)),
+        false => Err(refused(copy::WRONG_CHECKSUM)),
     }
 }
 
@@ -466,22 +458,22 @@ fn require_processor(executable: &Path) -> Result<()> {
         && current_processor() == Some(u32::from_le_bytes([c0, c1, c2, c3]));
     match runs {
         true => Ok(()),
-        false => Err(refused(WRONG_PROCESSOR)),
+        false => Err(refused(copy::WRONG_PROCESSOR)),
     }
 }
 
 fn require_bundle(tools: &dyn BundleTools, app: &Path, request: &UpdateRequest) -> Result<()> {
     let info = tools.info(app)?;
     if info.identifier != APP_IDENTIFIER {
-        return Err(refused(WRONG_IDENTIFIER));
+        return Err(refused(copy::WRONG_IDENTIFIER));
     }
     if info.release_tag != request.tag() {
-        return Err(refused(WRONG_VERSION));
+        return Err(refused(copy::WRONG_VERSION));
     }
     tools.verify_signature(app)?;
     let executable = Path::new(&info.executable);
     if executable.file_name() != Some(executable.as_os_str()) {
-        return Err(refused(WRONG_IDENTIFIER));
+        return Err(refused(copy::WRONG_IDENTIFIER));
     }
     require_processor(&app.join("Contents/MacOS").join(executable))
 }
@@ -530,7 +522,7 @@ pub enum UpdateNotice {
 
 fn write_json(work: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     fs::create_dir_all(work).map_err(files)?;
-    let bytes = serde_json::to_vec(value).map_err(|_| refused(RECORD_UNREADABLE))?;
+    let bytes = serde_json::to_vec(value).map_err(|_| refused(copy::RECORD_UNREADABLE))?;
     let staging = work.join(RECORD_STAGING);
     fs::write(&staging, bytes).map_err(files)?;
     File::open(&staging).and_then(|file| file.sync_all()).map_err(files)?;
@@ -540,7 +532,7 @@ fn write_json(work: &Path, name: &str, value: &impl Serialize) -> Result<()> {
 fn read_json<T: serde::de::DeserializeOwned>(work: &Path, name: &str) -> Result<Option<T>> {
     match fs::read(work.join(name)) {
         Ok(bytes) => {
-            serde_json::from_slice(&bytes).map(Some).map_err(|_| refused(RECORD_UNREADABLE))
+            serde_json::from_slice(&bytes).map(Some).map_err(|_| refused(copy::RECORD_UNREADABLE))
         }
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(files(error)),
@@ -723,7 +715,7 @@ pub fn store_opened(start: &Starting<'_>) -> Result<()> {
 }
 
 pub fn try_update_again(start: &Starting<'_>) -> Result<()> {
-    let mut record = start.record()?.ok_or_else(|| refused(NOTHING_TO_GO_BACK))?;
+    let mut record = start.record()?.ok_or_else(|| refused(copy::NOTHING_TO_GO_BACK))?;
     record.starts = 0;
     record.process = start.process;
     start.save(&record)?;
@@ -731,12 +723,13 @@ pub fn try_update_again(start: &Starting<'_>) -> Result<()> {
 }
 
 pub fn set_aside_folder(data: &Path) -> Result<PathBuf> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| refused(FILES_FAILED))?;
+    let now =
+        SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| refused(copy::FILES_FAILED))?;
     Ok(data.join(format!("{BACKUP_PREFIX}{}", now.as_secs())))
 }
 
 pub fn go_back_to_copy(start: &Starting<'_>, set_aside: &Path) -> Result<()> {
-    let record = start.record()?.ok_or_else(|| refused(NOTHING_TO_GO_BACK))?;
+    let record = start.record()?.ok_or_else(|| refused(copy::NOTHING_TO_GO_BACK))?;
     require_store_free(start.tools, start.data, start.process)?;
     restore_durable_store(start.data, &start.work().join(STORE_COPY), set_aside)?;
     start.place(&record, false)?;

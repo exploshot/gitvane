@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use git2::{ObjectFormat, ObjectType, Oid, Repository};
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::repository::git_err;
 use crate::validation::{is_absent, is_canonical_oid_hex};
@@ -21,8 +22,6 @@ const REPLACE_REFS_PREFIX: &str = "refs/replace/";
 const NO_REPLACE_OBJECTS_ENV: &str = "GIT_NO_REPLACE_OBJECTS";
 const USE_REPLACE_REFS_KEY: &str = "core.useReplaceRefs";
 const MAX_REPLACE_CHAIN_DEPTH: usize = 4;
-const REPLACE_CHAIN_TOO_DEEP: &str = "replace ref chain exceeds the maximum depth";
-const REPLACE_REF_UNRESOLVED: &str = "replace ref did not resolve to an object id";
 const INFO_DIRECTORY: &str = "objects/info";
 const GRAPH_FILE: &str = "commit-graph";
 const CHAIN_DIRECTORY: &str = "commit-graphs";
@@ -100,7 +99,7 @@ impl ReplaceMap {
                 None => {
                     let resolved =
                         reference.resolve().map_err(|error| git_err(OPERATION, error))?;
-                    resolved.target().ok_or_else(|| invalid(REPLACE_REF_UNRESOLVED))?
+                    resolved.target().ok_or_else(|| invalid(copy::REPLACE_REF_UNRESOLVED))?
                 }
             };
             map.insert(original, target);
@@ -114,7 +113,7 @@ impl ReplaceMap {
                 }
             }
             if map.contains_key(&current) {
-                return Err(invalid(REPLACE_CHAIN_TOO_DEEP));
+                return Err(invalid(copy::REPLACE_CHAIN_TOO_DEEP));
             }
         }
         Ok(Self(map))

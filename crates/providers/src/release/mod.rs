@@ -22,6 +22,7 @@ use shared_types::dependency_insights::{
 use shared_types::package_versions::{
     MavenRange, NugetRange, PackageVersion, PythonSpecifiers, maven_coordinates,
 };
+use text_sources::copy;
 
 pub struct ReleaseRequest {
     ecosystem: Ecosystem,
@@ -208,7 +209,6 @@ fn validate_package_name(ecosystem: Ecosystem, name: &str) -> Result<()> {
     Ok(())
 }
 
-const INVALID_RELEASE_CONSTRAINT: &str = "invalid or oversized release constraint";
 const INVALID_NPM_VERSION: &str = "invalid npm release version";
 
 enum ReleaseConstraint {
@@ -224,19 +224,21 @@ enum ReleaseConstraint {
 impl ReleaseConstraint {
     fn parse(ecosystem: Ecosystem, value: &str) -> Result<Self> {
         if value.len() > MAX_DEPENDENCY_VERSION_BYTES {
-            return Err(payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT));
+            return Err(payload::invalid(ecosystem, copy::INVALID_RELEASE_CONSTRAINT));
         }
         let open_ended = matches!(ecosystem, Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Maven);
         if value.trim().is_empty() && !open_ended {
             return Ok(Self::Unsupported(ecosystem));
         }
         match ecosystem {
-            Ecosystem::CratesIo => semver::VersionReq::parse(value)
-                .map(Self::Cargo)
-                .map_err(|_| Error::Validation { reason: INVALID_RELEASE_CONSTRAINT.to_owned() }),
-            Ecosystem::Npm => node_semver::Range::parse(value)
-                .map(Self::Npm)
-                .map_err(|_| Error::Validation { reason: INVALID_RELEASE_CONSTRAINT.to_owned() }),
+            Ecosystem::CratesIo => {
+                semver::VersionReq::parse(value).map(Self::Cargo).map_err(|_| Error::Validation {
+                    reason: copy::INVALID_RELEASE_CONSTRAINT.to_owned(),
+                })
+            }
+            Ecosystem::Npm => node_semver::Range::parse(value).map(Self::Npm).map_err(|_| {
+                Error::Validation { reason: copy::INVALID_RELEASE_CONSTRAINT.to_owned() }
+            }),
             Ecosystem::NuGet => Ok(Self::NuGet(NugetRange::parse(value))),
             Ecosystem::PyPi => Ok(Self::PyPi(PythonSpecifiers::parse(value))),
             Ecosystem::Go => Ok(Self::Go(ecosystem.version(value))),
@@ -250,7 +252,7 @@ impl ReleaseConstraint {
     fn matches(&self, version: &PackageVersion) -> Result<bool> {
         match self {
             Self::Unsupported(ecosystem) => {
-                Err(payload::invalid(*ecosystem, INVALID_RELEASE_CONSTRAINT))
+                Err(payload::invalid(*ecosystem, copy::INVALID_RELEASE_CONSTRAINT))
             }
             Self::Cargo(range) => Ok(range.matches(version)),
             Self::NuGet(range) => Ok(range.as_ref().is_some_and(|range| range.matches(version))),

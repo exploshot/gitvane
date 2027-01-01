@@ -2,8 +2,6 @@ use std::collections::BTreeSet;
 
 use git2::{Index, IndexConflict, IndexEntry};
 
-pub(crate) const NON_UTF8_CONFLICT_PATH: &str = "conflicted path is not UTF-8";
-
 #[derive(Debug)]
 pub(crate) enum ConflictPathsError {
     Git { operation: &'static str, detail: String },

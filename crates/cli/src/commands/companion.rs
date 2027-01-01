@@ -41,7 +41,6 @@ const REVOKE_ABOUT: &str = "Revoke a paired companion and disconnect it";
 const SERVE_ABOUT: &str = "Serve this repository to paired companions until interrupted";
 const DEVICE_HELP: &str = "Phone identity as 64 hex characters";
 const PAIR_HELP: &str = "Print a pairing code for one new companion and ask before it is paired";
-const PAIR_NEEDS_TERMINAL: &str = "pairing asks for a confirmation and needs a terminal";
 pub(crate) const PAIR_CONFIRM: &str = "y";
 const QUIET_MODULES: usize = 2;
 
@@ -305,7 +304,7 @@ async fn print_actions(mut actions: broadcast::Receiver<CompanionActionRecord>) 
 
 async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
     if pair {
-        history::require_terminal(PAIR_NEEDS_TERMINAL)?;
+        history::require_terminal(copy::PAIR_NEEDS_TERMINAL)?;
     }
     let store = Arc::new(local_store()?);
     let instance = store::CacheInstance::cli()?;

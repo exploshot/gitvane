@@ -18,6 +18,7 @@ use team_docs::{
     CommentMeta, KeyVault, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument,
     ThreadAnchor, Threads,
 };
+use text_sources::copy;
 
 pub use team_docs::ReviewVerdict;
 
@@ -27,13 +28,9 @@ use crate::team_identity::{device_identity, trust_scope_at};
 
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
 pub(crate) const LOCAL_PULL_REQUEST_SCOPE_PREFIX: &str = "local-pull-request:";
-const LINE_OUT_OF_RANGE: &str = "review line is out of range";
 const PLACE_SEPARATOR: char = ':';
 const UNANCHORED_HASH: &str = "";
-const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
-const BRANCH_TOO_LONG: &str = "branch name is too long";
 pub(crate) const MAX_BRANCH_BYTES: usize = 128;
-const EMPTY_PATH: &str = "review path must be set";
 const ORPHANED_AT_HEAD: &str = "anchor could not be reconciled at the current head";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -230,12 +227,12 @@ impl BranchReview {
     ) -> Result<Self> {
         engine_git::validated_branch_name(branch)?;
         if branch.len() > MAX_BRANCH_BYTES {
-            return Err(Error::Validation { reason: BRANCH_TOO_LONG.to_owned() });
+            return Err(Error::Validation { reason: copy::BRANCH_TOO_LONG.to_owned() });
         }
         let path = admission
             .canonical()
             .to_str()
-            .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
+            .ok_or_else(|| Error::Validation { reason: copy::NON_UTF8_REPOSITORY_PATH.to_owned() })?
             .to_owned();
         let root = store::branch_review_root(&store, &path, branch, || {
             engine_git::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))
@@ -480,11 +477,13 @@ impl BranchReview {
 
     pub async fn open_thread(&self, path: &str, line: u64, body: &str) -> Result<String> {
         if path.is_empty() {
-            return Err(Error::Validation { reason: EMPTY_PATH.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::EMPTY_PATH_WORKSPACE_RUNTIME.to_owned(),
+            });
         }
         let head = self.head()?;
         let line = u32::try_from(line)
-            .map_err(|_| Error::Validation { reason: LINE_OUT_OF_RANGE.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::LINE_OUT_OF_RANGE.to_owned() })?;
         let anchor = ThreadAnchor::kept(ReviewAnchor {
             file_path: path.to_owned(),
             side: DiffSide::New,

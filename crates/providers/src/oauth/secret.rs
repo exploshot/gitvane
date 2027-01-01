@@ -1,6 +1,7 @@
 use std::fmt;
 
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::contract::{
     auth::{ApiToken, MAX_TOKEN_BYTES, REDACTED, credential_error},
@@ -12,8 +13,6 @@ use crate::credential_store;
 pub const ENVELOPE_VERSION: u8 = 1;
 pub const MAX_ENVELOPE_BYTES: usize = 16 * 1024;
 const ERASED_BYTE: u8 = 0;
-const MALFORMED_SECRET: &str = "provider OAuth secret is empty or malformed";
-const MALFORMED_ENVELOPE: &str = "provider OAuth credential envelope is malformed";
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct OAuthSecret(String);
@@ -25,7 +24,7 @@ impl OAuthSecret {
             && raw.is_ascii()
             && !raw.chars().any(|character| character.is_control() || character.is_whitespace());
         if !acceptable {
-            return Err(Error::Validation { reason: MALFORMED_SECRET.to_owned() });
+            return Err(Error::Validation { reason: copy::MALFORMED_SECRET.to_owned() });
         }
         Ok(Self(raw.to_owned()))
     }
@@ -139,16 +138,16 @@ impl OAuthCredentialEnvelope {
             binding: self.binding.clone(),
         };
         let mut bytes = serde_json::to_vec(&body)
-            .map_err(|_| Error::Validation { reason: MALFORMED_ENVELOPE.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::MALFORMED_ENVELOPE.to_owned() })?;
         if bytes.len() > MAX_ENVELOPE_BYTES {
             bytes.fill(ERASED_BYTE);
-            return Err(Error::Validation { reason: MALFORMED_ENVELOPE.to_owned() });
+            return Err(Error::Validation { reason: copy::MALFORMED_ENVELOPE.to_owned() });
         }
         Ok(bytes)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let malformed = || Error::Validation { reason: MALFORMED_ENVELOPE.to_owned() };
+        let malformed = || Error::Validation { reason: copy::MALFORMED_ENVELOPE.to_owned() };
         if bytes.is_empty() || bytes.len() > MAX_ENVELOPE_BYTES {
             return Err(malformed());
         }

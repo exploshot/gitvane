@@ -1,5 +1,6 @@
 use super::lfs_uploads::LfsUploads;
 use super::*;
+use text_sources::copy;
 
 impl DaemonReadBinding {
     pub(super) fn track_job(
@@ -88,7 +89,9 @@ impl DaemonReadBinding {
     pub(super) async fn settings_store(&self) -> Result<Arc<SqlStore>> {
         match self.preview_mapping_store.as_ref() {
             Some(store) => store.get().await,
-            None => Err(Error::Validation { reason: SETTINGS_STORE_UNAVAILABLE.to_owned() }),
+            None => Err(Error::Validation {
+                reason: copy::SETTINGS_STORE_UNAVAILABLE_DAEMON_BINDING.to_owned(),
+            }),
         }
     }
 
@@ -116,7 +119,7 @@ impl DaemonReadBinding {
         repositories: Vec<(ProtocolText, Arc<RepositoryAdmission>)>,
     ) -> Result<Self> {
         if repositories.len() > MAX_GRANTED_REPOSITORIES {
-            return Err(refusal(CAPACITY));
+            return Err(refusal(copy::CAPACITY));
         }
         for (_, admission) in &repositories {
             scope.validate_repository_admission(admission)?;
@@ -135,7 +138,7 @@ impl DaemonReadBinding {
         repositories: Vec<(ProtocolText, Arc<RepositoryAdmission>)>,
     ) -> Result<Self> {
         if repositories.len() > MAX_SUBSCRIPTIONS {
-            return Err(refusal(CAPACITY));
+            return Err(refusal(copy::CAPACITY));
         }
         let hub = DaemonWatchHub::new(Arc::clone(&scope), scheduler.clone());
         let mut binding =
@@ -151,7 +154,7 @@ impl DaemonReadBinding {
         let (session, grant) = self.grant(request)?;
         let Some(reason) = cleanup_lock(&self.lifecycle.watch_exhausted)?.remove(&request.grant_id)
         else {
-            return Err(refusal(WATCH_NOT_STOPPED));
+            return Err(refusal(copy::WATCH_NOT_STOPPED));
         };
         if let Err(error) =
             self.start_watch(&request.session_id, &session, &request.grant_id, &grant)
@@ -217,13 +220,13 @@ impl DaemonReadBinding {
     ) -> Result<()> {
         let Some(hub) = &self.watches else { return Ok(()) };
         let runtime =
-            tokio::runtime::Handle::try_current().map_err(|_| refusal(SESSION_REFUSED))?;
+            tokio::runtime::Handle::try_current().map_err(|_| refusal(copy::SESSION_REFUSED))?;
         self.lifecycle
             .watches
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < MAX_SUBSCRIPTIONS).then_some(count + 1)
             })
-            .map_err(|_| refusal(CAPACITY))?;
+            .map_err(|_| refusal(copy::CAPACITY))?;
         let repository = BoundRepository { session: Arc::clone(session), grant: Arc::clone(grant) };
         let owner = RemoteWatchOwner {
             session: session_id.clone(),
@@ -295,7 +298,7 @@ impl DaemonReadBinding {
         let Some(history) = self.services.history_index.clone() else { return Ok(()) };
         match tokio::task::spawn_blocking(move || history.stop_owner_scope(&scope)).await {
             Ok(result) => result,
-            Err(_) => Err(refusal(INDEX_JOIN_FAILED)),
+            Err(_) => Err(refusal(copy::INDEX_JOIN_FAILED)),
         }
     }
 
@@ -335,13 +338,13 @@ impl DaemonReadBinding {
             });
         }
         if self.lifecycle.watch_failed.load(Ordering::Acquire) {
-            return Err(refusal(WATCH_FAILED));
+            return Err(refusal(copy::WATCH_FAILED_DAEMON_BINDING));
         }
         if self.lifecycle.worker_failed.load(Ordering::Acquire) {
             if let Some(error) = cleanup_lock(&self.lifecycle.worker_failure_reason)?.take() {
                 return Err(error);
             }
-            return Err(refusal(WORKER_FAILED));
+            return Err(refusal(copy::WORKER_FAILED));
         }
         index_stopped
     }
@@ -385,16 +388,16 @@ impl DaemonReadBinding {
             .admission
             .canonical()
             .to_str()
-            .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
+            .ok_or_else(|| refusal(copy::REPOSITORY_IDENTITY_ENCODING))?
             .to_owned();
         let id = RemoteGrantId::try_from(random_id()?)?;
         let mut grants = lock(&session.grants)?;
         ensure_active(&session)?;
         if grants.len() >= MAX_GRANTS_PER_SESSION {
-            return Err(refusal(CAPACITY));
+            return Err(refusal(copy::CAPACITY));
         }
         if grants.contains_key(&id) {
-            return Err(refusal(RANDOM_FAILED));
+            return Err(refusal(copy::RANDOM_FAILED));
         }
         let grant = Grant::shared(admitted.admission, repository_path, label);
         grants.insert(id.clone(), Arc::clone(&grant));
@@ -509,7 +512,7 @@ impl DaemonReadBinding {
             let repository_path = admission
                 .canonical()
                 .to_str()
-                .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
+                .ok_or_else(|| refusal(copy::REPOSITORY_IDENTITY_ENCODING))?
                 .to_owned();
             let grant = Grant::shared(admission, repository_path, None);
             let guest = self.check_guest(&grant)?;
@@ -557,7 +560,7 @@ impl DaemonReadBinding {
         if request.protocol_version != REMOTE_PROTOCOL_VERSION
             || request.method != request.params.method()
         {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(refusal(copy::SESSION_REFUSED));
         }
         let bound =
             self.capture_grant(&request.session_id, &request.incarnation, &request.grant_id)?;
@@ -616,7 +619,7 @@ impl DaemonReadBinding {
                 let repository = submodule_repository(destination, submodule_path)?;
                 Some(
                     engine_git::submodule_update_source(repository, submodule_path)?
-                        .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?,
+                        .ok_or_else(|| refusal(copy::LOCAL_SOURCE_REFUSED))?,
                 )
             }
             _ => return Ok(None),
@@ -630,7 +633,7 @@ impl DaemonReadBinding {
             )
         ) && source.is_none()
         {
-            return Err(refusal(LOCAL_SOURCE_REFUSED));
+            return Err(refusal(copy::LOCAL_SOURCE_REFUSED));
         }
         Ok(source)
     }
@@ -648,12 +651,12 @@ impl DaemonReadBinding {
         {
             parse_repository_endpoint(url)?
                 .local_path()
-                .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?
+                .ok_or_else(|| refusal(copy::LOCAL_SOURCE_REFUSED))?
                 .to_path_buf()
         } else if engine_git::remote_credential_identity(url)?.is_some() {
             return Ok(None);
         } else {
-            return Err(refusal(LOCAL_SOURCE_REFUSED));
+            return Err(refusal(copy::LOCAL_SOURCE_REFUSED));
         };
         let canonical = path
             .canonicalize()
@@ -669,8 +672,10 @@ impl DaemonReadBinding {
             .ok_or(Error::RepositoryNotInSession { path: Some(path) })?;
         drop(grants);
         self.scope.validate_repository_admission(&source.admission)?;
-        let canonical =
-            canonical.to_str().ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?.to_owned();
+        let canonical = canonical
+            .to_str()
+            .ok_or_else(|| refusal(copy::REPOSITORY_IDENTITY_ENCODING))?
+            .to_owned();
         GrantOperation::begin(source).map(|guard| Some((guard, canonical)))
     }
 
@@ -681,11 +686,11 @@ impl DaemonReadBinding {
         if request.protocol_version != REMOTE_PROTOCOL_VERSION
             || request.method != request.params.method()
         {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(refusal(copy::SESSION_REFUSED));
         }
         let session = self.session(&request.session_id)?;
         if session.incarnation != request.incarnation || session.host_grant != request.grant_id {
-            return Err(refusal(GRANT_REFUSED));
+            return Err(refusal(copy::GRANT_REFUSED));
         }
         Ok(session)
     }
@@ -700,7 +705,7 @@ impl DaemonReadBinding {
         let _lease =
             job_lease(Arc::clone(&self.lifecycle), Arc::clone(&session), key, cancellation)?;
         let RepositoryOperation::HostClone(operation) = request.params else {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(refusal(copy::SESSION_REFUSED));
         };
         let result = match operation {
             CloneOperation::Start(clone_request) => {
@@ -760,7 +765,7 @@ impl DaemonReadBinding {
     ) -> Result<RepositoryResult> {
         self.host_session(&request)?;
         let RepositoryOperation::LiveControl(operation) = request.params else {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(refusal(copy::SESSION_REFUSED));
         };
         if let LiveOperation::Flow { grant_id, repository_path, operation } = operation {
             let bound = self.capture_grant(&request.session_id, &request.incarnation, &grant_id)?;
@@ -781,7 +786,7 @@ impl DaemonReadBinding {
             let result =
                 Box::pin(self.execute_repository_service(repository_request, cancellation)).await?;
             let RepositoryResult::Flow(result) = result else {
-                return Err(refusal(SESSION_REFUSED));
+                return Err(refusal(copy::SESSION_REFUSED));
             };
             return Ok(RepositoryResult::LiveControl(LiveResult::Flow(Box::new(result))));
         }
@@ -794,7 +799,7 @@ impl DaemonReadBinding {
                 registry.register(&scope, label, label_policy, &repository_path)
             })
             .await
-            .map_err(|_| refusal(CONTROL_JOIN_FAILED))??;
+            .map_err(|_| refusal(copy::CONTROL_JOIN_FAILED))??;
             let grant_id = self.labelled_grant(&request.session_id, &registered).await?;
             return Ok(RepositoryResult::LiveControl(LiveResult::RepositoryRegistered(
                 RegisteredRepository { grant_id: Some(grant_id), ..registered },
@@ -802,7 +807,7 @@ impl DaemonReadBinding {
         }
         if let LiveOperation::ReleaseRepository { grant_id } = operation {
             if grant_id == self.host_grant(&request.session_id)? {
-                return Err(refusal(GRANT_REFUSED));
+                return Err(refusal(copy::GRANT_REFUSED));
             }
             if !self.revoke_grant(&request.session_id, &grant_id).await? {
                 return Err(Error::RepositoryNotInSession { path: None });
@@ -811,11 +816,11 @@ impl DaemonReadBinding {
         }
         if let LiveOperation::EngineCommit { after } = operation {
             let Some(mut published) = self.engine_commits.clone() else {
-                return Err(refusal(ENGINE_COMMITS_ABSENT));
+                return Err(refusal(copy::ENGINE_COMMITS_ABSENT));
             };
             let counter = tokio::select! {
                 counter = wait_engine_commit(&mut published, after) => counter?,
-                () = cancellation.cancelled() => return Err(refusal(CANCELLED)),
+                () = cancellation.cancelled() => return Err(refusal(copy::CANCELLED)),
             };
             return Ok(RepositoryResult::LiveControl(LiveResult::EngineCommit { counter }));
         }
@@ -990,7 +995,7 @@ impl DaemonReadBinding {
                 };
                 Ok(RepositoryResult::Flow(result))
             }
-            _ => Err(refusal(SESSION_REFUSED)),
+            _ => Err(refusal(copy::SESSION_REFUSED)),
         }
     }
 }
@@ -1008,7 +1013,11 @@ async fn drain_counter(drained: &Notify, counter: &AtomicUsize) {
 }
 
 fn repository_text(destination: &Grant) -> Result<&str> {
-    destination.admission.canonical().to_str().ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))
+    destination
+        .admission
+        .canonical()
+        .to_str()
+        .ok_or_else(|| refusal(copy::REPOSITORY_IDENTITY_ENCODING))
 }
 
 fn submodule_repository<'a>(destination: &'a Grant, submodule_path: &str) -> Result<&'a str> {

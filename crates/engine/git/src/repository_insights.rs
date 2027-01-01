@@ -3,11 +3,11 @@ use std::collections::BTreeSet;
 use git2::{ErrorCode, Sort};
 use shared_errors::Error;
 use shared_types::repository_insights::CouplingCommit;
+use text_sources::copy;
 
 use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 use crate::staging::head_commit;
 
-const PATH_ENCODING: &str = "commit contains a path that is not UTF-8";
 const HEAD_OPERATION: &str = "coupling_head";
 const WALK_OPERATION: &str = "coupling_walk";
 const COMMIT_OPERATION: &str = "coupling_commit";
@@ -130,7 +130,7 @@ pub fn coupling_commits(
             for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten() {
                 let path = path
                     .to_str()
-                    .ok_or_else(|| Error::Validation { reason: PATH_ENCODING.to_owned() })?;
+                    .ok_or_else(|| Error::Validation { reason: copy::PATH_ENCODING.to_owned() })?;
                 files.insert(path.to_owned());
             }
             if files.len() > COUPLING_FILE_CAP {

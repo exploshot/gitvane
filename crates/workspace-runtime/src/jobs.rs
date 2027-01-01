@@ -15,6 +15,7 @@ use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase, JobProgress,
 };
 use store::JobSequenceLedger;
+use text_sources::copy;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 pub fn is_superseded(error: &Error) -> bool {
@@ -138,19 +139,15 @@ const ERROR_BYTES: usize = 1024;
 const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
 const GLOBAL_SEQUENCE_SCOPE: &str = "global";
 const REPOSITORY_SEQUENCE_SCOPE: &str = "repository";
-pub const RUNNING_MUTATION_NOT_INTERRUPTIBLE: &str =
-    "a running Git mutation cannot be cancelled; wait for completion";
 const CLOSED: &str = "Git command dispatcher is closed";
 const FAILED_WORKER: &str = "Git command worker did not complete";
 const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime";
-const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
-const STALE_MUTATION_SEQUENCE: &str = "Git mutation sequence is stale";
 static JOB_SEQUENCE: AtomicU32 = AtomicU32::new(0);
 pub fn issue_job_sequence() -> Result<u32, Error> {
     JOB_SEQUENCE
         .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sequence| sequence.checked_add(1))
         .map(|sequence| sequence + 1)
-        .map_err(|_| Error::Validation { reason: JOB_SEQUENCE_EXHAUSTED.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::JOB_SEQUENCE_EXHAUSTED.to_owned() })
 }
 
 #[derive(Debug, Clone)]
@@ -1575,7 +1572,7 @@ fn sequence_key(repository: Option<&Path>, query_key: &str) -> String {
 
 fn stale_submission(kind: GitOperationKind, job: &JobId) -> Error {
     if kind.is_mutation() {
-        invalid(STALE_MUTATION_SEQUENCE)
+        invalid(copy::STALE_MUTATION_SEQUENCE)
     } else {
         cancelled_error(job, JobCancellationReason::SupersededByNewerRequest)
     }
@@ -1892,11 +1889,11 @@ fn request_cancellation(
         if record.kind == GitOperationKind::Mutation {
             match record.interruption {
                 MutationInterruption::Unsupported => {
-                    return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE));
+                    return Err(invalid(copy::RUNNING_MUTATION_NOT_INTERRUPTIBLE));
                 }
                 MutationInterruption::ResumableAtSafePoint => {
                     if state.publication_started {
-                        return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE));
+                        return Err(invalid(copy::RUNNING_MUTATION_NOT_INTERRUPTIBLE));
                     }
                 }
             }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::external_filter::filtered_statuses;
+use text_sources::copy;
 
 enum LocalChanges<'a> {
     Backup(Option<&'a [String]>),
@@ -55,10 +56,10 @@ pub fn require_removable_registration(repo_path: &str, folder: &str) -> Result<(
     if !matches!(locked, WorktreeLockStatus::Unlocked) {
         return Err(Error::WorktreeRemoveLocked { worktree_path: folder.to_owned() });
     }
-    let name = worktree
-        .name()
-        .map_err(|error| git_err(REMOVE_OPERATION, error))?
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
+    let name =
+        worktree.name().map_err(|error| git_err(REMOVE_OPERATION, error))?.ok_or_else(|| {
+            invalid_worktree(REMOVE_OPERATION, copy::MISSING_WORKTREE_NAME_GIT_ENGINE)
+        })?;
     let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
     if linked && !worktree_links_match(&admin, path)? {
         return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
@@ -416,10 +417,9 @@ fn remove_worktree_internal(
             Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
         }
     };
-    let name = worktree
-        .name()
-        .map_err(|err| git_err(REMOVE_OPERATION, err))?
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
+    let name = worktree.name().map_err(|err| git_err(REMOVE_OPERATION, err))?.ok_or_else(|| {
+        invalid_worktree(REMOVE_OPERATION, copy::MISSING_WORKTREE_NAME_GIT_ENGINE)
+    })?;
     let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
     if checkout_exists {
         let gitlink = checkout.join(GITLINK_FILE);
@@ -1110,7 +1110,7 @@ fn validate_deletable_branch_name(name: &str, operation: &'static str) -> Result
     if name.is_empty()
         || !local_branch_name_is_valid(name).map_err(|err| git_err(operation, err))?
     {
-        return Err(invalid_worktree(operation, INVALID_BRANCH_NAME));
+        return Err(invalid_worktree(operation, copy::INVALID_BRANCH_NAME_3));
     }
     Ok(())
 }

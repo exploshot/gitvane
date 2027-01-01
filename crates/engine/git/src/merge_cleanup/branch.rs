@@ -1,4 +1,5 @@
 use super::*;
+use text_sources::copy;
 
 const CLEANUP_RECORD: &str = "merge cleanup record";
 
@@ -255,7 +256,7 @@ pub fn record_merge_cleanup(
     let repo = open_repository(repo_path)?;
     let data = serde_json::to_vec(candidate).map_err(unreadable)?;
     if data.len() as u64 > MAX_RECORD_BYTES {
-        return Err(Error::Validation { reason: RECORD_TOO_LARGE.to_owned() });
+        return Err(Error::Validation { reason: copy::RECORD_TOO_LARGE.to_owned() });
     }
     std::fs::write(record_path(&repo), data).map_err(unreadable)
 }
@@ -270,7 +271,7 @@ pub fn read_merge_cleanup_record(repo_path: &str) -> Result<Option<MergeCleanupC
     let mut data = Vec::new();
     file.take(MAX_RECORD_BYTES + 1).read_to_end(&mut data).map_err(unreadable)?;
     if data.len() as u64 > MAX_RECORD_BYTES {
-        return Err(Error::Validation { reason: RECORD_TOO_LARGE.to_owned() });
+        return Err(Error::Validation { reason: copy::RECORD_TOO_LARGE.to_owned() });
     }
     serde_json::from_slice(&data).map(Some).map_err(unreadable)
 }

@@ -6,6 +6,7 @@ use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
     RebaseExecution,
 };
+use text_sources::copy;
 
 use crate::{
     checkout_filters::{require_unfiltered_checkout, requires_filters, switch_would_overwrite},
@@ -27,11 +28,6 @@ use crate::{
     worktrees::{nested_repository_at, registered_worktree_below},
 };
 
-const INVALID_UPSTREAM: &str = "pull requires a named remote and a concrete branch upstream";
-const INVALID_UTF8: &str = "pull reference is not UTF-8";
-const MULTIPLE_UPSTREAMS: &str =
-    "pull cannot fast-forward, merge or rebase onto multiple upstream branches";
-const APPLIED_COUNT_OVERFLOW: &str = "pull rebase applied commit count exceeds the supported range";
 const PULL_REBASE_CONFIG: &str = "pull.rebase";
 const BRANCH_REBASE_CONFIG_SUFFIX: &str = ".rebase";
 const BRANCH_REMOTE_CONFIG_SUFFIX: &str = ".remote";
@@ -88,7 +84,7 @@ pub fn configured_pull_policy(
         None => {
             let head = repo.head().map_err(|error| git_err(PULL, error))?;
             if head.is_branch() {
-                Some(head.shorthand().map_err(|_| validation(INVALID_UTF8))?.to_owned())
+                Some(head.shorthand().map_err(|_| validation(copy::INVALID_UTF8))?.to_owned())
             } else {
                 None
             }
@@ -156,7 +152,7 @@ pub fn pull_remote_name(
         if !head.is_branch() {
             return Ok(None);
         }
-        Some(head.shorthand().map_err(|_| validation(INVALID_UTF8))?.to_owned())
+        Some(head.shorthand().map_err(|_| validation(copy::INVALID_UTF8))?.to_owned())
     };
     let Some(branch) = branch else {
         return Ok(None);
@@ -341,10 +337,10 @@ fn pull_branch_with_conflict_policy(
     if !head.is_branch() {
         return Ok(refused(outcome, PullRefusalReason::DetachedHead));
     }
-    let branch_ref = head.name().map_err(|_| validation(INVALID_UTF8))?.to_string();
+    let branch_ref = head.name().map_err(|_| validation(copy::INVALID_UTF8))?.to_string();
     let branch_name = branch_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
-        .ok_or_else(|| validation(INVALID_UPSTREAM))?;
+        .ok_or_else(|| validation(copy::INVALID_UPSTREAM))?;
     if request.expected_branch.as_deref().is_some_and(|expected| expected != branch_name) {
         return Ok(refused(outcome, PullRefusalReason::HeadChanged));
     }
@@ -367,10 +363,10 @@ fn pull_branch_with_conflict_policy(
                 return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
             };
             if has_multiple_upstreams(&config, branch_name)? {
-                return Err(validation(MULTIPLE_UPSTREAMS));
+                return Err(validation(copy::MULTIPLE_UPSTREAMS));
             }
             if remote == "." || !git2::Reference::is_valid_name(&merge_ref) {
-                return Err(validation(INVALID_UPSTREAM));
+                return Err(validation(copy::INVALID_UPSTREAM));
             }
             let refspecs = configured_fetch_refspecs(repo_path, &remote, environment)?;
             let tracking = refspecs
@@ -380,7 +376,7 @@ fn pull_branch_with_conflict_policy(
                     merge_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
                         && tracking.starts_with(REMOTE_BRANCH_REF_PREFIX)
                 })
-                .ok_or_else(|| validation(INVALID_UPSTREAM))?;
+                .ok_or_else(|| validation(copy::INVALID_UPSTREAM))?;
             (remote, refspecs, tracking)
         }
     };
@@ -542,7 +538,9 @@ fn pull_branch_with_conflict_policy(
                     PullStatus::Paused
                 }
                 shared_types::MergeStatus::UpToDate => PullStatus::UpToDate,
-                shared_types::MergeStatus::Aborted => return Err(validation(INVALID_UPSTREAM)),
+                shared_types::MergeStatus::Aborted => {
+                    return Err(validation(copy::INVALID_UPSTREAM));
+                }
             };
             return Ok(outcome);
         }
@@ -577,8 +575,8 @@ fn pull_branch_with_conflict_policy(
                 let (applied, _) = repo
                     .graph_ahead_behind(paused_head, target.id())
                     .map_err(|err| git_err(PULL, err))?;
-                let applied_step_count =
-                    u32::try_from(applied).map_err(|_| validation(APPLIED_COUNT_OVERFLOW))?;
+                let applied_step_count = u32::try_from(applied)
+                    .map_err(|_| validation(copy::APPLIED_COUNT_OVERFLOW_GIT_ENGINE))?;
                 RebaseExecution {
                     sequencer_head_oid: paused_head.to_string(),
                     applied_step_count,
@@ -636,7 +634,7 @@ fn refused(mut outcome: PullOutcome, reason: PullRefusalReason) -> PullOutcome {
 
 fn head_matches(repo: &Repository, branch_ref: &str, previous: Oid) -> Result<bool, Error> {
     let current = repo.head().map_err(|error| git_err(PULL, error))?;
-    Ok(current.name().map_err(|_| validation(INVALID_UTF8))? == branch_ref
+    Ok(current.name().map_err(|_| validation(copy::INVALID_UTF8))? == branch_ref
         && current.target() == Some(previous))
 }
 

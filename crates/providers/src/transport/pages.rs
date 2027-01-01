@@ -1,18 +1,10 @@
 use super::*;
+use text_sources::copy;
 
 const MAX_CACHED_PAGE_BYTES: usize = 2 * 1024 * 1024;
-const POISONED_PAGE_CACHE: &str = "provider page cache is unavailable";
-const VALIDATOR_ON_CONTINUED_PAGE: &str =
-    "a conditional validator applies only to the first provider page";
-const UNAVAILABLE_CONDITIONAL_ENDPOINT: &str =
-    "the provider endpoint answered a conditional request as unavailable";
-const STALE_PAGE: &str = "provider returned an unchanged page without a cached response";
 const GITHUB_LIST_FIELDS: [&str; 4] = ["check_runs", "jobs", "workflow_runs", "items"];
 const FORGEJO_LIST_FIELDS: [&str; 1] = ["data"];
 const SINGLE_ROW_PAGE: &str = "1";
-const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
-const STALE_NOT_MODIFIED: &str =
-    "the provider answered not-modified for a validator that is no longer cached";
 
 impl ApiClient {
     pub fn with_validators(self, records: &[ConditionalValidatorRecord]) -> Result<Self> {
@@ -75,7 +67,7 @@ impl ApiClient {
         validator: Option<&str>,
     ) -> Result<ConditionalFetch<Page<Value>>> {
         if validator.is_some() && cursor != PageCursor::First {
-            return Err(invalid(VALIDATOR_ON_CONTINUED_PAGE));
+            return Err(invalid(copy::VALIDATOR_ON_CONTINUED_PAGE));
         }
         let first = cursor == PageCursor::First;
         let sweep = cursor.take_sweep();
@@ -158,7 +150,7 @@ impl ApiClient {
             }
             ConditionalExchange::Unavailable(response) => {
                 self.check_status(url, &response)?;
-                Err(invalid(UNAVAILABLE_CONDITIONAL_ENDPOINT))
+                Err(invalid(copy::UNAVAILABLE_CONDITIONAL_ENDPOINT))
             }
             ConditionalExchange::Modified { response, .. } => {
                 self.check_status(url, &response)?;
@@ -196,7 +188,7 @@ impl ApiClient {
         let poll_interval = read_poll_interval(&response.headers)?;
         if let (StatusCode::NOT_MODIFIED, Some(validator)) = (response.status, sent) {
             if cached && !self.validators.holds(key, validator)? {
-                return Err(invalid(STALE_NOT_MODIFIED));
+                return Err(invalid(copy::STALE_NOT_MODIFIED));
             }
             let server_at = headers::server_date_seconds(&response.headers)?;
             return Ok(ConditionalExchange::NotModified { poll_interval, server_at });
@@ -372,8 +364,11 @@ impl ApiClient {
         cache: &PageCache,
     ) -> Result<Page<Value>> {
         let key = RequestKey::for_url(url)?;
-        let cached =
-            cache.lock().map_err(|_| invalid(POISONED_PAGE_CACHE))?.get(key.as_str()).cloned();
+        let cached = cache
+            .lock()
+            .map_err(|_| invalid(copy::POISONED_PAGE_CACHE))?
+            .get(key.as_str())
+            .cloned();
         let conditional = match &cached {
             Some(page) => page.validator.request_headers()?,
             None => HeaderMap::new(),
@@ -383,7 +378,7 @@ impl ApiClient {
             .await?;
         if fetched.status == StatusCode::NOT_MODIFIED {
             let mut response =
-                cached.map(|page| page.response).ok_or_else(|| invalid(STALE_PAGE))?;
+                cached.map(|page| page.response).ok_or_else(|| invalid(copy::STALE_PAGE))?;
             for name in RATE_LIMIT_LIMIT_HEADERS
                 .into_iter()
                 .chain(RATE_LIMIT_REMAINING_HEADERS)
@@ -410,7 +405,7 @@ impl ApiClient {
             } else {
                 None
             };
-            let mut pages = cache.lock().map_err(|_| invalid(POISONED_PAGE_CACHE))?;
+            let mut pages = cache.lock().map_err(|_| invalid(copy::POISONED_PAGE_CACHE))?;
             match validator {
                 Some(validator) => {
                     pages.insert(key.as_str(), CachedPage { validator, response: response.clone() })
@@ -512,7 +507,7 @@ impl ApiClient {
                 return Err(Error::ProviderPageRepeated);
             }
             if next_page != current_page + 1 {
-                return Err(invalid(NON_SEQUENTIAL_PROVIDER_PAGE));
+                return Err(invalid(copy::NON_SEQUENTIAL_PROVIDER_PAGE));
             }
         }
         let value = self.decode_response(response, url, Method::GET.as_str())?;

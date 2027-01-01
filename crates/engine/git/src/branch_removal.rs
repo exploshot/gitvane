@@ -5,6 +5,7 @@ use shared_types::{
     BranchGoneUniqueContentEvidence, BranchHygieneVerdict, BranchRemovalOutcome,
     BranchRemovalRequest,
 };
+use text_sources::copy;
 
 use crate::{
     branch_hygiene::{BranchHygieneLimits, classify_local_branch},
@@ -18,7 +19,6 @@ use crate::{
 };
 
 const REMOVE_OPERATION: &str = "remove_branch_and_worktree";
-const REF_NAME_NOT_UTF8: &str = "branch removal ref name is not valid UTF-8";
 
 pub fn stage_branch_and_worktree_removal(
     repo_path: &str,
@@ -247,7 +247,7 @@ fn delete_locked_branch(
 fn resolved_ref_name(reference: &Reference<'_>) -> Result<String, Error> {
     match reference.name() {
         Ok(name) => Ok(name.to_string()),
-        Err(_) => Err(Error::Validation { reason: REF_NAME_NOT_UTF8.to_string() }),
+        Err(_) => Err(Error::Validation { reason: copy::REF_NAME_NOT_UTF8.to_string() }),
     }
 }
 

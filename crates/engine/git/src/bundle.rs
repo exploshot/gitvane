@@ -7,6 +7,7 @@ use git2::{ObjectFormat, ObjectType, Odb, Oid, Reference, Repository};
 use shared_errors::Error;
 use shared_types::{BundleCreateRequest, BundleFetchRequest, BundleHead, BundleReport};
 use tempfile::TempPath;
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::bundle_file::{
@@ -32,15 +33,6 @@ const ALTERNATE_OF_QUARANTINE: &str = "..\n";
 const REFS_PER_TRANSACTION: usize = 128;
 const MAX_ARGUMENT_BYTES: usize = 4096;
 const MAX_ARGUMENTS: usize = 256;
-const PATH_NOT_ABSOLUTE: &str = "bundle path must be absolute";
-const PATH_TRAVERSAL: &str = "bundle path must not contain parent components";
-const PATH_INVALID: &str = "bundle path contains a NUL byte";
-const ARGUMENT_INVALID: &str =
-    "revision or refspec must be non-empty, free of control characters and must not start with '-'";
-const FORCE_REFSPEC: &str = "refspecs must not force-update; drop the leading '+'";
-const EMPTY_SOURCE: &str = "refspec source must not be empty";
-const ARGUMENT_COUNT: &str = "too many revisions or refspecs";
-const NO_REVISIONS: &str = "pass at least one revision range or all";
 const ALREADY_EXISTS: &str = "bundle file already exists";
 const PARENT_MISSING: &str = "bundle directory does not exist";
 const NOT_A_FILE: &str = "bundle path is not a regular file";
@@ -52,7 +44,7 @@ pub fn bundle_create(
 ) -> Result<BundleReport, Error> {
     let file = absolute_path(&request.file)?;
     if request.revisions.is_empty() && !request.all {
-        return Err(Error::Validation { reason: NO_REVISIONS.to_owned() });
+        return Err(Error::Validation { reason: copy::NO_REVISIONS.to_owned() });
     }
     require_arguments(&request.revisions)?;
     require_absent_file(&file, &request.file)?;
@@ -344,21 +336,21 @@ fn keep_files(files: Vec<TempPath>, file: &str) -> Result<(), Error> {
 fn absolute_path(file: &str) -> Result<PathBuf, Error> {
     let invalid = |reason: &str| Error::Validation { reason: reason.to_owned() };
     if file.contains('\0') {
-        return Err(invalid(PATH_INVALID));
+        return Err(invalid(copy::PATH_INVALID));
     }
     let path = PathBuf::from(file);
     if !path.is_absolute() {
-        return Err(invalid(PATH_NOT_ABSOLUTE));
+        return Err(invalid(copy::PATH_NOT_ABSOLUTE));
     }
     if path.components().any(|component| component == Component::ParentDir) {
-        return Err(invalid(PATH_TRAVERSAL));
+        return Err(invalid(copy::PATH_TRAVERSAL));
     }
     Ok(path)
 }
 
 fn require_arguments(arguments: &[String]) -> Result<(), Error> {
     if arguments.len() > MAX_ARGUMENTS {
-        return Err(Error::Validation { reason: ARGUMENT_COUNT.to_owned() });
+        return Err(Error::Validation { reason: copy::ARGUMENT_COUNT.to_owned() });
     }
     let valid = arguments.iter().all(|argument| {
         !argument.is_empty()
@@ -366,18 +358,22 @@ fn require_arguments(arguments: &[String]) -> Result<(), Error> {
             && !argument.starts_with('-')
             && !argument.chars().any(char::is_control)
     });
-    if valid { Ok(()) } else { Err(Error::Validation { reason: ARGUMENT_INVALID.to_owned() }) }
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::Validation { reason: copy::ARGUMENT_INVALID.to_owned() })
+    }
 }
 
 fn require_bundle_destination(refspec: &str) -> Result<(), Error> {
     if refspec.starts_with(FORCE_PREFIX) {
-        return Err(Error::Validation { reason: FORCE_REFSPEC.to_owned() });
+        return Err(Error::Validation { reason: copy::FORCE_REFSPEC.to_owned() });
     }
     let Some((source, destination)) = refspec.split_once(REFSPEC_SEPARATOR) else {
         return Ok(());
     };
     if source.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_SOURCE.to_owned() });
+        return Err(Error::Validation { reason: copy::EMPTY_SOURCE.to_owned() });
     }
     if destination.starts_with(DESTINATION_PREFIX) && !destination.contains(DESTINATION_ESCAPE) {
         return Ok(());

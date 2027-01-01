@@ -11,6 +11,7 @@ use shared_types::ci_runs::{
     CiStep, CiWorkflow,
 };
 use shared_types::provider::ProviderRepository;
+use text_sources::copy;
 use tokio::sync::Mutex;
 use workspace_runtime::ci_workflow::{
     checked_values, link_needs, parse_pipeline_inputs, parse_workflow, typed_value,
@@ -25,11 +26,6 @@ pub const CI_GITLAB_PIPELINE_WORKFLOW: &str = ".gitlab-ci.yml";
 const BLOCKED_PROVIDER: &str = "This provider does not offer this CI action";
 const BLOCKED_SIGN_IN: &str = "This account is signed in with read-only permissions";
 const BLOCKED_ACCESS: &str = "This account has no write access to the repository";
-const BLOCKED_VERSION: &str = "your Forgejo version does not offer this";
-const UNKNOWN_WORKFLOW: &str = "The workflow cannot be started on this branch or tag";
-const COMMIT_SHAPE: &str = "Enter the full commit id, not a short one";
-const WORKFLOW_SHAPE: &str = "Enter the workflow file name, such as ci.yml";
-const MOVED: &str = "The branch or tag moved since the workflows were loaded; load them again";
 const TRUNCATED: &str = "Only the first workflow files of this branch or tag are listed";
 const COMMIT_LENGTHS: [usize; 2] = [40, 64];
 const WORKFLOW_SUFFIXES: [&str; 2] = [".yml", ".yaml"];
@@ -39,7 +35,7 @@ pub fn ci_blocked_reason(blocked: CiBlocked) -> &'static str {
         CiBlocked::Provider => BLOCKED_PROVIDER,
         CiBlocked::ReadOnlySignIn => BLOCKED_SIGN_IN,
         CiBlocked::NoWriteAccess => BLOCKED_ACCESS,
-        CiBlocked::ServerVersion => BLOCKED_VERSION,
+        CiBlocked::ServerVersion => copy::BLOCKED_VERSION,
     }
 }
 
@@ -153,14 +149,14 @@ fn checked_filter(kind: identity::ProviderKind, filter: &CiRunFilter) -> Result<
         COMMIT_LENGTHS.contains(&commit.len()) && commit.chars().all(|c| c.is_ascii_hexdigit())
     };
     if filter.commit.as_ref().is_some_and(|commit| !full(commit)) {
-        return Err(refused(COMMIT_SHAPE));
+        return Err(refused(copy::COMMIT_SHAPE));
     }
     let file = |name: &String| {
         !name.contains('/') && WORKFLOW_SUFFIXES.iter().any(|end| name.ends_with(end))
     };
     let named = kind == identity::ProviderKind::GitLab;
     if !named && filter.workflow.as_ref().is_some_and(|name| !file(name)) {
-        return Err(refused(WORKFLOW_SHAPE));
+        return Err(refused(copy::WORKFLOW_SHAPE));
     }
     Ok(())
 }
@@ -361,13 +357,13 @@ impl CiSession {
         self.permit(CiAction::Start)?;
         let listed = self.workflows(reference).await?;
         if expected_commit.is_some_and(|expected| expected != listed.commit) {
-            return Err(refused(MOVED));
+            return Err(refused(copy::MOVED));
         }
         let chosen = listed
             .workflows
             .iter()
             .find(|listed| listed.id == workflow)
-            .ok_or_else(|| refused(UNKNOWN_WORKFLOW))?;
+            .ok_or_else(|| refused(copy::UNKNOWN_WORKFLOW))?;
         let values = checked_values(&chosen.inputs, values)?;
         let repository = &self.repository;
         let outcome = match &self.connection.adapter {
@@ -388,7 +384,7 @@ impl CiSession {
                         variables.insert(input.name.clone(), value.clone());
                     } else {
                         let typed = typed_value(&input.kind, value)
-                            .ok_or_else(|| refused(UNKNOWN_WORKFLOW))?;
+                            .ok_or_else(|| refused(copy::UNKNOWN_WORKFLOW))?;
                         inputs.insert(input.name.clone(), typed);
                     }
                 }
@@ -436,7 +432,7 @@ impl CiSession {
                     return Err(error);
                 }
                 self.lacking.store(true, Ordering::Relaxed);
-                Err(refused(BLOCKED_VERSION))
+                Err(refused(copy::BLOCKED_VERSION))
             }
             outcome => delivered(kind, outcome?),
         }

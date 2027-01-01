@@ -3,6 +3,7 @@ use shared_errors::{CommitCause, Error};
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
 };
+use text_sources::copy;
 
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
@@ -25,12 +26,7 @@ use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, apply_merge, merge_t
 
 const REVERT: &str = "revert_commit";
 const REVERT_CONSEQUENCE: &str = "revert_commit_consequence";
-const ACTIVE_OPERATION: &str = "repository has an operation in progress";
-const UNBORN_HEAD: &str = "revert requires a committed HEAD";
 const PARENT_COUNT_OVERFLOW: &str = "commit parent count exceeds the mainline index range";
-const MISSING_IDENTITY: &str = "revert requires a configured author and committer identity";
-const NO_ACTIVE_REVERT: &str = "no paused revert is recoverable in this repository";
-const NO_COMMIT_CONTINUE_UNSUPPORTED: &str = "revert --no-commit cannot continue past a conflict";
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
 const REFLOG_TAG: &str = "revert";
@@ -235,7 +231,7 @@ pub fn continue_revert(
     require_no_conflicts(&repo)?;
     let sequencer_options = crate::sequencer::read_sequencer_options(&repo)?;
     if sequencer_options.no_commit {
-        return Err(Error::Validation { reason: NO_COMMIT_CONTINUE_UNSUPPORTED.to_owned() });
+        return Err(Error::Validation { reason: copy::NO_COMMIT_CONTINUE_UNSUPPORTED.to_owned() });
     }
     let message = read_merge_message(&repo)?;
     let head = repo
@@ -365,7 +361,7 @@ fn require_identity(
 ) -> Result<(), Error> {
     for author in [true, false] {
         crate::caller_config::signature(repo, environment, author)
-            .map_err(|_| refused(commit_oid, MISSING_IDENTITY))?;
+            .map_err(|_| refused(commit_oid, copy::MISSING_IDENTITY))?;
     }
     Ok(())
 }
@@ -377,7 +373,7 @@ pub(crate) fn is_revert(repo: &Repository) -> Result<bool, Error> {
 
 fn require_revert(repo: &Repository) -> Result<(), Error> {
     if !is_revert(repo)? {
-        return Err(Error::Validation { reason: NO_ACTIVE_REVERT.to_string() });
+        return Err(Error::Validation { reason: copy::NO_ACTIVE_REVERT.to_string() });
     }
     Ok(())
 }
@@ -502,7 +498,7 @@ fn head_commit<'repo>(repo: &'repo Repository, commit_oid: &str) -> Result<Commi
     match repo.head() {
         Ok(head) => head.peel_to_commit().map_err(|err| git_err(REVERT, err)),
         Err(err) if err.code() == git2::ErrorCode::UnbornBranch => {
-            Err(refused(commit_oid, UNBORN_HEAD))
+            Err(refused(commit_oid, copy::UNBORN_HEAD_3))
         }
         Err(err) => Err(git_err(REVERT, err)),
     }
@@ -510,7 +506,7 @@ fn head_commit<'repo>(repo: &'repo Repository, commit_oid: &str) -> Result<Commi
 
 fn require_clean_operation(repo: &Repository, commit_oid: &str) -> Result<(), Error> {
     if repository_operation_in_progress(repo)? {
-        return Err(refused(commit_oid, ACTIVE_OPERATION));
+        return Err(refused(commit_oid, copy::ACTIVE_OPERATION));
     }
     Ok(())
 }

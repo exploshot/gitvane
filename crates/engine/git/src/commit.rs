@@ -2,6 +2,7 @@ use git2::{ErrorCode, Repository, RepositoryState};
 use shared_errors::{CommitCause, Error};
 use shared_types::{AmendedAuthor, CommitIdentity, CommitOutcome, CommitRequest, Signature};
 use std::time::{SystemTime, UNIX_EPOCH};
+use text_sources::copy;
 
 use crate::commit_writer::{
     BeforeMove, CleanUp, CommitKind, CommitRequestDraft, HeadSnapshot, HookPolicy, PrepareSource,
@@ -12,12 +13,10 @@ use crate::programs::hooks::HookName;
 use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
-const INVALID_SIGNATURE: &str = "commit signature is malformed";
 const ACTIVE_MAILBOX: &str =
     "`git am` is in progress; finish it with `git am --continue` or `git am --abort`";
 const UNBORN_AMEND: &str = "cannot amend an unborn HEAD";
 const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
-const WORKDIR_REQUIRED: &str = "commit requires a repository worktree";
 const LOCAL_AUTHOR_TIME: &str = "local author time is unavailable";
 const SECONDS_PER_MINUTE: i64 = 60;
 const MERGE_HEAD: &str = "MERGE_HEAD";
@@ -240,7 +239,7 @@ fn write_commit(
     let signature = validated_signature(&request.author)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     if repo.workdir().is_none() {
-        return Err(commit_error(WORKDIR_REQUIRED));
+        return Err(commit_error(copy::WORKDIR_REQUIRED));
     }
     if repo.state() == RepositoryState::ApplyMailbox {
         return Err(commit_error(ACTIVE_MAILBOX));
@@ -355,14 +354,14 @@ pub(crate) fn signature_fields_are_valid(signature: &Signature) -> bool {
 
 fn validated_signature(signature: &Signature) -> Result<git2::Signature<'static>, Error> {
     if !signature_fields_are_valid(signature) {
-        return Err(commit_error(INVALID_SIGNATURE));
+        return Err(commit_error(copy::INVALID_SIGNATURE));
     }
     git2::Signature::new(
         &signature.name,
         &signature.email,
         &git2::Time::new(signature.timestamp, signature.offset_minutes),
     )
-    .map_err(|_| commit_error(INVALID_SIGNATURE))
+    .map_err(|_| commit_error(copy::INVALID_SIGNATURE))
 }
 
 fn commit_error(detail: &str) -> Error {

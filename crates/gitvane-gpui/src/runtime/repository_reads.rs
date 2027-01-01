@@ -262,10 +262,9 @@ impl RepositoryRuntime {
             let summaries = session.load(path.clone(), read).await?.into_diff_files()?;
             let mut files = Vec::with_capacity(summaries.len());
             for summary in summaries {
-                let file = summary
-                    .new_path
-                    .or(summary.old_path)
-                    .ok_or_else(|| Error::Diff { detail: DIFF_SUMMARY_WITHOUT_PATH.to_owned() })?;
+                let file = summary.new_path.or(summary.old_path).ok_or_else(|| Error::Diff {
+                    detail: copy::DIFF_SUMMARY_WITHOUT_PATH.to_owned(),
+                })?;
                 files.push(
                     diff_of_file(&session, path.clone(), target.clone(), file, ignore_whitespace)
                         .await?,
@@ -765,7 +764,7 @@ impl RepositoryRuntime {
             };
             let file = std::fs::File::open(&source).map_err(|error| refuse(error.to_string()))?;
             if !file.metadata().map_err(|error| refuse(error.to_string()))?.is_file() {
-                return Err(refuse(PATCH_FILE_NOT_REGULAR.to_owned()));
+                return Err(refuse(copy::PATCH_FILE_NOT_REGULAR.to_owned()));
             }
             let mut text = String::new();
             let read = file
@@ -773,7 +772,7 @@ impl RepositoryRuntime {
                 .read_to_string(&mut text)
                 .map_err(|error| refuse(error.to_string()))?;
             if read > engine_git::MAX_PATCH_BYTES {
-                return Err(refuse(PATCH_FILE_TOO_LARGE.to_owned()));
+                return Err(refuse(copy::PATCH_FILE_TOO_LARGE.to_owned()));
             }
             Ok(text)
         })

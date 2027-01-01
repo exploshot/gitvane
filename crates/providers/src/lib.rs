@@ -84,6 +84,4 @@ pub mod transport;
 mod wire;
 pub use wire::MAX_PROSE_BYTES;
 
-pub use provider_link::{
-    MALFORMED_REMOTE_PATH, RemoteRepositoryIdentity, parse_remote_repository_identity,
-};
+pub use provider_link::{RemoteRepositoryIdentity, parse_remote_repository_identity};

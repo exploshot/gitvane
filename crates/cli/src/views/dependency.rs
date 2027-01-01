@@ -17,7 +17,6 @@ const REMOVED: &str = "removed";
 const INCOMPARABLE: &str = "incomparable";
 const PATH_SEPARATOR: &str = " > ";
 const TREE_INDENT: &str = "  ";
-const UNKNOWN_TREE_NODE: &str = "dependency tree names a node it does not hold";
 
 fn headers() -> [&'static str; 4] {
     [
@@ -263,7 +262,7 @@ pub fn tree(view: &DependencyTreeView) -> Result<String, Error> {
     while let Some((index, depth)) = pending.pop() {
         let position = index as usize;
         let (Some(node), Some(visited)) = (view.nodes.get(position), seen.get_mut(position)) else {
-            return Err(Error::Validation { reason: UNKNOWN_TREE_NODE.to_owned() });
+            return Err(Error::Validation { reason: copy::UNKNOWN_TREE_NODE.to_owned() });
         };
         let [name, version, ecosystem, file] = row(
             &node.identity.name,

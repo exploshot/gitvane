@@ -5,6 +5,7 @@ use shared_types::{
     DependencyInsight, DependencyInsightStatus, DependencyUnsupportedReason, PackageSource,
     ReleaseState, ResolutionState,
 };
+use text_sources::copy;
 
 use super::invalid;
 
@@ -13,7 +14,6 @@ pub const MAX_CONFIG_ENTRIES: usize = 512;
 pub const MAX_CONFIG_LINE_BYTES: usize = 4096;
 pub const MAX_CONFIG_DEPTH: usize = 16;
 pub const MAX_CONFIG_NODES: usize = 2048;
-const INVALID_CONFIG: &str = "repository registry configuration is invalid or exceeds bounds";
 const NPM_REGISTRY: &str = "registry";
 const NPM_SCOPE_SUFFIX: &str = ":registry";
 const YARN_REGISTRY: &str = "npmRegistryServer";
@@ -64,29 +64,31 @@ impl NpmConfig {
             }
             entries += 1;
             if entries > MAX_CONFIG_ENTRIES || line.len() > MAX_CONFIG_LINE_BYTES {
-                return Err(invalid(INVALID_CONFIG));
+                return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
             }
-            let (key, value) = line.split_once('=').ok_or_else(|| invalid(INVALID_CONFIG))?;
+            let (key, value) = line
+                .split_once('=')
+                .ok_or_else(|| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))?;
             let key = key.trim();
             if key.is_empty()
                 || key.contains(['[', ']', '\\', '"', '\'', '$'])
                 || key.chars().any(char::is_whitespace)
             {
-                return Err(invalid(INVALID_CONFIG));
+                return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
             }
             if NPM_INDIRECTION.contains(&key) {
-                return Err(invalid(INVALID_CONFIG));
+                return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
             }
             if key == NPM_REGISTRY {
                 self.default = Some(narrowed(self.default, npm_public(value)));
             } else if let Some(scope) = key.strip_suffix(NPM_SCOPE_SUFFIX) {
                 if !valid_scope(scope) {
-                    return Err(invalid(INVALID_CONFIG));
+                    return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
                 }
                 let public = narrowed(self.scopes.get(scope).copied(), npm_public(value));
                 self.scopes.insert(scope.to_owned(), public);
                 if self.scopes.len() > MAX_CONFIG_ENTRIES {
-                    return Err(invalid(INVALID_CONFIG));
+                    return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
                 }
             }
         }
@@ -97,19 +99,23 @@ impl NpmConfig {
         let text = bounded_text(bytes)?;
         let root = crate::npm::yaml_object(path, text.as_bytes())?;
         if root.len() > MAX_CONFIG_ENTRIES {
-            return Err(invalid(INVALID_CONFIG));
+            return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
         }
         if let Some(server) = root.get(YARN_REGISTRY) {
             self.default = Some(narrowed(self.default, npm_public(yarn_server(server)?)));
         }
         if let Some(scopes) = root.get(YARN_SCOPES) {
-            let scopes = scopes.as_object().ok_or_else(|| invalid(INVALID_CONFIG))?;
+            let scopes = scopes
+                .as_object()
+                .ok_or_else(|| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))?;
             for (name, settings) in scopes {
                 let scope = format!("@{name}");
                 if !valid_scope(&scope) {
-                    return Err(invalid(INVALID_CONFIG));
+                    return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
                 }
-                let settings = settings.as_object().ok_or_else(|| invalid(INVALID_CONFIG))?;
+                let settings = settings
+                    .as_object()
+                    .ok_or_else(|| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))?;
                 if let Some(server) = settings.get(YARN_REGISTRY) {
                     let public = narrowed(
                         self.scopes.get(&scope).copied(),
@@ -118,7 +124,7 @@ impl NpmConfig {
                     self.scopes.insert(scope, public);
                 }
                 if self.scopes.len() > MAX_CONFIG_ENTRIES {
-                    return Err(invalid(INVALID_CONFIG));
+                    return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
                 }
             }
         }
@@ -159,9 +165,9 @@ fn narrowed(existing: Option<bool>, public: bool) -> bool {
 }
 
 fn yarn_server(value: &serde_json::Value) -> Result<&str> {
-    let value = value.as_str().ok_or_else(|| invalid(INVALID_CONFIG))?;
+    let value = value.as_str().ok_or_else(|| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))?;
     if value.is_empty() || value.len() > MAX_CONFIG_LINE_BYTES {
-        return Err(invalid(INVALID_CONFIG));
+        return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
     }
     Ok(value)
 }
@@ -205,23 +211,27 @@ pub struct CargoConfig {
 impl CargoConfig {
     pub fn merge(&mut self, bytes: &[u8]) -> Result<()> {
         let text = bounded_text(bytes)?;
-        let value: toml::Value = toml::from_str(text).map_err(|_| invalid(INVALID_CONFIG))?;
+        let value: toml::Value =
+            toml::from_str(text).map_err(|_| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))?;
         bounded_structure(&value)?;
-        let table = value.as_table().ok_or_else(|| invalid(INVALID_CONFIG))?;
+        let table =
+            value.as_table().ok_or_else(|| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))?;
         if table.contains_key(CONFIG_INCLUDE) {
-            return Err(invalid(INVALID_CONFIG));
+            return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
         }
         if let Some(paths) = table.get("paths") {
-            let paths = paths.as_array().ok_or_else(|| invalid(INVALID_CONFIG))?;
+            let paths = paths
+                .as_array()
+                .ok_or_else(|| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))?;
             if !paths.is_empty() {
-                return Err(invalid(INVALID_CONFIG));
+                return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
             }
         }
         if let Some(value) = table.get("source") {
             for (name, value) in as_table(value)? {
                 let fields = as_table(value)?;
                 if fields.keys().any(|key| !SOURCE_KEYS.contains(&key.as_str())) {
-                    return Err(invalid(INVALID_CONFIG));
+                    return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
                 }
                 let source = self.sources.entry(name.clone()).or_default();
                 if let Some(replacement) = fields.get("replace-with") {
@@ -233,7 +243,7 @@ impl CargoConfig {
                         locations += 1;
                         let location = as_string(location)?;
                         if source.location_kind.as_deref().is_some_and(|previous| previous != key) {
-                            return Err(invalid(INVALID_CONFIG));
+                            return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
                         }
                         source.location_kind = Some(key.to_owned());
                         source.location =
@@ -241,7 +251,7 @@ impl CargoConfig {
                     }
                 }
                 if locations > MAX_SOURCE_LOCATION_COUNT {
-                    return Err(invalid(INVALID_CONFIG));
+                    return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
                 }
             }
         }
@@ -275,7 +285,7 @@ impl CargoConfig {
             || self.registries.len() > MAX_CONFIG_ENTRIES
             || self.patches.len() > MAX_CONFIG_ENTRIES
         {
-            return Err(invalid(INVALID_CONFIG));
+            return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
         }
         Ok(())
     }
@@ -380,26 +390,27 @@ fn refuse(row: &mut DependencyInsight, reason: DependencyUnsupportedReason) {
 
 fn bounded_text(bytes: &[u8]) -> Result<&str> {
     if bytes.len() > MAX_CONFIG_BYTES {
-        return Err(invalid(INVALID_CONFIG));
+        return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| invalid(INVALID_CONFIG))?;
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))?;
     if text
         .chars()
         .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
     {
-        return Err(invalid(INVALID_CONFIG));
+        return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
     }
     Ok(text)
 }
 
 fn as_table(value: &toml::Value) -> Result<&toml::map::Map<String, toml::Value>> {
-    value.as_table().ok_or_else(|| invalid(INVALID_CONFIG))
+    value.as_table().ok_or_else(|| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))
 }
 
 fn as_string(value: &toml::Value) -> Result<&str> {
-    let value = value.as_str().ok_or_else(|| invalid(INVALID_CONFIG))?;
+    let value = value.as_str().ok_or_else(|| invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS))?;
     if value.is_empty() || value.len() > MAX_CONFIG_LINE_BYTES {
-        return Err(invalid(INVALID_CONFIG));
+        return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
     }
     Ok(value)
 }
@@ -410,7 +421,7 @@ fn bounded_structure(value: &toml::Value) -> Result<()> {
     while let Some((node, depth)) = pending.pop() {
         count += 1;
         if count > MAX_CONFIG_NODES || depth > MAX_CONFIG_DEPTH {
-            return Err(invalid(INVALID_CONFIG));
+            return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
         }
         match node {
             toml::Value::Table(table) => {
@@ -422,7 +433,7 @@ fn bounded_structure(value: &toml::Value) -> Result<()> {
             _ => {}
         }
         if pending.len() > MAX_CONFIG_NODES {
-            return Err(invalid(INVALID_CONFIG));
+            return Err(invalid(copy::INVALID_CONFIG_DEPENDENCY_INSIGHTS));
         }
     }
     Ok(())

@@ -26,7 +26,7 @@ use crate::commands::transport::TokenArgs;
 use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::{Local, REPOSITORY_PATH_NOT_UTF8, Target};
+use crate::target::{Local, Target};
 use crate::views;
 
 use super::review::parse_payload;
@@ -182,7 +182,9 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
             request.repo_path = local
                 .path()
                 .to_str()
-                .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
+                .ok_or_else(|| Error::Validation {
+                    reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                })?
                 .to_owned();
             let hash = compute_anchor_context_hash_in_repository(&request)?;
             Output::line("review.draft.anchor-hash", &hash, &views::sanitize(&hash))
@@ -225,7 +227,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
                     let workdir = canonical.to_str().ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                        reason: copy::REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?;
                     gitvane_core::stack_journal::block_on(async {
                         require_draft_for_checkout_impl(&sql, &common, &review_draft_id).await?;

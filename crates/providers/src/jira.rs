@@ -18,6 +18,7 @@ use shared_types::{
     TrackerLinkType, TrackerLinkedIssue, TrackerProject, TrackerSource, TrackerStateCategory,
     TrackerSubtaskProgress, TrackerUnavailableReason,
 };
+use text_sources::copy;
 
 use crate::contract::auth::ApiToken;
 use crate::contract::time::Timestamp;
@@ -29,16 +30,12 @@ use crate::issue_tracker::{
 use crate::transport::tracker;
 use crate::wire;
 
-const NOT_JIRA_CLOUD: &str = "connection is not Jira Cloud";
-const INVALID_EMAIL: &str = "invalid Jira account email";
-const INVALID_CREDENTIALS: &str = "invalid Jira credentials";
-const INVALID_KEYCHAIN: &str = "invalid Jira keychain record";
 const SETTING_FAULTS: [&str; 5] = [
-    NOT_JIRA_CLOUD,
-    INVALID_EMAIL,
-    INVALID_CREDENTIALS,
-    INVALID_KEYCHAIN,
-    crate::contract::auth::MALFORMED_TOKEN,
+    copy::JIRA_CONNECTION_REQUIRED,
+    copy::INVALID_EMAIL,
+    copy::INVALID_CREDENTIALS,
+    copy::INVALID_KEYCHAIN,
+    copy::MALFORMED_TOKEN,
 ];
 
 pub fn is_setting_fault(reason: &str) -> bool {
@@ -46,7 +43,6 @@ pub fn is_setting_fault(reason: &str) -> bool {
 }
 
 const PROVIDER: &str = "Jira Cloud";
-const REJECTED_REQUEST: &str = "Jira Cloud rejected the request";
 const UNCONFIRMED_RESPONSE: &str = "Jira Cloud did not confirm the request";
 const RATE_LIMIT_SCOPE: &str = "jira-cloud";
 pub(crate) const KEYCHAIN_SERVICE: &str = "dev.gitvane.issue-tracker.jira-cloud.v1";
@@ -108,7 +104,7 @@ impl JiraCredential {
             || email.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
             || !email.contains('@')
         {
-            return Err(wire::invalid(INVALID_EMAIL));
+            return Err(wire::invalid(copy::INVALID_EMAIL));
         }
         Ok(Self { email: email.to_owned(), token })
     }
@@ -142,7 +138,7 @@ impl JiraCredential {
         encoded.fill(0);
         let header = reqwest::header::HeaderValue::from_bytes(&header_bytes);
         header_bytes.fill(0);
-        let mut header = header.map_err(|_| wire::invalid(INVALID_CREDENTIALS))?;
+        let mut header = header.map_err(|_| wire::invalid(copy::INVALID_CREDENTIALS))?;
         header.set_sensitive(true);
         Ok(header)
     }
@@ -189,9 +185,9 @@ pub fn load_credential(
         let separator = bytes
             .iter()
             .position(|byte| *byte == EMAIL_SEPARATOR)
-            .ok_or_else(|| wire::invalid(INVALID_KEYCHAIN))?;
+            .ok_or_else(|| wire::invalid(copy::INVALID_KEYCHAIN))?;
         let email = std::str::from_utf8(&bytes[..separator])
-            .map_err(|_| wire::invalid(INVALID_KEYCHAIN))?;
+            .map_err(|_| wire::invalid(copy::INVALID_KEYCHAIN))?;
         let token = ApiToken::from_secret(bytes[separator + 1..].to_vec())?;
         JiraCredential::new(email, token)
     })();
@@ -339,7 +335,7 @@ impl crate::issue_tracker::PreviewFetcher for JiraClient {
 impl JiraClient {
     pub fn new(connection: ValidatedTrackerConnection, credential: JiraCredential) -> Result<Self> {
         if connection.connection().source != TrackerSource::Jira {
-            return Err(wire::invalid(NOT_JIRA_CLOUD));
+            return Err(wire::invalid(copy::JIRA_CONNECTION_REQUIRED));
         }
         let client = Client::builder()
             .redirect(Policy::none())
@@ -356,7 +352,7 @@ impl JiraClient {
         client: Client,
     ) -> Result<Self> {
         if connection.connection().source != TrackerSource::Jira {
-            return Err(wire::invalid(NOT_JIRA_CLOUD));
+            return Err(wire::invalid(copy::JIRA_CONNECTION_REQUIRED));
         }
         Ok(Self { connection, credential, client })
     }
@@ -1023,7 +1019,7 @@ impl JiraClient {
                 Error::ProviderResponse {
                     provider: PROVIDER.to_owned(),
                     status_code: status.as_u16(),
-                    detail: REJECTED_REQUEST.to_owned(),
+                    detail: copy::REJECTED_REQUEST.to_owned(),
                 }
             }
             _ => failure(UNCONFIRMED_RESPONSE),

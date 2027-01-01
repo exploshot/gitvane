@@ -7,6 +7,7 @@ use shared_types::{
     LfsAllowance, PushWarning, StackSubmissionAction, StackSubmissionLayer,
     StackSubmissionObservedTip, StackSubmissionRemoteTip,
 };
+use text_sources::copy;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -25,8 +26,6 @@ use crate::{
 };
 
 const NON_CANONICAL_OID: &str = "submission OID must be a full lowercase nonzero object ID";
-const DUPLICATE_REMOTE_BRANCH: &str = "submission remote branch observation is duplicated";
-const REMOTE_REF_WITHOUT_TARGET: &str = "filesystem remote branch does not resolve to a commit";
 const LEASE_REFLOG_MESSAGE: &str = "push: expected-remote-tip lease";
 const REMOTE_BRANCH_GLOB: &str = "refs/heads/*";
 const OP_OPEN_FILESYSTEM_REMOTE: &str = "open_filesystem_remote";
@@ -60,7 +59,7 @@ pub fn observe_remote_branch_tips(
     let mut seen = BTreeSet::new();
     for branch in branch_names {
         if !seen.insert(branch) {
-            return Err(Error::Validation { reason: DUPLICATE_REMOTE_BRANCH.to_string() });
+            return Err(Error::Validation { reason: copy::DUPLICATE_REMOTE_BRANCH.to_string() });
         }
         branch_refs.push(format!("{LOCAL_BRANCH_REF_PREFIX}{}", validated_branch_name(branch)?));
     }
@@ -372,10 +371,9 @@ fn remote_branch_tips(remote_repo: &Repository) -> Result<Vec<Oid>, Error> {
 
 fn filesystem_ref_oid(remote_repo: &Repository, branch_ref: &str) -> Result<Option<Oid>, Error> {
     match remote_repo.find_reference(branch_ref) {
-        Ok(reference) => reference
-            .target()
-            .map(Some)
-            .ok_or_else(|| Error::Validation { reason: REMOTE_REF_WITHOUT_TARGET.to_string() }),
+        Ok(reference) => reference.target().map(Some).ok_or_else(|| Error::Validation {
+            reason: copy::REMOTE_REF_WITHOUT_TARGET.to_string(),
+        }),
         Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
         Err(err) => Err(git_err(OP_READ_REMOTE_REF, err)),
     }

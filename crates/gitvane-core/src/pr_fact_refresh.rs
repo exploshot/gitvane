@@ -9,12 +9,12 @@ use providers::transport::run_background_pass;
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
+use text_sources::copy;
 
 use crate::provider_adapter::{
     Adapter, conflict_retry_seconds, sync_pull_requests_for_adapter_with_progress,
 };
 
-const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
 pub const TARGET_LISTING_RETRY_SECONDS: u64 = 30;
 const INITIAL_SYNC_FAILURE_RETRY_SECONDS: u64 = 60;
 const MAX_SYNC_FAILURE_RETRY_SECONDS: u64 = 900;
@@ -360,7 +360,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
             schedule
                 .deadline
                 .checked_sub(now)
-                .ok_or_else(|| Error::Validation { reason: INVALID_RETRY_TIME.to_owned() })?
+                .ok_or_else(|| Error::Validation { reason: copy::INVALID_RETRY_TIME.to_owned() })?
         } else if matches!(
             refresh_result,
             FactRefreshResult::Completed { should_backoff: true, .. }
@@ -370,7 +370,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
             return Ok(Some(Duration::ZERO));
         };
         let seconds = u64::try_from(seconds)
-            .map_err(|_| Error::Validation { reason: INVALID_RETRY_TIME.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::INVALID_RETRY_TIME.to_owned() })?;
         Ok(Some(Duration::from_secs(seconds.min(MAX_POLL_INTERVAL_SECONDS))))
     }
 

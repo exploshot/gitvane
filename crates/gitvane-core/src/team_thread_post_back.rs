@@ -9,6 +9,7 @@ use shared_types::outbox::{
 };
 use shared_types::provider::ProviderIssueCommentRequest;
 use team_docs::{ThreadComment, ThreadRecord};
+use text_sources::copy;
 use workspace_runtime::pull_request_snapshot::read_pull_request_snapshot;
 use workspace_runtime::team_thread_mirror::{load_thread_document, persist_thread_document};
 
@@ -20,10 +21,6 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::pull_request_snapshots::snapshot_key;
 
 const IDEMPOTENCY_PREFIX: &str = "team-thread";
-const SNAPSHOT_NOT_PINNED: &str = "pull request is not pinned";
-const PULL_REQUEST_NOT_CACHED: &str = "pull request is not in the local cache";
-const LOGIN_MISSING: &str = "linked account has no login to author the thread";
-const NUMBER_UNREPRESENTABLE: &str = "pull request number is not representable";
 
 pub async fn post_back_local_thread(
     store: Arc<store::SqlStore>,
@@ -39,20 +36,21 @@ pub async fn post_back_local_thread(
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: store::PULL_REQUEST_SNAPSHOT_TABLE,
-            detail: SNAPSHOT_NOT_PINNED.to_owned(),
+            detail: copy::SNAPSHOT_NOT_PINNED.to_owned(),
         })?
         .manifest;
     let cached = linked.cached_repository(&store).await?;
     let pull_request = store
         .find_pull_request_by_provider_repository_and_number(
             cached.id.clone(),
-            i32::try_from(number)
-                .map_err(|_| Error::Validation { reason: NUMBER_UNREPRESENTABLE.to_owned() })?,
+            i32::try_from(number).map_err(|_| Error::Validation {
+                reason: copy::PULL_REQUEST_NUMBER_INVALID_GITVANE_CORE.to_owned(),
+            })?,
         )
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: store::PULL_REQUEST_TABLE,
-            detail: PULL_REQUEST_NOT_CACHED.to_owned(),
+            detail: copy::PULL_REQUEST_NOT_CACHED.to_owned(),
         })?;
     let pull_request_id = pull_request.id.as_str().to_owned();
     let repository = read_only_repository(
@@ -127,7 +125,7 @@ pub async fn open_local_thread(
         .account
         .login
         .clone()
-        .ok_or(Error::Validation { reason: LOGIN_MISSING.to_owned() })?;
+        .ok_or(Error::Validation { reason: copy::LOGIN_MISSING.to_owned() })?;
     let local_id = format!(
         "{:x}",
         Sha256::digest(format!("{path}\0{line}\0{body}\0{}", SystemClock.unix_seconds()?))

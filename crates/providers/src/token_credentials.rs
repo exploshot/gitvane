@@ -11,6 +11,7 @@ use engine_git::{
 };
 use shared_errors::{AccessRefusal, Error, HelperAnswer, Result};
 use shared_types::provider::{ProviderKind, ProviderProfile, ProviderTokenKind};
+use text_sources::copy;
 
 const TOKEN_USERNAME: &str = "oauth2";
 const GITHUB_TOKEN_USERNAME: &str = "x-access-token";
@@ -19,11 +20,8 @@ const MAX_TOKEN_FILE_BYTES: u64 = MAX_TOKEN_BYTES + b"\r\n".len() as u64;
 const UNREADABLE_TOKEN_FILE: &str = "token file cannot be opened or read";
 const INSECURE_TOKEN_FILE: &str =
     "token file must be a regular file owned by this user with mode 0600 or stricter";
-const INVALID_TOKEN: &str = "token is empty, oversized or contains whitespace or non-ASCII bytes";
-const INVALID_ENV_NAME: &str = "token environment variable name is invalid";
 const MAX_ENV_NAME_BYTES: usize = 128;
 const MAX_ACCOUNTS_PER_REMOTE: usize = 4;
-const ATTEMPT_STATE_UNAVAILABLE: &str = "provider credential attempt state is unavailable";
 
 pub struct RedactedToken(Vec<u8>);
 
@@ -57,12 +55,12 @@ impl EnvFileCredentialSource {
         let mut characters = name.bytes();
         let first = characters
             .next()
-            .ok_or_else(|| Error::Validation { reason: INVALID_ENV_NAME.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::INVALID_ENV_NAME.to_owned() })?;
         if name.len() > MAX_ENV_NAME_BYTES
             || !(first.is_ascii_alphabetic() || first == b'_')
             || !characters.all(|character| character.is_ascii_alphanumeric() || character == b'_')
         {
-            return Err(Error::Validation { reason: INVALID_ENV_NAME.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_ENV_NAME.to_owned() });
         }
         let value = std::env::var(name).map_err(|_| Error::MissingCredential {
             host: remote.host().to_owned(),
@@ -70,7 +68,7 @@ impl EnvFileCredentialSource {
         })?;
         let token = RedactedToken::new(value.into_bytes());
         if !valid_token(&token.0) {
-            return Err(Error::Validation { reason: INVALID_TOKEN.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_TOKEN.to_owned() });
         }
         Ok(Self { remote, intent, token })
     }
@@ -180,7 +178,7 @@ impl StoredProviderCredentialSource {
     fn attempts(&self) -> Result<MutexGuard<'_, Attempts>> {
         self.attempts
             .lock()
-            .map_err(|_| Error::Validation { reason: ATTEMPT_STATE_UNAVAILABLE.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::ATTEMPT_STATE_UNAVAILABLE.to_owned() })
     }
 
     fn next_account(
@@ -411,7 +409,7 @@ fn read_private_token(path: &Path) -> Result<RedactedToken> {
         token.0.truncate(token.0.len() - b"\n".len());
     }
     if !valid_token(&token.0) {
-        return Err(Error::CredentialFile { reason: INVALID_TOKEN });
+        return Err(Error::CredentialFile { reason: copy::INVALID_TOKEN });
     }
     Ok(token)
 }

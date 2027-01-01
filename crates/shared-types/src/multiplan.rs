@@ -2,6 +2,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::pull_request_ipc::{PrReviewDecision, PullRequestMergeability};
 use crate::repository_unavailable::RepositoryUnavailableReason;
@@ -9,7 +10,6 @@ use crate::repository_unavailable::RepositoryUnavailableReason;
 pub const MULTIPLAN_GOAL_MAX_CHARS: usize = 280;
 const FULL_PATH_SEPARATOR: char = '/';
 const GIT_DIRECTORY_NAME: &str = ".git";
-const INVALID_REPOSITORY_NAME: &str = "multiplan repository has no owner and name";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -71,7 +71,7 @@ pub struct MultiplanRepository {
 }
 
 fn invalid_repository() -> Error {
-    Error::Validation { reason: INVALID_REPOSITORY_NAME.to_owned() }
+    Error::Validation { reason: copy::INVALID_REPOSITORY_NAME_SHARED_TYPES.to_owned() }
 }
 
 fn checkout_path(git_directory: &str) -> &str {

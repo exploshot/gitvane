@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use text_sources::copy;
 
 const HOME_VARIABLE: &str = "HOME";
 const CATALOG_DIRECTORY: [&str; 2] = [".config", "gitvane"];
@@ -21,7 +22,6 @@ const CATALOG_NAME: &str = "worker-profiles.json";
 const CATALOG_LIMIT: u64 = 64 * 1024;
 const CATALOG_VERSION: u16 = 2;
 const CATALOG_OPERATION: &str = "worker_catalog";
-const MALFORMED: &str = "worker profile catalog is malformed";
 const SHELL_COMMAND: &str = "sh";
 const GIT_COMMAND: &str = "git";
 const NODE_COMMAND: &str = "node";
@@ -147,7 +147,7 @@ fn refused(source: shared_errors::Error) -> Error {
     owned_runtime::io(CATALOG_OPERATION, std::io::Error::other(source))
 }
 fn malformed() -> Error {
-    refused(shared_errors::Error::Validation { reason: MALFORMED.to_owned() })
+    refused(shared_errors::Error::Validation { reason: copy::MALFORMED.to_owned() })
 }
 fn catalog_directory(home: &Path) -> PathBuf {
     CATALOG_DIRECTORY.iter().fold(home.to_path_buf(), |path, part| path.join(part))

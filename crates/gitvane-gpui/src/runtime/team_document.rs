@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::copy;
 use engine_git::Converged;
 use gitvane_core::space_presence::{drive_presence, exchange_programme_presence};
 use gitvane_core::team_document_endpoint::{
@@ -29,7 +30,6 @@ use super::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const TEAM_DOCUMENT_SYNC_INTERVAL: Duration = Duration::from_secs(15);
 const TEAM_DOCUMENT_OPERATION: &str = "team_document";
-const SERVE_ENDED: &str = "team document endpoint stopped serving";
 const PRESENCE_REFRESH: Duration = Duration::from_secs(1);
 const PRESENCE_SETTLE: Duration = Duration::from_millis(33);
 const SERVE_RESTART_BACKOFF: Duration = Duration::from_secs(5);
@@ -217,7 +217,7 @@ impl TeamDocumentRuntime {
             && let Some(ended) = serving.task.take()
         {
             let failure = match ended.await {
-                Ok(Ok(())) => Error::Ipc { detail: SERVE_ENDED.to_owned() },
+                Ok(Ok(())) => Error::Ipc { detail: copy::SERVE_ENDED.to_owned() },
                 Ok(Err(error)) => error,
                 Err(error) => Error::Ipc { detail: error.to_string() },
             };

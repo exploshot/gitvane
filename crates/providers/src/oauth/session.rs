@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderOAuthGrant, ProviderOAuthGrantRecord};
+use text_sources::copy;
 use tokio::sync::Mutex;
 
 use super::config::{OAuthClientConfig, api_origin, web_origin};
@@ -21,8 +22,6 @@ use crate::transport::{
 pub const REFRESH_SKEW_SECONDS: i64 = 120;
 const REFRESH_TOPIC: &str = "oauth-refresh";
 const UNSUPPORTED_REFRESH: &str = "this provider grant cannot be refreshed without reconnecting";
-const INVALID_SESSION: &str =
-    "provider OAuth session does not match its cloud account, client or grant";
 const PERSISTENCE_PENDING: &str =
     "provider OAuth credential persistence is pending; retry to save the retained credential";
 const METADATA_PENDING: &str =
@@ -380,7 +379,7 @@ fn record(
     }
 }
 fn invalid_session() -> Error {
-    Error::Validation { reason: INVALID_SESSION.to_owned() }
+    Error::Validation { reason: copy::INVALID_SESSION_PROVIDERS.to_owned() }
 }
 pub fn reconnect_required(scope: &AccountScope) -> Error {
     Error::ProviderReconnectRequired { provider: scope.instance().kind().label().to_owned() }

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
 use shared_types::{CommitRange, GraphCursor, GraphPage, GraphSeedFilter, HistoryIndexStatus};
+use text_sources::copy;
 use tokio::sync::watch;
 
 use crate::reads::{ReadOperation, ReadResult};
@@ -18,7 +19,6 @@ const STARTUP_TARGET: &str = "gitvane::startup";
 const FIRST_RANGE_DECISION_EVENT: &str = "history_first_range_decision";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 const WINDOW_MISSES_COMMIT: &str = "history window does not contain the revealed commit";
-const WINDOW_LAYOUT_MISMATCH: &str = "history window layout does not match its commits";
 const INDEX_NOT_SETTLED: &str = "history index did not settle before the deadline";
 const CURSOR_POSITION_INVALID: &str = "history cursor position is not a row number";
 
@@ -300,7 +300,7 @@ pub fn first_window_preview(
 
 pub fn page_from_range(range: CommitRange) -> Result<GraphPage> {
     if range.layout.len() != range.nodes.len() {
-        return Err(Error::Validation { reason: WINDOW_LAYOUT_MISMATCH.to_owned() });
+        return Err(Error::Validation { reason: copy::WINDOW_LAYOUT_MISMATCH.to_owned() });
     }
     let end = range.start.saturating_add(range.nodes.len() as u64);
     let has_more = end < range.indexed_count || !range.is_complete;

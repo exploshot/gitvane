@@ -21,6 +21,7 @@ use shared_types::history_purge::{
     PURGE_REPORTED_PATH_LIMIT, PathMatcher, PruneEmpty, PurgeFinalized, PurgeManifest, PurgeReport,
     PurgeRequest, RefChange, RefScope, RemoteRef, SecretPattern,
 };
+use text_sources::copy;
 
 use crate::{
     git_environment::GitEnvironmentPolicy,
@@ -36,8 +37,6 @@ const OPERATION: &str = "history_purge";
 const BACKUP_PREFIX: &str = "refs/gitvane/purge";
 pub(crate) const PURGE_BACKUP_REF_PREFIX: &str = "refs/gitvane/purge/";
 const MANIFEST_DIR: &str = "gitvane/purges";
-const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
-const PREVIEW_WITH_EXPECTATION: &str = "a preview cannot require a prior plan";
 const REDACTION: &[u8] = b"***REMOVED***";
 const RANDOM_BYTES: usize = 16;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -222,7 +221,7 @@ fn purge_history_inner(
         return Err(refused("no selected refs"));
     }
     if request.expected_plan_fingerprint.is_some() && request.dry_run {
-        return Err(refused(PREVIEW_WITH_EXPECTATION));
+        return Err(refused(copy::PREVIEW_WITH_EXPECTATION));
     }
     let mut rewrite = Rewrite {
         repo: &repo,
@@ -2025,7 +2024,7 @@ fn preflight_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), 
     let workdir = repo.workdir().ok_or_else(|| refused("gitignore requires a worktree"))?;
     match fs::symlink_metadata(workdir.join(".gitignore")) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_owned() });
+            return Err(Error::Validation { reason: copy::GITIGNORE_SYMLINK.to_owned() });
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -2045,7 +2044,7 @@ fn append_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), Err
     let ignore_path = workdir.join(".gitignore");
     match fs::symlink_metadata(&ignore_path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_owned() });
+            return Err(Error::Validation { reason: copy::GITIGNORE_SYMLINK.to_owned() });
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -2058,7 +2057,7 @@ fn append_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), Err
     let mut file = options.open(&ignore_path).map_err(|error| {
         #[cfg(unix)]
         if error.raw_os_error() == Some(libc::ELOOP) {
-            return Error::Validation { reason: GITIGNORE_SYMLINK.to_owned() };
+            return Error::Validation { reason: copy::GITIGNORE_SYMLINK.to_owned() };
         }
         refused(error.to_string())
     })?;

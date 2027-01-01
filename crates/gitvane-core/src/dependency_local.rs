@@ -39,6 +39,7 @@ use shared_types::{
     ResolutionState, ResolvedVersion, WorkingFileRead, WorkingFileUnavailable,
 };
 use store::engine::{Engine, Snapshot};
+use text_sources::copy;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
     UNREADABLE_DEPENDENCY_DOCUMENT, fetch_dependency_inventory, fetch_dependency_tree,
@@ -50,12 +51,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use crate::dependency_policy::MILLIS_PER_DAY;
 use crate::dependency_requests::{begin_request, requests};
 
-const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
-const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
 const REGULAR_FILE_MODE: &str = "100";
-const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
-const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
-const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest or --resolved";
 const MAX_EXPLAINED_VERSIONS: usize = 32;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 pub const ONLINE_BATCH_ROWS: usize = 50;
@@ -102,8 +98,6 @@ const LOCAL_OPERATION: &str = "dependency_local";
 const PERIOD_OPERATION: &str = "dependency_period";
 const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
 const MATCH_WORKER: &str = "dependency matching worker failed";
-const INVALID_VISIBLE_SELECTION: &str =
-    "online scan requires distinct dependencies visible in the diff";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyFileSummary {
@@ -330,7 +324,7 @@ pub fn locked_identities(
     }
     let versions: BTreeSet<_> = identities.iter().map(|identity| &identity.version).collect();
     if versions.len() > MAX_EXPLAINED_VERSIONS {
-        return Err(invalid(DEPENDENCY_AMBIGUOUS));
+        return Err(invalid(copy::DEPENDENCY_AMBIGUOUS));
     }
     Ok(identities)
 }
@@ -350,15 +344,15 @@ pub fn resolve_identity(
     }
     let identity = matches.pop().ok_or_else(|| not_found(incomplete))?;
     if matches.iter().any(|other| *other != identity) {
-        return Err(invalid(DEPENDENCY_AMBIGUOUS));
+        return Err(invalid(copy::DEPENDENCY_AMBIGUOUS));
     }
     Ok(identity)
 }
 
 fn not_found(incomplete: Option<DependencyReadLimit>) -> Error {
     match incomplete {
-        Some(_) => revision::invalid(INCOMPLETE_TREE),
-        None => invalid(DEPENDENCY_NOT_FOUND),
+        Some(_) => revision::invalid(copy::INCOMPLETE_TREE),
+        None => invalid(copy::DEPENDENCY_NOT_FOUND),
     }
 }
 
@@ -535,7 +529,7 @@ fn working_documents(
             let source = RevisionBlobSource::open(root)?;
             let (listing, cut) = list_documents(&source.revision(&oid)?, ecosystems)?;
             if cut == Some(DependencyReadLimit::TreeListing) {
-                return Err(revision::invalid(INCOMPLETE_TREE));
+                return Err(revision::invalid(copy::INCOMPLETE_TREE));
             }
             incomplete = cut;
             wanted.extend(listing.paths);
@@ -558,7 +552,7 @@ fn working_documents(
                 documents.insert(path, UNREADABLE_DEPENDENCY_DOCUMENT.to_vec());
             }
             WorkingFileRead::Unavailable { reason: WorkingFileUnavailable::TooLarge, .. } => {
-                return Err(revision::invalid(DOCUMENT_LIMIT));
+                return Err(revision::invalid(copy::DOCUMENT_LIMIT));
             }
             WorkingFileRead::Unavailable { path, reason } => {
                 return Err(Error::WorkingFile {
@@ -679,8 +673,8 @@ pub struct RoutedRead {
 
 pub fn require_complete(incomplete: Option<DependencyReadLimit>) -> Result<()> {
     match incomplete {
-        Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
-        Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
+        Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(copy::INCOMPLETE_TREE)),
+        Some(DependencyReadLimit::Documents) => Err(revision::invalid(copy::DOCUMENT_LIMIT)),
         Some(
             DependencyReadLimit::SbomListing
             | DependencyReadLimit::IncludedFiles
@@ -704,7 +698,7 @@ pub fn require_listed(incomplete: Option<DependencyReadLimit>, wanted: Ecosystem
         | None => false,
     };
     if cut {
-        return Err(revision::invalid(INCOMPLETE_TREE));
+        return Err(revision::invalid(copy::INCOMPLETE_TREE));
     }
     Ok(())
 }
@@ -1487,13 +1481,13 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     if scope.base_revision.is_none() {
-        return Err(invalid(BASE_REQUIRED));
+        return Err(invalid(copy::BASE_REQUIRED));
     }
     let mut routed = routed_read(read, repository, scope, directory, settings).await?;
     require_readable(&routed.notices)?;
     withhold_unread(&mut routed.base, |row| &row.identity, &routed.head, &routed.notices);
     let Some(mut base_inventory) = routed.base_inventory else {
-        return Err(invalid(BASE_REQUIRED));
+        return Err(invalid(copy::BASE_REQUIRED));
     };
     let nodes = &mut base_inventory.nodes;
     withhold_unread(nodes, |node| &node.identity, &routed.head, &routed.notices);
@@ -1571,17 +1565,17 @@ pub fn visible_online_rows(
     visible: &[DependencyInsightSelector],
 ) -> Result<Vec<usize>> {
     if visible.len() > MAX_ONLINE_SCAN_ROWS {
-        return Err(invalid(INVALID_VISIBLE_SELECTION));
+        return Err(invalid(copy::INVALID_VISIBLE_SELECTION));
     }
     let mut selected = Vec::with_capacity(visible.len());
     for selector in visible {
         selector.validated()?;
         let mut matches = insights.iter().enumerate().filter(|(_, row)| selector.matches(row));
         let Some((index, _)) = matches.next() else {
-            return Err(invalid(INVALID_VISIBLE_SELECTION));
+            return Err(invalid(copy::INVALID_VISIBLE_SELECTION));
         };
         if matches.next().is_some() || selected.contains(&index) {
-            return Err(invalid(INVALID_VISIBLE_SELECTION));
+            return Err(invalid(copy::INVALID_VISIBLE_SELECTION));
         }
         selected.push(index);
     }

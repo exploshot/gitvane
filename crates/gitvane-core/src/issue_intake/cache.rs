@@ -13,23 +13,18 @@ use shared_types::{
     TrackerSource,
 };
 use store::issue_cache::{self, CacheKey, IssuePage, MarkScope};
+use text_sources::copy;
 
 use super::{
     AdmittedFailure, IssueCursor, IssueIntake, IssueListing, IssueScope, IssueSource,
-    PROVIDER_ISSUE_PREFIX, STORAGE_TASK_FAILED, SourceFailure, SourceFailureReason,
-    list_connections_impl, sources, work_reference,
+    PROVIDER_ISSUE_PREFIX, SourceFailure, SourceFailureReason, list_connections_impl, sources,
+    work_reference,
 };
 use crate::issue_trackers::{bound_connections, issue_prefix, preview_admission_holds};
 use crate::provider_commands::{list_provider_issues_impl, post_provider_issue_comment_impl};
 use crate::provider_environment::ProviderEnvironment;
 use crate::repository_pull_requests::cached_repository;
 use crate::stored_reads::{self, StoredItem, now_millis};
-
-const ACCOUNT_CHANGED: &str = "Issue account changed during refresh";
-const INVALID_PAGE: &str = "Invalid cached issue page";
-const INVALID_TARGET: &str = "Issue account is no longer linked to this repository";
-
-const CLOCK_UNAVAILABLE: &str = "System clock is unavailable";
 
 #[derive(Serialize, Deserialize)]
 struct StoredIssueOutcome {
@@ -41,7 +36,7 @@ impl IssuePage for StoredIssueOutcome {
     fn next(&self, key: &CacheKey) -> Result<Option<String>> {
         match key {
             CacheKey::Tracker { .. } => Ok(None),
-            CacheKey::Forge { .. } => Err(invalid(INVALID_PAGE)),
+            CacheKey::Forge { .. } => Err(invalid(copy::INVALID_PAGE)),
         }
     }
 }
@@ -78,7 +73,7 @@ pub async fn refresh_provider_issue_page(
     let result =
         list_provider_issues_impl(service.as_ref(), repository.clone(), cursor, state).await;
     if service.connected_account_id(&connection).await.as_deref() != Some(account.as_str()) {
-        return Err(invalid(ACCOUNT_CHANGED));
+        return Err(invalid(copy::ACCOUNT_CHANGED));
     }
     let page = result?;
     let kept = async {
@@ -187,7 +182,7 @@ pub async fn cached_provider_issue_page(
             break;
         }
         if pages.contains(&cursor) {
-            return Err(invalid(INVALID_PAGE));
+            return Err(invalid(copy::INVALID_PAGE));
         }
     }
     let records = items.iter().map(providers::issue_sources::provider).collect();
@@ -233,9 +228,9 @@ impl IssueIntake {
                 )
                 .await?;
                 let Some(Some(next)) = next else { break };
-                let next = next.parse::<u32>().map_err(|_| invalid(INVALID_PAGE))?;
+                let next = next.parse::<u32>().map_err(|_| invalid(copy::INVALID_PAGE))?;
                 if next <= position || next > providers::issue_tracker::ISSUE_MAX_OFFSET {
-                    return Err(invalid(INVALID_PAGE));
+                    return Err(invalid(copy::INVALID_PAGE));
                 }
                 position = next;
             }
@@ -253,7 +248,7 @@ impl IssueIntake {
         let ids = bound_connections(&configured, prefix)?;
         let connections = list_connections_impl(&self.service).await?;
         let ttl = i64::try_from(providers::issue_tracker::PREVIEW_CACHE_TTL.as_millis())
-            .map_err(|_| invalid(CLOCK_UNAVAILABLE))?;
+            .map_err(|_| invalid(copy::CLOCK_UNAVAILABLE))?;
         let mut outcomes = Vec::with_capacity(ids.len());
         for id in ids {
             let Some(connection) = connections.iter().find(|known| known.connection_id == id)
@@ -385,7 +380,7 @@ impl IssueIntake {
             .find(|(id, scope)| {
                 *id == connection_id && matches!(scope, MarkScope::Forge { .. }) == forge
             })
-            .ok_or_else(|| invalid(INVALID_TARGET))?;
+            .ok_or_else(|| invalid(copy::INVALID_TARGET))?;
         issue_cache::mark(&self.store, &scope, key, observed_update).await
     }
 
@@ -397,8 +392,8 @@ impl IssueIntake {
         let id = connection.connection_id.clone();
         tokio::task::spawn_blocking(move || store::tracker_preview_version(&store, &id))
             .await
-            .map_err(|_| invalid(STORAGE_TASK_FAILED))??
-            .ok_or_else(|| invalid(ACCOUNT_CHANGED))
+            .map_err(|_| invalid(copy::STORAGE_TASK_FAILED))??
+            .ok_or_else(|| invalid(copy::ACCOUNT_CHANGED))
     }
 
     pub(super) async fn read_listing(
@@ -469,7 +464,7 @@ impl IssueIntake {
                         _ => break Ok(page),
                     };
                     if next <= position || next > providers::issue_tracker::ISSUE_MAX_OFFSET {
-                        return Err(invalid(INVALID_PAGE));
+                        return Err(invalid(copy::INVALID_PAGE));
                     }
                     pages.push((position, page));
                     position = next;
@@ -568,7 +563,7 @@ impl IssueListing {
         let mut found = false;
         while let Some(page) = issue_cache::load::<TrackerIssueListOutcome>(store, &key).await? {
             let TrackerIssueListOutcome::Fresh { issues, next_offset, .. } = page else {
-                return Err(invalid(INVALID_PAGE));
+                return Err(invalid(copy::INVALID_PAGE));
             };
             found = true;
             self.stale = true;
@@ -578,10 +573,10 @@ impl IssueListing {
                 break;
             };
             let CacheKey::Tracker { offset, .. } = &mut key else {
-                return Err(invalid(INVALID_PAGE));
+                return Err(invalid(copy::INVALID_PAGE));
             };
             if next <= *offset || next > providers::issue_tracker::ISSUE_MAX_OFFSET {
-                return Err(invalid(INVALID_PAGE));
+                return Err(invalid(copy::INVALID_PAGE));
             }
             self.cursor.insert(source.clone(), next);
             *offset = next;

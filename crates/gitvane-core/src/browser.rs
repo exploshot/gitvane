@@ -2,16 +2,16 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 const STARTUP_WINDOW: Duration = Duration::from_millis(500);
 const STARTUP_POLL: Duration = Duration::from_millis(10);
-const OPEN_FAILED: &str = "the system browser could not be opened";
 
 pub fn open(url: &str) -> Result<()> {
     let parsed =
         url::Url::parse(url).map_err(|error| Error::Validation { reason: error.to_string() })?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(Error::Validation { reason: OPEN_FAILED.to_owned() });
+        return Err(Error::Validation { reason: copy::OPEN_FAILED_CORE.to_owned() });
     }
     launch(open::commands(url))
 }
@@ -22,7 +22,8 @@ enum LaunchFailure {
 }
 
 pub fn launch(commands: impl IntoIterator<Item = Command>) -> Result<()> {
-    let mut failure = LaunchFailure::Spawn(Error::Ipc { detail: OPEN_FAILED.to_owned() });
+    let mut failure =
+        LaunchFailure::Spawn(Error::Ipc { detail: copy::OPEN_FAILED_CORE.to_owned() });
     for mut command in commands {
         match launch_command(&mut command) {
             Ok(()) => return Ok(()),
@@ -40,8 +41,11 @@ pub fn launch(commands: impl IntoIterator<Item = Command>) -> Result<()> {
 }
 
 fn launch_command(command: &mut Command) -> std::result::Result<(), LaunchFailure> {
-    let failed =
-        |error| LaunchFailure::Spawn(Error::Ipc { detail: format!("{OPEN_FAILED}: {error}") });
+    let failed = |error| {
+        LaunchFailure::Spawn(Error::Ipc {
+            detail: format!("{OPEN_FAILED}: {error}", OPEN_FAILED = copy::OPEN_FAILED_CORE),
+        })
+    };
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -62,7 +66,10 @@ fn launch_command(command: &mut Command) -> std::result::Result<(), LaunchFailur
             Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(status)) => {
                 return Err(LaunchFailure::Exit(Error::Ipc {
-                    detail: format!("{OPEN_FAILED}: {status}"),
+                    detail: format!(
+                        "{OPEN_FAILED}: {status}",
+                        OPEN_FAILED = copy::OPEN_FAILED_CORE
+                    ),
                 }));
             }
             Err(error) => break Err(failed(error)),

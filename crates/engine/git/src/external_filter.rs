@@ -21,6 +21,7 @@ use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::{Error, LfsDownloadRefusal};
 use shared_types::LfsBlobStatus;
+use text_sources::copy;
 
 use crate::capped_output::read_capped_output;
 use crate::checkout_filters::spawn_filter;
@@ -87,8 +88,6 @@ const NOT_CONFIGURED: &str = "no command is configured";
 const NO_PIPES: &str = "the filter has no pipes";
 const NOT_CAPABLE: &str = "the filter process does not offer this";
 const PROTOCOL: &str = "the filter process broke the protocol";
-const TOO_LARGE: &str = "the filter output exceeds its bound";
-const CANCELLED: &str = "the filter was cancelled";
 const WRONG_ENCODING: &str = "the working-tree-encoding is unknown or does not fit the content";
 const TIMED_OUT: &str = "the filter made no progress in time";
 const HELPER_FAILED: &str = "a filter helper thread failed";
@@ -112,7 +111,7 @@ impl Failure {
     fn reason(&self) -> &str {
         match self {
             Self::TimedOut => TIMED_OUT,
-            Self::Cancelled => CANCELLED,
+            Self::Cancelled => copy::CANCELLED_3,
             Self::Filter(reason) => reason,
         }
     }
@@ -203,7 +202,7 @@ pub(crate) fn cancellation() -> Result<(), Error> {
 }
 
 fn cancelled() -> Error {
-    Error::Git { operation: OPERATION, detail: CANCELLED.to_owned() }
+    Error::Git { operation: OPERATION, detail: copy::CANCELLED_3.to_owned() }
 }
 
 pub(crate) fn cancelled_by(flag: &AtomicBool) -> impl Fn() -> Result<(), Error> {
@@ -601,7 +600,7 @@ impl Filters<'_> {
         input: &[u8],
     ) -> Result<Option<Vec<u8>>, git2::Error> {
         if self.limits.is_cancelled() {
-            return Err(git2::Error::from_str(CANCELLED));
+            return Err(git2::Error::from_str(copy::CANCELLED_3));
         }
         let encoding =
             encoding.filter(|label| !label.is_empty() && !is_default(label) && !input.is_empty());
@@ -1005,7 +1004,7 @@ impl Filters<'_> {
         let diagnostics = diagnostics?;
         match written.map_err(|_| HELPER_FAILED)? {
             Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error.into()),
-            _ if exceeded => Err(TOO_LARGE.into()),
+            _ if exceeded => Err(copy::TOO_LARGE.into()),
             _ if status.success() => Ok(content),
             _ => Err(format!("{status}: {diagnostics}").into()),
         }
@@ -1127,7 +1126,7 @@ impl Filter {
             while let Some(packet) = self.read_packet()? {
                 content.extend(packet);
                 if content.len() > MAX_FILTERED_BYTES {
-                    return Err(io::Error::other(TOO_LARGE));
+                    return Err(io::Error::other(copy::TOO_LARGE));
                 }
             }
             self.read_status(&mut status)?;

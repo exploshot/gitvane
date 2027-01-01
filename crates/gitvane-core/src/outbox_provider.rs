@@ -6,6 +6,7 @@ use shared_types::provider::{
     ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderReviewSubmit,
 };
 use shared_types::review_draft_ipc::{ReviewDraftReconciliationStatus, SubmitReviewDraftRequest};
+use text_sources::copy;
 
 use crate::outbox_replay::{
     AnchorFate, DeliveryPresence, OutboxProvider, SendOutcome, replay_outbox,
@@ -24,8 +25,6 @@ use crate::review_drafts::{ReviewProviderFuture, reconcile_review_draft_submissi
 const MARKER_OPEN: &str = "<!-- gitvane-outbox:";
 const MARKER_CLOSE: &str = " -->";
 const MARKER_SCAN_PAGES: usize = 20;
-const DRAFT_SUBMISSION_EXPLICIT: &str =
-    "a review draft is submitted by its author, never by replay";
 static REPLAY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 enum Scan {
@@ -136,7 +135,7 @@ impl ServiceOutboxProvider<'_> {
                 })
             }
             OutboxOperation::ReviewDraft { .. } => {
-                Err(Error::Validation { reason: DRAFT_SUBMISSION_EXPLICIT.to_owned() })
+                Err(Error::Validation { reason: copy::DRAFT_SUBMISSION_EXPLICIT.to_owned() })
             }
         }
     }
@@ -311,7 +310,7 @@ pub async fn replay_repository_outbox(
     let mut first_failure = None;
     for (pull_request_id, stored_number) in store.list_pull_request_identities(record.id).await? {
         let number = u64::try_from(stored_number).map_err(|_| Error::Validation {
-            reason: PULL_REQUEST_NUMBER_UNREPRESENTABLE.to_owned(),
+            reason: copy::PULL_REQUEST_NUMBER_UNREPRESENTABLE.to_owned(),
         })?;
         match replay_pull_request(environment, &repository, pull_request_id.as_str(), number).await
         {
@@ -326,9 +325,6 @@ pub async fn replay_repository_outbox(
         None => Ok(report),
     }
 }
-
-const PULL_REQUEST_NUMBER_UNREPRESENTABLE: &str =
-    "stored pull request number is not representable as an unsigned number";
 
 pub async fn queue_review_submission(
     environment: &ProviderEnvironment,

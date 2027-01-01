@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
+use text_sources::copy;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use workspace_runtime::agent_runs::RunServices;
@@ -28,7 +29,6 @@ const HOST_LOCK_WAIT: Duration = Duration::from_secs(10);
 const HOST_LOCK_POLL: Duration = Duration::from_millis(5);
 const HOST_REQUIRED: &str = "persistent conflict agent run host";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
-const HOST_READ_REFUSED: &str = "the GitVane app does not answer this read";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -369,7 +369,7 @@ async fn read(
             | ReadOperation::CodeSearch { .. }
             | ReadOperation::CodeIndexBuild {}
     ) {
-        return Err(Error::Validation { reason: HOST_READ_REFUSED.to_owned() });
+        return Err(Error::Validation { reason: copy::HOST_READ_REFUSED.to_owned() });
     }
     operation.validate_indexed_history()?;
     execute_read(

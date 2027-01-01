@@ -3,9 +3,7 @@ use std::collections::BTreeMap;
 use providers::contract::dto::ChangeRequest;
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::{Stack, StackProviderBinding};
-
-const INCONSISTENT_SOURCE: &str = "provider fork flag disagrees with repository identities";
-const DUPLICATE_OBSERVATION: &str = "provider change request was observed more than once";
+use text_sources::copy;
 
 enum ObservedSource {
     Available(Option<String>),
@@ -35,7 +33,7 @@ fn observed_source(
     };
     let is_fork = source != target;
     if request.from_fork != is_fork {
-        return Err(Error::Validation { reason: INCONSISTENT_SOURCE.to_string() });
+        return Err(Error::Validation { reason: copy::INCONSISTENT_SOURCE.to_string() });
     }
     let origin = is_fork.then(|| source.as_str().to_string());
     if binding
@@ -55,7 +53,7 @@ pub fn enrich_observed_sources(
     let mut requests = BTreeMap::new();
     for (branch, request) in observations {
         if requests.insert(branch.as_str(), request).is_some() {
-            return Err(Error::Validation { reason: DUPLICATE_OBSERVATION.to_string() });
+            return Err(Error::Validation { reason: copy::DUPLICATE_OBSERVATION.to_string() });
         }
     }
     let mut enriched = stack.clone();

@@ -1495,8 +1495,7 @@ pub async fn bind_review_tab_repository(
                 })?)?;
             if repository_identity != common {
                 return Err(Error::Validation {
-                    reason: gitvane_core::repository_provider_links::REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED
-                        .to_owned(),
+                    reason: copy::REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_owned(),
                 });
             }
             let discovery = gitvane_core::repository_provider_links::repository_link_discovery(
@@ -1633,8 +1632,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                         })?)?;
                     if identity.to_str() != Some(repository.canonical_git_dir.as_str()) {
                         return Err(Error::Validation {
-                            reason: gitvane_core::repository_provider_links::REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED
-                                .to_owned(),
+                            reason: copy::REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_owned(),
                         });
                     }
                     let outcome = gitvane_core::stack_journal::block_on(

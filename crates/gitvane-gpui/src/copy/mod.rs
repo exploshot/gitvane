@@ -77,6 +77,7 @@ mod worktrees_modal;
 
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/texts.rs"));
+    pub use crate::english::*;
 }
 
 use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossSide};

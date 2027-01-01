@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use git2::Config;
 use shared_errors::Error;
+use text_sources::copy;
 use url::Url;
 
 use crate::credential_config::{Specificity, specificity};
@@ -28,7 +29,6 @@ const CERTIFICATE_DIRECTORY_VARIABLE: &str = "GIT_SSL_CAPATH";
 const CLIENT_CERTIFICATE_VARIABLE: &str = "GIT_SSL_CERT";
 const CLIENT_KEY_VARIABLE: &str = "GIT_SSL_KEY";
 const NO_VERIFY_VARIABLE: &str = "GIT_SSL_NO_VERIFY";
-const NOT_UTF8: &str = "a configured http path is not valid UTF-8";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct ConnectionSettings {
@@ -97,7 +97,7 @@ impl HttpConfig {
             } else if PATH_KEYS.contains(&key) {
                 let path = config.get_path(full).map_err(failed)?;
                 let path = path.into_os_string().into_string();
-                Some(path.map_err(|_| Error::Validation { reason: NOT_UTF8.to_owned() })?)
+                Some(path.map_err(|_| Error::Validation { reason: copy::NOT_UTF8.to_owned() })?)
             } else {
                 Some(entry.value().map_err(failed)?.to_owned())
             };

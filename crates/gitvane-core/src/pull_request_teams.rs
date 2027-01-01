@@ -4,11 +4,11 @@ use std::pin::Pin;
 use shared_errors::Result;
 use shared_types::{PrTeamMembershipStatus, ViewerTeams, ViewerTeamsOutcome};
 use store::{ProviderAccountTeamRefresh, RecordId, SqlStore, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP};
+use text_sources::copy;
 
 use crate::provider_environment::ProviderEnvironment;
 
 pub const VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS: i64 = 900;
-const NEWER_TEAM_REFRESH_MISSING: &str = "team refresh disappeared after a newer refresh won";
 
 pub trait TeamMembershipSource: Send + Sync {
     fn viewer_teams(&self)
@@ -48,7 +48,7 @@ pub async fn refresh_viewer_teams<T: TeamMembershipSource>(
                     .find_provider_account_team_refresh(account.clone())
                     .await?
                     .ok_or_else(|| shared_errors::Error::Validation {
-                        reason: NEWER_TEAM_REFRESH_MISSING.to_string(),
+                        reason: copy::NEWER_TEAM_REFRESH_MISSING.to_string(),
                     })?;
                 Ok(PrTeamMembershipStatus::Current {
                     teams: refresh.teams,

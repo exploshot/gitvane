@@ -2,6 +2,7 @@ use std::fmt;
 
 use reqwest::Url;
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 pub const HTTPS_SCHEME: &str = "https";
 pub const MAX_ORIGIN_BYTES: usize = 512;
@@ -11,13 +12,6 @@ pub const MAX_BASE_PATH_SEGMENTS: usize = 8;
 const PATH_SEPARATOR: char = '/';
 const PARENT_SEGMENT: &str = "..";
 const CURRENT_SEGMENT: &str = ".";
-const INSECURE_ORIGIN: &str = "provider origin must use https";
-const MALFORMED_ORIGIN: &str = "provider origin is malformed";
-const EMBEDDED_CREDENTIAL: &str = "provider origin must not embed credentials";
-const UNSUPPORTED_ORIGIN_COMPONENT: &str =
-    "provider origin must not carry a query string or fragment";
-const UNSUPPORTED_BASE_PATH: &str = "provider origin base path is not supported";
-const CROSS_ORIGIN: &str = "url does not belong to the configured provider origin";
 const INVALID_GITLAB_API_ORIGIN: &str = "GitLab API origin must end in /api/v4";
 pub const GITLAB_REST_SUFFIX: &str = "/api/v4";
 const GITLAB_GRAPHQL_SUFFIX: &str = "/api/graphql";
@@ -52,20 +46,21 @@ fn refused(reason: &str) -> Error {
 impl InstanceOrigin {
     pub fn parse(raw: &str) -> Result<Self> {
         if raw.is_empty() || raw.len() > MAX_ORIGIN_BYTES || raw.chars().any(char::is_control) {
-            return Err(refused(MALFORMED_ORIGIN));
+            return Err(refused(copy::MALFORMED_ORIGIN));
         }
-        let url = Url::parse(raw).map_err(|_| refused(MALFORMED_ORIGIN))?;
+        let url = Url::parse(raw).map_err(|_| refused(copy::MALFORMED_ORIGIN))?;
         if url.scheme() != HTTPS_SCHEME {
-            return Err(refused(INSECURE_ORIGIN));
+            return Err(refused(copy::INSECURE_ORIGIN));
         }
         if !url.username().is_empty() || url.password().is_some() {
-            return Err(refused(EMBEDDED_CREDENTIAL));
+            return Err(refused(copy::EMBEDDED_CREDENTIAL));
         }
         if url.query().is_some() || url.fragment().is_some() {
-            return Err(refused(UNSUPPORTED_ORIGIN_COMPONENT));
+            return Err(refused(copy::UNSUPPORTED_ORIGIN_COMPONENT));
         }
-        let host = url.host_str().ok_or_else(|| refused(MALFORMED_ORIGIN))?.to_ascii_lowercase();
-        let port = url.port_or_known_default().ok_or_else(|| refused(MALFORMED_ORIGIN))?;
+        let host =
+            url.host_str().ok_or_else(|| refused(copy::MALFORMED_ORIGIN))?.to_ascii_lowercase();
+        let port = url.port_or_known_default().ok_or_else(|| refused(copy::MALFORMED_ORIGIN))?;
         Ok(Self { host, port, base_path: normalized_base_path(url.path())? })
     }
 
@@ -112,15 +107,15 @@ impl InstanceOrigin {
         invalid_origin: &str,
     ) -> Result<Url> {
         let prefix = self.rest_prefix(rest_suffix, invalid_origin)?;
-        let mut url = Url::parse(&self.canonical()).map_err(|_| refused(MALFORMED_ORIGIN))?;
+        let mut url = Url::parse(&self.canonical()).map_err(|_| refused(copy::MALFORMED_ORIGIN))?;
         url.set_path(&format!("{prefix}{graphql_suffix}"));
         Ok(url)
     }
 
     pub fn resolve(&self, segments: &[&str], query: &[(&str, String)]) -> Result<Url> {
-        let mut url = Url::parse(&self.canonical()).map_err(|_| refused(MALFORMED_ORIGIN))?;
+        let mut url = Url::parse(&self.canonical()).map_err(|_| refused(copy::MALFORMED_ORIGIN))?;
         {
-            let mut path = url.path_segments_mut().map_err(|_| refused(MALFORMED_ORIGIN))?;
+            let mut path = url.path_segments_mut().map_err(|_| refused(copy::MALFORMED_ORIGIN))?;
             path.pop_if_empty();
             for segment in segments {
                 if segment.is_empty()
@@ -128,7 +123,7 @@ impl InstanceOrigin {
                     || segment.contains('\\')
                     || segment.chars().any(char::is_control)
                 {
-                    return Err(refused(MALFORMED_ORIGIN));
+                    return Err(refused(copy::MALFORMED_ORIGIN));
                 }
                 path.push(segment);
             }
@@ -143,7 +138,7 @@ impl InstanceOrigin {
     }
 
     pub fn accept(&self, url: &Url) -> Result<Url> {
-        if self.contains(url) { Ok(url.clone()) } else { Err(refused(CROSS_ORIGIN)) }
+        if self.contains(url) { Ok(url.clone()) } else { Err(refused(copy::CROSS_ORIGIN)) }
     }
 
     pub fn contains(&self, url: &Url) -> bool {
@@ -181,7 +176,7 @@ fn normalized_base_path(path: &str) -> Result<String> {
                 && !segment.contains('%')
         });
     if !supported {
-        return Err(refused(UNSUPPORTED_BASE_PATH));
+        return Err(refused(copy::UNSUPPORTED_BASE_PATH));
     }
     Ok(format!("{PATH_SEPARATOR}{}", segments.join("/")))
 }

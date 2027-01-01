@@ -41,8 +41,6 @@ const AUTO_FETCH_ABOUT: &str = "Show or change whether a remote is fetched autom
 const AUTO_FETCH_COMMAND: &str = "remote.auto-fetch";
 const DIGEST_VALUE: &str = "DIGEST";
 const ANSWER_GROUP: &str = "answer";
-const ALLOW_MISMATCH: &str =
-    "what this remote would run is not what that digest was shown for; look at it again";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RemoteCommand {
@@ -171,7 +169,7 @@ fn auto_fetch(
     if let Some(digest) = &allow
         && question.as_ref().is_none_or(|question| question.digest != *digest)
     {
-        return Err(Error::Validation { reason: ALLOW_MISMATCH.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::ALLOW_MISMATCH.to_owned() }.into());
     }
     if by_hand || ask || allow.is_some() {
         let choice = match allow {

@@ -10,13 +10,12 @@ use store::{
     LocalDirectoryPath, PullRequestRecord, PullRequestState, PullRequestSyncScope,
     PullRequestSyncStatus, SqlStore, StoreHandle,
 };
+use text_sources::copy;
 
 const MEDIUM_PR_LINES: i64 = 200;
 const LARGE_PR_LINES: i64 = 500;
 const PERCENT: u64 = 100;
 const MAX_INSIGHT_PAGES: usize = 100;
-const INVALID_FLOW_FACTS: &str = "stored pull request flow facts are inconsistent";
-const INVALID_REPOSITORY_PATH: &str = "pull request insight repository path is not UTF-8";
 
 fn unavailable(reason: PrInsightsUnavailableReason) -> RepositoryPrInsightsState {
     RepositoryPrInsightsState::Unavailable { reason }
@@ -90,7 +89,7 @@ pub fn compute(
             || record.facts.closed_at.is_some_and(|closed| closed > record.fetched_at)
             || record.facts.first_review_at.is_some_and(|reviewed| reviewed > record.fetched_at)
         {
-            return Err(Error::Validation { reason: INVALID_FLOW_FACTS.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_FLOW_FACTS.to_owned() });
         }
         record.validated()?;
         as_of = as_of.max(record.fetched_at);
@@ -102,17 +101,15 @@ pub fn compute(
         }
         if let Some(created) = record.facts.created_at {
             if let Some(reviewed) = record.facts.first_review_at {
-                first_reviews
-                    .push(u64::try_from(reviewed - created).map_err(|_| Error::Validation {
-                        reason: INVALID_FLOW_FACTS.to_owned(),
-                    })?);
+                first_reviews.push(u64::try_from(reviewed - created).map_err(|_| {
+                    Error::Validation { reason: copy::INVALID_FLOW_FACTS.to_owned() }
+                })?);
             }
             let end = if is_open { Some(record.fetched_at) } else { record.facts.closed_at };
             if let Some(end) = end.filter(|end| *end >= created) {
-                open_times
-                    .push(u64::try_from(end - created).map_err(|_| Error::Validation {
-                        reason: INVALID_FLOW_FACTS.to_owned(),
-                    })?);
+                open_times.push(u64::try_from(end - created).map_err(|_| Error::Validation {
+                    reason: copy::INVALID_FLOW_FACTS.to_owned(),
+                })?);
             }
         }
         if let Some(band) = size_band(record) {
@@ -127,12 +124,13 @@ pub fn compute(
                 if rounds > 0 {
                     bucket.reviewed_pull_requests += 1;
                 }
-                let rounds = u64::try_from(rounds)
-                    .map_err(|_| Error::Validation { reason: INVALID_FLOW_FACTS.to_owned() })?;
-                bucket.review_rounds = bucket
-                    .review_rounds
-                    .checked_add(rounds)
-                    .ok_or_else(|| Error::Validation { reason: INVALID_FLOW_FACTS.to_owned() })?;
+                let rounds = u64::try_from(rounds).map_err(|_| Error::Validation {
+                    reason: copy::INVALID_FLOW_FACTS.to_owned(),
+                })?;
+                bucket.review_rounds =
+                    bucket.review_rounds.checked_add(rounds).ok_or_else(|| Error::Validation {
+                        reason: copy::INVALID_FLOW_FACTS.to_owned(),
+                    })?;
             }
             if band == PrSizeBand::Large && is_open {
                 open_large += 1;
@@ -169,7 +167,7 @@ pub async fn load_by_repository_identity(
 ) -> Result<RepositoryPrInsightsState> {
     let raw_canonical = canonical
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::INVALID_REPOSITORY_PATH.to_owned() })?;
     let git_dir = LocalDirectoryPath::parse(raw_canonical)?;
     let Some(repository) = sql.find_repository_by_canonical_git_dir(git_dir).await? else {
         return Ok(unavailable(PrInsightsUnavailableReason::ProviderLink));

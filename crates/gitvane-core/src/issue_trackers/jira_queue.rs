@@ -9,10 +9,10 @@ use shared_types::jira_outbox::{
 use shared_types::outbox::{OutboxConflictReason as Conflict, OutboxState};
 use shared_types::{TrackerConnection, TrackerIssueOutcome, TrackerUnavailableReason};
 use store::jira_triage;
+use text_sources::copy;
 
 use super::{TrackerService, blocking_store, invalid};
 
-const INVALID_EDIT: &str = "invalid pending Jira change";
 const FIELD_LIMIT: usize = 8192;
 const COMMENT_LIMIT: usize = 262144;
 const MAX_QUEUE_ENTRIES: usize = 128;
@@ -34,7 +34,7 @@ fn predecessor(left: &JiraEdit, right: &JiraEdit) -> bool {
 }
 
 fn position(queue: &JiraQueue, id: u64) -> Result<usize> {
-    queue.entries.iter().position(|entry| entry.id == id).ok_or_else(|| invalid(INVALID_EDIT))
+    queue.entries.iter().position(|entry| entry.id == id).ok_or_else(|| invalid(copy::INVALID_EDIT))
 }
 
 fn enqueue(queue: &mut JiraQueue, mut edit: JiraEdit) -> Result<()> {
@@ -50,7 +50,7 @@ fn enqueue(queue: &mut JiraQueue, mut edit: JiraEdit) -> Result<()> {
                 || edit.value.trim() != edit.value
                 || edit.value.chars().any(char::is_control)))
     {
-        return Err(invalid(INVALID_EDIT));
+        return Err(invalid(copy::INVALID_EDIT));
     }
     if let Some(prior) = queue.entries.iter().rev().find(|entry| predecessor(&entry.edit, &edit)) {
         if edit.field == JiraField::Status
@@ -60,7 +60,7 @@ fn enqueue(queue: &mut JiraQueue, mut edit: JiraEdit) -> Result<()> {
         }
         edit.base.clone_from(&prior.edit.value);
     }
-    let id = queue.revision.checked_add(1).ok_or_else(|| invalid(INVALID_EDIT))?;
+    let id = queue.revision.checked_add(1).ok_or_else(|| invalid(copy::INVALID_EDIT))?;
     queue.entries.push(JiraEntry {
         id,
         edit,
@@ -95,17 +95,17 @@ fn requeue(queue: &mut JiraQueue, id: u64, mode: Requeue) -> Result<()> {
         entry.state == OutboxState::Uncertain && entry.edit.field == JiraField::Comment;
     match (mode, entry.state) {
         (Requeue::ResendUnconfirmed, _) if unconfirmed_comment => {}
-        (Requeue::ResendUnconfirmed, _) => return Err(invalid(INVALID_EDIT)),
+        (Requeue::ResendUnconfirmed, _) => return Err(invalid(copy::INVALID_EDIT)),
         _ if unconfirmed_comment => return Err(Error::JiraCommentUnconfirmed),
         (Requeue::KeepMine, OutboxState::Conflict(Conflict::HeadMoved)) => {
-            entry.edit.base = entry.remote.take().ok_or_else(|| invalid(INVALID_EDIT))?;
+            entry.edit.base = entry.remote.take().ok_or_else(|| invalid(copy::INVALID_EDIT))?;
         }
         (
             Requeue::Retry,
             OutboxState::Uncertain
             | OutboxState::Conflict(Conflict::Rejected | Conflict::Validation),
         ) => {}
-        _ => return Err(invalid(INVALID_EDIT)),
+        _ => return Err(invalid(copy::INVALID_EDIT)),
     }
     entry.state = OutboxState::Queued;
     entry.error = None;
@@ -185,7 +185,9 @@ async fn send(client: &JiraClient, edit: &JiraEdit, transition: Option<String>) 
         JiraField::Assignee => client.set_assignee(&edit.key, &edit.value).await,
         JiraField::Comment => client.comment(&edit.key, &edit.value).await,
         JiraField::Status => {
-            client.transition(&edit.key, &transition.ok_or_else(|| invalid(INVALID_EDIT))?).await
+            client
+                .transition(&edit.key, &transition.ok_or_else(|| invalid(copy::INVALID_EDIT))?)
+                .await
         }
     }
 }

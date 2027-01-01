@@ -9,6 +9,7 @@ use shared_types::{
     BranchCreateRequest, BranchFastForwardRequest, CheckoutRequest, FetchRequest, PrQueryState,
     RefDeleteRequest, Stack, StackListing, StackProviderBinding, WorkspaceReview,
 };
+use text_sources::copy;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
@@ -39,13 +40,6 @@ use crate::team_document_endpoint::local_key_vault;
 
 pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
 const REMOTE_STACK_ADOPT_PLAN: &str = "remote_stack_adopt_plan";
-const REMOTE_STACK_BRANCH_MISSING: &str = "a stacked pull request has no head or base branch";
-const REMOTE_STACK_REMOTE_MISSING: &str =
-    "no remote of this repository matches the linked repository";
-const REMOTE_STACK_ACCOUNT_MISSING: &str = "the linked provider account is missing";
-const REMOTE_STACK_REMOTE_NAME_INVALID: &str = "the remote name is not a plain remote name";
-const REMOTE_STACK_NOT_ADOPTABLE: &str =
-    "the remote stack's branches do not form a stack candidate locally";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -157,7 +151,7 @@ fn stack_paths(open: &[NormalizedPullRequest]) -> Vec<Vec<&NormalizedPullRequest
 }
 
 fn member(pull_request: &NormalizedPullRequest) -> Result<StackMember> {
-    let missing = || Error::Validation { reason: REMOTE_STACK_BRANCH_MISSING.to_owned() };
+    let missing = || Error::Validation { reason: copy::REMOTE_STACK_BRANCH_MISSING.to_owned() };
     Ok(StackMember {
         number: u64::try_from(pull_request.number).map_err(|_| missing())?,
         branch: pull_request.display.head_branch.clone().ok_or_else(missing)?,
@@ -230,7 +224,7 @@ pub async fn review_stacks(
 }
 
 fn remote_stack(chain: &[&NormalizedPullRequest]) -> Result<RemoteStack> {
-    let missing = || Error::Validation { reason: REMOTE_STACK_BRANCH_MISSING.to_owned() };
+    let missing = || Error::Validation { reason: copy::REMOTE_STACK_BRANCH_MISSING.to_owned() };
     let root = chain.first().ok_or_else(missing)?;
     let trunk_branch = root.display.base_branch.clone().ok_or_else(missing)?;
     let branches = chain
@@ -299,7 +293,7 @@ fn linked_remote_name(
         .map(|identity| identity.remote_name.as_str())
         .collect();
     if names.is_empty() {
-        return Err(Error::Validation { reason: REMOTE_STACK_REMOTE_MISSING.to_owned() });
+        return Err(Error::Validation { reason: copy::REMOTE_STACK_REMOTE_MISSING.to_owned() });
     }
     Ok(preferred_remote(&names).map(str::to_owned))
 }
@@ -351,7 +345,7 @@ pub async fn read_cached_open_pull_requests(
     let provider = store
         .find_provider_account(account)
         .await?
-        .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_ACCOUNT_MISSING.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::REMOTE_STACK_ACCOUNT_MISSING.to_owned() })?
         .provider_kind;
     let snapshot = store
         .read_pull_request_cache_filtered(
@@ -506,7 +500,7 @@ fn find_remote_stack_candidate_id(listing: &StackListing, branches: &[String]) -
             branches.iter().all(|branch| names.contains(branch.as_str()))
         })
         .map(|candidate| candidate.stack.id.as_str().to_owned())
-        .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_NOT_ADOPTABLE.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::REMOTE_STACK_NOT_ADOPTABLE.to_owned() })
 }
 
 pub async fn checkout_remote_tip(
@@ -560,7 +554,9 @@ async fn refresh_member_heads(
 
 fn tracking_ref(remote_name: &str, branch_name: &str) -> Result<String> {
     if remote_name.is_empty() || remote_name.contains('/') {
-        return Err(Error::Validation { reason: REMOTE_STACK_REMOTE_NAME_INVALID.to_owned() });
+        return Err(Error::Validation {
+            reason: copy::REMOTE_STACK_REMOTE_NAME_INVALID.to_owned(),
+        });
     }
     let tracking = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch_name}");
     engine_git::validated_fetch_refspec(&format!(

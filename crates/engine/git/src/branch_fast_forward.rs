@@ -2,6 +2,7 @@ use git2::{BranchType, ErrorCode, Oid};
 use shared_errors::Error;
 use shared_types::{BranchFastForwardOutcome, BranchFastForwardRequest};
 use std::path::Path;
+use text_sources::copy;
 
 use crate::GitEnvironmentPolicy;
 use crate::branch_fast_forward_tip::{STALE_BRANCH, confirm_up_to_date};
@@ -15,11 +16,9 @@ use crate::worktrees::list_worktrees;
 
 const OPERATION: &str = "fast_forward_branch";
 const REFLOG_MESSAGE: &str = "gitvane: fast-forward branch";
-const INVALID_BRANCH: &str = "the name is not a valid local branch";
 const MISSING_BRANCH: &str = "the local branch does not exist";
 const MISSING_UPSTREAM: &str = "no target was supplied and the branch has no upstream";
 const DIRTY_WORKTREE: &str = "the worktree has local changes";
-const OPERATION_IN_PROGRESS: &str = "a repository operation is in progress";
 const NON_FAST_FORWARD: &str = "the current tip is not an ancestor of the target";
 const INVALID_TIP: &str = "the branch does not point to a commit";
 const UNKNOWN_WORKTREE_HEAD: &str = "worktree HEAD cannot be determined";
@@ -39,11 +38,11 @@ pub fn fast_forward_branch(
         || name.as_bytes().contains(&0)
         || !local_branch_name_is_valid(name).map_err(|error| git_err(OPERATION, error))?
     {
-        return Err(refused(name, INVALID_BRANCH));
+        return Err(refused(name, copy::INVALID_BRANCH));
     }
     let repo = open_repository(repo_path)?;
     if repository_operation_in_progress(&repo)? {
-        return Err(refused(name, OPERATION_IN_PROGRESS));
+        return Err(refused(name, copy::OPERATION_IN_PROGRESS));
     }
     let branch = repo.find_branch(name, BranchType::Local).map_err(|error| {
         if error.code() == ErrorCode::NotFound {
@@ -138,7 +137,13 @@ fn fast_forward_occupied(
     crate::ref_transaction::refuse_branch_use(&linked, name, |admin| admin == linked.path())
         .map_err(|error| refused(name, &error.to_string()))?;
     if repository_operation_in_progress(&linked)? {
-        return Err(refused(name, &format!("{OPERATION_IN_PROGRESS}: {path}")));
+        return Err(refused(
+            name,
+            &format!(
+                "{OPERATION_IN_PROGRESS}: {path}",
+                OPERATION_IN_PROGRESS = copy::OPERATION_IN_PROGRESS
+            ),
+        ));
     }
     let changed = linked_worktree_has_changes(
         &linked,

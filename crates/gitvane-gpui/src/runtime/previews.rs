@@ -1,4 +1,5 @@
 use super::*;
+use crate::copy;
 use std::sync::atomic::AtomicBool;
 use workspace_runtime::preview_routes::PreviewFileRoutes;
 use workspace_runtime::preview_setup::{PreviewSetup, PreviewSetupChange};
@@ -10,9 +11,9 @@ impl RepositoryRuntime {
     }
 
     pub(crate) fn preview_host(&self) -> Result<Arc<PreviewHost>> {
-        self.preview
-            .clone()
-            .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })
+        self.preview.clone().ok_or_else(|| Error::Validation {
+            reason: copy::PREVIEW_SERVICE_UNAVAILABLE.to_owned(),
+        })
     }
 
     fn preview_operation<T, Fut>(

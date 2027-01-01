@@ -12,6 +12,7 @@ use shared_types::provider::{
     ProviderMergeOptions, ProviderModeChange, ProviderPatchGap, ProviderPullRequestAction,
     ProviderReviewerCandidate, REVIEWER_CANDIDATE_LIMIT,
 };
+use text_sources::copy;
 
 use crate::contract::{
     account::verify_account as verify_account_value,
@@ -123,11 +124,9 @@ const TOKEN_INTROSPECTION_ABSENT_STATUS: u16 = PROVIDER_NOT_FOUND_STATUS;
 
 const MAX_GITLAB_REVIEW_NOTE_PAGES: usize = 100;
 const GITLAB_DIFF_REFS_PENDING: &str = "GitLab has not refreshed the merge request diff for the pushed head yet; retry the submission shortly";
-const GITLAB_DRAFT_NOTES_PENDING: &str = "the merge request has unpublished GitLab draft notes from this account; delete them on GitLab without publishing them, then submit again";
 const GITLAB_DRAFT_CLEANUP_FAILED: &str = "created GitLab draft notes could not all be discarded";
 const GITLAB_DRAFT_ID_UNATTRIBUTED: &str =
     "a GitLab draft note could not be attributed to this submission";
-const GITLAB_NO_DRAFT_NOTES: &str = "a GitLab review submission needs at least one note";
 const GITLAB_PAGE_LIMIT: &str = "GitLab results exceed the page limit";
 const GITLAB_REVIEW_LOCK_OPERATION: &str = "gitlab_review_lock";
 const GITLAB_REVIEW_LOCK_SUBJECT: &str = "gitlab_review_submissions";
@@ -137,30 +136,12 @@ type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
 type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
 static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
 
-const GITLAB_TRAIN_DEQUEUE: &str = "leave a GitLab merge train by cancelling auto-merge";
-const GITLAB_TRAIN_REQUIRED: &str =
-    "this project merges through its merge train; add the merge request to the train";
-const GITLAB_SQUASH_SET: &str =
-    "this merge request is set to squash; merge with squash or turn squash off in GitLab";
-const GITLAB_NOTHING_RUNNING: &str =
-    "no pipeline is running, so GitLab would merge at once; run the merge command for that";
 const GITLAB_NOT_SCHEDULED: &str = "auto-merge is not set on this merge request";
 const GITLAB_CANCEL_REFUSED: &str =
     "GitLab could not cancel auto-merge; the merge request may already be merged";
 const GITLAB_MERGED_AT_ONCE: &str = "GitLab merged the merge request at once";
 const GITLAB_REBASE_MERGE_UNSUPPORTED: &str =
     "GitLab applies the merge method from the project settings; a rebase merge cannot be requested";
-const GITLAB_TITLE_MARKS_DRAFT: &str = "the title would turn the merge request into a draft";
-const GITLAB_NOT_A_DRAFT: &str = "the merge request is not a draft";
-const GITLAB_ALREADY_A_DRAFT: &str = "the merge request is already a draft";
-const GITLAB_DRAFT_MARKER_UNSUPPORTED: &str =
-    "the merge request draft marker cannot be removed from its title";
-const GITLAB_NO_HEAD_PIPELINE: &str = "the merge request has no head pipeline to rerun";
-const GITLAB_REVIEWERS_INVALID: &str = "the reviewer list is empty or exceeds the reviewer limit";
-const GITLAB_REVIEWER_UNRESOLVED: &str =
-    "a requested reviewer does not match exactly one GitLab user";
-const GITLAB_LABEL_INVALID: &str = "a label name is empty, too long or contains a comma";
-const GITLAB_LABELS_EXCEED_LIMIT: &str = "the label list exceeds the label limit";
 const GITLAB_DRAFT_MARKERS: [&str; 3] = ["draft:", "[draft]", "(draft)"];
 const GITLAB_STATE_MERGED: &str = "merged";
 const GITLAB_STATE_CLOSED: &str = "closed";
@@ -1107,7 +1088,7 @@ impl GitlabAdapter {
         notes: Vec<GitlabDraftNote>,
     ) -> Result<WriteOutcome<()>> {
         if notes.is_empty() {
-            return Err(Error::Validation { reason: GITLAB_NO_DRAFT_NOTES.to_owned() });
+            return Err(Error::Validation { reason: copy::GITLAB_NO_DRAFT_NOTES.to_owned() });
         }
         self.repository_path(repository)?;
         let key = (self.scope().clone(), repository.remote_id().clone(), number);
@@ -1141,7 +1122,7 @@ impl GitlabAdapter {
             .await
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         if !pending.is_empty() {
-            return Err(Error::Validation { reason: GITLAB_DRAFT_NOTES_PENDING.to_owned() });
+            return Err(Error::Validation { reason: copy::GITLAB_DRAFT_NOTES_PENDING.to_owned() });
         }
         let mut created_ids = Vec::new();
         let mut unattributed = false;
@@ -1922,7 +1903,7 @@ impl GitlabAdapter {
         action: &ProviderPullRequestAction,
     ) -> Result<PreparedAction> {
         if matches!(action, ProviderPullRequestAction::Dequeue) {
-            return Err(wire::invalid(GITLAB_TRAIN_DEQUEUE));
+            return Err(wire::invalid(copy::GITLAB_TRAIN_DEQUEUE));
         }
         if matches!(
             action,
@@ -1947,13 +1928,13 @@ impl GitlabAdapter {
         match action {
             ProviderPullRequestAction::Merge { method } => {
                 if *method == ProviderMergeMethod::Merge && squashes(&current)? {
-                    return Err(wire::invalid(GITLAB_SQUASH_SET));
+                    return Err(wire::invalid(copy::GITLAB_SQUASH_SET));
                 }
                 let project_path = self.repository_path(repository)?;
                 let project = self.client.get(&borrow_path(&project_path)).await?;
                 let trains = flag_on(&project, GITLAB_TRAINS_FIELD)?;
                 if trains && !may_skip_train(&project)? {
-                    return Err(wire::invalid(GITLAB_TRAIN_REQUIRED));
+                    return Err(wire::invalid(copy::GITLAB_TRAIN_REQUIRED));
                 }
                 path.push(GITLAB_MERGE_SEGMENT.into());
                 let mut payload = json!({
@@ -1995,10 +1976,10 @@ impl GitlabAdapter {
             }
             ProviderPullRequestAction::EnableAutoMerge { method } => {
                 if !runs_pipeline(&current)? {
-                    return Err(wire::invalid(GITLAB_NOTHING_RUNNING));
+                    return Err(wire::invalid(copy::GITLAB_NOTHING_RUNNING));
                 }
                 if *method == Some(ProviderMergeMethod::Merge) && squashes(&current)? {
-                    return Err(wire::invalid(GITLAB_SQUASH_SET));
+                    return Err(wire::invalid(copy::GITLAB_SQUASH_SET));
                 }
                 path.push(GITLAB_MERGE_SEGMENT.into());
                 let mut payload = json!({
@@ -2052,7 +2033,7 @@ impl GitlabAdapter {
                     confirm: Box::new(|_| Ok(())),
                 })
             }
-            ProviderPullRequestAction::Dequeue => Err(wire::invalid(GITLAB_TRAIN_DEQUEUE)),
+            ProviderPullRequestAction::Dequeue => Err(wire::invalid(copy::GITLAB_TRAIN_DEQUEUE)),
         }
     }
 
@@ -2124,7 +2105,7 @@ impl GitlabAdapter {
         reviewers: &[String],
     ) -> Result<PreparedAction> {
         if reviewers.is_empty() || reviewers.len() > MAX_GITLAB_ACTION_REVIEWERS {
-            return Err(Error::Validation { reason: GITLAB_REVIEWERS_INVALID.to_owned() });
+            return Err(Error::Validation { reason: copy::GITLAB_REVIEWERS_INVALID.to_owned() });
         }
         let mut ids = reviewer_ids(current)?;
         for username in reviewers {
@@ -2134,7 +2115,7 @@ impl GitlabAdapter {
             }
         }
         if ids.len() > MAX_GITLAB_ACTION_REVIEWERS {
-            return Err(Error::Validation { reason: GITLAB_REVIEWERS_INVALID.to_owned() });
+            return Err(Error::Validation { reason: copy::GITLAB_REVIEWERS_INVALID.to_owned() });
         }
         let requested = ids.clone();
         Ok(put_action(path, json!({ "reviewer_ids": ids }), move |value| {
@@ -2154,7 +2135,7 @@ impl GitlabAdapter {
         reviewers: &[String],
     ) -> Result<PreparedAction> {
         if reviewers.is_empty() || reviewers.len() > MAX_GITLAB_ACTION_REVIEWERS {
-            return Err(Error::Validation { reason: GITLAB_REVIEWERS_INVALID.to_owned() });
+            return Err(Error::Validation { reason: copy::GITLAB_REVIEWERS_INVALID.to_owned() });
         }
         let assigned_now = wire::list(current, "reviewers")?
             .iter()
@@ -2171,7 +2152,7 @@ impl GitlabAdapter {
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(username))
                 .ok_or_else(|| Error::Validation {
-                    reason: GITLAB_REVIEWER_UNRESOLVED.to_owned(),
+                    reason: copy::GITLAB_REVIEWER_UNRESOLVED.to_owned(),
                 })?;
             removed.push(*id);
         }
@@ -2222,7 +2203,7 @@ impl GitlabAdapter {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || GITLAB_USERNAME_EXTRA_CHARS.contains(&c))
         {
-            return Err(Error::Validation { reason: GITLAB_REVIEWER_UNRESOLVED.to_owned() });
+            return Err(Error::Validation { reason: copy::GITLAB_REVIEWER_UNRESOLVED.to_owned() });
         }
         let found = self
             .client
@@ -2232,7 +2213,7 @@ impl GitlabAdapter {
             )
             .await?;
         let [user] = wire::root_list(&found, "users")?.as_slice() else {
-            return Err(Error::Validation { reason: GITLAB_REVIEWER_UNRESOLVED.to_owned() });
+            return Err(Error::Validation { reason: copy::GITLAB_REVIEWER_UNRESOLVED.to_owned() });
         };
         if !wire::text(user, "username")?.eq_ignore_ascii_case(username) {
             return Err(wire::rejected("reviewer username"));
@@ -2353,7 +2334,7 @@ fn state_confirmation(expected: &'static str) -> impl FnOnce(&Value) -> Result<(
 
 fn head_pipeline_id(current: &Value, expected_head: &str) -> Result<u64> {
     let pipeline = wire::optional_object(current, "head_pipeline")?
-        .ok_or_else(|| Error::Validation { reason: GITLAB_NO_HEAD_PIPELINE.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::GITLAB_NO_HEAD_PIPELINE.to_owned() })?;
     let id = positive_id(wire::count(pipeline, "id")?, "head pipeline id")?;
     if wire::commit_oid_field(pipeline, "sha")? != expected_head {
         return Err(wire::rejected("pipeline SHA"));
@@ -2393,7 +2374,9 @@ fn draft_title(title: String, draft: bool) -> Result<String> {
     let lowered = title.trim_start().to_ascii_lowercase();
     match (GITLAB_DRAFT_MARKERS.iter().any(|marker| lowered.starts_with(marker)), draft) {
         (false, true) => Ok(format!("{GITLAB_DRAFT_PREFIX}{title}")),
-        (true, false) => Err(Error::Validation { reason: GITLAB_TITLE_MARKS_DRAFT.to_owned() }),
+        (true, false) => {
+            Err(Error::Validation { reason: copy::GITLAB_TITLE_MARKS_DRAFT.to_owned() })
+        }
         (true, true) | (false, false) => Ok(title),
     }
 }
@@ -2428,11 +2411,12 @@ pub fn is_quick_action_line(line: &str) -> bool {
 
 fn mark_ready_action(path: Vec<String>, current: &Value) -> Result<PreparedAction> {
     if !wire::flag(current, "draft")? {
-        return Err(Error::Validation { reason: GITLAB_NOT_A_DRAFT.to_owned() });
+        return Err(Error::Validation { reason: copy::GITLAB_NOT_A_DRAFT.to_owned() });
     }
     let title = wire::text(current, "title")?;
-    let stripped = strip_draft_marker(&title)
-        .ok_or_else(|| Error::Validation { reason: GITLAB_DRAFT_MARKER_UNSUPPORTED.to_owned() })?;
+    let stripped = strip_draft_marker(&title).ok_or_else(|| Error::Validation {
+        reason: copy::GITLAB_DRAFT_MARKER_UNSUPPORTED.to_owned(),
+    })?;
     Ok(put_action(path, json!({ "title": stripped }), |value| {
         if wire::flag(value, "draft")? { Err(wire::rejected("draft")) } else { Ok(()) }
     }))
@@ -2440,7 +2424,7 @@ fn mark_ready_action(path: Vec<String>, current: &Value) -> Result<PreparedActio
 
 fn convert_to_draft_action(path: Vec<String>, current: &Value) -> Result<PreparedAction> {
     if wire::flag(current, "draft")? {
-        return Err(Error::Validation { reason: GITLAB_ALREADY_A_DRAFT.to_owned() });
+        return Err(Error::Validation { reason: copy::GITLAB_ALREADY_A_DRAFT.to_owned() });
     }
     let title = wire::text(current, "title")?;
     Ok(put_action(path, json!({ "title": format!("{GITLAB_DRAFT_PREFIX}{title}") }), |value| {
@@ -2474,13 +2458,13 @@ fn label_names(value: &Value) -> Result<Vec<String>> {
 
 fn set_labels_action(path: Vec<String>, labels: &[String]) -> Result<PreparedAction> {
     if labels.len() > MAX_GITLAB_ACTION_LABELS {
-        return Err(Error::Validation { reason: GITLAB_LABELS_EXCEED_LIMIT.to_owned() });
+        return Err(Error::Validation { reason: copy::GITLAB_LABELS_EXCEED_LIMIT.to_owned() });
     }
     let mut names = labels
         .iter()
         .map(|label| {
             if label.len() > MAX_GITLAB_LABEL_BYTES || label.contains(GITLAB_LABEL_SEPARATOR) {
-                return Err(Error::Validation { reason: GITLAB_LABEL_INVALID.to_owned() });
+                return Err(Error::Validation { reason: copy::GITLAB_LABEL_INVALID.to_owned() });
             }
             wire::bounded_text(label, "label")
         })

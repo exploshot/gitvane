@@ -8,6 +8,7 @@ use std::path::Path;
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{CommitNode, GraphPageRef, GraphSeedFilter, Signature};
+use text_sources::copy;
 
 use crate::repository::{git_err, open_captured_repository, open_repository};
 use crate::{
@@ -29,7 +30,6 @@ const COMMIT_METADATA_OPERATION: &str = "commit_metadata";
 const COMMIT_SUMMARY_FIELD: &str = "summary";
 const WORKTREE_HEAD_OPERATION: &str = "worktree_head";
 const WORKTREE_GITLINK_FILENAME: &str = ".git";
-const VIEW_COUNT_DETAIL: &str = "seed view count differs from the requested filters";
 const WORKTREE_HEAD_FILENAME: &str = "HEAD";
 const SYMBOLIC_HEAD_PREFIX: &str = "ref: ";
 const WORKTREE_GITDIR_PREFIX: &str = "gitdir: ";
@@ -43,10 +43,6 @@ const CHILD_COUNT_UNDERFLOW_DETAIL: &str = "commit window child count underflowe
 const ORDER_COVERAGE_DETAIL: &str = "commit window order did not cover every collected node";
 const ORDER_SLOT_DETAIL: &str = "commit window order visited a collected node twice";
 const HEAD_REF_NAME: &str = "HEAD";
-const EMPTY_FILTER_DETAIL: &str =
-    "Graph filter selects no commit references. Clear the filter to restore history.";
-const INVALID_FILTER_DETAIL: &str =
-    "Graph filter contains invalid references or exceeds the reference budget.";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const UNNAMED_SEED_PREFIX: &str = "unnamed:";
 
@@ -467,7 +463,9 @@ fn capture_ref_views<const N: usize>(
             snapshot_from_repo(&repo, tips, filter.cloned())
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    snapshots.try_into().map_err(|_| Error::Validation { reason: VIEW_COUNT_DETAIL.to_string() })
+    snapshots
+        .try_into()
+        .map_err(|_| Error::Validation { reason: copy::VIEW_COUNT_DETAIL.to_string() })
 }
 
 pub fn capture_commit_graph_refs_for_log(
@@ -523,16 +521,16 @@ fn capture_log_refs(
         );
     }
     if positive_refs.len() > MAX_GRAPH_SEED_TIPS {
-        return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_FILTER_DETAIL.to_string() });
     }
     let repo = open_repository(repo_path)?;
     let mut tips = Vec::with_capacity(positive_refs.len());
     for revision in positive_refs {
         if !is_full_oid(revision) {
-            return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
+            return Err(Error::Validation { reason: copy::INVALID_FILTER_DETAIL.to_string() });
         }
         let oid = crate::validation::parse_repository_oid(&repo, revision)
-            .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
+            .map_err(|_| Error::Validation { reason: copy::INVALID_FILTER_DETAIL.to_string() })?;
         if require_objects {
             repo.find_commit(oid).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
         }
@@ -610,7 +608,7 @@ fn validate_seed_filter(filter: Option<&GraphSeedFilter>) -> Result<(), Error> {
         || filter.hidden_refs.iter().any(|name| !is_full_oid(name) && !is_full_ref(name))
         || filter.solo_ref.as_ref().is_some_and(|name| !is_full_oid(name) && !is_full_ref(name))
     {
-        return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_FILTER_DETAIL.to_string() });
     }
     Ok(())
 }
@@ -641,7 +639,7 @@ impl SeedSelection<'_> {
 
 fn solo_oid_seed(repo: &Repository, revision: &str) -> Result<Vec<SeedTip>, Error> {
     let target_oid = crate::validation::parse_repository_oid(repo, revision)
-        .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::INVALID_FILTER_DETAIL.to_string() })?;
     repo.find_commit(target_oid).map_err(|error| match error.code() {
         git2::ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_string() },
         _ => git_err(FIND_COMMIT_OPERATION, error),
@@ -731,7 +729,7 @@ fn collect_seed_tip_views(
             view.retain(|tip| !hidden_oids.contains(tip.target_oid.to_string().as_str()));
         }
         if filter.is_some() && view.is_empty() {
-            return Err(Error::Validation { reason: EMPTY_FILTER_DETAIL.to_string() });
+            return Err(Error::Validation { reason: copy::EMPTY_FILTER_DETAIL.to_string() });
         }
         view.sort_unstable_by(|left, right| {
             (&left.name, left.target_oid).cmp(&(&right.name, right.target_oid))

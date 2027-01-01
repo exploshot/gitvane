@@ -10,6 +10,7 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{PresenceSettings, TeamRelay};
 use store::SqlStore;
 use team_docs::{DeviceId, DeviceKey};
+use text_sources::copy;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::operational_settings::app_settings;
 use workspace_runtime::presence::PresenceHost;
@@ -18,7 +19,6 @@ use workspace_runtime::team_identity::LOCAL_DEVICE_ACCOUNT;
 
 use crate::gitvane_account::signed_in_relay;
 
-const RELAY_URL_NOT_UNICODE: &str = "team document relay url variable is not valid UTF-8";
 const RELAY_CHOICE_OPERATION: &str = "team_relay_choice";
 const CLAIM_FILE: &str = "team-endpoint.lock";
 const CLAIM_FAILED: &str = "the device identity could not be claimed";
@@ -39,7 +39,7 @@ fn overridden_relay() -> Result<Option<String>> {
         Ok(url) => Ok(Some(url)),
         Err(VarError::NotPresent) => Ok(None),
         Err(VarError::NotUnicode(_)) => {
-            Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() })
+            Err(Error::Validation { reason: copy::RELAY_URL_NOT_UNICODE.to_owned() })
         }
     }
 }

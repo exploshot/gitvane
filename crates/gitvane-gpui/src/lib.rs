@@ -1,3 +1,6 @@
+mod english {
+    include!(concat!(env!("OUT_DIR"), "/english.rs"));
+}
 pub mod agent_run_backend;
 pub mod atoms;
 pub mod automatic_reviews;

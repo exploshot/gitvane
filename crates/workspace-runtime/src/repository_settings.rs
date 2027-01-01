@@ -8,14 +8,12 @@ use engine_git::StructuralPolicy;
 use shared_errors::{Error, Result};
 use shared_types::RepositorySettings;
 use shared_types::repository_settings::RepositorySettingsOperation;
-
-const REPOSITORY_IDENTITY_NOT_UTF8: &str = "repository identity is not UTF-8";
-const SETTINGS_SET_RESULT_MISSING: &str = "repository settings set returned no result";
+use text_sources::copy;
 
 pub fn identity(common_directory: &Path) -> Result<&str> {
     common_directory
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_IDENTITY_NOT_UTF8.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_IDENTITY_NOT_UTF8.to_owned() })
 }
 
 pub fn read(store: &store::SqlStore, common_directory: &Path) -> Result<RepositorySettings> {
@@ -87,8 +85,9 @@ where
                 );
                 Ok(())
             })?;
-            result
-                .ok_or_else(|| Error::Validation { reason: SETTINGS_SET_RESULT_MISSING.to_owned() })
+            result.ok_or_else(|| Error::Validation {
+                reason: copy::SETTINGS_SET_RESULT_MISSING.to_owned(),
+            })
         })
         .await
 }

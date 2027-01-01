@@ -5,17 +5,14 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
 use shared_types::ProjectFileWrite;
+use text_sources::copy;
 
 use crate::atomic_write::{publish, publish_if_matches};
 use crate::repository::open_repository;
 use crate::validation::validated_path;
 
 const WRITE_PROJECT_CONFIG: &str = "write_project_config";
-const WORKDIR_REQUIRED: &str = "project config needs a working directory";
-const NOT_REGULAR: &str = "project config path is a symlink or not a regular file";
-const TOO_LARGE: &str = "project config file exceeds the size limit";
 const NOT_ALLOWED: &str = "is not a project config path";
-const PATH_OUTSIDE_ROOT: &str = "project config path leaves the repository root";
 
 #[derive(Debug)]
 pub(crate) enum ProjectFileProblem {
@@ -49,20 +46,25 @@ fn contained_target(workdir: &Path, relative: &str) -> Result<PathBuf, Error> {
         .ancestors()
         .skip(1)
         .find(|ancestor| ancestor.exists())
-        .ok_or_else(|| Error::Validation { reason: PATH_OUTSIDE_ROOT.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::PATH_OUTSIDE_ROOT.to_owned() })?;
     let resolved = nearest.canonicalize().map_err(|source| failure(nearest, source))?;
     if resolved.starts_with(workdir) {
         Ok(target)
     } else {
-        Err(Error::Validation { reason: format!("{relative}: {PATH_OUTSIDE_ROOT}") })
+        Err(Error::Validation {
+            reason: format!(
+                "{relative}: {PATH_OUTSIDE_ROOT}",
+                PATH_OUTSIDE_ROOT = copy::PATH_OUTSIDE_ROOT
+            ),
+        })
     }
 }
 
 pub fn read_project_file(root: &Path, relative: &str, limit: u64) -> Result<Option<String>, Error> {
     let invalid = |reason: &str| Error::Validation { reason: format!("{relative}: {reason}") };
     checked_project_file(root, relative, limit).map_err(|problem| match problem {
-        ProjectFileProblem::TooLarge => invalid(TOO_LARGE),
-        ProjectFileProblem::NotRegular => invalid(NOT_REGULAR),
+        ProjectFileProblem::TooLarge => invalid(copy::TOO_LARGE_GIT_ENGINE),
+        ProjectFileProblem::NotRegular => invalid(copy::NOT_REGULAR),
         ProjectFileProblem::Outside(error) | ProjectFileProblem::Failed(error) => error,
     })
 }
@@ -112,7 +114,7 @@ pub fn write_project_files(
     let repo = open_repository(repo_path)?;
     let workdir = repo
         .workdir()
-        .ok_or_else(|| Error::Validation { reason: WORKDIR_REQUIRED.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: copy::WORKDIR_REQUIRED_4.to_owned() })?
         .canonicalize()
         .map_err(|source| failure(Path::new(repo_path), source))?;
     let mut targets = Vec::with_capacity(files.len());

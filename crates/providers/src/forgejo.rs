@@ -12,6 +12,7 @@ use shared_types::provider::{
     ProviderMergeOptions, ProviderPullRequestAction, ProviderReviewerCandidate,
     REVIEWER_CANDIDATE_LIMIT,
 };
+use text_sources::copy;
 
 use crate::contract::{
     capability::{Capability, CapabilitySet, ServerVersion},
@@ -34,19 +35,11 @@ use crate::transport::{
 use crate::wire;
 
 pub const MINIMUM_FORGEJO_MAJOR: u64 = 8;
-const INVALID_FORGEJO_ORIGINS: &str = "Forgejo API origin must match the web origin with /api/v1";
-const UNKNOWN_DRAFT_PREFIX: &str =
-    "the title carries no known draft prefix. Change the title on the Forgejo page.";
-const DRAFT_TITLE_ONLY: &str = "the title is only a draft prefix. Give the pull request a title.";
-const NO_FAILED_RUN: &str =
-    "Forgejo has no failed Actions run for this head. An outside check is rerun where it runs.";
 const LABELS_NOT_SET: &str = "Forgejo did not set these labels";
 const LABEL_SEPARATOR: &str = ", ";
 const SCHEDULED_MERGE_EVENT: &str = "pull_scheduled_merge";
 const CANCELLED_MERGE_EVENT: &str = "pull_cancel_scheduled_merge";
-const DIFF_CACHE_POISONED: &str = "pull request diff cache lock failed";
 const DRAFT_TITLE_PREFIX: &str = "WIP: ";
-const TITLE_MARKS_DRAFT: &str = "the title would turn the pull request into a draft";
 const DRAFT_TITLE_MARKERS: [&str; 2] = ["WIP:", "[WIP]"];
 const REFERENCE_EVENTS: [&str; 3] = ["issue_ref", "pull_ref", "comment_ref"];
 const MAX_LOGIN_BYTES: usize = 40;
@@ -73,7 +66,7 @@ impl ForgejoAdapter {
         if instance.origin().canonical()
             != format!("{}{FORGEJO_REST_SUFFIX}", instance.web_origin().canonical())
         {
-            return Err(wire::invalid(INVALID_FORGEJO_ORIGINS));
+            return Err(wire::invalid(copy::INVALID_FORGEJO_ORIGINS));
         }
         Ok(Self {
             rest: GithubAdapter::with_client(client),
@@ -180,7 +173,7 @@ impl ForgejoAdapter {
             if before != after {
                 return Err(wire::review_head_changed());
             }
-            *self.diff.lock().map_err(|_| wire::invalid(DIFF_CACHE_POISONED))? =
+            *self.diff.lock().map_err(|_| wire::invalid(copy::DIFF_CACHE_POISONED))? =
                 Some((path.clone(), Arc::clone(&diff)));
         }
         diff.attach(&mut page.items);
@@ -188,7 +181,7 @@ impl ForgejoAdapter {
     }
 
     fn known_diff(&self, path: &[String]) -> Result<Option<Arc<PullDiff>>> {
-        let known = self.diff.lock().map_err(|_| wire::invalid(DIFF_CACHE_POISONED))?;
+        let known = self.diff.lock().map_err(|_| wire::invalid(copy::DIFF_CACHE_POISONED))?;
         Ok(known.as_ref().filter(|(held, _)| held == path).map(|(_, diff)| Arc::clone(diff)))
     }
 
@@ -381,7 +374,9 @@ impl ForgejoAdapter {
                     format!("{DRAFT_TITLE_PREFIX}{}", current.title)
                 } else {
                     pre_send(ready_title(&current.title).and_then(|title| {
-                        title.map(str::to_owned).ok_or_else(|| wire::invalid(UNKNOWN_DRAFT_PREFIX))
+                        title
+                            .map(str::to_owned)
+                            .ok_or_else(|| wire::invalid(copy::UNKNOWN_DRAFT_PREFIX))
                     }))?
                 };
                 let payload = json!({ "title": title });
@@ -411,7 +406,7 @@ impl ForgejoAdapter {
             return pre_send(Err(wire::rejected("workflow run list")));
         };
         if value.runs.is_empty() {
-            return pre_send(Err(wire::invalid(NO_FAILED_RUN)));
+            return pre_send(Err(wire::invalid(copy::NO_FAILED_RUN)));
         }
         let total = value.runs.len();
         let mut faulted = None;
@@ -559,7 +554,7 @@ fn ready_title(title: &str) -> Result<Option<&str>> {
     if ready.len() == title.len() {
         Ok(None)
     } else if ready.is_empty() {
-        Err(wire::invalid(DRAFT_TITLE_ONLY))
+        Err(wire::invalid(copy::DRAFT_TITLE_ONLY))
     } else {
         Ok(Some(ready))
     }
@@ -568,7 +563,7 @@ fn ready_title(title: &str) -> Result<Option<&str>> {
 fn retitled(title: String, draft: bool) -> Result<String> {
     match (ready_title(&title)?.is_some(), draft) {
         (false, true) => Ok(format!("{DRAFT_TITLE_PREFIX}{title}")),
-        (true, false) => Err(wire::invalid(TITLE_MARKS_DRAFT)),
+        (true, false) => Err(wire::invalid(copy::TITLE_MARKS_DRAFT)),
         (true, true) | (false, false) => Ok(title),
     }
 }

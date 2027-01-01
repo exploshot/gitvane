@@ -1,8 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use shared_errors::{Error, Result};
-
-const EMPTY_CAPACITY: &str = "a bounded provider cache needs a positive capacity";
+use text_sources::copy;
 
 pub(crate) async fn read_capped<E>(
     response: &mut reqwest::Response,
@@ -29,7 +28,7 @@ pub struct BoundedFifoMap<V> {
 impl<V> BoundedFifoMap<V> {
     pub fn new(capacity: usize) -> Result<Self> {
         if capacity == 0 {
-            return Err(Error::Validation { reason: EMPTY_CAPACITY.to_owned() });
+            return Err(Error::Validation { reason: copy::EMPTY_CAPACITY.to_owned() });
         }
         Ok(Self { capacity, order: VecDeque::new(), entries: HashMap::new() })
     }

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
+import collections
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sentence_constants import shown_constants
 
 ROOT = Path(__file__).resolve().parents[2]
 GPUI_SRC = 'crates/gitvane-gpui/src'
@@ -455,13 +459,16 @@ SETTING_SHAPES = tuple(f'{GPUI_SRC}/{path}.rs' for path in (
 ROW_SENTENCE = re.compile(r'\b(help|description)\b')
 
 
+CORE_SENTENCES = ('crates/texts/locales/core/en/core.ftl', 'crates/texts/locales/core/en/common.ftl')
+
+
 def check_explanation_texts(read, listing, allowlist):
     app = '\n'.join(read(path) for path in rust_files(listing, (GPUI_SRC + '/',)))
     used = set(re.findall(r'\b[A-Z][A-Z0-9_]+\b', app))
     shown = [path for path in rust_files(listing, (COPY_SRC,)) if path != SETTING_TEXTS]
     shown += english_files(listing)
     own = list(named_texts(read, shown))
-    core = [(name, text) for name, text in named_texts(read, rust_files(listing, (CORE_SRC,)))
+    core = [(name, text) for name, text in named_texts(read, rust_files(listing, (CORE_SRC,)) + [p for p in listing if p in CORE_SENTENCES])
             if name in used]
     if not own or not core:
         return ['explanation texts: none found in the app copy or in gitvane-core']
@@ -673,6 +680,11 @@ def rev_reader(root, rev):
     return read, result.stdout.splitlines()
 
 
+def check_sentence_constants(read, listing):
+    return [f'{path}: {match.group(3)} is a sentence a person reads; it belongs into the language files'
+            for _, path, match, _ in shown_constants(read, listing)]
+
+
 def run_all(read, listing):
     return (check_key_bindings(read, listing)
             + check_former_names(read, listing)
@@ -684,6 +696,7 @@ def run_all(read, listing):
             + check_lfs_program(read, listing)
             + check_git_starts(read, listing)
             + check_gv_texts(read, listing)
+            + check_sentence_constants(read, listing)
             + check_setting_info(read, listing)
             + check_setting_sentences(read, listing)
             + check_explanation_texts(read, listing, load_allowlist(EXPLANATION_ALLOWLIST_PATH))

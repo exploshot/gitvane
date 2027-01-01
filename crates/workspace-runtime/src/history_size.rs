@@ -7,6 +7,7 @@ use shared_types::repository_insights::{
     HistorySizeOutcome, HistorySizeReport, HistorySizeUnavailable, LargeHistoryBlob,
     SIZE_INSIGHT_LIMIT, SIZE_INSIGHT_SCHEMA_VERSION,
 };
+use text_sources::copy;
 
 pub fn audit(
     repo_path: &str,
@@ -71,9 +72,7 @@ pub fn audit(
     );
     let complete = match complete {
         Ok(complete) => complete,
-        Err(Error::Validation { reason })
-            if reason == engine_git::history_blob_headers::PATH_UNAVAILABLE =>
-        {
+        Err(Error::Validation { reason }) if reason == copy::PATH_UNAVAILABLE => {
             return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Path });
         }
         Err(error) => return Err(error),

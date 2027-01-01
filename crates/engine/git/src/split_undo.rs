@@ -1,4 +1,5 @@
 use super::*;
+use text_sources::copy;
 
 const SPLIT_LABEL: &str = "Split changes";
 const INDEX_BEFORE: &str = "index-before";
@@ -45,9 +46,9 @@ impl SplitLedger {
             continuation: false,
         };
         let pending = begin_undo_with_split(path, scope, environment, Some(split))?
-            .ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+            .ok_or_else(|| invalid(copy::MALFORMED_MANIFEST))?;
         let entry = read_entry(&repo, &repo.find_reference(&pending.ref_name).map_err(git_error)?)?
-            .ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+            .ok_or_else(|| invalid(copy::MALFORMED_MANIFEST))?;
         Ok(Self { ref_name: pending.ref_name, entry, environment })
     }
 
@@ -59,7 +60,7 @@ impl SplitLedger {
     pub(crate) fn record(&mut self, repo: &Repository, commit: Oid) -> Result<(), Error> {
         let tree = repo.find_commit(commit).map_err(git_error)?.tree_id();
         let message = &mut self.entry.message;
-        let split = message.split.as_mut().ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+        let split = message.split.as_mut().ok_or_else(|| invalid(copy::MALFORMED_MANIFEST))?;
         split.trees.push(tree.to_string());
         for tracked in &mut message.refs {
             tracked.after = match &tracked.before {
@@ -139,7 +140,7 @@ pub(super) fn settle(repo: &Repository, message: &mut UndoMessage) -> Result<(),
 
 fn index_image(repo: &Repository) -> Result<Option<String>, Error> {
     let index = repo.index().map_err(git_error)?;
-    let path = index.path().ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+    let path = index.path().ok_or_else(|| invalid(copy::MALFORMED_MANIFEST))?;
     match std::fs::read(path) {
         Ok(bytes) => repo.blob(&bytes).map(|oid| Some(oid.to_string())).map_err(git_error),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),

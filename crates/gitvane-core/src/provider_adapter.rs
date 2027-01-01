@@ -66,6 +66,7 @@ use shared_types::provider::{
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::{DiffSide, ViewerTeamsOutcome};
+use text_sources::copy;
 use workspace_runtime::agent_deliveries::{UNSETTLED_DELIVERIES, settle_linked_deliveries};
 
 use crate::provider_commands::{
@@ -81,8 +82,6 @@ pub use crate::stack_convert::provider_kind_to_stored as stored_provider_kind;
 
 const CHECK_LOG_NOT_OFFERED: &str =
     "job logs of a check are not offered here; open the check in the browser";
-const CHECK_VALIDATOR_MALFORMED: &str = "check validator is not a runs and statuses pair";
-const UNCONDITIONAL_NOT_MODIFIED: &str = "unconditional request answered not modified";
 const CHECK_VALIDATOR_DELIMITER: char = '\n';
 const GITHUB_CONVERSATION_SINGLE_PAGE: &str =
     "GitHub conversations load as one page; no further page exists";
@@ -90,28 +89,16 @@ const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submis
 const GITHUB_PENDING_REVIEW_UNIDENTIFIED: &str = "GitHub pending review has no node id";
 const GITHUB_PENDING_REVIEW_UNPINNED: &str = "GitHub pending review has no commit";
 const GITHUB_REVIEW_SUMMARY_UNIDENTIFIED: &str = "GitHub review has no node id";
-const PENDING_REVIEW_HEAD_MISMATCH: &str =
-    "The pending review was started on another head. Delete it and start a new review.";
-const FORGEJO_REVIEW_TEXT_FIXED: &str = "Forgejo cannot change the text of a submitted review.";
 const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
 const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";
 const GITLAB_REVIEW_SCOPE: &str = "api";
-const REVIEW_COMMENT_KIND_UNSUPPORTED: &str =
-    "Only review thread comments can be changed through the provider.";
-const READ_ONLY_OAUTH: &str = "This account is connected with read-only OAuth permissions.";
 const GITLAB_APPROVAL_BODY_UNSUPPORTED: &str =
     "GitLab approvals do not include comments. Send the comment separately.";
 const GITLAB_CHANGES_UNSUPPORTED: &str =
     "GitVane cannot request changes on GitLab; comment on the merge request instead.";
-const GITLAB_VERDICT_UNSUPPORTED: &str =
-    "This GitLab adapter does not support that review verdict.";
 const GITLAB_EMPTY_REVIEW: &str = "A GitLab review needs a comment";
 const GITHUB_APPROVALS_UNSUPPORTED: &str = "GitHub approvals are not a separate capability";
-const REVIEW_HEAD_CHANGED: &str = "The review head changed. Refresh before replying.";
-const COMMENT_NOT_IN_PULL_REQUEST: &str =
-    "The comment or thread does not belong to this pull request.";
-const UNMINIMIZE_UNAVAILABLE: &str = "Restoring a minimized comment is not available yet.";
 const CONFIRMED_COMMENT_DETAIL: &str = "The provider confirmed the comment change";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
 const CONFIRMED_MERGE_DETAIL: &str = "The provider confirmed the merge";
@@ -131,13 +118,11 @@ const CONFIRMED_REVIEWERS_REMOVED_DETAIL: &str =
     "The provider confirmed the reviewers were removed";
 const CONFIRMED_LABELS_DETAIL: &str = "The provider confirmed the labels";
 const CONFIRMED_TEXT_DETAIL: &str = "The provider confirmed the title and text";
-const GITLAB_REVIEW_PATH_MISSING: &str = "Review comment path is absent from the GitLab diff";
 const GITLAB_REVIEW_PATH_DUPLICATE: &str = "GitLab diff repeats a review comment path";
 const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a page";
 const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
 const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
 const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
-const GITLAB_LINE_ONLY: &str = "Comment on a line, or a range on one side of the diff";
 const LINE_SEPARATOR: &str = "\n";
 
 pub fn gitlab_approval_decision(
@@ -1302,7 +1287,7 @@ async fn submit_viewer_pending_review(
 ) -> Result<ProviderReviewReceipt, Error> {
     let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
     if pending.commit_oid != expected_head {
-        return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
+        return Err(invalid(copy::PENDING_REVIEW_HEAD_MISMATCH));
     }
     let mut written = false;
     for comment in &comments {
@@ -1358,7 +1343,7 @@ pub async fn submit_review(
     let ReviewSubmission { number, expected_head, expected_base, verdict, body, comments } =
         submission;
     if !can_review {
-        return Err(invalid(READ_ONLY_OAUTH));
+        return Err(invalid(copy::READ_ONLY_OAUTH));
     }
     let repository = repository_identity(adapter.scope(), repository)?;
     match adapter {
@@ -1413,7 +1398,7 @@ pub async fn submit_review(
                     return Err(invalid(GITLAB_CHANGES_UNSUPPORTED));
                 }
                 domain::ReviewVerdict::Pending | domain::ReviewVerdict::Dismissed => {
-                    return Err(invalid(GITLAB_VERDICT_UNSUPPORTED));
+                    return Err(invalid(copy::GITLAB_VERDICT_UNSUPPORTED));
                 }
             }
             domain::ReviewDraft {
@@ -1462,7 +1447,7 @@ pub async fn open_pull_request(
     new: &NewPullRequest,
 ) -> Result<Option<u64>, Error> {
     if !can_write {
-        return Err(invalid(READ_ONLY_OAUTH));
+        return Err(invalid(copy::READ_ONLY_OAUTH));
     }
     let repository = repository_identity(adapter.scope(), repository)?;
     let NewPullRequest { source, fork, target, title, body, draft } = new;
@@ -1503,7 +1488,7 @@ pub async fn pull_request_action(
     action: &ProviderPullRequestAction,
 ) -> Result<ProviderPullRequestActionReceipt, Error> {
     if !can_write {
-        return Err(invalid(READ_ONLY_OAUTH));
+        return Err(invalid(copy::READ_ONLY_OAUTH));
     }
     let repository = repository_identity(adapter.scope(), repository)?;
     let outcome = adapter.pull_request_action(&repository, number, expected_head, action).await?;
@@ -1530,7 +1515,7 @@ pub async fn post_provider_issue_comment(
     request: ProviderIssueCommentRequest,
 ) -> Result<ProviderIssueCommentOutcome, Error> {
     if !can_write {
-        return Err(invalid(READ_ONLY_OAUTH));
+        return Err(invalid(copy::READ_ONLY_OAUTH));
     }
     let repository = repository_identity(adapter.scope(), &request.repository)?;
     let outcome = adapter.comment_on_issue(&repository, request.number, &request.body).await?;
@@ -1628,7 +1613,7 @@ pub async fn write_review_comment(
     write: ProviderCommentWrite,
 ) -> Result<ProviderReviewReceipt, Error> {
     if !can_write {
-        return Err(invalid(READ_ONLY_OAUTH));
+        return Err(invalid(copy::READ_ONLY_OAUTH));
     }
     adapter.capabilities().require(write.capability())?;
     match &write {
@@ -1639,12 +1624,12 @@ pub async fn write_review_comment(
                 ProviderCommentKind::ReviewThreadComment | ProviderCommentKind::ReviewSummary
             ) =>
         {
-            return Err(invalid(REVIEW_COMMENT_KIND_UNSUPPORTED));
+            return Err(invalid(copy::REVIEW_COMMENT_KIND_UNSUPPORTED));
         }
         ProviderCommentWrite::Minimize(ProviderMinimizeRequest {
             change: ProviderMinimizeChange::Unminimize,
             ..
-        }) => return Err(invalid(UNMINIMIZE_UNAVAILABLE)),
+        }) => return Err(invalid(copy::UNMINIMIZE_UNAVAILABLE)),
         _ => {}
     }
     let repository = repository_identity(adapter.scope(), write.repository())?;
@@ -1658,7 +1643,7 @@ pub async fn write_review_comment(
     if let Some(target) = write.target() {
         let conversation = adapter.conversation(&repository, write.number()).await?;
         if !conversation_contains(&conversation, target, write.target_scope()) {
-            return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
+            return Err(invalid(copy::COMMENT_NOT_IN_PULL_REQUEST));
         }
         if let ProviderCommentWrite::SubmitPending(request) = &write {
             let pending_commit = conversation
@@ -1666,7 +1651,7 @@ pub async fn write_review_comment(
                 .as_ref()
                 .and_then(|review| review.commit_oid.as_deref());
             if pending_commit != Some(request.expected_head.as_str()) {
-                return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
+                return Err(invalid(copy::PENDING_REVIEW_HEAD_MISMATCH));
             }
         }
         review_id = conversation
@@ -1751,7 +1736,7 @@ pub async fn write_review_comment(
                 github.minimize_comment(&comment_id, minimize_classifier(classifier)).await?;
             minimized_node(outcome, comment_id)
         }
-        ProviderCommentWrite::Minimize(_) => return Err(invalid(UNMINIMIZE_UNAVAILABLE)),
+        ProviderCommentWrite::Minimize(_) => return Err(invalid(copy::UNMINIMIZE_UNAVAILABLE)),
         ProviderCommentWrite::NewThread(request) => {
             github
                 .create_review_thread(
@@ -1782,7 +1767,7 @@ async fn require_reply_head(
     if adapter.request(repository, request.number).await?.head_oid == request.expected_head {
         Ok(())
     } else {
-        Err(Error::ReviewHeadChanged { reason: REVIEW_HEAD_CHANGED.to_owned() })
+        Err(Error::ReviewHeadChanged { reason: copy::REVIEW_HEAD_CHANGED_GITVANE_CORE.to_owned() })
     }
 }
 
@@ -1831,10 +1816,10 @@ async fn write_gitlab_comment(
         ProviderCommentWrite::NewThread(request) => {
             let ProviderThreadAnchor::Line { side, line, start_line, start_side } = request.anchor
             else {
-                return Err(invalid(GITLAB_LINE_ONLY));
+                return Err(invalid(copy::GITLAB_LINE_ONLY));
             };
             if start_side.is_some_and(|start| start != side) {
-                return Err(invalid(GITLAB_LINE_ONLY));
+                return Err(invalid(copy::GITLAB_LINE_ONLY));
             }
             let draft = domain::DraftComment {
                 path: request.path,
@@ -1891,13 +1876,13 @@ async fn write_forgejo_comment(
         ProviderCommentWrite::Edit(request)
             if request.kind == ProviderCommentKind::ReviewSummary =>
         {
-            return Err(invalid(FORGEJO_REVIEW_TEXT_FIXED));
+            return Err(invalid(copy::FORGEJO_REVIEW_TEXT_FIXED));
         }
         ProviderCommentWrite::Edit(request) => {
             forgejo.edit_comment(repository, &request.comment_id, &request.body).await?
         }
         ProviderCommentWrite::Delete(request) => {
-            let review_id = review_id.ok_or_else(|| invalid(COMMENT_NOT_IN_PULL_REQUEST))?;
+            let review_id = review_id.ok_or_else(|| invalid(copy::COMMENT_NOT_IN_PULL_REQUEST))?;
             forgejo
                 .delete_review_comment(repository, number, &review_id, &request.comment_id)
                 .await?
@@ -2070,7 +2055,7 @@ pub async fn reconcile_review(
     server_started_at: Option<i64>,
 ) -> Result<ReviewPresence, Error> {
     if !can_review {
-        return Err(invalid(READ_ONLY_OAUTH));
+        return Err(invalid(copy::READ_ONLY_OAUTH));
     }
     let repository = repository_identity(adapter.scope(), repository)?;
     match adapter {
@@ -2307,7 +2292,7 @@ async fn gitlab_changed_paths(
         return Err(invalid(GITLAB_REVIEW_PAGE_LIMIT));
     }
     if paths.len() != wanted.len() {
-        return Err(invalid(GITLAB_REVIEW_PATH_MISSING));
+        return Err(invalid(copy::GITLAB_REVIEW_PATH_MISSING));
     }
     Ok(paths)
 }
@@ -2326,8 +2311,9 @@ async fn gitlab_inline_notes(
     comments
         .into_iter()
         .map(|comment| {
-            let changed =
-                paths.get(&comment.path).ok_or_else(|| invalid(GITLAB_REVIEW_PATH_MISSING))?;
+            let changed = paths
+                .get(&comment.path)
+                .ok_or_else(|| invalid(copy::GITLAB_REVIEW_PATH_MISSING))?;
             GitlabDraftNote::inline(
                 &version,
                 comment,
@@ -2450,9 +2436,10 @@ fn conflict_backoff(
 
 fn advance_conflict_backoff(prior_attempts: u32, now: i64) -> Result<ConflictBackoff, Error> {
     let attempts =
-        prior_attempts.checked_add(1).ok_or_else(|| invalid(CONFLICT_ATTEMPTS_INVALID))?;
+        prior_attempts.checked_add(1).ok_or_else(|| invalid(copy::CONFLICT_ATTEMPTS_INVALID))?;
     let delay = conflict_retry_seconds(prior_attempts);
-    let retry_after = now.checked_add(delay).ok_or_else(|| invalid(CONFLICT_RETRY_TIME_INVALID))?;
+    let retry_after =
+        now.checked_add(delay).ok_or_else(|| invalid(copy::CONFLICT_RETRY_TIME_INVALID))?;
     Ok(ConflictBackoff { retry_after, attempts })
 }
 
@@ -2477,15 +2464,6 @@ pub struct AdapterPageSource<'a> {
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
 const CONFLICT_DETAIL_MAX_RETRY_SECONDS: i64 = 900;
 const CONFLICT_RETRY_MULTIPLIER: i64 = 2;
-const CONFLICT_ATTEMPTS_INVALID: &str = "conflict detail attempt count overflowed";
-const CONFLICT_RETRY_TIME_INVALID: &str = "conflict detail retry time overflowed";
-const PAGE_ERROR_LOCK_FAILED: &str = "pull request page error lock failed";
-const PULL_REQUEST_NUMBER_OUT_OF_RANGE: &str = "pull request number exceeds the store range";
-const REPEATED_SYNC_CHECKPOINT: &str = "pull request sync checkpoint repeated a prior page";
-const SYNC_CHECKPOINT_HISTORY_LIMIT: &str =
-    "pull request sync checkpoint history exceeded its page bound";
-const SYNC_CHECKPOINT_HISTORY_LOCK_FAILED: &str =
-    "pull request sync checkpoint history lock failed";
 
 impl<'a> AdapterPageSource<'a> {
     pub fn new(
@@ -2514,7 +2492,7 @@ impl<'a> AdapterPageSource<'a> {
         number: u32,
     ) -> Result<Option<store::PullRequestRecord>, Error> {
         let number =
-            i32::try_from(number).map_err(|_| invalid(PULL_REQUEST_NUMBER_OUT_OF_RANGE))?;
+            i32::try_from(number).map_err(|_| invalid(copy::PULL_REQUEST_NUMBER_OUT_OF_RANGE))?;
         self.store
             .find_pull_request_by_provider_repository_and_number(self.repository_id.clone(), number)
             .await
@@ -2524,7 +2502,7 @@ impl<'a> AdapterPageSource<'a> {
         let mut page_error = self
             .page_error
             .lock()
-            .map_err(|_| Error::Validation { reason: PAGE_ERROR_LOCK_FAILED.to_owned() })?;
+            .map_err(|_| Error::Validation { reason: copy::PAGE_ERROR_LOCK_FAILED.to_owned() })?;
         *page_error = Some(error);
         Ok(())
     }
@@ -2583,7 +2561,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
     fn begin_attempt(&self) -> Result<(), Error> {
         self.seen_checkpoints
             .lock()
-            .map_err(|_| invalid(SYNC_CHECKPOINT_HISTORY_LOCK_FAILED))?
+            .map_err(|_| invalid(copy::SYNC_CHECKPOINT_HISTORY_LOCK_FAILED))?
             .clear();
         Ok(())
     }
@@ -2598,12 +2576,12 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                 let mut seen = self
                     .seen_checkpoints
                     .lock()
-                    .map_err(|_| invalid(SYNC_CHECKPOINT_HISTORY_LOCK_FAILED))?;
+                    .map_err(|_| invalid(copy::SYNC_CHECKPOINT_HISTORY_LOCK_FAILED))?;
                 if seen.contains(cursor) {
-                    return Err(invalid(REPEATED_SYNC_CHECKPOINT));
+                    return Err(invalid(copy::REPEATED_SYNC_CHECKPOINT));
                 }
                 if seen.len() >= MAX_SYNC_CURSOR_HISTORY {
-                    return Err(invalid(SYNC_CHECKPOINT_HISTORY_LIMIT));
+                    return Err(invalid(copy::SYNC_CHECKPOINT_HISTORY_LIMIT));
                 }
                 seen.insert(cursor.to_owned());
                 PullRequestSyncCursor::next(self.adapter.scope(), self.identity.remote_id(), cursor)
@@ -2791,7 +2769,8 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
     }
 
     fn take_page_error(&self) -> Result<Option<Error>, Error> {
-        let mut page_error = self.page_error.lock().map_err(|_| invalid(PAGE_ERROR_LOCK_FAILED))?;
+        let mut page_error =
+            self.page_error.lock().map_err(|_| invalid(copy::PAGE_ERROR_LOCK_FAILED))?;
         Ok(page_error.take())
     }
 }
@@ -3051,7 +3030,7 @@ fn split_check_validator(validator: Option<&str>) -> Result<(Option<&str>, Optio
         Some((runs, statuses)) if !runs.is_empty() && !statuses.is_empty() => {
             Ok((Some(runs), Some(statuses)))
         }
-        _ => Err(invalid(CHECK_VALIDATOR_MALFORMED)),
+        _ => Err(invalid(copy::CHECK_VALIDATOR_MALFORMED)),
     }
 }
 
@@ -3075,7 +3054,7 @@ async fn refreshed_check_value<T>(
         ConditionalFetch::Fresh { value, validator, server_at } => {
             Ok((value, validator, server_at))
         }
-        ConditionalFetch::NotModified { .. } => Err(invalid(UNCONDITIONAL_NOT_MODIFIED)),
+        ConditionalFetch::NotModified { .. } => Err(invalid(copy::UNCONDITIONAL_NOT_MODIFIED)),
     }
 }
 

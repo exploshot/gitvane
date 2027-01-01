@@ -2,13 +2,12 @@ use std::path::{Component, Path, PathBuf};
 
 use git2::Repository;
 use shared_errors::Error;
+use text_sources::copy;
 
 use crate::repository::{git_err, index_path, open_repository};
 
 const OPERATION: &str = "repository_path";
-const NO_WORKING_TREE: &str = "this repository has no working tree";
 const NO_HOOKS_DIRECTORY: &str = "core.hooksPath is empty, so there is no hooks directory";
-const NAME_NOT_INSIDE: &str = "git path name must be a relative path without '.' or '..'";
 const INDEX_NAME: &str = "index";
 const HOOKS_NAME: &str = "hooks";
 const SHARED_ENTRIES: [&str; 13] = [
@@ -49,7 +48,7 @@ pub fn repository_path_of(repo_path: &str, query: &RepositoryPathQuery) -> Resul
     match query {
         RepositoryPathQuery::Toplevel => match repository.workdir() {
             Some(workdir) => canonical(workdir),
-            None => Err(Error::Validation { reason: NO_WORKING_TREE.to_owned() }),
+            None => Err(Error::Validation { reason: copy::NO_WORKING_TREE.to_owned() }),
         },
         RepositoryPathQuery::CommonDirectory => canonical(repository.commondir()),
         RepositoryPathQuery::GitPath(name) => git_path(&repository, name),
@@ -69,7 +68,7 @@ fn git_path(repository: &Repository, name: &str) -> Result<PathBuf, Error> {
     let inside =
         !name.is_empty() && relative.components().all(|part| matches!(part, Component::Normal(_)));
     if !inside {
-        return Err(Error::Validation { reason: NAME_NOT_INSIDE.to_owned() });
+        return Err(Error::Validation { reason: copy::NAME_NOT_INSIDE.to_owned() });
     }
     if relative == Path::new(INDEX_NAME) {
         crate::own_head::require_own(repository)?;

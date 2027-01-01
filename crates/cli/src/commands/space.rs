@@ -40,23 +40,13 @@ const DROP_TRUST_COMMAND: &str = "space.drop-trust";
 const CODE_INDEX_COMMAND: &str = "space.code-index";
 const SHARING_ON: &str = "on";
 const SHARING_OFF: &str = "off";
-const UNKNOWN_SPACE: &str = "this device has no space with this ID; gv space list shows them";
 const SPACE_HELP: &str = "Space ID as 32 hex characters";
 const DEVICE_HELP: &str = "Device ID as 64 hex characters";
 const LABEL_HELP: &str = "Name of this device that the other members see";
 const FINGERPRINT_HELP: &str = "Expected fingerprint; replaces the question whether it matches";
 const YES_HELP: &str = "Confirm without a prompt";
 const PROMPT_OPERATION: &str = "space_prompt";
-const CONFIRM_REQUIRED: &str = "this command asks for a confirmation and needs a terminal";
-const CONFIRM_REFUSED: &str = "space command was not confirmed";
 const INPUT_MAX_BYTES: usize = 4096;
-const INPUT_TOO_LONG: &str = "input exceeds its size limit";
-const INPUT_NOT_UTF8: &str = "input is not valid UTF-8";
-const CODE_MISSING: &str = "expected a code on standard input";
-const FINGERPRINT_MISMATCH: &str = "the fingerprint differs from the expected one";
-const REPLACE_REQUIRED: &str = "this device already has the space; pass --replace to confirm";
-const RECOVERY_TERMINAL: &str = "a recovery code is only shown on a terminal";
-const RECOVERY_CHOICE: &str = "a recovery code is only shown on a terminal; pass --no-recovery to create the space without it";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum SpaceCommand {
@@ -260,9 +250,9 @@ fn read_line() -> Result<Zeroizing<String>, Failure> {
         .read_until(b'\n', &mut line)
         .map_err(prompt_failure)?;
     if line.len() > INPUT_MAX_BYTES {
-        return Err(invalid(INPUT_TOO_LONG));
+        return Err(invalid(copy::INPUT_TOO_LONG));
     }
-    let text = std::str::from_utf8(&line).map_err(|_| invalid(INPUT_NOT_UTF8))?;
+    let text = std::str::from_utf8(&line).map_err(|_| invalid(copy::INPUT_NOT_UTF8_CLI))?;
     Ok(Zeroizing::new(text.trim().to_owned()))
 }
 
@@ -271,7 +261,7 @@ fn read_code(prompt: &str) -> Result<Zeroizing<String>, Failure> {
         tell(prompt)?;
     }
     let code = read_line()?;
-    if code.is_empty() { Err(invalid(CODE_MISSING)) } else { Ok(code) }
+    if code.is_empty() { Err(invalid(copy::CODE_MISSING)) } else { Ok(code) }
 }
 
 fn read_hidden_code(prompt: &str) -> Result<Zeroizing<String>, Failure> {
@@ -312,7 +302,7 @@ async fn stores_recovery_code(
 
 fn accepts(text: &str) -> Result<bool, Failure> {
     if !on_terminal() {
-        return Err(invalid(CONFIRM_REQUIRED));
+        return Err(invalid(copy::CONFIRM_REQUIRED_5));
     }
     tell(text)?;
     tell(&format!("{} ", copy::ASK_CONTINUE))?;
@@ -324,12 +314,14 @@ fn confirm(text: &str, yes: bool) -> Result<(), Failure> {
     if yes {
         return tell(text);
     }
-    if accepts(text)? { Ok(()) } else { Err(invalid(CONFIRM_REFUSED)) }
+    if accepts(text)? { Ok(()) } else { Err(invalid(copy::CONFIRM_REFUSED_CLI)) }
 }
 
 fn confirm_device(text: &str, device: DeviceId, expected: Option<&String>) -> Result<(), Failure> {
     match expected {
-        Some(expected) if *expected != device.fingerprint() => Err(invalid(FINGERPRINT_MISMATCH)),
+        Some(expected) if *expected != device.fingerprint() => {
+            Err(invalid(copy::FINGERPRINT_MISMATCH))
+        }
         Some(_) => tell(text),
         None => confirm(text, false),
     }
@@ -375,7 +367,7 @@ async fn create(
     save: SaveArgs,
 ) -> Result<Output, Failure> {
     if !no_recovery && !on_terminal() {
-        return Err(invalid(RECOVERY_CHOICE));
+        return Err(invalid(copy::RECOVERY_CHOICE));
     }
     let mut created = service.create(label).await?;
     let space = SpaceId::from_hex(&created.space_id)?;
@@ -417,7 +409,7 @@ async fn join(
     confirm_device(&question, invitation.inviter(), fingerprint)?;
     if invitation.replaces_stored() && !replace {
         if !on_terminal() {
-            return Err(invalid(REPLACE_REQUIRED));
+            return Err(invalid(copy::REPLACE_REQUIRED));
         }
         confirm(&format!("{}\n", copy::SPACE_REPLACE_QUESTION), false)?;
     }
@@ -432,7 +424,7 @@ async fn recover(
     save: SaveArgs,
 ) -> Result<Output, Failure> {
     if !on_terminal() {
-        return Err(invalid(RECOVERY_TERMINAL));
+        return Err(invalid(copy::RECOVERY_TERMINAL));
     }
     let recovery = RecoveryKey::from_code(&read_hidden_code(&format!(
         "{} ",
@@ -447,7 +439,7 @@ async fn recover(
         Err(failure) => Err(failure),
     };
     if !stored.map_err(|failure| with_warning(failure, old_code_kept()))? {
-        return Err(with_warning(invalid(CONFIRM_REFUSED), old_code_kept()));
+        return Err(with_warning(invalid(copy::CONFIRM_REFUSED_CLI), old_code_kept()));
     }
     let status = service
         .replace_recovery(recovered)
@@ -546,7 +538,7 @@ async fn code_index(
 ) -> Result<Output, Failure> {
     let space_id = space.to_hex();
     if !service.list().await?.iter().any(|known| known.space_id == space_id) {
-        return Err(invalid(UNKNOWN_SPACE));
+        return Err(invalid(copy::UNKNOWN_SPACE));
     }
     if let Some(state) = state {
         service.set_code_sharing(space, state == SHARING_ON).await?;
@@ -600,10 +592,10 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
         }
         SpaceCommand::RecoveryCode { space, save } => {
             if !on_terminal() {
-                return Err(invalid(RECOVERY_TERMINAL));
+                return Err(invalid(copy::RECOVERY_TERMINAL));
             }
             if !offer_recovery(&service, space, save).await? {
-                return Err(invalid(CONFIRM_REFUSED));
+                return Err(invalid(copy::CONFIRM_REFUSED_CLI));
             }
             Output::line(RECOVERY_CODE_COMMAND, &true, &copy::SPACE_RECOVERY_CODE_SET_LINE)
         }

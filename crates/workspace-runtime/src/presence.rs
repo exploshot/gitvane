@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use team_docs::{DeviceId, MAX_PRESENCE_PAYLOAD_BYTES, PresenceExchange, PresenceStore};
+use text_sources::copy;
 
 use crate::space_presence::SpacePresence;
 
@@ -16,7 +17,6 @@ pub const PRESENCE_MIN_SEND_INTERVAL: Duration =
 pub const PRESENCE_PEER_TIMEOUT_MS: i64 = 10_000;
 pub const MAX_PRESENCE_TEXT_BYTES: usize = 256;
 const PROGRAMME_DOCUMENT_PREFIX: &str = "multiplan-";
-pub(crate) const PRESENCE_LOCK_POISONED: &str = "presence state lock poisoned";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "id", deny_unknown_fields)]
@@ -82,7 +82,7 @@ impl PresenceHub {
     fn documents(&self) -> Result<std::sync::MutexGuard<'_, BTreeMap<String, DocumentPresence>>> {
         self.documents
             .lock()
-            .map_err(|_| Error::Validation { reason: PRESENCE_LOCK_POISONED.to_owned() })
+            .map_err(|_| Error::Validation { reason: copy::PRESENCE_LOCK_POISONED.to_owned() })
     }
 
     pub fn own(&self) -> DeviceId {

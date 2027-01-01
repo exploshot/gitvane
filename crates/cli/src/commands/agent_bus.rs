@@ -51,7 +51,6 @@ const REVIEW_REF_HELP: &str = "Review reference to bridge";
 const COMMENT_ID_HELP: &str = "Stable review comment identifier";
 const REPOSITORY_HELP: &str = "Provider repository as JSON, as in gv review provider show";
 const NUMBER_HELP: &str = "Pull request or issue number";
-const INVALID_REPOSITORY: &str = "provider review repository is invalid";
 const NUMBER_REQUIRED: &str = "A provider pull request lookup requires --number";
 const REPOSITORY_REQUIRED: &str = "bridge-local needs a repository";
 const LOCAL_ID_HELP: &str = "Local pull request id";
@@ -61,7 +60,6 @@ const BRIDGE_LOCAL_COMMAND: &str = "agent.bus.bridge-local";
 const BODY_HELP: &str = "Review comment body";
 const JSON_VALUE: &str = "JSON";
 const REQUEST_INVALID: &str = "bus send request is invalid";
-const INPUT_TOO_LARGE: &str = "bus JSON input exceeds the size limit";
 const MAX_ESCAPED_BYTES_PER_BODY_BYTE: usize = 6;
 const MAX_JSON_METADATA_BYTES: usize = 64 * 1024;
 const MAX_JSON_INPUT_BYTES: usize =
@@ -229,7 +227,11 @@ pub async fn run_scoped(
     {
         let lookup = async {
             let repository: shared_types::provider::ProviderRepository =
-                crate::commands::json_payload::parse(&repository, INVALID_REPOSITORY, None)?;
+                crate::commands::json_payload::parse(
+                    &repository,
+                    copy::INVALID_REPOSITORY_CLI,
+                    None,
+                )?;
             let number =
                 number.ok_or_else(|| Error::Validation { reason: NUMBER_REQUIRED.to_owned() })?;
             let providers = crate::commands::pr::provider_service(&store)?;
@@ -259,7 +261,7 @@ pub async fn run_scoped(
                 None,
             )
             .await?
-            .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY.to_owned() })
+            .ok_or_else(|| Error::Validation { reason: copy::INVALID_REPOSITORY_CLI.to_owned() })
         }
         .await;
         let (bridge, failure) =
@@ -512,7 +514,7 @@ fn parse_request<T: DeserializeOwned>(payload: &str) -> Result<T, Failure> {
     crate::commands::json_payload::parse(
         payload,
         REQUEST_INVALID,
-        Some((MAX_JSON_INPUT_BYTES, INPUT_TOO_LARGE)),
+        Some((MAX_JSON_INPUT_BYTES, copy::INPUT_TOO_LARGE_CLI)),
     )
     .map_err(Failure::from)
 }

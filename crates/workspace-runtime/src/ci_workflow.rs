@@ -8,6 +8,7 @@ use shared_types::ci_runs::{
     CI_FALSE_VALUE, CI_INPUT_CHOICE_LIMIT, CI_INPUT_LIMIT, CI_INPUT_NAME_BYTES,
     CI_INPUT_VALUE_BYTES, CI_TRUE_VALUE, CiInput, CiInputKind, CiJob, CiJobPlan,
 };
+use text_sources::copy;
 
 const MAX_WORKFLOW_BYTES: usize = 256 * 1024;
 const MAX_YAML_DEPTH: usize = 32;
@@ -24,10 +25,7 @@ const TYPE_BOOLEAN: &str = "boolean";
 const TYPE_CHOICE: &str = "choice";
 const TYPE_NUMBER: &str = "number";
 const TYPE_ARRAY: &str = "array";
-const WORKFLOW_TOO_LARGE: &str = "workflow file is larger than the supported size";
 const WORKFLOW_UNREADABLE: &str = "workflow file could not be read";
-const INPUT_UNUSABLE: &str = "workflow file declares an input that cannot be used";
-const TOO_MANY_INPUTS: &str = "workflow file declares too many inputs";
 const UNKNOWN_INPUT: &str = "unknown start input";
 const REQUIRED_INPUT: &str = "a required start input is empty";
 const INVALID_INPUT_VALUE: &str = "start input value is not accepted";
@@ -96,7 +94,7 @@ fn checked_input(input: CiInput) -> Result<CiInput> {
         }
         CiInputKind::Text | CiInputKind::Boolean | CiInputKind::Number | CiInputKind::Array => true,
     };
-    if named && described && chosen { Ok(input) } else { Err(refused(INPUT_UNUSABLE)) }
+    if named && described && chosen { Ok(input) } else { Err(refused(copy::INPUT_UNUSABLE)) }
 }
 
 #[derive(Clone, Copy)]
@@ -139,7 +137,7 @@ fn declared_input(name: &str, declared: &Value, origin: Declared) -> Result<CiIn
 
 fn bounded_inputs(inputs: Vec<CiInput>) -> Result<Vec<CiInput>> {
     if inputs.len() > CI_INPUT_LIMIT {
-        return Err(refused(TOO_MANY_INPUTS));
+        return Err(refused(copy::TOO_MANY_INPUTS));
     }
     Ok(inputs)
 }
@@ -169,7 +167,7 @@ fn dispatch_inputs(events: &Value) -> Result<Option<Vec<CiInput>>> {
 
 pub fn parse_workflow(yaml: &str) -> Result<WorkflowFile> {
     if yaml.len() > MAX_WORKFLOW_BYTES {
-        return Err(refused(WORKFLOW_TOO_LARGE));
+        return Err(refused(copy::WORKFLOW_TOO_LARGE));
     }
     let root: Value = document(yaml)?;
     let jobs = match root.get("jobs") {
@@ -214,7 +212,7 @@ struct PipelineDocument {
 
 pub fn parse_pipeline_inputs(yaml: &str) -> Result<Vec<CiInput>> {
     if yaml.len() > MAX_WORKFLOW_BYTES {
-        return Err(refused(WORKFLOW_TOO_LARGE));
+        return Err(refused(copy::WORKFLOW_TOO_LARGE));
     }
     let mut inputs = Vec::new();
     for text in documents(yaml) {

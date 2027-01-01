@@ -27,6 +27,7 @@ use shared_types::provider::{
     ProviderProfile, ProviderRepository, ProviderTokenKind,
 };
 use shared_types::{MappedProviderRepository, RemoteEntry};
+use text_sources::copy;
 
 use crate::forge_repositories::ForgeRepositorySource;
 use crate::provider_adapter::{
@@ -41,14 +42,8 @@ use crate::provider_commands::{
 };
 
 const ACCOUNT_TABLE: &str = "provider profiles";
-const ACCOUNT_MISSING: &str = "provider account is not configured";
-const PROFILE_MISSING: &str = "Provider profile does not exist";
-const PROFILE_NOT_OAUTH: &str = "Provider profile no longer uses OAuth";
 const PENDING_ACCOUNT: &str = "pending";
 const PROFILE_TABLE: &str = "provider_profiles_v1";
-const REFRESH_LOCK_TASK_FAILED: &str = "Provider refresh lock task failed";
-const CREDENTIAL_TASK_FAILED: &str =
-    "Provider credential task failed; reconnect to inspect saved state";
 const PROVIDER_PROJECT_ACCESS_DENIED_STATUS: u16 = 403;
 
 pub fn refuse_oauth_replacement(
@@ -103,7 +98,7 @@ impl OAuthRefreshLock for StoreOAuthRefreshLock {
         Box::pin(async move {
             let guard =
                 tokio::task::spawn_blocking(move || lock.acquire(&connection_id)).await.map_err(
-                    |_| Error::Validation { reason: REFRESH_LOCK_TASK_FAILED.to_owned() },
+                    |_| Error::Validation { reason: copy::REFRESH_LOCK_TASK_FAILED.to_owned() },
                 )??;
             Ok(Box::new(guard) as Box<dyn Send>)
         })
@@ -126,9 +121,13 @@ impl OAuthMetadataSink for ProfileMetadataSink {
                 let connection_id = scope.id();
                 with_account_refresh_lock(&database, &connection_id, || {
                     let mut profile = store::get_provider_profile(&database, &connection_id)?
-                        .ok_or_else(|| Error::Validation { reason: PROFILE_MISSING.to_owned() })?;
+                        .ok_or_else(|| Error::Validation {
+                            reason: copy::PROFILE_MISSING.to_owned(),
+                        })?;
                     if profile.oauth.is_none() {
-                        return Err(Error::Validation { reason: PROFILE_NOT_OAUTH.to_owned() });
+                        return Err(Error::Validation {
+                            reason: copy::PROFILE_NOT_OAUTH.to_owned(),
+                        });
                     }
                     profile.oauth = Some(record);
                     store::validate_provider_profile(&profile)?;
@@ -282,7 +281,7 @@ pub async fn publish_oauth_connection(
         })
     })
     .await
-    .map_err(|_| Error::Validation { reason: CREDENTIAL_TASK_FAILED.to_owned() })??;
+    .map_err(|_| Error::Validation { reason: copy::CREDENTIAL_TASK_FAILED.to_owned() })??;
     Ok(guard)
 }
 
@@ -416,7 +415,7 @@ pub fn disconnect_profile(
 ) -> Result<()> {
     with_account_refresh_lock(database, id, || {
         let profile = store::get_provider_profile(database, id)?
-            .ok_or_else(|| Error::Validation { reason: PROFILE_MISSING.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::PROFILE_MISSING.to_owned() })?;
         let scope = profile_scope(&profile)?;
         credentials.disconnect(&scope)?;
         if profile.oauth.is_some() {
@@ -539,7 +538,7 @@ impl Session {
         transport_factory: &dyn ProviderTransportFactory,
     ) -> Result<Self> {
         let profile = store::get_provider_profile(&store, connection_id)?.ok_or_else(|| {
-            Error::RecordNotFound { table: ACCOUNT_TABLE, detail: ACCOUNT_MISSING.to_owned() }
+            Error::RecordNotFound { table: ACCOUNT_TABLE, detail: copy::ACCOUNT_MISSING.to_owned() }
         })?;
         let sessions =
             session_dependencies_with_clock(Arc::clone(&store), oauth_credentials, clock)?;

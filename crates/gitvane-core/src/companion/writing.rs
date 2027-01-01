@@ -20,6 +20,7 @@ use shared_types::review_draft_ipc::{
 };
 use shared_types::text_safety::bounded_passage;
 use store::{OutboxState, RecordId};
+use text_sources::copy;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::pull_request_snapshot::{
     complete_file_at_head, complete_files_at_head, refresh_pull_request_threads,
@@ -46,8 +47,8 @@ use crate::review_checkout::{
     DraftSubmission, ensure_pull_request_head, provider_kind_of, submit_review_draft_for_checkout,
 };
 use crate::review_drafts::{
-    AnchorBase, DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_CHANGED,
-    change_review_draft_impl, load_review_draft_impl, remove_review_draft_comment_impl,
+    AnchorBase, DraftChange, DraftLines, DraftPlace, change_review_draft_impl,
+    load_review_draft_impl, remove_review_draft_comment_impl,
 };
 
 struct Decision {
@@ -143,7 +144,7 @@ fn outdated(comment: &DraftCommentDto) -> bool {
 fn draft_changed(error: Error) -> Error {
     match error {
         Error::Validation { reason }
-            if reason == REVIEW_DRAFT_CHANGED
+            if reason == copy::REVIEW_DRAFT_CHANGED
                 || reason.starts_with(store::REVIEW_DRAFT_REVISION_CONFLICT) =>
         {
             rejected(CompanionRejection::StateChanged)

@@ -2,7 +2,8 @@ use std::cmp::Reverse;
 use std::sync::Arc;
 use std::time::Duration;
 
-use providers::issue_tracker::{MAX_COMMENT_BYTES, STATE_NOT_ADMITTED, WRITE_REJECTED};
+use providers::issue_tracker::MAX_COMMENT_BYTES;
+use text_sources::copy;
 
 use shared_errors::{CompanionRejection, DispatchPhase, Error, Result};
 use shared_types::companion::{
@@ -157,7 +158,7 @@ fn refusal(error: &Error) -> Option<CompanionRejection> {
             Some(CompanionRejection::IssueTrackerBusy)
         }
         Error::Validation { reason }
-            if reason == WRITE_REJECTED || reason == STATE_NOT_ADMITTED =>
+            if reason == copy::WRITE_REJECTED || reason == copy::STATE_NOT_ADMITTED =>
         {
             Some(CompanionRejection::IssueChangeRefused)
         }

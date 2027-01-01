@@ -2,11 +2,11 @@ use std::{env, path::PathBuf};
 
 use git2::{Config, ConfigLevel, ErrorClass, ErrorCode, Repository};
 use shared_errors::Error;
+use text_sources::copy;
 
 use super::git_environment::GitEnvironmentPolicy;
 
 const OPERATION: &str = "caller_config";
-const INVALID_ENVIRONMENT: &str = "invalid Git caller configuration environment";
 const COUNT: &str = "GIT_CONFIG_COUNT";
 const PARAMETERS: &str = "GIT_CONFIG_PARAMETERS";
 pub(crate) const SYSTEM: &str = "GIT_CONFIG_SYSTEM";
@@ -21,7 +21,7 @@ fn failure(error: git2::Error) -> Error {
 }
 
 fn invalid() -> Error {
-    Error::Validation { reason: INVALID_ENVIRONMENT.to_owned() }
+    Error::Validation { reason: copy::INVALID_ENVIRONMENT.to_owned() }
 }
 
 fn variable(name: &str) -> Result<Option<String>, Error> {

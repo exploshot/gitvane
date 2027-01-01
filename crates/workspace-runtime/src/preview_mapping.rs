@@ -10,9 +10,9 @@ use shared_types::preview::{
     PreviewMappingUnavailable, PreviewPhase, validate_preview_path,
 };
 use store::{SqlStore, StoredPreviewMapping};
+use text_sources::copy;
 
 const MAX_CHANGED_PATHS: usize = 4096;
-const INVALID_MAPPING_PATHS: &str = "invalid preview changed paths";
 pub(crate) const REACT_ADAPTER: &str = "react";
 pub(crate) const VUE_ADAPTER: &str = "vue";
 pub(crate) const SVELTE_ADAPTER: &str = "svelte";
@@ -35,7 +35,7 @@ pub fn publish(
             paths.len() > MAX_CHANGED_PATHS || paths.iter().any(|path| !valid_repository_path(path))
         })
     {
-        return Err(Error::Validation { reason: INVALID_MAPPING_PATHS.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_MAPPING_PATHS.to_owned() });
     }
     store.write_preview_mapping(identity, generation, source_prefix, adapter, changed_paths)
 }

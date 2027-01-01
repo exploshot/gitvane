@@ -3,11 +3,11 @@ use providers_remote::HostSshAgent;
 use serde::Deserialize;
 use shared_errors::{DaemonBootstrapError, Error};
 use std::path::PathBuf;
+use text_sources::copy;
 
 const CONFIG_FILE: &str = "transport-credentials.json";
 const CONFIG_LIMIT: u64 = 4096;
 const CONFIG_VERSION: u16 = 1;
-const INVALID_CONFIG: &str = "host transport credential configuration is invalid";
 const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const HOME_VARIABLE: &str = "HOME";
 const CONFIG_DIRECTORY: &str = ".config/gitvane";
@@ -46,7 +46,7 @@ pub fn prepare() -> owned_runtime::Result<HostSshAgent> {
 }
 
 fn parse(bytes: &[u8]) -> Result<HostConfig, Error> {
-    let invalid = || Error::Validation { reason: INVALID_CONFIG.to_owned() };
+    let invalid = || Error::Validation { reason: copy::INVALID_CONFIG.to_owned() };
     if bytes.len() > CONFIG_LIMIT as usize {
         return Err(invalid());
     }

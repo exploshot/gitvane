@@ -18,6 +18,7 @@ use git2::{
     Repository, Tree, build::CheckoutBuilder,
 };
 use shared_errors::{CheckoutFilterRefusal, Error};
+use text_sources::copy;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -42,11 +43,9 @@ const CHANGED_MEANWHILE: &str = "changed while the files were written, that vers
 const CHANGED_COPY: &str = "changed";
 const KEPT_PREFIX: &str = "gitvane-kept-";
 const CHANGED_WHILE_COPIED: &str = "the file changed while it was copied";
-const LEFT_AS_IT_IS: &str = "changed while the files were written, left as it is";
 const EXECUTE_BITS: u32 = 0o111;
 const FILE_TIMESTAMP_TICK: Duration = Duration::from_millis(10);
 const IGNORE_CASE_KEY: &str = "core.ignorecase";
-const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
 const UNSUPPORTED_RECOVERY: &str = "filtered checkout path contains a symlink";
 const FILTER_COMMAND_KEYS: &str = "^filter\\..*\\.(smudge|process)$";
 const FILTER_SETTING_KEYS: &str = "^filter\\..*\\.(clean|smudge|process)$";
@@ -707,7 +706,7 @@ impl Aside<'_> {
                 backup = %self.directory.display(),
                 "a file changed during a cancelled write was left as it is"
             );
-            return Err(Error::Validation { reason: LEFT_AS_IT_IS.to_owned() });
+            return Err(Error::Validation { reason: copy::LEFT_AS_IT_IS.to_owned() });
         }
         let copy = self.directory.join(format!("{CHANGED_COPY}-{}", self.kept.len()));
         move_aside(&path, &copy).map_err(io_error)?;
@@ -1028,10 +1027,9 @@ pub(crate) fn filter_command(
         .arg(SHELL_COMMAND)
         .arg(script)
         .envs(NO_PROMPTS)
-        .current_dir(
-            repo.workdir()
-                .ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.to_owned() })?,
-        )
+        .current_dir(repo.workdir().ok_or_else(|| Error::Validation {
+            reason: copy::WORKTREE_REQUIRED_GIT_ENGINE.to_owned(),
+        })?)
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());

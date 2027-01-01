@@ -17,14 +17,14 @@ use shared_types::remote_events::{
 };
 use shared_types::remote_leases::LeaseControlOperation;
 use shared_types::remote_workers::{
-    MAX_WORKER_OUTPUT_FRAME_BYTES, WORKER_LAUNCH_NOT_ACKNOWLEDGED, WorkerControlOperation,
-    WorkerOutputFrame, WorkerOutputOrder,
+    MAX_WORKER_OUTPUT_FRAME_BYTES, WorkerControlOperation, WorkerOutputFrame, WorkerOutputOrder,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     Arc, Mutex as StdMutex, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
+use text_sources::copy;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Serialize, de::DeserializeOwned};
@@ -755,10 +755,9 @@ fn register_launch<P: RpcOperation, R: 'static>(
     let (Some(operation), RpcResponse::Success(success)) = (launch(request), response) else {
         return Ok(());
     };
-    let result = request
-        .params
-        .worker_control_result(&success.result)
-        .ok_or_else(|| Error::Validation { reason: WORKER_LAUNCH_NOT_ACKNOWLEDGED.to_owned() })?;
+    let result = request.params.worker_control_result(&success.result).ok_or_else(|| {
+        Error::Validation { reason: copy::WORKER_LAUNCH_NOT_ACKNOWLEDGED.to_owned() }
+    })?;
     let launched = RpcRequest {
         jsonrpc: request.jsonrpc,
         protocol_version: request.protocol_version,

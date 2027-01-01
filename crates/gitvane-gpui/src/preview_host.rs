@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use crate::copy;
 use gitvane_core::agent_run_egress::install_gateways;
 use gitvane_core::agent_run_setup::discover_packaged_resource_directory;
 use gitvane_core::preview_images::PreviewImages;
@@ -26,8 +27,6 @@ use workspace_runtime::preview_setup::{PreviewSetup, PreviewSetupChange};
 
 use crate::model::{preview_edit_result, preview_rejection_line, storable_route};
 
-const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
-const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
 const PREVIEW_STOP_OPERATION: &str = "preview_stop";
 const PREVIEW_SESSION_OPERATION: &str = "preview_session";
 const PREVIEW_CLOSE_OPERATION: &str = "preview_close";
@@ -52,7 +51,8 @@ fn repository_unavailable(error: &Error) -> bool {
 }
 
 fn repository_text(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| Error::Validation { reason: PREVIEW_PATH_NOT_TEXT.to_owned() })
+    path.to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_UNREADABLE.to_owned() })
 }
 
 async fn admitted(service: &PreviewService, path: &Path) -> Result<Option<PreviewUnavailable>> {
@@ -76,7 +76,7 @@ impl PreviewHost {
         let mut slot = self
             .service
             .lock()
-            .map_err(|_| Error::Ipc { detail: PREVIEW_LOCK_POISONED.to_owned() })?;
+            .map_err(|_| Error::Ipc { detail: copy::PREVIEW_LOCK_POISONED.to_owned() })?;
         if let Some(service) = slot.as_ref() {
             return Ok(Arc::clone(service));
         }
@@ -105,7 +105,7 @@ impl PreviewHost {
         let service = self
             .service
             .lock()
-            .map_err(|_| Error::Ipc { detail: PREVIEW_LOCK_POISONED.to_owned() })?
+            .map_err(|_| Error::Ipc { detail: copy::PREVIEW_LOCK_POISONED.to_owned() })?
             .clone();
         match service {
             Some(service) => service.stop_all().await,

@@ -10,6 +10,7 @@ use shared_errors::Result;
 use shared_types::pull_request_inbox::{
     ConditionalValidatorRecord, MAX_CONDITIONAL_REQUEST_KEY_BYTES, MAX_CONDITIONAL_VALIDATORS,
 };
+use text_sources::copy;
 
 use crate::contract::inbox::InboxSignal;
 use crate::transport::{
@@ -24,14 +25,7 @@ use crate::wire::invalid;
 
 pub const MAX_CACHED_VALIDATORS: usize = MAX_CONDITIONAL_VALIDATORS;
 
-const POISONED_VALIDATOR_CACHE: &str = "the conditional validator cache lock is poisoned";
-const INVALID_REQUEST_KEY: &str = "conditional request key is outside its bound";
-const FOREIGN_VALIDATOR_RECORD: &str =
-    "a conditional validator record belongs to another provider account";
-const MALFORMED_SEEDED_VALIDATOR: &str = "a seeded conditional validator is malformed";
-const MALFORMED_CALLER_VALIDATOR: &str = "a caller conditional validator is malformed";
 const SUPPLIED_VALIDATOR_STORED_AT: i64 = 0;
-const UNENCODABLE_VALIDATOR: &str = "a cached conditional validator cannot be sent as a header";
 const FINGERPRINT_QUOTE: char = '"';
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -52,7 +46,7 @@ impl RequestKey {
             && key.len() <= MAX_CONDITIONAL_REQUEST_KEY_BYTES
             && key.bytes().all(|byte| byte.is_ascii_graphic());
         if !acceptable {
-            return Err(invalid(INVALID_REQUEST_KEY));
+            return Err(invalid(copy::INVALID_REQUEST_KEY));
         }
         Ok(Self(key.to_owned()))
     }
@@ -87,7 +81,7 @@ impl CachedValidator {
 
     pub fn from_etag(etag: &str) -> Result<Self> {
         if !is_valid_etag(etag.as_bytes()) {
-            return Err(invalid(MALFORMED_CALLER_VALIDATOR));
+            return Err(invalid(copy::MALFORMED_CALLER_VALIDATOR));
         }
         Ok(Self {
             etag: Some(etag.to_owned()),
@@ -228,7 +222,7 @@ impl ValidatorCache {
     }
 
     fn locked(&self) -> Result<MutexGuard<'_, BoundedFifoMap<CachedValidator>>> {
-        self.entries.lock().map_err(|_| invalid(POISONED_VALIDATOR_CACHE))
+        self.entries.lock().map_err(|_| invalid(copy::POISONED_VALIDATOR_CACHE))
     }
 
     pub fn seed(&self, account_scope: &str, records: &[ConditionalValidatorRecord]) -> Result<()> {
@@ -247,7 +241,7 @@ impl ValidatorCache {
     pub fn commit(&self, account_scope: &str, captures: &[ValidatorCapture]) -> Result<()> {
         for capture in captures {
             if capture.account_scope() != account_scope {
-                return Err(invalid(FOREIGN_VALIDATOR_RECORD));
+                return Err(invalid(copy::FOREIGN_VALIDATOR_RECORD));
             }
             if let ValidatorCapture::Stored(record) = capture {
                 check_record(account_scope, record)?;
@@ -357,13 +351,13 @@ fn stored(
 
 fn check_record(account_scope: &str, record: &ConditionalValidatorRecord) -> Result<()> {
     if record.account_scope() != account_scope {
-        return Err(invalid(FOREIGN_VALIDATOR_RECORD));
+        return Err(invalid(copy::FOREIGN_VALIDATOR_RECORD));
     }
     let etag_valid = record.etag().is_none_or(|etag| is_valid_etag(etag.as_bytes()));
     let last_modified_valid =
         record.last_modified().is_none_or(|value| is_valid_last_modified(value.as_bytes()));
     if !etag_valid || !last_modified_valid {
-        return Err(invalid(MALFORMED_SEEDED_VALIDATOR));
+        return Err(invalid(copy::MALFORMED_SEEDED_VALIDATOR));
     }
     Ok(())
 }
@@ -391,5 +385,5 @@ pub(crate) fn reading_value(reading: ValidatorReading) -> Option<String> {
 }
 
 fn encoded(value: &str) -> Result<HeaderValue> {
-    HeaderValue::from_str(value).map_err(|_| invalid(UNENCODABLE_VALIDATOR))
+    HeaderValue::from_str(value).map_err(|_| invalid(copy::UNENCODABLE_VALIDATOR))
 }

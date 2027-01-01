@@ -1,6 +1,8 @@
 use std::cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -9,8 +11,8 @@ use dependency_insights::inventory::{LockInventory, inventory_with_direct};
 use dependency_insights::license_diff::package_concerns;
 use dependency_insights::license_source::license_sources;
 use dependency_insights::locate::{
-    apply_lockfile_licenses, local_cargo_licenses, local_cargo_row_licenses, local_node_licenses,
-    lockfile_location, span_location,
+    LicenseKey, apply_lockfile_licenses, local_cargo_licenses, local_cargo_row_licenses,
+    local_node_licenses, lockfile_location, span_location,
 };
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
@@ -29,7 +31,7 @@ use shared_types::dependency_insights::{
 use shared_types::{
     BumpTarget, DEPENDENCY_ECOSYSTEMS, DependencyBumpPlan, DependencyIdentity, DependencyInsight,
     DependencyInventory, DependencyInventoryOutcome, DependencyInventoryRead, DependencyLocations,
-    DependencyNotice, DependencyOrigin, DependencyOriginOutcome, DependencyPath,
+    DependencyNode, DependencyNotice, DependencyOrigin, DependencyOriginOutcome, DependencyPath,
     DependencyReadLimit, DependencyRelation, DependencyRevision, DependencyTreeView,
     DependencyUnavailable, DependencyUsage, DependencyUsageQuery, DependencyUsageReport, Ecosystem,
     PackageSource,
@@ -63,6 +65,7 @@ const ORIGIN_STEP_CAPACITY: usize = 4 * ORIGIN_WALK_COMMIT_CAP;
 const USAGE_WAIT_TICK: Duration = Duration::from_millis(25);
 const DEPENDENCY_INDEX_POISONED: &str = "dependency index lock is poisoned";
 const PATH_SEPARATOR: char = '/';
+const CHECKED_OUT: &str = "HEAD";
 const USAGE_SLOT_MISSING: &str = "usage index has no slot for the package";
 
 type Cell<T> = Arc<Mutex<Option<Arc<T>>>>;
@@ -81,6 +84,24 @@ pub struct DependencyIndex {
     searched: Searched,
     revisions: Bounded<(String, String, Vec<Ecosystem>), RevisionIndex>,
     origins: Bounded<(String, String, Ecosystem), OriginSteps>,
+    installed: Mutex<BTreeMap<PathBuf, Arc<InstalledLicenses>>>,
+}
+
+struct InstalledLicenses {
+    locks: u64,
+    licenses: BTreeMap<LicenseKey, String>,
+    notice: Option<DependencyNotice>,
+}
+
+fn license_key(node: &DependencyNode) -> Option<LicenseKey> {
+    let installable = node.identity.ecosystem == Ecosystem::Npm
+        && node.identity.source == PackageSource::Registry;
+    let lockfile = node.lockfile.clone().filter(|_| installable)?;
+    Some((lockfile, node.identity.name.clone(), node.resolved_version.clone()))
+}
+
+pub fn awaits_installed_license(node: &DependencyNode) -> bool {
+    node.license.is_none() && license_key(node).is_some()
 }
 
 #[derive(Default)]
@@ -135,6 +156,62 @@ impl DependencyIndex {
         cache: Option<&Engine>,
     ) -> Result<Arc<DependencyInventoryRead>> {
         memo(&entry.full, (), SINGLE_ENTRY, || inventory_of(path, entry, cache))
+    }
+
+    fn licensed(
+        &self,
+        path: &str,
+        entry: &RevisionIndex,
+        mut read: DependencyInventoryRead,
+        installed: bool,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<DependencyInventoryRead> {
+        read.notices.extend(local_licenses(&mut read.inventory, checkpoint)?);
+        let lockfiles = self.documents(
+            path,
+            entry,
+            read.inventory
+                .nodes
+                .iter()
+                .filter(|node| node.identity.ecosystem == Ecosystem::Npm)
+                .filter_map(|node| node.lockfile.clone()),
+        )?;
+        read.notices.extend(apply_lockfile_licenses(&mut read.inventory, &lockfiles));
+        if !read.inventory.nodes.iter().any(awaits_installed_license)
+            || !git_engine::resolve_revision(path, CHECKED_OUT).is_ok_and(|head| head == entry.oid)
+        {
+            return Ok(read);
+        }
+        let root = git_engine::discover_repository_root(Path::new(path), false)?;
+        let mut hasher = DefaultHasher::new();
+        lockfiles.hash(&mut hasher);
+        let locks = hasher.finish();
+        let known =
+            locked(&self.installed)?.get(&root).filter(|known| known.locks == locks).cloned();
+        let known = match known {
+            Some(known) => known,
+            None if installed => {
+                let mut pending = read.inventory.clone();
+                pending.nodes.retain(awaits_installed_license);
+                let notice = local_node_licenses(&mut pending, &root, checkpoint)?;
+                let licenses = pending
+                    .nodes
+                    .iter()
+                    .filter_map(|node| Some((license_key(node)?, node.license.clone()?)))
+                    .collect();
+                let found = Arc::new(InstalledLicenses { locks, licenses, notice });
+                if !found.licenses.is_empty() || found.notice.is_some() {
+                    locked(&self.installed)?.insert(root, Arc::clone(&found));
+                }
+                found
+            }
+            None => return Ok(read),
+        };
+        for node in read.inventory.nodes.iter_mut().filter(|node| node.license.is_none()) {
+            node.license = license_key(node).and_then(|key| known.licenses.get(&key).cloned());
+        }
+        read.notices.extend(known.notice.clone());
+        Ok(read)
     }
 
     fn documents(
@@ -288,6 +365,7 @@ pub fn read_inventory(
     ecosystems: &[Ecosystem],
     cache: Option<&Engine>,
     index: &DependencyIndex,
+    installed: bool,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyInventoryOutcome> {
     let read =
@@ -295,20 +373,8 @@ pub fn read_inventory(
             *locked(&index.searched.0)? = ecosystems.to_vec();
             let entry = index.revision_for(path, revision.as_str(), ecosystems.to_vec())?;
             let full = index.full(path, &entry, cache)?;
-            let mut read = scoped(&full, ecosystems);
-            read.notices.extend(local_licenses(&mut read.inventory, checkpoint)?);
-            let lockfiles = index.documents(
-                path,
-                &entry,
-                read.inventory
-                    .nodes
-                    .iter()
-                    .filter(|node| node.identity.ecosystem == Ecosystem::Npm)
-                    .filter_map(|node| node.lockfile.clone()),
-            )?;
-            read.notices.extend(apply_lockfile_licenses(&mut read.inventory, &lockfiles));
-            let root = git_engine::discover_repository_root(std::path::Path::new(path), false)?;
-            read.notices.extend(local_node_licenses(&mut read.inventory, &root, checkpoint)?);
+            let scope = scoped(&full, ecosystems);
+            let mut read = index.licensed(path, &entry, scope, installed, checkpoint)?;
             let sources = index.documents(path, &entry, license_sources().map(str::to_owned))?;
             let nodes = read.inventory.nodes.iter().map(|node| {
                 (&node.identity, node.resolved_version.as_str(), node.license.as_deref())
@@ -384,11 +450,14 @@ pub fn read_tree(
 ) -> Result<DependencyTreeView> {
     let entry = index.revision(path, revision.as_str())?;
     let full = index.full(path, &entry, cache)?;
-    let mut inventory = full.inventory.clone();
-    inventory.nodes.retain(|node| node.manifest == manifest);
-    if let Some(notice) = local_licenses(&mut inventory, checkpoint)? {
-        tracing::warn!(?notice, "local cargo licenses unavailable");
+    let read = index.licensed(path, &entry, (*full).clone(), true, checkpoint)?;
+    for notice in &read.notices {
+        if matches!(notice, DependencyNotice::UnreadableLicenses { .. }) {
+            tracing::warn!(?notice, "local licenses unavailable");
+        }
     }
+    let mut inventory = read.inventory;
+    inventory.nodes.retain(|node| node.manifest == manifest);
     let lockfiles = index.documents(
         path,
         &entry,
@@ -720,12 +789,13 @@ pub async fn fetch_dependency_inventory<R, F>(
     read: &R,
     revision: DependencyRevision,
     ecosystems: Vec<Ecosystem>,
+    installed: bool,
 ) -> Result<DependencyInventoryOutcome>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    read(ReadOperation::DependencyInventory { revision, ecosystems })
+    read(ReadOperation::DependencyInventory { revision, ecosystems, installed })
         .await?
         .into_dependency_inventory()
 }

@@ -165,7 +165,7 @@ impl RepositoryView {
         listed: MatchedInventory,
         cx: &mut Context<Self>,
     ) {
-        let matching = self.runtime.dependency_matching(listed);
+        let matching = self.runtime.dependency_matching(self.path.clone(), listed);
         self.spawn_loading(
             copy::JOB_MATCHING_DEPENDENCY_ADVISORIES,
             matching,

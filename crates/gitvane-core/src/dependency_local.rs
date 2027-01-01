@@ -36,8 +36,8 @@ use shared_types::{
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
-    UNREADABLE_DEPENDENCY_DOCUMENT, fetch_dependency_inventory, fetch_dependency_tree,
-    list_documents, local_insight_licenses, origin_documents,
+    UNREADABLE_DEPENDENCY_DOCUMENT, awaits_installed_license, fetch_dependency_inventory,
+    fetch_dependency_tree, list_documents, local_insight_licenses, origin_documents,
     stored_inventory as read_stored_inventory,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -586,7 +586,7 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let typed = DependencyRevision::try_new(revision.to_owned())?;
-    match fetch_dependency_inventory(read, typed, ecosystems.to_vec()).await? {
+    match fetch_dependency_inventory(read, typed, ecosystems.to_vec(), true).await? {
         DependencyInventoryOutcome::Ready(read) => Ok(read),
         DependencyInventoryOutcome::Unavailable { reason } => {
             Err(unavailable(reason, repository, revision))
@@ -742,7 +742,7 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let settings = settings_blocking(state).await?;
-    list_revision(read, &settings, revision, true).await
+    list_revision(read, &settings, revision, (true, false)).await
 }
 
 pub async fn stored_inventory(
@@ -766,12 +766,24 @@ pub async fn stored_inventory(
     match_listed(directory, &settings, listed).await.map(Some)
 }
 
-pub async fn matched_inventory(
+pub async fn matched_inventory<R, F>(
+    read: &R,
     state: &Arc<store::SqlStore>,
     directory: &Path,
-    listed: MatchedInventory,
-) -> Result<MatchedInventory> {
+    mut listed: MatchedInventory,
+) -> Result<MatchedInventory>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     let settings = settings_blocking(state).await?;
+    if let DependencyInventoryOutcome::Ready(shown) = &listed.outcome
+        && shown.inventory.nodes.iter().any(awaits_installed_license)
+    {
+        let revision = DependencyRevision::try_new(shown.inventory.revision_oid.clone())?;
+        let ecosystems = settings.enabled_ecosystems.clone();
+        listed.outcome = fetch_dependency_inventory(read, revision, ecosystems, true).await?;
+    }
     match_listed(directory, &settings, listed).await
 }
 
@@ -848,7 +860,7 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    let listed = list_revision(read, settings, revision, with_transitive).await?;
+    let listed = list_revision(read, settings, revision, (with_transitive, true)).await?;
     match_listed(directory, settings, listed).await
 }
 
@@ -856,15 +868,15 @@ async fn list_revision<R, F>(
     read: &R,
     settings: &DependencyInsightSettings,
     revision: String,
-    with_transitive: bool,
+    (with_transitive, installed): (bool, bool),
 ) -> Result<MatchedInventory>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
     let typed = DependencyRevision::try_new(revision)?;
-    let outcome =
-        fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
+    let ecosystems = settings.enabled_ecosystems.clone();
+    let outcome = fetch_dependency_inventory(read, typed, ecosystems, installed).await?;
     let transitive = match &outcome {
         DependencyInventoryOutcome::Ready(inventory) if with_transitive => {
             transitive_rows(&inventory.inventory.nodes)?

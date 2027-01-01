@@ -27,6 +27,9 @@ const MODULES_FOLDER: &str = "node_modules";
 const PNPM_STORE: &str = ".pnpm";
 const PACKAGE_MANIFEST: &str = "package.json";
 const MAX_PACKAGE_NAME_PARTS: usize = 2;
+const MAX_INSTALLED_MANIFESTS: usize = 10_000;
+const MAX_INSTALLED_BYTES: usize = 64 * 1024 * 1024;
+const INSTALLED_LIMIT: &str = "installed package read limit exceeded";
 const NUGET_LOCKFILE: &str = "packages.lock.json";
 const NPM_PACKAGES: &str = "packages";
 const NPM_VERSION_LOOKAHEAD: usize = 6;
@@ -182,6 +185,15 @@ fn read_document(folder: &OwnedFd, name: &str) -> io::Result<String> {
     Ok(text)
 }
 
+struct Budget {
+    manifests: usize,
+    bytes: usize,
+}
+
+fn over_limit() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, INSTALLED_LIMIT)
+}
+
 struct InstalledModules {
     modules: OwnedFd,
     store: Option<(OwnedFd, BTreeSet<String>)>,
@@ -210,7 +222,10 @@ impl InstalledModules {
         let store = match descend(&modules, std::iter::once(PNPM_STORE))? {
             Some(store) => {
                 let mut folders = BTreeSet::new();
-                for entry in Dir::read_from(&store)?.take(MAX_DEPENDENCY_INSIGHTS) {
+                for entry in Dir::read_from(&store)? {
+                    if folders.len() >= MAX_DEPENDENCY_INSIGHTS {
+                        return Err(over_limit());
+                    }
                     folders.insert(entry?.file_name().to_string_lossy().into_owned());
                 }
                 Some((store, folders))
@@ -237,7 +252,12 @@ impl InstalledModules {
         descend(&self.modules, name.split('/'))
     }
 
-    fn license(&self, name: &str, version: &str) -> io::Result<Option<String>> {
+    fn license(
+        &self,
+        name: &str,
+        version: &str,
+        budget: &mut Budget,
+    ) -> io::Result<Option<String>> {
         if name.split('/').count() > MAX_PACKAGE_NAME_PARTS
             || name.split('/').any(|part| part.is_empty() || part.starts_with('.'))
             || semver::Version::parse(version).is_err()
@@ -245,7 +265,13 @@ impl InstalledModules {
             return Ok(None);
         }
         let Some(package) = self.package(name, version)? else { return Ok(None) };
+        budget.manifests = budget.manifests.checked_sub(1).ok_or_else(over_limit)?;
         let text = read_document(&package, PACKAGE_MANIFEST)?;
+        let Some(bytes) = budget.bytes.checked_sub(text.len()) else {
+            budget.manifests = 0;
+            return Err(over_limit());
+        };
+        budget.bytes = bytes;
         let manifest: serde_json::Value = serde_json::from_str(&text)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let field = |key: &str| manifest.get(key).and_then(serde_json::Value::as_str);
@@ -267,6 +293,7 @@ pub fn local_node_licenses(
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<Option<DependencyNotice>> {
     let mut installed = BTreeMap::new();
+    let mut budget = Budget { manifests: MAX_INSTALLED_MANIFESTS, bytes: MAX_INSTALLED_BYTES };
     let (mut failed, mut detail) = (0, String::new());
     for node in &mut inventory.nodes {
         let Some(lockfile) = &node.lockfile else { continue };
@@ -283,7 +310,9 @@ pub fn local_node_licenses(
             Entry::Vacant(slot) => slot.insert(InstalledModules::open(repository, folder)),
         };
         let found = match modules {
-            Ok(Some(modules)) => modules.license(&node.identity.name, &node.resolved_version),
+            Ok(Some(modules)) => {
+                modules.license(&node.identity.name, &node.resolved_version, &mut budget)
+            }
             Ok(None) => Ok(None),
             Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
         };

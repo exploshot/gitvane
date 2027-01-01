@@ -23,6 +23,7 @@ async fn missing_path_is_the_same_typed_state_locally_and_remotely() {
         &ecosystems,
         None,
         &DependencyIndex::default(),
+        false,
         &|| Ok(()),
     )
     .unwrap();
@@ -35,6 +36,7 @@ async fn missing_path_is_the_same_typed_state_locally_and_remotely() {
         },
         revision,
         ecosystems.to_vec(),
+        false,
     )
     .await
     .unwrap();

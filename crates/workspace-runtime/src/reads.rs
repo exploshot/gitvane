@@ -300,6 +300,8 @@ pub enum ReadOperation {
     DependencyInventory {
         revision: DependencyRevision,
         ecosystems: Vec<Ecosystem>,
+        #[serde(default)]
+        installed: bool,
     },
     DependencyOrigin {
         revision: DependencyRevision,
@@ -2075,18 +2077,19 @@ fn dispatch_read(
             )?;
             validated(ReadResult::HistorySize(outcome), &ReadOperation::HistorySize { scope })
         }
-        ReadOperation::DependencyInventory { revision, ecosystems } => {
+        ReadOperation::DependencyInventory { revision, ecosystems, installed } => {
             let outcome = crate::dependency_reads::read_inventory(
                 path,
                 &revision,
                 &ecosystems,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
                 &DEPENDENCY_INDEX,
+                installed,
                 checkpoint,
             )?;
             validated(
                 ReadResult::DependencyInventory(outcome),
-                &ReadOperation::DependencyInventory { revision, ecosystems },
+                &ReadOperation::DependencyInventory { revision, ecosystems, installed },
             )
         }
         ReadOperation::DependencyOrigin { revision, manifest, identity } => {

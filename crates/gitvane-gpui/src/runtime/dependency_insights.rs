@@ -94,11 +94,16 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn dependency_matching(&self, listed: MatchedInventory) -> RuntimeFuture<MatchedInventory> {
+    pub fn dependency_matching(
+        &self,
+        path: PathBuf,
+        listed: MatchedInventory,
+    ) -> RuntimeFuture<MatchedInventory> {
         let source = self.dependency_source();
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let source = source?;
-            matched_inventory(&source.store, &source.directory, listed).await
+            let read = |operation| session.load(path.clone(), operation);
+            matched_inventory(&read, &source.store, &source.directory, listed).await
         })
     }
 

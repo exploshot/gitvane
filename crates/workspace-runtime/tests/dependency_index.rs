@@ -49,7 +49,7 @@ fn ready(
     index: &DependencyIndex,
 ) -> Vec<DependencyIdentity> {
     let DependencyInventoryOutcome::Ready(read) =
-        read_inventory(path, revision, &DEPENDENCY_ECOSYSTEMS, None, index, &|| Ok(()))
+        read_inventory(path, revision, &DEPENDENCY_ECOSYSTEMS, None, index, false, &|| Ok(()))
             .expect("inventory")
     else {
         panic!("inventory unavailable");
@@ -169,8 +169,10 @@ fn a_later_registry_download_updates_the_same_revision() {
     let index = DependencyIndex::default();
     let read = || {
         let DependencyInventoryOutcome::Ready(read) =
-            read_inventory(&path, &revision, &DEPENDENCY_ECOSYSTEMS, None, &index, &|| Ok(()))
-                .expect("inventory")
+            read_inventory(&path, &revision, &DEPENDENCY_ECOSYSTEMS, None, &index, false, &|| {
+                Ok(())
+            })
+            .expect("inventory")
         else {
             panic!("inventory unavailable");
         };
@@ -235,7 +237,7 @@ fn dotnet_files_leave_the_other_ecosystems_their_own_file_limit() {
     let index = DependencyIndex::default();
     let read = |ecosystems: &[Ecosystem]| {
         let DependencyInventoryOutcome::Ready(read) =
-            read_inventory(&path, &revision, ecosystems, None, &index, &|| Ok(()))
+            read_inventory(&path, &revision, ecosystems, None, &index, false, &|| Ok(()))
                 .expect("inventory")
         else {
             panic!("inventory unavailable");
@@ -265,4 +267,46 @@ fn dotnet_files_leave_the_other_ecosystems_their_own_file_limit() {
     let origin =
         read_origin(&path, &revision, "app/go.mod", &identity, &index, &|| Ok(())).expect("origin");
     assert!(matches!(origin, DependencyOriginOutcome::Found(_)), "{origin:?}");
+}
+
+#[test]
+fn installed_licences_are_read_once_for_the_checked_out_revision() {
+    let (root, repo) = git_fixtures::repository();
+    let lock = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      left:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  left@1.0.0:\n    resolution: {integrity: sha512-left}\nsnapshots:\n  left@1.0.0: {}\n";
+    let manifest = r#"{"dependencies":{"left":"1.0.0"}}"#;
+    std::fs::write(root.path().join("package.json"), manifest).expect("manifest");
+    std::fs::write(root.path().join("pnpm-lock.yaml"), lock).expect("lock");
+    git_fixtures::stage_all(&repo);
+    let signature = git_fixtures::signature("test", "test@example.com");
+    git_fixtures::commit_staged_to(&repo, Some("HEAD"), &[], "init", &signature);
+    let older = repo.head().expect("head").peel_to_commit().expect("commit").id();
+    git_fixtures::commit_staged_to(&repo, Some("HEAD"), &[older], "next", &signature);
+    let package = root.path().join("node_modules/left");
+    std::fs::create_dir_all(&package).expect("package folder");
+    let installed = r#"{"name":"left","version":"1.0.0","license":"MIT"}"#;
+    std::fs::write(package.join("package.json"), installed).expect("installed");
+    let path = root.path().to_string_lossy().into_owned();
+    let index = DependencyIndex::default();
+    let license = |revision: &str, installed: bool| {
+        let revision = DependencyRevision::try_new(revision.to_owned()).expect("revision");
+        let DependencyInventoryOutcome::Ready(read) = read_inventory(
+            &path,
+            &revision,
+            &[Ecosystem::Npm],
+            None,
+            &index,
+            installed,
+            &|| Ok(()),
+        )
+        .expect("inventory") else {
+            panic!("inventory unavailable");
+        };
+        assert_eq!(read.inventory.nodes.len(), 1);
+        read.inventory.nodes[0].license.clone()
+    };
+    assert_eq!(license("HEAD", false), None);
+    assert_eq!(license("HEAD", true).as_deref(), Some("MIT"));
+    std::fs::remove_dir_all(&package).expect("uninstalled");
+    assert_eq!(license("HEAD", false).as_deref(), Some("MIT"));
+    assert_eq!(license(&older.to_string(), true), None);
 }

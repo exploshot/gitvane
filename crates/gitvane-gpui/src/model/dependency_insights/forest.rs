@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::dependency_explore::{
-    BranchMembers, TreeInvalid, TreeRowView, child_guides, family_split,
+    BranchMembers, Fold, TreeInvalid, TreeRowView, child_guides, family_split,
 };
 use shared_types::DependencyTreeView;
 use std::collections::HashSet;
@@ -774,7 +774,7 @@ fn project_manifest(
         if let Some(count) = family {
             let parent = prepared.identity_path(&path).ok_or_else(invalid)?;
             let open = opened.families.contains(&parent);
-            let mut row = TreeRowView::family(count, open);
+            let mut row = TreeRowView::folded(Fold::Family(count), open);
             (row.depth, row.guides, row.last) = (depth + 1, guides, last);
             projection.lines.push(ForestLine::Family { parent, row: Box::new(row) });
             continue;

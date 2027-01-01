@@ -5,8 +5,7 @@ use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, MouseButton, Role, SharedString, Stateful, div, px,
-    relative, rgb,
+    AnyElement, Div, ElementId, FontWeight, MouseButton, Role, SharedString, Stateful, div, px, rgb,
 };
 
 use shared_types::{Ecosystem, PolicyKind};

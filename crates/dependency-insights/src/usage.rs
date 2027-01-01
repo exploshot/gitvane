@@ -41,8 +41,10 @@ pub struct UsageHit {
     pub text: String,
 }
 
+type DeclaredVersions = HashMap<String, Vec<Option<String>>>;
+
 #[derive(Default)]
-pub struct Declarations(BTreeMap<(Ecosystem, String), HashMap<String, Vec<Option<String>>>>);
+pub struct Declarations(BTreeMap<(Ecosystem, String), DeclaredVersions>);
 
 impl Declarations {
     pub fn add(&mut self, identity: &DependencyIdentity, version: Option<&str>) {

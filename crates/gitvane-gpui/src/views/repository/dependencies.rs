@@ -284,6 +284,8 @@ impl RepositoryView {
             | DependencyAction::PickRef(..)
             | DependencyAction::SwapRefs
             | DependencyAction::ToggleSidebar
+            | DependencyAction::ToggleOnlyProblems
+            | DependencyAction::ShowPlaces(_)
             | DependencyAction::ToggleGroupByRisk
             | DependencyAction::ScanManifests
             | DependencyAction::StepCooldown(..)

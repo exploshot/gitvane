@@ -216,18 +216,15 @@ fn project_overview(view: &DependencyInventoryView) -> Div {
     let packages = view.risk.iter().map(|(_, count, _)| count).sum();
     let segments: Vec<_> =
         view.risk.iter().map(|&(_, count, tone)| (count, tone.color())).collect();
-    empty_state(
-        copy::DEPENDENCY_PROJECT_RISK,
-        Some(copy::dependency_project_count(packages, view.manifests).into()),
-        DEPENDENCY_DETAIL_SELECTOR,
-    )
-    .child(share_bar(&segments))
-    .children(view.risk.iter().map(|&(label, count, tone)| {
-        layout::inline(layout::NORMAL)
-            .child(badge(label, tone))
-            .child(div().ml_auto().child(muted_text(count.to_string())))
-    }))
-    .children(view.unchecked_reason.map(muted_text))
+    empty_state(copy::DEPENDENCY_PROJECT_RISK, None, DEPENDENCY_DETAIL_SELECTOR)
+        .child(muted_text(copy::dependency_project_count(packages, view.manifests)))
+        .child(share_bar(&segments))
+        .children(view.risk.iter().map(|&(label, count, tone)| {
+            layout::inline(layout::NORMAL)
+                .child(badge(label, tone))
+                .child(div().ml_auto().child(muted_text(count.to_string())))
+        }))
+        .children(view.unchecked_reason.map(muted_text))
 }
 
 fn column<E: Styled>(element: E) -> E {

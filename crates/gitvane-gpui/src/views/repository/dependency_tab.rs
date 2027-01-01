@@ -30,7 +30,6 @@ use crate::organisms::{
     dependency_delta_pane, dependency_detail_pane, dependency_inventory_panel, dependency_sidebar,
 };
 use crate::runtime::{DependencyDetailRequest, ReleaseSource};
-use crate::theme;
 use crate::views::open_external;
 use gitvane_core::dependency_policy::{PolicyChange, PolicyOutcome};
 

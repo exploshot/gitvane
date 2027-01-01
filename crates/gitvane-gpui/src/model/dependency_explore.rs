@@ -449,7 +449,7 @@ struct Pending {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Fold {
+pub(super) enum Fold {
     Family(usize),
     More(usize),
 }
@@ -635,7 +635,7 @@ impl TreeRowView {
         }
     }
 
-    fn folded(folded: Fold, expanded: bool) -> Self {
+    pub(super) fn folded(folded: Fold, expanded: bool) -> Self {
         let (family, more) = match folded {
             Fold::Family(count) => (Some(count), None),
             Fold::More(count) => (None, Some(count)),

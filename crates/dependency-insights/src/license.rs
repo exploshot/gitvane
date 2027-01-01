@@ -151,9 +151,7 @@ fn grant(requirement: &LicenseReq) -> Option<Grant<'_>> {
     let later = matches!(requirement.license, LicenseItem::Spdx { or_later: true, .. })
         || name.ends_with(OR_LATER_SUFFIX);
     let stem = name.trim_end_matches(ONLY_SUFFIX).trim_end_matches(OR_LATER_SUFFIX);
-    let mut parts = stem.rsplitn(2, '-');
-    let version = parts.next()?;
-    let family = parts.next()?;
+    let (family, version) = stem.rsplit_once('-')?;
     Some(Grant { family, version, later })
 }
 

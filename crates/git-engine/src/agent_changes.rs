@@ -10,7 +10,8 @@ use shared_types::agent_run_changes::{
 use shared_types::text_safety::escape_control;
 
 use crate::agent_snapshot::{
-    MICROVM_WORKTREE_GIT_DIRECTORY, STAGE_PENDING_PREFIX, is_staged_for_agent,
+    MICROVM_MOUNT_NONCE_FILE, MICROVM_WORKTREE_GIT_DIRECTORY, STAGE_PENDING_PREFIX,
+    is_staged_for_agent,
 };
 use crate::agent_worktrees::{AgentWorktreeIdentity, inspect_agent_worktree};
 use crate::diff::{tree_diff, workdir_diff_over};
@@ -26,8 +27,9 @@ fn unavailable(reason: AgentRunChangesUnavailable) -> AgentRunChanges {
     AgentRunChanges::NoLongerAvailable { reason }
 }
 
-fn is_internal(path: &[u8]) -> bool {
-    path.starts_with(MICROVM_WORKTREE_GIT_DIRECTORY.as_bytes())
+pub(crate) fn is_internal(path: &[u8]) -> bool {
+    path == MICROVM_MOUNT_NONCE_FILE.as_bytes()
+        || path.starts_with(MICROVM_WORKTREE_GIT_DIRECTORY.as_bytes())
         || path.starts_with(STAGE_PENDING_PREFIX.as_bytes())
 }
 

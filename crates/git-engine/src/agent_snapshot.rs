@@ -19,6 +19,7 @@ use crate::status::is_plain_index;
 pub const MICROVM_WORKTREE_GIT_DIRECTORY: &str = ".gitvane-guest-git";
 const MICROVM_WORKTREE_PATH: &str = "/worktree";
 const MICROVM_WORKTREE_GIT_FILE: &str = ".git";
+pub const MICROVM_MOUNT_NONCE_FILE: &str = ".gitvane-mount-nonce";
 const MICROVM_WORKTREE_EXCLUDE: &str =
     ".gitvane-guest-git/\n.gitvane-mount-nonce\n/.gitvane-conflict-bundle-*.json\n";
 const ALTERNATES_FILE: &str = "objects/info/alternates";

@@ -1,3 +1,4 @@
+use crate::agent_changes::is_internal;
 use crate::agent_snapshot::{
     AGENT_AUTHOR_EMAIL, AGENT_AUTHOR_NAME, MICROVM_WORKTREE_GIT_DIRECTORY,
 };
@@ -504,7 +505,7 @@ pub fn commit_agent_worktree_changes(
         COMMIT_CHANGES_OPERATION,
     )?;
     let mut outside_guest_git =
-        |path: &Path, _: &[u8]| i32::from(path.starts_with(MICROVM_WORKTREE_GIT_DIRECTORY));
+        |path: &Path, _: &[u8]| i32::from(is_internal(path.as_os_str().as_encoded_bytes()));
     let mut index = repo.index().map_err(failed)?;
     index
         .add_all(EVERY_PATH, IndexAddOption::DEFAULT, Some(&mut outside_guest_git))
@@ -559,7 +560,7 @@ fn pending_paths(identity: &AgentWorktreeIdentity) -> Result<Vec<String>, Error>
     Ok(crate::status::worktree_status_entries(&repo)?
         .into_iter()
         .map(|entry| entry.path)
-        .filter(|path| !Path::new(path).starts_with(MICROVM_WORKTREE_GIT_DIRECTORY))
+        .filter(|path| !is_internal(path.as_bytes()))
         .collect())
 }
 

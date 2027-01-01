@@ -198,8 +198,9 @@ mod worktree_update;
 mod worktrees;
 
 pub use agent_snapshot::{
-    MICROVM_WORKTREE_GIT_DIRECTORY, discard_unstarted_microvm_worktree_gitdir,
-    reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
+    MICROVM_MOUNT_NONCE_FILE, MICROVM_WORKTREE_GIT_DIRECTORY,
+    discard_unstarted_microvm_worktree_gitdir, reconcile_microvm_worktree_gitdir,
+    stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{
     AGENT_WORKTREE_DIRECTORY, AgentWorktreeHoldings, AgentWorktreeIdentity,

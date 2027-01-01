@@ -37,7 +37,7 @@ const DIRECTORY_FLAGS: OFlags =
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
 const CHALLENGE_FILE_PREFIX: &str = ".gitvane-share-";
-const MOUNT_NONCE_FILE: &str = ".gitvane-mount-nonce";
+const MOUNT_NONCE_FILE: &str = git_engine::MICROVM_MOUNT_NONCE_FILE;
 const MOUNT_NONCE_MODE: RawMode = 0o600;
 const STAGED_READ_BUFFER_BYTES: usize = 64 * 1024;
 

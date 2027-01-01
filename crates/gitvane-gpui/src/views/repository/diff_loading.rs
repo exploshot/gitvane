@@ -530,29 +530,33 @@ impl RepositoryView {
             WorkingTarget::Current => self.path.clone(),
             WorkingTarget::Inspected => self.shown_path(),
         };
-        let only = self.working_model_mut(target).counts_for(named);
-        if let Some(only) = only {
-            if only.is_empty() {
-                return;
-            }
-            let loading =
-                self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, only.clone());
+        let lore = self.kind() == RepositoryKind::Lore;
+        let model = self.working_model_mut(target);
+        let only = model.counts_for(named);
+        let listed = if lore { model.unstaged_files() } else { Vec::new() };
+        let single = match only {
+            Some(only) if only.is_empty() => return,
+            Some(only) => Some((DiffTarget::WorkdirToIndex, only)),
+            None => (lore && listed.is_empty()).then_some((DiffTarget::IndexToHead, Vec::new())),
+        };
+        if let Some((diff, only)) = single {
+            let loading = self.runtime.diff_stats(path.clone(), diff.clone(), only.clone());
             self.spawn_single_flight(
                 LoadKind::Stats,
                 copy::JOB_LOADING_STATS,
                 loading,
                 cx,
                 move |view, outcome, cx| {
-                    let outcomes = [(DiffTarget::WorkdirToIndex, outcome)];
-                    view.apply_working_stats(generation, target, &path, Some(&only), outcomes, cx);
+                    let only = Some(only.as_slice()).filter(|only| !only.is_empty());
+                    let outcomes = [(diff, outcome)];
+                    view.apply_working_stats(generation, target, &path, only, outcomes, cx);
                     cx.notify();
                 },
             );
             return;
         }
         let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead, Vec::new());
-        let unstaged =
-            self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, Vec::new());
+        let unstaged = self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, listed);
         let loading = both_started(staged, unstaged);
         self.spawn_single_flight(
             LoadKind::Stats,

@@ -1706,12 +1706,16 @@ impl RepositoryView {
     }
 
     pub fn shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
-        let reads = matches!(
+        let offered = matches!(
             shortcut,
-            RepositoryShortcut::FocusSearch | RepositoryShortcut::DiffHunk { .. }
+            RepositoryShortcut::FocusSearch
+                | RepositoryShortcut::DiffHunk { .. }
+                | RepositoryShortcut::Commit
+                | RepositoryShortcut::Stage
+                | RepositoryShortcut::Unstage
         );
         if !matches!(self.state, RepositoryState::Ready(_))
-            || (self.kind().history_only() && !reads)
+            || (self.kind().history_only() && !offered)
         {
             return;
         }

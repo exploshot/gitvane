@@ -31,6 +31,7 @@ show-all = Alle anzeigen ({$count})
 jujutsu-head = Jujutsu, experimentell
 jujutsu-working-copy = Arbeitskopie von { $workspaces }
 jujutsu-refusal = GitVane kann das in einem Jujutsu-Repository noch nicht. Nutze jj.
+lore-refusal = GitVane kann das in einem Lore-Repository noch nicht. Nutze lore.
 lore-head = Lore, experimentell
 detached-head = Losgelöster HEAD
 identity-changed = Dieser Ordner enthält jetzt ein anderes Repository.

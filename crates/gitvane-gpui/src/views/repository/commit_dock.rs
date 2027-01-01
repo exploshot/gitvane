@@ -221,9 +221,15 @@ impl RepositoryView {
         let blocking = refusal.filter(|_| unfinished.is_none());
         let stash_refused = self.kind().refusal(WriteAction::Stash);
         let amend = self.composer.amend();
-        let split_available =
-            unfinished.is_none() && self.shown().has_changes() && !stored && !mutating && !amend;
-        let split_hint = if amend { copy::SPLIT_NOT_WHILE_AMENDING } else { copy::SPLIT_OPEN };
+        let lore = self.kind().history_only();
+        let split_available = unfinished.is_none()
+            && self.shown().has_changes()
+            && !(stored || mutating || amend || lore);
+        let split_hint = match (lore, amend) {
+            (true, _) => copy::LORE_REFUSAL,
+            (false, true) => copy::SPLIT_NOT_WHILE_AMENDING,
+            (false, false) => copy::SPLIT_OPEN,
+        };
         let chosen = self.composer.author_editing();
         let identity = if chosen {
             Some((self.composer.author_name(), self.composer.author_email()))
@@ -248,7 +254,7 @@ impl RepositoryView {
             committing: self.shown().committing(),
             jujutsu: self.kind() == RepositoryKind::Jujutsu,
             amend,
-            amend_available: head.is_some(),
+            amend_available: head.is_some() && self.kind().refusal(WriteAction::Amend).is_none(),
             amend_moved: self.composer.amend_state(head) == AmendState::Moved,
             remote_warning: self
                 .noticed
@@ -266,7 +272,8 @@ impl RepositoryView {
             split_hint: split_hint.into(),
             identity,
             author_chosen: chosen && self.identity.is_some(),
-            push_after: self.composer.push_after(),
+            options: !lore,
+            push_after: self.composer.push_after() && !lore,
             skip_hooks: self.composer.skip_hooks(),
             commit_blocked: refused.is_some() || mutating || stored || blocking.is_some(),
             commit_hint: refused

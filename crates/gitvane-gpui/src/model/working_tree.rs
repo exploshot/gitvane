@@ -666,6 +666,14 @@ impl WorkingTreeModel {
         (paths.len() <= MAX_STATS_PATHS).then_some(paths)
     }
 
+    pub fn unstaged_files(&self) -> Vec<String> {
+        self.source
+            .iter()
+            .filter(|row| row.group != WorkingGroup::Staged && !row.path.ends_with('/'))
+            .map(|row| row.path.clone())
+            .collect()
+    }
+
     pub fn head_sha(&self) -> Option<&str> {
         self.head_sha.as_deref()
     }

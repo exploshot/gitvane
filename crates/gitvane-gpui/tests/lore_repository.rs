@@ -16,7 +16,7 @@ use crate::{repository_mount, support};
 const SUBFOLDER: &str = "nested";
 
 #[gpui::test]
-fn a_lore_repository_shows_history_and_no_writing_entry(cx: &mut TestAppContext) {
+fn a_lore_repository_shows_history_and_names_the_missing_helper(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let tokio = Runtime::new().expect("runtime");
     let mut fixture = Fixture::new();
@@ -42,7 +42,8 @@ fn a_lore_repository_shows_history_and_no_writing_entry(cx: &mut TestAppContext)
         support::bounds(window, history.clone()).is_some()
     });
     let refresh = toolbar_action_id(ToolbarAction::Refresh.slug()).to_string();
-    for shown in [VIEW_HISTORY_ID.to_owned(), refresh] {
+    let commit = toolbar_action_id(ToolbarAction::Commit.slug()).to_string();
+    for shown in [VIEW_HISTORY_ID.to_owned(), refresh, commit] {
         assert!(support::bounds(window, shown.clone()).is_some(), "{shown}");
     }
     let hidden = [
@@ -51,7 +52,6 @@ fn a_lore_repository_shows_history_and_no_writing_entry(cx: &mut TestAppContext)
         CI_OPEN_ID.to_owned(),
         BRANCH_SWITCHER_ID.to_owned(),
         HISTORY_ACTIONS_ID.to_owned(),
-        toolbar_action_id(ToolbarAction::Commit.slug()).to_string(),
         toolbar_action_id(ToolbarAction::Branch.slug()).to_string(),
         command_run_id(CommandKind::Pull.slug()).to_string(),
         command_run_id(CommandKind::Push.slug()).to_string(),
@@ -59,9 +59,20 @@ fn a_lore_repository_shows_history_and_no_writing_entry(cx: &mut TestAppContext)
     for entry in hidden {
         assert!(support::bounds(window, entry.clone()).is_none(), "{entry}");
     }
+    repository_mount::wait_until(window, "the missing helper is not named", |window| {
+        messages.read_with(window, |messages, _| !messages.entries().is_empty())
+    });
     window.run_until_parked();
     let raised: Vec<_> = messages.read_with(window, |messages, _| {
-        messages.entries().iter().map(|entry| entry.summary.clone()).collect()
+        messages
+            .entries()
+            .iter()
+            .map(|entry| (entry.summary.clone(), entry.detail.clone()))
+            .collect()
     });
-    assert!(raised.is_empty(), "{raised:?}");
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    assert!(
+        raised[0].1.as_ref().is_some_and(|detail| detail.contains("gitvane-lore")),
+        "{raised:?}"
+    );
 }

@@ -80,6 +80,7 @@ pub struct CommitDock {
     pub split_hint: SharedString,
     pub identity: Option<(SharedString, SharedString)>,
     pub author_chosen: bool,
+    pub options: bool,
     pub push_after: bool,
     pub skip_hooks: bool,
     pub commit_blocked: bool,
@@ -509,8 +510,11 @@ fn commit_row(props: &CommitDock, on: &ActionHandler<DockAction>) -> Div {
         props.commit_blocked,
         props.commit_hint.clone(),
         action_press(on, DockAction::Commit),
-    )
-    .rounded_r_none();
+    );
+    let row = div().flex().flex_none().gap(px(theme::PANEL_BORDER_PX));
+    if !props.options {
+        return row.child(main);
+    }
     let palette = theme::palette();
     let more = control(
         div()
@@ -550,7 +554,7 @@ fn commit_row(props: &CommitDock, on: &ActionHandler<DockAction>) -> Div {
             ))
             .into_any_element()
     });
-    div().flex().flex_none().gap(px(theme::PANEL_BORDER_PX)).child(main).child(dropdown_host(
+    row.child(main.rounded_r_none()).child(dropdown_host(
         COMPOSER_OPTIONS_ID,
         more,
         panel,

@@ -1402,8 +1402,10 @@ impl RepositorySurfaces<'_> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteAction {
     Commit,
+    Amend,
     Checkout,
     Stage,
+    StagePart,
     Branch,
     Tag,
     Rebase,
@@ -1420,11 +1422,13 @@ pub enum WriteAction {
 
 const JUJUTSU_OPEN: &[WriteAction] = &[
     WriteAction::Commit,
+    WriteAction::Amend,
     WriteAction::Checkout,
     WriteAction::Branch,
     WriteAction::Pull,
     WriteAction::Undo,
 ];
+const LORE_OPEN: &[WriteAction] = &[WriteAction::Commit, WriteAction::Stage];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryKind {
@@ -1440,7 +1444,12 @@ impl RepositoryKind {
     }
 
     pub fn refusal(self, action: WriteAction) -> Option<::texts::Text> {
-        (self == Self::Jujutsu && !JUJUTSU_OPEN.contains(&action)).then_some(copy::JUJUTSU_REFUSAL)
+        let (open, reason) = match self {
+            Self::Git => return None,
+            Self::Jujutsu => (JUJUTSU_OPEN, copy::JUJUTSU_REFUSAL),
+            Self::Lore => (LORE_OPEN, copy::LORE_REFUSAL),
+        };
+        (!open.contains(&action)).then_some(reason)
     }
 
     pub fn refusal_for(self, action: Option<WriteAction>) -> Option<::texts::Text> {

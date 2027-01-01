@@ -405,7 +405,7 @@ impl RepositoryView {
     }
 
     pub(super) fn shows_working_column(&self) -> bool {
-        self.graph_selected.is_none() && self.shown_stash.is_none() && !self.kind().history_only()
+        self.graph_selected.is_none() && self.shown_stash.is_none()
     }
 
     pub fn right_controls_width_px(&self) -> f32 {

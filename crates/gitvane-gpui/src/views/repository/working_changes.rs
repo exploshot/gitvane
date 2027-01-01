@@ -22,7 +22,7 @@ pub(super) fn commit_moment() -> CommitMoment {
 
 impl RepositoryView {
     pub(crate) fn load_identity(&mut self, cx: &mut Context<Self>) {
-        if self.kind().history_only() || self.coalesced(LoadKind::Identity) {
+        if self.coalesced(LoadKind::Identity) {
             return;
         }
         let loading = self.runtime.commit_identity(self.path.clone());
@@ -45,6 +45,9 @@ impl RepositoryView {
     }
 
     pub(super) fn load_commit_prefix(&mut self, cx: &mut Context<Self>) {
+        if self.kind().history_only() {
+            return;
+        }
         let generation = self.insight_loads.begin();
         let message =
             Some(self.composer.commit_summary().trim().to_owned()).filter(|text| !text.is_empty());
@@ -558,7 +561,7 @@ impl RepositoryView {
 
     pub(super) fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
         self.shown_working_side().filter(|side| side.selects_lines())?;
-        if self.kind().refusal(WriteAction::Stage).is_some() {
+        if self.kind().refusal(WriteAction::StagePart).is_some() {
             return None;
         }
         Some(bind(&cx.entity(), Self::toggle_line))
@@ -645,7 +648,7 @@ impl RepositoryView {
                 _ => self.operation_action(action, cx),
             };
         }
-        let action = if self.composer.push_after() {
+        let action = if self.composer.push_after() && !self.kind().history_only() {
             ComposerAction::CommitAndPush
         } else {
             ComposerAction::Commit
@@ -717,7 +720,7 @@ impl RepositoryView {
     }
 
     pub(super) fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
-        if let Some(reason) = self.kind().refusal(WriteAction::Stage) {
+        if let Some(reason) = self.kind().refusal(WriteAction::StagePart) {
             return self.refused_hunk_action(reason);
         }
         let Some(side) = self.shown_working_side() else {
@@ -840,7 +843,7 @@ impl RepositoryView {
                     cx.stop_propagation();
                 }
             }));
-        let open_discards = {
+        let open_discards = (!self.kind().history_only()).then(|| {
             let entity = entity.clone();
             icon_button(
                 WORKING_DISCARDS_OPEN_ID,
@@ -852,9 +855,9 @@ impl RepositoryView {
                         .update(cx, |view, cx| view.open_surface(RepositorySurface::Discards, cx));
                 }),
             )
-        };
+        });
         let filter =
-            layout::inline(px(theme::SPACE_8_PX)).child(filter.flex_1()).child(open_discards);
+            layout::inline(px(theme::SPACE_8_PX)).child(filter.flex_1()).children(open_discards);
         let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
         let tree = working_tree(
             &WorkingTree {

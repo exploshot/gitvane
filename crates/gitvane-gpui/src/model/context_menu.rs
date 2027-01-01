@@ -1090,6 +1090,7 @@ fn offered(kind: RepositoryKind, command: ContextCommand) -> bool {
     }
     !kind.history_only()
         || matches!(command, C::SelectCommit | C::CopySha | C::CopyPath | C::OpenDiff)
+        || matches!(command, C::StageFile | C::UnstageFile | C::RestoreFile)
         || command == C::OpenSettings
 }
 

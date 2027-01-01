@@ -42,7 +42,12 @@ impl RepositoryView {
             },
             _ => &[],
         };
-        worktree_rows(&self.path, self.working.change_counts(), listing, &self.worktree_counts)
+        let counts = self.working.change_counts();
+        let mut rows = worktree_rows(&self.path, counts, listing, &self.worktree_counts);
+        if self.kind() == RepositoryKind::Lore {
+            rows.iter_mut().for_each(|row| row.head = self.working.head_sha().map(str::to_owned));
+        }
+        rows
     }
 
     pub(super) fn sync_graph_worktrees(&mut self) {

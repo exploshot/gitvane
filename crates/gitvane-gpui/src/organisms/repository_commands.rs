@@ -315,19 +315,19 @@ pub fn repository_toolbar_actions(
                 )
         }))
         .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
+        .child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
         .when(!state.kind.history_only(), |bar| {
-            bar.child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
-                .child(menu_split(
-                    ToolbarMenu::Branch,
-                    toolbar_button(ToolbarAction::Branch, state, handlers.toolbar)
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
-                    state,
-                    handlers.menu,
-                ))
-                .child(toolbar_divider())
-                .children(network)
-                .children(cancel_pull_button(state, handlers))
-                .child(remotes)
+            bar.child(menu_split(
+                ToolbarMenu::Branch,
+                toolbar_button(ToolbarAction::Branch, state, handlers.toolbar)
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
+                state,
+                handlers.menu,
+            ))
+            .child(toolbar_divider())
+            .children(network)
+            .children(cancel_pull_button(state, handlers))
+            .child(remotes)
         })
         .child(toolbar_button(ToolbarAction::Settings, state, handlers.toolbar))
 }

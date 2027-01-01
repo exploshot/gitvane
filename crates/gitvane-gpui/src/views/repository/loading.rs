@@ -516,7 +516,13 @@ impl RepositoryView {
         if !matches!(self.state, RepositoryState::Ready(_)) {
             return;
         }
-        if std::mem::take(&mut self.open_deferred) && !self.kind().history_only() {
+        let opening = std::mem::take(&mut self.open_deferred);
+        if opening && self.kind().history_only() {
+            self.load_identity(cx);
+            if !std::mem::take(&mut self.working_early) {
+                self.refresh_working(cx);
+            }
+        } else if opening {
             self.open_probe.first_page_applied();
             self.reorder_due = true;
             if self.watch_settled {

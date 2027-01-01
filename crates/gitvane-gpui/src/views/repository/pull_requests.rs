@@ -1512,7 +1512,7 @@ impl RepositoryView {
             Err(error) => {
                 let posted_comment = command.posted_comment();
                 self.repository_pull_requests.bar.finish(false, posted_comment.as_ref());
-                push_failure(&self.messages, command.failure_summary(), &error, cx);
+                push_failure(&self.messages, command.job_and_failure().1, &error, cx);
             }
         }
     }

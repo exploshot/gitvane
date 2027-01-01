@@ -200,64 +200,60 @@ impl StackPlan {
         }
     }
 
-    pub fn job(&self) -> ::texts::Text {
+    pub fn job_and_failure(&self) -> (::texts::Text, ::texts::Text) {
         match self {
-            Self::Preview(_, None) => copy::JOB_PREVIEWING_RESTACK,
-            Self::Preview(_, Some(_)) => copy::JOB_PREVIEWING_SUBTREE_RESTACK,
-            Self::PreviewSubmission(..) => copy::JOB_PREVIEWING_SUBMISSION,
-            Self::Submit(_) => copy::JOB_SUBMITTING_STACK,
-            Self::PreviewLand(_) => copy::JOB_PREVIEWING_LAND,
-            Self::Land(..) | Self::ContinueLanding(..) => copy::JOB_LANDING_STACK,
-            Self::ReadLayer(..) => copy::JOB_READING_QUEUED_LAYER,
-            Self::ForgetLanding(_) => copy::JOB_FORGETTING_LANDING,
-            Self::MarkMerged { .. } => copy::JOB_MARKING_MERGED,
-            Self::CheckUpstream(..) => copy::JOB_CHECKING_UPSTREAM,
-            Self::Reparent(_) => copy::JOB_REPARENTING_STACK,
-            Self::Apply(..) => copy::JOB_APPLYING_RESTACK,
-            Self::Continue { .. } => copy::JOB_CONTINUING_RESTACK,
-            Self::Skip { .. } => copy::JOB_SKIPPING_RESTACK,
-            Self::ConflictAgent { .. } => copy::JOB_STARTING_CONFLICT_AGENT,
-            Self::AcceptConflictAgent { .. } => copy::JOB_ACCEPTING_AGENT_PROPOSAL,
-            Self::RejectConflictAgent { .. } => copy::JOB_REJECTING_AGENT_PROPOSAL,
-            Self::Abort(_) => copy::JOB_ABORTING_RESTACK,
-            Self::Restore(_) => copy::JOB_RESTORING_STACK,
-            Self::RefreshCheckout(_) => copy::JOB_REFRESHING_CHECKOUT,
-            Self::RecoverSubmission(_) => copy::JOB_RECOVERING_SUBMISSION,
-            Self::Adopt(..) | Self::AdoptRemote { .. } => copy::JOB_ADOPTING_STACK,
-            Self::Import(..) => copy::JOB_IMPORTING_STACKS,
-            Self::Rename(..) => copy::JOB_RENAMING_STACK,
-            Self::CheckoutRemote { .. } => copy::JOB_CHECKING_OUT_STACK_BRANCH,
-            Self::AdoptTip(_) | Self::AdoptRewritten(..) => copy::JOB_ADOPTING_TIP,
-        }
-    }
-
-    pub fn failure(&self) -> ::texts::Text {
-        match self {
-            Self::Preview(..) => copy::STACK_PREVIEW_FAILED,
-            Self::PreviewSubmission(..) => copy::STACK_SUBMISSION_PREVIEW_FAILED,
-            Self::Submit(_) => copy::STACK_SUBMIT_FAILED,
-            Self::PreviewLand(_) => copy::STACK_LAND_PREVIEW_FAILED,
-            Self::Land(..) | Self::ContinueLanding(..) => copy::STACK_LAND_FAILED,
-            Self::ReadLayer(..) => copy::STACK_READ_LAYER_FAILED,
-            Self::ForgetLanding(_) => copy::STACK_FORGET_LANDING_FAILED,
-            Self::MarkMerged { .. } => copy::STACK_MARK_MERGED_FAILED,
-            Self::CheckUpstream(..) => copy::STACK_UPSTREAM_CHECK_FAILED,
-            Self::Reparent(_) => copy::STACK_REPARENT_FAILED,
-            Self::Apply(..) => copy::STACK_APPLY_FAILED,
-            Self::Continue { .. } => copy::STACK_CONTINUE_FAILED,
-            Self::Skip { .. } => copy::STACK_SKIP_FAILED,
-            Self::ConflictAgent { .. } => copy::STACK_CONFLICT_AGENT_FAILED,
-            Self::AcceptConflictAgent { .. } => copy::STACK_AGENT_ACCEPT_FAILED,
-            Self::RejectConflictAgent { .. } => copy::STACK_AGENT_REJECT_FAILED,
-            Self::Abort(_) => copy::STACK_ABORT_FAILED,
-            Self::Restore(_) => copy::STACK_RESTORE_FAILED,
-            Self::RefreshCheckout(_) => copy::STACK_REFRESH_CHECKOUT_FAILED,
-            Self::RecoverSubmission(_) => copy::STACK_RECOVER_FAILED,
-            Self::Adopt(..) | Self::AdoptRemote { .. } => copy::STACK_ADOPT_FAILED,
-            Self::Import(..) => copy::STACK_IMPORT_FAILED,
-            Self::Rename(..) => copy::STACK_RENAME_FAILED,
-            Self::CheckoutRemote { .. } => copy::STACK_CHECKOUT_FAILED,
-            Self::AdoptTip(_) | Self::AdoptRewritten(..) => copy::STACK_ADOPT_TIP_FAILED,
+            Self::Preview(_, None) => (copy::JOB_PREVIEWING_RESTACK, copy::STACK_PREVIEW_FAILED),
+            Self::Preview(_, Some(_)) => {
+                (copy::JOB_PREVIEWING_SUBTREE_RESTACK, copy::STACK_PREVIEW_FAILED)
+            }
+            Self::PreviewSubmission(..) => {
+                (copy::JOB_PREVIEWING_SUBMISSION, copy::STACK_SUBMISSION_PREVIEW_FAILED)
+            }
+            Self::Submit(_) => (copy::JOB_SUBMITTING_STACK, copy::STACK_SUBMIT_FAILED),
+            Self::PreviewLand(_) => (copy::JOB_PREVIEWING_LAND, copy::STACK_LAND_PREVIEW_FAILED),
+            Self::Land(..) | Self::ContinueLanding(..) => {
+                (copy::JOB_LANDING_STACK, copy::STACK_LAND_FAILED)
+            }
+            Self::ReadLayer(..) => (copy::JOB_READING_QUEUED_LAYER, copy::STACK_READ_LAYER_FAILED),
+            Self::ForgetLanding(_) => {
+                (copy::JOB_FORGETTING_LANDING, copy::STACK_FORGET_LANDING_FAILED)
+            }
+            Self::MarkMerged { .. } => (copy::JOB_MARKING_MERGED, copy::STACK_MARK_MERGED_FAILED),
+            Self::CheckUpstream(..) => {
+                (copy::JOB_CHECKING_UPSTREAM, copy::STACK_UPSTREAM_CHECK_FAILED)
+            }
+            Self::Reparent(_) => (copy::JOB_REPARENTING_STACK, copy::STACK_REPARENT_FAILED),
+            Self::Apply(..) => (copy::JOB_APPLYING_RESTACK, copy::STACK_APPLY_FAILED),
+            Self::Continue { .. } => (copy::JOB_CONTINUING_RESTACK, copy::STACK_CONTINUE_FAILED),
+            Self::Skip { .. } => (copy::JOB_SKIPPING_RESTACK, copy::STACK_SKIP_FAILED),
+            Self::ConflictAgent { .. } => {
+                (copy::JOB_STARTING_CONFLICT_AGENT, copy::STACK_CONFLICT_AGENT_FAILED)
+            }
+            Self::AcceptConflictAgent { .. } => {
+                (copy::JOB_ACCEPTING_AGENT_PROPOSAL, copy::STACK_AGENT_ACCEPT_FAILED)
+            }
+            Self::RejectConflictAgent { .. } => {
+                (copy::JOB_REJECTING_AGENT_PROPOSAL, copy::STACK_AGENT_REJECT_FAILED)
+            }
+            Self::Abort(_) => (copy::JOB_ABORTING_RESTACK, copy::STACK_ABORT_FAILED),
+            Self::Restore(_) => (copy::JOB_RESTORING_STACK, copy::STACK_RESTORE_FAILED),
+            Self::RefreshCheckout(_) => {
+                (copy::JOB_REFRESHING_CHECKOUT, copy::STACK_REFRESH_CHECKOUT_FAILED)
+            }
+            Self::RecoverSubmission(_) => {
+                (copy::JOB_RECOVERING_SUBMISSION, copy::STACK_RECOVER_FAILED)
+            }
+            Self::Adopt(..) | Self::AdoptRemote { .. } => {
+                (copy::JOB_ADOPTING_STACK, copy::STACK_ADOPT_FAILED)
+            }
+            Self::Import(..) => (copy::JOB_IMPORTING_STACKS, copy::STACK_IMPORT_FAILED),
+            Self::Rename(..) => (copy::JOB_RENAMING_STACK, copy::STACK_RENAME_FAILED),
+            Self::CheckoutRemote { .. } => {
+                (copy::JOB_CHECKING_OUT_STACK_BRANCH, copy::STACK_CHECKOUT_FAILED)
+            }
+            Self::AdoptTip(_) | Self::AdoptRewritten(..) => {
+                (copy::JOB_ADOPTING_TIP, copy::STACK_ADOPT_TIP_FAILED)
+            }
         }
     }
 }

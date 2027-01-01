@@ -639,8 +639,7 @@ impl RepositoryView {
     }
 
     pub(super) fn spawn_stack_plan(&mut self, plan: StackPlan, cx: &mut Context<Self>) {
-        let job = plan.job();
-        let failure = plan.failure();
+        let (job, failure) = plan.job_and_failure();
         let generation = self.stack.generation();
         let closes_form = plan.closes_form();
         let done_line = plan.done_line();

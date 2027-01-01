@@ -125,8 +125,7 @@ pub fn spawn_pull_request_command<V: 'static>(
     settled: impl FnOnce(&mut V, bool, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) {
-    let job_label = command.job_label();
-    let failure_summary = command.failure_summary();
+    let (job_label, failure_summary) = command.job_and_failure();
     let confirmation_required = matches!(command, PullRequestCommand::Comment { .. });
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let outcome = track(&jobs, &messages, job_label, work, cx).await;

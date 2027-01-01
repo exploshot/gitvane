@@ -189,55 +189,48 @@ impl PullRequestCommand {
         }
     }
 
-    pub fn job_label(&self) -> ::texts::Text {
+    pub fn job_and_failure(&self) -> (::texts::Text, ::texts::Text) {
         match self {
             Self::Action(request) => match request.action {
                 ProviderPullRequestAction::EnableAutoMerge { .. }
                 | ProviderPullRequestAction::DisableAutoMerge
                 | ProviderPullRequestAction::Enqueue
-                | ProviderPullRequestAction::Dequeue => copy::PR_SCHEDULE_JOB,
-                ProviderPullRequestAction::Merge { .. } => copy::JOB_PR_MERGE,
-                ProviderPullRequestAction::Close => copy::JOB_PR_CLOSE,
-                ProviderPullRequestAction::Reopen => copy::JOB_PR_REOPEN,
-                ProviderPullRequestAction::MarkReady => copy::JOB_PR_MARK_READY,
-                ProviderPullRequestAction::ConvertToDraft => copy::JOB_PR_CONVERT_TO_DRAFT,
-                ProviderPullRequestAction::RerunFailedChecks => copy::JOB_PR_RERUN_CHECKS,
-                ProviderPullRequestAction::RerunJob { .. } => copy::JOB_PR_RERUN_JOB,
-                ProviderPullRequestAction::RequestReviewers { .. } => copy::JOB_PR_REVIEWERS,
-                ProviderPullRequestAction::RemoveReviewers { .. } => copy::JOB_PR_REVIEWERS_REMOVE,
-                ProviderPullRequestAction::SetLabels { .. } => copy::JOB_PR_LABELS,
-                ProviderPullRequestAction::SetText { .. } => copy::JOB_PR_TEXT,
-            },
-            Self::Checkout(_) => copy::JOB_PR_CHECKOUT,
-            Self::Review(_) => copy::JOB_SUBMITTING_REVIEW,
-            Self::Comment { .. } => copy::JOB_PR_COMMENT,
-        }
-    }
-
-    pub fn failure_summary(&self) -> ::texts::Text {
-        match self {
-            Self::Action(request) => match request.action {
-                ProviderPullRequestAction::EnableAutoMerge { .. }
-                | ProviderPullRequestAction::DisableAutoMerge
-                | ProviderPullRequestAction::Enqueue
-                | ProviderPullRequestAction::Dequeue => copy::PR_SCHEDULE_FAILED,
-                ProviderPullRequestAction::Merge { .. } => copy::PR_MERGE_FAILED,
-                ProviderPullRequestAction::Close => copy::PR_CLOSE_FAILED,
-                ProviderPullRequestAction::Reopen => copy::PR_REOPEN_FAILED,
-                ProviderPullRequestAction::MarkReady => copy::PR_MARK_READY_FAILED,
-                ProviderPullRequestAction::ConvertToDraft => copy::PR_CONVERT_TO_DRAFT_FAILED,
-                ProviderPullRequestAction::RerunFailedChecks => copy::PR_RERUN_CHECKS_FAILED,
-                ProviderPullRequestAction::RerunJob { .. } => copy::PR_RERUN_JOB_FAILED,
-                ProviderPullRequestAction::RequestReviewers { .. } => copy::PR_REVIEWERS_FAILED,
-                ProviderPullRequestAction::RemoveReviewers { .. } => {
-                    copy::PR_REVIEWERS_REMOVE_FAILED
+                | ProviderPullRequestAction::Dequeue => {
+                    (copy::PR_SCHEDULE_JOB, copy::PR_SCHEDULE_FAILED)
                 }
-                ProviderPullRequestAction::SetLabels { .. } => copy::PR_LABELS_FAILED,
-                ProviderPullRequestAction::SetText { .. } => copy::PR_TEXT_FAILED,
+                ProviderPullRequestAction::Merge { .. } => {
+                    (copy::JOB_PR_MERGE, copy::PR_MERGE_FAILED)
+                }
+                ProviderPullRequestAction::Close => (copy::JOB_PR_CLOSE, copy::PR_CLOSE_FAILED),
+                ProviderPullRequestAction::Reopen => (copy::JOB_PR_REOPEN, copy::PR_REOPEN_FAILED),
+                ProviderPullRequestAction::MarkReady => {
+                    (copy::JOB_PR_MARK_READY, copy::PR_MARK_READY_FAILED)
+                }
+                ProviderPullRequestAction::ConvertToDraft => {
+                    (copy::JOB_PR_CONVERT_TO_DRAFT, copy::PR_CONVERT_TO_DRAFT_FAILED)
+                }
+                ProviderPullRequestAction::RerunFailedChecks => {
+                    (copy::JOB_PR_RERUN_CHECKS, copy::PR_RERUN_CHECKS_FAILED)
+                }
+                ProviderPullRequestAction::RerunJob { .. } => {
+                    (copy::JOB_PR_RERUN_JOB, copy::PR_RERUN_JOB_FAILED)
+                }
+                ProviderPullRequestAction::RequestReviewers { .. } => {
+                    (copy::JOB_PR_REVIEWERS, copy::PR_REVIEWERS_FAILED)
+                }
+                ProviderPullRequestAction::RemoveReviewers { .. } => {
+                    (copy::JOB_PR_REVIEWERS_REMOVE, copy::PR_REVIEWERS_REMOVE_FAILED)
+                }
+                ProviderPullRequestAction::SetLabels { .. } => {
+                    (copy::JOB_PR_LABELS, copy::PR_LABELS_FAILED)
+                }
+                ProviderPullRequestAction::SetText { .. } => {
+                    (copy::JOB_PR_TEXT, copy::PR_TEXT_FAILED)
+                }
             },
-            Self::Checkout(_) => copy::PR_CHECKOUT_FAILED,
-            Self::Review(_) => copy::REVIEW_SUBMIT_FAILED,
-            Self::Comment { .. } => copy::PR_COMMENT_FAILED,
+            Self::Checkout(_) => (copy::JOB_PR_CHECKOUT, copy::PR_CHECKOUT_FAILED),
+            Self::Review(_) => (copy::JOB_SUBMITTING_REVIEW, copy::REVIEW_SUBMIT_FAILED),
+            Self::Comment { .. } => (copy::JOB_PR_COMMENT, copy::PR_COMMENT_FAILED),
         }
     }
 }

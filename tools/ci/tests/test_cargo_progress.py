@@ -96,6 +96,13 @@ class CargoProgressTests(unittest.TestCase):
         self.assertEqual(progress.rustc_peaks([(pid, pid) for pid in [*processes, 6]], self.proc),
                          {'gitvane-cli': 4096 * 1024, 'gitvane-daemon': 1024 * 1024})
 
+    def test_a_compiler_that_may_not_be_read_is_left_out(self):
+        entry = self.proc / '1'
+        entry.mkdir()
+        (entry / 'status').write_text('Name:\trustc\nVmHWM:\t2048 kB\n')
+        with patch.object(Path, 'read_bytes', side_effect=PermissionError):
+            self.assertEqual(progress.rustc_peaks([(1, 1)], self.proc), {})
+
     def test_failure_status_is_preserved(self):
         events, emitted = self.monitor([{(100, 100): 1}] * 2, [{'cached': 20}] * 2, status=17)
         self.assertEqual((events, emitted), ([], []))

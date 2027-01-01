@@ -69,11 +69,11 @@ def rustc_peaks(identities, proc_root=PROC_ROOT):
     for pid, _ in identities:
         try:
             status = (proc_root / str(pid) / 'status').read_text()
+            fields = dict(line.split(':', 1) for line in status.splitlines())
+            if fields['Name'].strip() != COMPILER_NAME or PEAK_MEMORY_FIELD not in fields:
+                continue
             environment = (proc_root / str(pid) / 'environ').read_bytes()
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-        fields = dict(line.split(':', 1) for line in status.splitlines())
-        if fields['Name'].strip() != COMPILER_NAME or PEAK_MEMORY_FIELD not in fields:
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue
         for entry in environment.split(b'\0'):
             if entry.startswith(PACKAGE_ENTRY):

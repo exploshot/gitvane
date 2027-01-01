@@ -828,7 +828,7 @@ where
     fetched.license_concerns = match documents {
         Ok(documents) => package_concerns(packages, &documents).0,
         Err(error) => {
-            tracing::warn!(%error, "licence rules unread");
+            fetched.policy_failure.get_or_insert(error);
             packages
                 .map(|(identity, version, _)| PackageLicenseConcern {
                     identity: identity.clone(),

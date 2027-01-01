@@ -112,4 +112,5 @@ async fn unreadable_rule_files_leave_online_licences_unchecked_not_fitting() {
     };
     let concerns: Vec<_> = fetched.license_concerns.iter().map(|known| &known.concern).collect();
     assert_eq!(concerns, [&LicenseConcern::RulesUnread]);
+    assert!(fetched.policy_failure.is_some());
 }

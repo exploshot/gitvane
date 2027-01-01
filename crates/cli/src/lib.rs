@@ -19,9 +19,13 @@ macro_rules! value_enum {
 
 pub(crate) use value_enum;
 
+mod english {
+    include!(concat!(env!("OUT_DIR"), "/english.rs"));
+}
 pub mod commands;
 pub mod copy {
     include!(concat!(env!("OUT_DIR"), "/texts.rs"));
+    pub use crate::english::*;
     pub use ::texts::copy::*;
 }
 pub mod data_dir;
@@ -45,7 +49,6 @@ pub use commands::Command;
 pub use reply::{Failure, Output, Reply};
 pub use target::Target;
 
-use crate::copy;
 use clap::{Args, Parser};
 use shared_errors::Error;
 use std::ffi::OsString;

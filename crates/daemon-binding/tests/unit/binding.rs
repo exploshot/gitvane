@@ -785,14 +785,14 @@ async fn submodule_update_requires_a_separate_session_grant_for_local_source() {
     let denied = mutation_request(&session, destination_grant.clone(), 4, update());
     assert!(matches!(
         binding.execute(denied, Cancellation::default()).await,
-        Err(Error::Validation { reason }) if reason == LOCAL_SOURCE_REFUSED
+        Err(Error::Validation { reason }) if reason == copy::LOCAL_SOURCE_REFUSED
     ));
 
     child.remote_delete("origin").unwrap();
     let denied = mutation_request(&session, destination_grant.clone(), 5, update());
     assert!(matches!(
         binding.execute(denied, Cancellation::default()).await,
-        Err(Error::Validation { reason }) if reason == LOCAL_SOURCE_REFUSED
+        Err(Error::Validation { reason }) if reason == copy::LOCAL_SOURCE_REFUSED
     ));
 
     std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();

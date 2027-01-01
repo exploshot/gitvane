@@ -1176,6 +1176,23 @@ fn inventory_tree_shared_nodes_are_terminal_references() {
 }
 
 #[test]
+fn inventory_tree_keeps_a_shared_package_on_its_shortest_way() {
+    let mut model = forest_model(&[&[1, 2], &[2], &[3], &[]], vec![0]);
+    model.toggle_inventory_tree(forest_rows(&model)[0].0);
+    let rows = forest_rows(&model);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[2].1.name, "package-2");
+    assert!(!rows[2].1.reference);
+    assert!(rows[2].1.expandable);
+    model.toggle_inventory_tree(rows[1].0);
+    let rows = forest_rows(&model);
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[2].1.name, "package-2");
+    assert!(rows[2].1.reference);
+    assert!(!rows[3].1.reference);
+}
+
+#[test]
 fn inventory_tree_reference_target_stays_fixed_when_an_earlier_branch_opens() {
     let mut model = forest_model(&[&[2], &[2], &[3], &[]], vec![0, 1]);
     let folded = forest_rows(&model);

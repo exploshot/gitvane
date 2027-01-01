@@ -3,7 +3,7 @@ use crate::model::dependency_explore::{
     BranchTotals, Fold, NodeState, TreeInvalid, TreeRowView, child_guides, family_split,
     problems_within,
 };
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type IdentityPath = Vec<DependencyIdentity>;
@@ -663,25 +663,20 @@ impl PreparedTree {
             .zip(branches(&tree, &order, &resolved))
             .map(|((node, state), branch)| TreeRowView::new(node, state.clone(), branch))
             .collect();
-        for &root in &tree.roots {
-            let index = root as usize;
-            rows.get_mut(index).ok_or_else(invalid)?.path = vec![index];
+        let mut queue: VecDeque<_> = tree.roots.iter().map(|&root| root as usize).collect();
+        for &root in &queue {
+            rows.get_mut(root).ok_or_else(invalid)?.path = vec![root];
         }
-        let mut stack: Vec<_> = tree.roots.iter().rev().map(|&root| vec![root as usize]).collect();
-        while let Some(path) = stack.pop() {
-            let index = *path.last().ok_or_else(invalid)?;
-            let row = rows.get_mut(index).ok_or_else(invalid)?;
-            if !row.path.is_empty() && row.path != path {
-                continue;
+        while let Some(index) = queue.pop_front() {
+            let path = rows.get(index).ok_or_else(invalid)?.path.clone();
+            for &child in &tree.nodes[index].children {
+                let child = child as usize;
+                let row = rows.get_mut(child).ok_or_else(invalid)?;
+                if row.path.is_empty() {
+                    row.path = path.iter().copied().chain([child]).collect();
+                    queue.push_back(child);
+                }
             }
-            row.path = path.clone();
-            stack.extend(
-                tree.nodes[index]
-                    .children
-                    .iter()
-                    .rev()
-                    .map(|&child| path.iter().copied().chain([child as usize]).collect()),
-            );
         }
         let (nodes, facts) = (Arc::clone(nodes), Arc::clone(facts));
         Ok(Self { tree, nodes, facts, keys, resolved, order, rows })

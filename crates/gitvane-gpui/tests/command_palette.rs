@@ -266,6 +266,7 @@ fn the_start_list_leads_with_the_most_used_entries() {
                     remote: true,
                     branch: true,
                     offered: Default::default(),
+                    kind: Default::default(),
                 }),
             },
             "",

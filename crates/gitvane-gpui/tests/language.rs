@@ -177,7 +177,7 @@ fn an_open_window_changes_its_label_and_changes_it_back(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_kept_message_follows_the_switch_and_a_name_stays(cx: &mut TestAppContext) {
     let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
-    cx.update(|cx| language::apply(LanguageChoice::De));
+    language::apply(LanguageChoice::De);
     let messages = cx.new(|_| MessageCentre::new());
     let name = copy::FETCH_NOW.english();
     let count: usize = 3;
@@ -193,7 +193,7 @@ fn a_kept_message_follows_the_switch_and_a_name_stays(cx: &mut TestAppContext) {
     let (summary, button, branch) = kept;
     let german = summary.to_string();
 
-    cx.update(|cx| language::apply(LanguageChoice::En));
+    language::apply(LanguageChoice::En);
 
     assert_eq!(summary, copy::pr_sync_skipped(count));
     assert_ne!(summary.to_string(), german);

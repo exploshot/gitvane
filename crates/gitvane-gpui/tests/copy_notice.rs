@@ -7,7 +7,7 @@ use gpui::{TestAppContext, VisualTestContext};
 const FIRST_VALUE: &str = "ABCD-1234";
 const SECOND_VALUE: &str = "https://example.invalid/pull/1";
 
-fn shown_line(cx: &mut VisualTestContext) -> Option<&'static str> {
+fn shown_line(cx: &mut VisualTestContext) -> Option<texts::Text> {
     crate::support::redraw(cx);
     let drawn = crate::support::bounds(cx, COPY_NOTICE_SELECTOR.to_owned()).is_some();
     let line = cx.update(|_, cx| cx.try_global::<CopyNotice>().map(|notice| notice.line));

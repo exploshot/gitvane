@@ -936,7 +936,7 @@ impl DependencyInsightsModel {
         {
             *file = summarize_file(&detail.path, &detail.insights);
         }
-        let report = scan.then(|| failure_lines(&detail.insights)).flatten();
+        let report = detail_report(scan, &detail);
         slot.scanned = scan;
         slot.pending = false;
         slot.detail = Some(detail);
@@ -1339,8 +1339,12 @@ impl NodeFacts {
     fn node_state(&self) -> std::result::Result<NodeState, std::num::TryFromIntError> {
         let (need, status) = self.state();
         let advisories = u32::try_from(self.findings.len())?;
-        let unrecognised = matches!(self.licence, Some(LicenseConcern::Unknown));
-        Ok(NodeState { status, advisories, troubled: need.is_problem(), unrecognised })
+        let licence_gap = match self.licence {
+            Some(LicenseConcern::Unknown) => Some(&LicenseConcern::Unknown),
+            Some(LicenseConcern::RulesUnread) => Some(&LicenseConcern::RulesUnread),
+            _ => None,
+        };
+        Ok(NodeState { status, advisories, troubled: need.is_problem(), licence_gap })
     }
 
     fn fixed_from(&self) -> Option<&String> {
@@ -1572,7 +1576,7 @@ impl InventoryData {
         })
     }
 
-    fn node_state(&self, identity: &DependencyIdentity) -> Result<NodeState> {
+    fn node_state(&self, identity: &DependencyIdentity, version: &str) -> Result<NodeState> {
         use shared_errors::DependencyInsightsRejection as Rejection;
         let missing = || Error::DependencyInsights {
             reason: Rejection::InventoryIdentityMissing { package: identity.name.clone() },
@@ -1580,7 +1584,13 @@ impl InventoryData {
         let invalid = || Error::DependencyInsights {
             reason: Rejection::InventoryStatusInvalid { package: identity.name.clone() },
         };
-        let key = *self.by_identity.get(identity).ok_or_else(missing)?;
+        let mut key = *self.by_identity.get(identity).ok_or_else(missing)?;
+        if self.nodes.get(key).ok_or_else(invalid)?.resolved_version != version {
+            let same = |node: &DependencyNode| {
+                node.identity == *identity && node.resolved_version == version
+            };
+            key = self.nodes.iter().position(same).ok_or_else(missing)?;
+        }
         self.facts.get(key).ok_or_else(invalid)?.node_state().map_err(|_| invalid())
     }
 
@@ -1653,13 +1663,18 @@ impl InventoryData {
     fn unchecked_reason(&self, state: &InventoryState) -> Option<::texts::Text> {
         let settled =
             !(state.syncing || state.matching || state.reevaluating || state.releases_pending);
-        (settled && self.risk.contains_key(&NeedGroup::NotChecked)).then_some(
+        (settled && self.risk.contains_key(&NeedGroup::NotChecked)).then(|| {
+            let mut unchecked =
+                self.facts.iter().filter(|facts| facts.need() == NeedGroup::NotChecked);
+            if unchecked.all(|facts| matches!(facts.licence, Some(LicenseConcern::RulesUnread))) {
+                return copy::DEPENDENCY_LICENCE_RULES_UNREAD;
+            }
             match (self.advisories_missing, self.releases_offline) {
                 (true, true) => copy::DEPENDENCY_UNCHECKED_OFFLINE,
                 (true, false) => copy::DEPENDENCY_UNCHECKED_DOWNLOAD,
                 (false, _) => copy::DEPENDENCY_UNCHECKED_OTHER,
-            },
-        )
+            }
+        })
     }
 
     fn blank_unknown_counts(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
@@ -2057,15 +2072,14 @@ pub(super) fn licence_label(
     license: Option<&str>,
     concern: Option<&LicenseConcern>,
 ) -> Option<String> {
-    match (license, concern) {
-        (None, _) => Some(copy::DEPENDENCY_LICENCE_UNKNOWN.to_string()),
-        (Some(license), Some(LicenseConcern::Unknown)) => {
-            Some(copy::dependency_licence_unrecognised(&bounded_line(
-                license,
-                shared_types::MAX_DEPENDENCY_LICENSE_BYTES,
-            )))
-        }
-        (Some(_), _) => None,
+    let Some(license) = license else {
+        return Some(copy::DEPENDENCY_LICENCE_UNKNOWN.to_string());
+    };
+    let shown = bounded_line(license, shared_types::MAX_DEPENDENCY_LICENSE_BYTES);
+    match concern {
+        Some(LicenseConcern::Unknown) => Some(copy::dependency_licence_unrecognised(shown)),
+        Some(LicenseConcern::RulesUnread) => Some(copy::dependency_licence_unchecked(shown)),
+        _ => None,
     }
 }
 
@@ -2079,8 +2093,7 @@ pub fn licence_reason(license: Option<&str>, concern: &LicenseConcern) -> Option
         LicenseConcern::RepositoryUnknown => {
             license.map(copy::dependency_why_licence_repository_unknown)
         }
-        LicenseConcern::RulesUnread => Some(copy::DEPENDENCY_LICENCE_RULES_UNREAD.to_string()),
-        LicenseConcern::Unknown => None,
+        LicenseConcern::RulesUnread | LicenseConcern::Unknown => None,
     }
 }
 
@@ -2158,7 +2171,7 @@ fn inventory_row_view(
     DependencyInventoryRowView {
         places: places.map(<[String]>::to_vec),
         places_open: state.places == Some(key),
-        why: if pending { None } else { why_line(facts, node.license.as_deref(), state) },
+        why: if pending { None } else { row_note(facts, node.license.as_deref(), state) },
         fixed_from: facts.fixed_from().cloned(),
         versions: state
             .data()
@@ -2195,9 +2208,29 @@ fn inventory_row_view(
     }
 }
 
+fn detail_report(scan: bool, detail: &DependencyDetail) -> Option<Vec<String>> {
+    let mut report = scan.then(|| failure_lines(&detail.insights)).flatten();
+    if let Some(failure) = &detail.license_failure {
+        report.get_or_insert_default().push(copy::dependency_licence_rules_detail(failure));
+    }
+    report
+}
+
+fn row_note(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) -> Option<String> {
+    let label = licence_label(license, facts.licence.as_ref());
+    if facts.need() == NeedGroup::NotChecked
+        && matches!(facts.licence, Some(LicenseConcern::RulesUnread))
+    {
+        return label;
+    }
+    why_line(facts, license, state)
+        .into_iter()
+        .chain(label)
+        .reduce(|why, label| format!("{why}, {label}"))
+}
+
 fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) -> Option<String> {
-    let unruled = matches!(facts.licence, Some(LicenseConcern::RulesUnread));
-    if facts.need() == NeedGroup::Licence || unruled && facts.need() == NeedGroup::NotChecked {
+    if facts.need() == NeedGroup::Licence {
         return facts.licence.as_ref().and_then(|concern| licence_reason(license, concern));
     }
     if let Some(card) = facts.findings.iter().max_by_key(|card| card.band) {
@@ -3016,7 +3049,9 @@ impl DependencyInsightsModel {
             self.selected_node().is_none_or(|(node, _)| node.identity != selected.identity)
         }) || self.inventory.explore.tree().is_some_and(|tree| {
             self.inventory.data().is_none_or(|data| {
-                tree.nodes.iter().any(|node| data.node_state(&node.identity).is_err())
+                tree.nodes
+                    .iter()
+                    .any(|node| data.node_state(&node.identity, &node.version).is_err())
             })
         });
         if moved {
@@ -3059,7 +3094,7 @@ impl DependencyInsightsModel {
                 self.inventory
                     .data()
                     .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID.as_str()))?
-                    .node_state(&node.identity)
+                    .node_state(&node.identity, &node.version)
             })
             .collect::<Result<Vec<_>>>();
         match resolved {
@@ -3207,7 +3242,7 @@ impl DependencyInsightsModel {
                     self.inventory
                         .data()
                         .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID.as_str()))?
-                        .node_state(&node.identity)
+                        .node_state(&node.identity, &node.version)
                 })
                 .collect::<Result<Vec<_>>>(),
             _ => Ok(Vec::new()),
@@ -3441,7 +3476,7 @@ impl DependencyInsightsModel {
         detail: DependencyDetail,
     ) -> Option<Vec<String>> {
         let selected = self.inventory.selected.as_mut().filter(|s| s.generation == generation)?;
-        let report = scan.then(|| failure_lines(&detail.insights)).flatten();
+        let report = detail_report(scan, &detail);
         selected.detail = Some(detail);
         report
     }

@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::{Error, Result};
 use shared_types::{
     DependencyIdentity, DependencyInventory, DependencyInventoryDiff, DependencyLicense,
-    DependencyNode, DependencyRelation, Ecosystem, LicenseChange, PackageLicenseConcern,
+    DependencyNode, DependencyRelation, Ecosystem, LicenseChange, LicenseConcern,
+    PackageLicenseConcern,
 };
 
 use crate::compare::{IdentityKey, identity_key};
@@ -48,8 +49,7 @@ fn judge(
 ) -> Result<()> {
     let rule = documents.base.get(DENY_CONFIG_PATH);
     diff.deny_toml_changed = rule != documents.head.get(DENY_CONFIG_PATH);
-    let repository = repository_license(&documents.head)?;
-    let deny = rule.map(|bytes| DenyLicenses::parse(bytes)).transpose()?;
+    let rules = Rules::read(&documents.head, rule);
     let (before_nodes, after_nodes) = (locked(base), locked(head));
     diff.licenses_not_judged = not_judged(diff, &before_nodes, &after_nodes);
     for delta in &mut diff.changed {
@@ -64,17 +64,9 @@ fn judge(
             .and_then(|node| node.license.clone());
         let change =
             delta.from.is_some().then(|| license_change(before.as_deref(), after.as_deref()));
-        let concern = if change == Some(LicenseChange::Unchanged) {
-            None
-        } else {
-            let cargo = delta.identity.ecosystem == Ecosystem::CratesIo;
-            let rule = deny.as_ref().filter(|_| cargo);
-            license_concern(
-                after.as_deref(),
-                repository.as_deref(),
-                rule.map(|rule| (rule, delta.identity.name.as_str(), to)),
-            )
-        };
+        let concern = (change != Some(LicenseChange::Unchanged))
+            .then(|| rules.concern(&delta.identity, to, after.as_deref()))
+            .flatten();
         let mut license = DependencyLicense {
             kind: classify(after.as_deref()),
             before,
@@ -95,49 +87,76 @@ fn judge(
         }
         delta.license = Some(license);
     }
+    diff.licenses_unread = rules.failure.map(|error| error.to_string());
     Ok(())
+}
+
+struct Rules {
+    repository: Option<String>,
+    repository_unread: bool,
+    deny: Option<DenyLicenses>,
+    deny_unread: bool,
+    failure: Option<Error>,
+}
+
+impl Rules {
+    fn read(documents: &BTreeMap<String, Vec<u8>>, deny: Option<&Vec<u8>>) -> Self {
+        let (repository, repository_failure) = match repository_license(documents) {
+            Ok(repository) => (repository, None),
+            Err(failure) => (None, Some(failure)),
+        };
+        let (deny, deny_failure) = match deny.map(|bytes| DenyLicenses::parse(bytes)).transpose() {
+            Ok(deny) => (deny, None),
+            Err(failure) => (None, Some(failure)),
+        };
+        Self {
+            repository,
+            repository_unread: repository_failure.is_some(),
+            deny,
+            deny_unread: deny_failure.is_some(),
+            failure: repository_failure.or(deny_failure),
+        }
+    }
+
+    fn concern(
+        &self,
+        identity: &DependencyIdentity,
+        version: &str,
+        license: Option<&str>,
+    ) -> Option<LicenseConcern> {
+        let cargo = identity.ecosystem == Ecosystem::CratesIo;
+        let rule = self.deny.as_ref().filter(|_| cargo);
+        let found = license_concern(
+            license,
+            self.repository.as_deref(),
+            rule.map(|rule| (rule, identity.name.as_str(), version)),
+        );
+        let unruled = cargo && self.deny_unread;
+        match found {
+            None if unruled => Some(LicenseConcern::RulesUnread),
+            Some(LicenseConcern::RepositoryUnknown) if unruled || self.repository_unread => {
+                Some(LicenseConcern::RulesUnread)
+            }
+            found => found,
+        }
+    }
 }
 
 pub fn package_concerns<'a>(
     packages: impl Iterator<Item = (&'a DependencyIdentity, &'a str, Option<&'a str>)>,
     documents: &BTreeMap<String, Vec<u8>>,
 ) -> (Vec<PackageLicenseConcern>, Option<Error>) {
-    let (repository, repository_failure) = match repository_license(documents) {
-        Ok(repository) => (repository, None),
-        Err(failure) => (None, Some(failure)),
-    };
-    let rules = documents.get(DENY_CONFIG_PATH).map(|bytes| DenyLicenses::parse(bytes));
-    let (deny, deny_failure) = match rules.transpose() {
-        Ok(deny) => (deny, None),
-        Err(failure) => (None, Some(failure)),
-    };
+    let rules = Rules::read(documents, documents.get(DENY_CONFIG_PATH));
     let concerns = packages
         .filter_map(|(identity, version, license)| {
-            let cargo = identity.ecosystem == Ecosystem::CratesIo;
-            let rule = deny.as_ref().filter(|_| cargo);
-            let found = license_concern(
-                license,
-                repository.as_deref(),
-                rule.map(|rule| (rule, identity.name.as_str(), version)),
-            );
-            let unruled = cargo && deny_failure.is_some();
-            let concern = match found {
-                None if unruled => LicenseConcern::RulesUnread,
-                Some(LicenseConcern::RepositoryUnknown)
-                    if unruled || repository_failure.is_some() =>
-                {
-                    LicenseConcern::RulesUnread
-                }
-                found => found?,
-            };
             Some(PackageLicenseConcern {
                 identity: identity.clone(),
                 version: version.to_owned(),
-                concern,
+                concern: rules.concern(identity, version, license)?,
             })
         })
         .collect();
-    (concerns, repository_failure.or(deny_failure))
+    (concerns, rules.failure)
 }
 
 fn not_judged(

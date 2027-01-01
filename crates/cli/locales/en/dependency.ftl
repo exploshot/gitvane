@@ -40,3 +40,5 @@ dependency-license-not-open = This is not an open source licence and usually doe
 dependency-license-stronger = This strong copyleft licence usually does not fit the repository licence { $repository }.
 dependency-license-repository-unknown = This is a strong copyleft licence and the repository licence is not known.
 dependency-license-unknown = The licence is not known yet.
+dependency-license-unrecognised = not recognised: { $license }
+dependency-license-rules-unread = Not checked: the licence rules of the repository could not be read.

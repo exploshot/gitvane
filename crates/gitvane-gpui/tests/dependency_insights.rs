@@ -810,6 +810,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         false,
         DependencyDetail {
             license_concerns: Vec::new(),
+            license_failure: None,
             path: identity.manifest_path.clone(),
             insights: Vec::new(),
             comparison: DependencyComparison {
@@ -883,7 +884,7 @@ fn branch_totals_count_shared_descendants_once_and_reject_invalid_edges() {
             status,
             advisories,
             troubled: advisories > 0,
-            unrecognised: false,
+            licence_gap: None,
         })
         .collect();
     assert!(

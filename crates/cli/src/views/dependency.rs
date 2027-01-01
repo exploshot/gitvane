@@ -153,7 +153,7 @@ fn license_change(change: Option<LicenseChange>) -> &'static str {
     }
 }
 
-fn license_reason(concern: &LicenseConcern) -> String {
+fn license_reason(concern: &LicenseConcern, license: Option<&str>) -> String {
     match concern {
         LicenseConcern::RefusedByDenyToml => copy::DEPENDENCY_LICENSE_REFUSED.to_string(),
         LicenseConcern::NotOpenSource => copy::DEPENDENCY_LICENSE_NOT_OPEN.to_string(),
@@ -163,9 +163,11 @@ fn license_reason(concern: &LicenseConcern) -> String {
         LicenseConcern::RepositoryUnknown => {
             copy::DEPENDENCY_LICENSE_REPOSITORY_UNKNOWN.to_string()
         }
-        LicenseConcern::RulesUnread | LicenseConcern::Unknown => {
-            copy::DEPENDENCY_LICENSE_UNKNOWN.to_string()
-        }
+        LicenseConcern::RulesUnread => copy::DEPENDENCY_LICENSE_RULES_UNREAD.to_string(),
+        LicenseConcern::Unknown => license.map_or_else(
+            || copy::DEPENDENCY_LICENSE_UNKNOWN.to_string(),
+            |license| copy::dependency_license_unrecognised(sanitize(license)),
+        ),
     }
 }
 
@@ -205,7 +207,10 @@ pub fn licenses(
             }
         };
         if let Some(concern) = &license.concern {
-            reasons.push_str(&format!("{name}: {}\n", license_reason(concern)));
+            reasons.push_str(&format!(
+                "{name}: {}\n",
+                license_reason(concern, license.after.as_deref())
+            ));
         }
         if !license.through.is_empty() {
             let hops: Vec<String> = license.through.iter().map(|hop| sanitize(&hop.name)).collect();

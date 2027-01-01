@@ -342,6 +342,7 @@ pub struct DependencyDetail {
     pub comparison: DependencyComparison,
     pub corpus: shared_types::AdvisoryCorpusStatus,
     pub license_concerns: Vec<PackageLicenseConcern>,
+    pub license_failure: Option<String>,
 }
 
 pub fn online_scan_available(settings: &DependencyInsightSettings) -> bool {
@@ -1106,8 +1107,10 @@ where
         let insights = file_insights(&manifest, &head_rows);
         let mut base = base_rows.to_vec();
         withhold_unread(&mut base, |row| &row.identity, &head_rows, &notices);
+        let (license_concerns, failure) = judged_rows(&insights, &documents);
         Ok(DependencyDetail {
-            license_concerns: judged_rows(&insights, &documents).0,
+            license_concerns,
+            license_failure: failure.map(|error| error.to_string()),
             insights,
             comparison: compare_pair(&base, &head_rows, incomplete)?,
             corpus: corpus_status(&directory, &settings)?,

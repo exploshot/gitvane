@@ -167,6 +167,7 @@ dependency-why-licence-refused = deny.toml refuses {$license}
 dependency-why-licence-closed = {$license} is not an open source licence
 dependency-licence-unknown = Licence unknown
 dependency-licence-unrecognised = Licence not recognised: {$license}
+dependency-licence-unchecked = Licence not checked: {$license}
 dependency-licence-rules-unread = The licence rules of this repository could not be read, so not every licence is checked
 dependency-why-licence-repository-unknown = The licence of your repository is unknown, so {$license} is not checked
 dependency-card-licence-new = The new licence probably does not fit your repository

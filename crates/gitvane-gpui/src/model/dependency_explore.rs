@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use shared_types::{
     DependencyBumpPlan, DependencyIdentity, DependencyLocations, DependencyPath,
-    DependencyTreeNode, DependencyTreeView, DependencyUsageReport, LockRewriteBlocker, UsageKind,
+    DependencyTreeNode, DependencyTreeView, DependencyUsageReport, LicenseConcern,
+    LockRewriteBlocker, UsageKind,
 };
 
 use super::LoadGate;
-use super::dependency_insights::DependencyStatus;
+use super::dependency_insights::{DependencyStatus, licence_label};
 use crate::copy;
 use crate::symbols;
 use crate::theme;
@@ -60,7 +61,7 @@ pub struct NodeState {
     pub status: DependencyStatus,
     pub advisories: u32,
     pub troubled: bool,
-    pub unrecognised: bool,
+    pub licence_gap: Option<&'static LicenseConcern>,
 }
 
 #[derive(Debug)]
@@ -648,16 +649,13 @@ impl TreeRowView {
             ),
             status: state.status,
             advisories: state.advisories,
-            license: node.license.as_deref().map(|license| {
-                let bounded = shared_types::text_safety::bounded_line(
-                    license,
-                    shared_types::MAX_DEPENDENCY_LICENSE_BYTES,
-                );
-                if state.unrecognised {
-                    copy::dependency_licence_unrecognised(&bounded)
-                } else {
-                    bounded
-                }
+            license: licence_label(node.license.as_deref(), state.licence_gap).or_else(|| {
+                node.license.as_deref().map(|license| {
+                    shared_types::text_safety::bounded_line(
+                        license,
+                        shared_types::MAX_DEPENDENCY_LICENSE_BYTES,
+                    )
+                })
             }),
             expandable: false,
             expanded: false,

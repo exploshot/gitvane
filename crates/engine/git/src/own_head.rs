@@ -15,6 +15,8 @@ const HEAD_NAMES: [&str; 2] = ["HEAD", "@"];
 const ANCESTOR_MARKS: [char; 3] = ['~', '^', ':'];
 const SELECTOR_MARKS: [char; 2] = ['@', '{'];
 
+type HeadState = (Option<Oid>, Option<String>);
+
 #[derive(Clone, Debug, Default)]
 pub struct OwnHead {
     pub commit: Option<String>,
@@ -52,7 +54,7 @@ pub(crate) fn in_scope() -> Option<OwnHead> {
     OWN_HEAD.with_borrow(Clone::clone)
 }
 
-pub(crate) fn held(repo: &Repository) -> Result<Option<(Option<Oid>, Option<String>)>, Error> {
+pub(crate) fn held(repo: &Repository) -> Result<Option<HeadState>, Error> {
     if !is_borrowed(repo) {
         return Ok(None);
     }

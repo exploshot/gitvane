@@ -107,6 +107,7 @@ fn result(
             status: if is_changed { PullStatus::FastForwarded } else { PullStatus::UpToDate },
             refusal_reason: None,
             rebase: None,
+            not_in_git: Vec::new(),
         }),
         TransportOperation::PushRefspec { .. } => TransportResult::PushRefspec(PushOutcome {
             remote_name,
@@ -119,7 +120,7 @@ fn result(
         _ => {
             let update = RefUpdate { ref_name: branch, old_oid: before, new_oid: revision };
             let updates = is_changed.then_some(update).into_iter().collect();
-            TransportResult::Fetch(FetchOutcome { remote_name, updates })
+            TransportResult::Fetch(FetchOutcome { remote_name, updates, not_in_git: Vec::new() })
         }
     }
 }

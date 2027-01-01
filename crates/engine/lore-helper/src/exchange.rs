@@ -368,8 +368,8 @@ fn found(seen: Vec<Seen>) -> Result<Position> {
 }
 
 fn require_empty(root: &Path) -> Result<()> {
-    match std::fs::read_dir(root) {
-        Ok(mut entries) if entries.next().is_none() => Ok(()),
+    match std::fs::read_dir(root).map(|mut entries| entries.next().is_none()) {
+        Ok(true) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         _ => Err(refused(LoreRefusal::FolderTaken, root.display().to_string())),
     }

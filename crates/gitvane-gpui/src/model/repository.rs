@@ -1398,6 +1398,7 @@ impl RepositorySurfaces<'_> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteAction {
     Commit,
+    Checkout,
     Stage,
     Branch,
     Rebase,
@@ -1411,7 +1412,7 @@ pub enum WriteAction {
     Agent,
 }
 
-const JUJUTSU_OPEN: &[WriteAction] = &[];
+const JUJUTSU_OPEN: &[WriteAction] = &[WriteAction::Commit, WriteAction::Checkout];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryKind {

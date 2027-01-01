@@ -293,7 +293,7 @@ impl MutationAdmission for LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
         operation: &MutationOperation,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        if !operation.keeps_jujutsu_state() {
+        if !operation.keeps_jujutsu_state() && !crate::jujutsu::writes(operation) {
             admission.require_without_jujutsu()?;
         }
         let Some(branch_name) = operation.cleanup_branch_name() else {

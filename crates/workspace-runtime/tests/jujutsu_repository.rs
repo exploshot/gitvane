@@ -4,11 +4,16 @@ mod fixture;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use agents::{LeaseService, SystemLeaseClock};
 use fixture::Fixture;
 use jj_lib::object_id::ObjectId as _;
-use shared_errors::Error;
-use shared_types::{DiffTarget, WorkingTreeStatus};
+use shared_errors::{Error, JujutsuRefusal};
+use shared_types::{CommitRequest, DiffTarget, Signature, WorkingTreeStatus};
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::mutations::{
+    GuardedMutationSettings, MutationOperation, MutationResult, execute_guarded_mutation,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -40,6 +45,24 @@ impl Opened {
             operation,
             None,
             engine_git::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+    }
+
+    async fn write(&self, operation: MutationOperation) -> Result<MutationResult, Error> {
+        let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
+        let data = tempfile::tempdir().unwrap();
+        execute_guarded_mutation(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            self.path.clone(),
+            operation,
+            None,
+            Arc::new(LeaseMutationAdmission::new(Arc::clone(&self.scope), leases)),
+            GuardedMutationSettings {
+                environment: engine_git::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: data.path().to_owned(),
+            },
         )
         .await
     }
@@ -110,6 +133,54 @@ async fn a_conflict_inside_a_commit_is_one_changed_file() {
     let files = listed.unwrap().into_diff_files().unwrap();
     let paths = files.iter().filter_map(|file| file.new_path.as_deref());
     assert_eq!(paths.collect::<Vec<_>>(), [NOTE]);
+}
+
+#[tokio::test]
+async fn a_commit_takes_the_folder_and_what_git_did_meanwhile() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    fixture.commit("First");
+    let opened = Opened::new(fixture.root());
+    let git = git2::Repository::open(fixture.root()).unwrap();
+    fixture.write("elsewhere", "git\n");
+    let mut index = git.index().unwrap();
+    index.add_path(Path::new("elsewhere")).unwrap();
+    index.write().unwrap();
+    let tree = git.find_tree(index.write_tree().unwrap()).unwrap();
+    let author = git2::Signature::now("Ada", "ada@example.com").unwrap();
+    let parent = git.head().unwrap().peel_to_commit().unwrap();
+    let outside = git.commit(Some("HEAD"), &author, &author, "By Git", &tree, &[&parent]).unwrap();
+    fixture.write(NOTE, "two\n");
+
+    let request = CommitRequest {
+        message: "Second".to_owned(),
+        author: Signature {
+            name: "Ada".to_owned(),
+            email: "ada@example.com".to_owned(),
+            timestamp: 0,
+            offset_minutes: 0,
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    let outcome = opened.write(MutationOperation::CreateCommit { request }).await;
+    let MutationResult::CreateCommit(written) = outcome.unwrap() else {
+        panic!("not a commit");
+    };
+
+    let commit = git.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.id().to_string(), written.commit_oid);
+    assert_eq!(commit.parent_id(0).unwrap(), outside);
+    assert_eq!(std::fs::read_to_string(fixture.root().join(NOTE)).unwrap(), "two\n");
+    let status = opened.read(ReadOperation::Status {}).await.unwrap().into_status().unwrap();
+    assert!(status.entries.is_empty(), "{:?}", status.entries);
+
+    git.tag_lightweight("v1", commit.as_object(), false).unwrap();
+    let edit = MutationOperation::EditCommit { revision: "v1".to_owned() };
+    let refused = opened.write(edit).await.unwrap_err();
+    assert!(matches!(refused, Error::Jujutsu { refusal: JujutsuRefusal::Published, .. }));
+    assert_eq!(opened.resolve("@-").await.unwrap(), written.commit_oid);
 }
 
 #[test]

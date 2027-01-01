@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jj_lib::commit::Commit;
-use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
 use jj_lib::default_backend_factories::{
     default_backend_factories, default_working_copy_factories,
 };
@@ -10,23 +9,16 @@ use jj_lib::git_backend::GitBackend;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_walk::get_current_head_ops;
 use jj_lib::repo::{ReadonlyRepo, Repo as _};
-use jj_lib::settings::UserSettings;
 use jj_lib::store_factories::StoreLoadError;
 use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoadError, WorkspaceLoaderFactory as _,
 };
 use shared_errors::{Error, JujutsuRefusal};
+use shared_types::CommitIdentity;
 
 use crate::read::{contained, refused, unreadable};
+use crate::settings::settings;
 
-const WITHOUT_PROGRAMS: &str = r#"
-fsmonitor.backend = "none"
-git.executable-path = "/dev/null/absent"
-signing.backend = "none"
-signing.backends.gpg.program = "/dev/null/absent"
-signing.backends.gpgsm.program = "/dev/null/absent"
-signing.backends.ssh.program = "/dev/null/absent"
-"#;
 const NO_OPERATION: &str = "the operation log was being written";
 const NO_WORKING_COPY: &str = "the workspace has no working-copy commit";
 
@@ -37,12 +29,17 @@ pub struct JujutsuRepository {
 
 impl JujutsuRepository {
     pub fn open(root: &Path) -> Result<Self, Error> {
+        Self::opened(root, None)
+    }
+
+    pub(crate) fn opened(root: &Path, otherwise: Option<&CommitIdentity>) -> Result<Self, Error> {
         contained(async {
+            let settings = settings(root, otherwise)?;
             let workspace = DefaultWorkspaceLoaderFactory
                 .create(root)
                 .and_then(|loader| {
                     loader.load(
-                        &settings_without_programs()?,
+                        &settings,
                         &default_backend_factories(),
                         &default_working_copy_factories(),
                     )
@@ -78,20 +75,7 @@ impl JujutsuRepository {
     }
 }
 
-fn settings_without_programs() -> Result<UserSettings, WorkspaceLoadError> {
-    let invalid = |error: Box<dyn std::error::Error + Send + Sync>| {
-        StoreLoadError::Backend(jj_lib::backend::BackendLoadError::new(error))
-    };
-    let mut config = StackedConfig::with_defaults();
-    config.add_layer(
-        ConfigLayer::parse(ConfigSource::CommandArg, WITHOUT_PROGRAMS)
-            .map_err(|error| invalid(error.into()))?,
-    );
-    Ok(UserSettings::from_config_and_home_dir(config, None)
-        .map_err(|error| invalid(error.into()))?)
-}
-
-async fn at_latest_operation(workspace: &Workspace) -> Result<Arc<ReadonlyRepo>, Error> {
+pub(crate) async fn at_latest_operation(workspace: &Workspace) -> Result<Arc<ReadonlyRepo>, Error> {
     let loader = workspace.repo_loader();
     let operations = get_current_head_ops(loader.op_store(), loader.op_heads_store().as_ref())
         .await

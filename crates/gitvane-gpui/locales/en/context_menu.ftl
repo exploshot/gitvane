@@ -13,6 +13,7 @@ menu-view-pull-request-changes = View pull request changes
 menu-open-pull-request-in-browser = Open pull request in browser
 menu-create-patch = Create patch from commit (copy)
 menu-checkout-commit = Checkout this commit (detached HEAD)
+menu-edit-commit = Edit this commit
 menu-merge-into-current = Merge into current
 menu-merge-fast-forward-only = Merge into current (fast-forward only)
 menu-rebase-current-onto = Rebase current onto

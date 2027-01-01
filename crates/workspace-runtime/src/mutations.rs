@@ -44,6 +44,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
+const EDIT_ONLY_IN_JUJUTSU: &str = "editing a commit in place needs a Jujutsu repository";
 const HEAD_MOVED_SINCE_ASKED: &str =
     "HEAD or the current branch moved since the question; nothing was changed";
 const PICK_ALREADY_THERE: &str =
@@ -401,6 +402,9 @@ pub enum MutationOperation {
     CheckoutCommit {
         commit_oid: String,
     },
+    EditCommit {
+        revision: String,
+    },
     CreateBranch {
         request: BranchCreateRequest,
     },
@@ -575,6 +579,7 @@ pub enum MutationResult {
     AmendCommit(CommitOutcome),
     Checkout(CheckoutOutcome),
     CheckoutCommit(CheckoutOutcome),
+    EditCommit(CheckoutOutcome),
     CreateBranch(()),
     DeleteBranch(()),
     RenameBranch(()),
@@ -690,7 +695,8 @@ impl MutationOperation {
             | Self::CreateSplitCommits { .. }
             | Self::CreateCommit { .. }
             | Self::AmendCommit { .. }
-            | Self::CheckoutCommit { .. } => MutationLeaseScope::Worktree,
+            | Self::CheckoutCommit { .. }
+            | Self::EditCommit { .. } => MutationLeaseScope::Worktree,
             _ => MutationLeaseScope::Repository,
         }
     }
@@ -788,6 +794,7 @@ impl MutationOperation {
             Self::AmendCommit { .. } => "amend_commit",
             Self::Checkout { .. } => "checkout_branch",
             Self::CheckoutCommit { .. } => "checkout_commit",
+            Self::EditCommit { .. } => "edit_commit",
             Self::CreateBranch { .. } => "create_branch",
             Self::DeleteBranch { .. } => "delete_branch",
             Self::RenameBranch { .. } => "rename_branch",
@@ -917,6 +924,7 @@ impl MutationResult {
         into_amend_commit => AmendCommit: CommitOutcome,
         into_checkout_branch => Checkout: CheckoutOutcome,
         into_checkout_commit => CheckoutCommit: CheckoutOutcome,
+        into_edit_commit => EditCommit: CheckoutOutcome,
         into_create_branch => CreateBranch: (),
         into_delete_branch => DeleteBranch: (),
         into_set_branch_upstream => SetBranchUpstream: (),
@@ -1057,6 +1065,7 @@ impl MutationResult {
                 | (Self::AmendCommit(_), MutationOperation::AmendCommit { .. })
                 | (Self::Checkout(_), MutationOperation::Checkout { .. })
                 | (Self::CheckoutCommit(_), MutationOperation::CheckoutCommit { .. })
+                | (Self::EditCommit(_), MutationOperation::EditCommit { .. })
                 | (Self::CreateBranch(_), MutationOperation::CreateBranch { .. })
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
@@ -1331,6 +1340,11 @@ where
                     .map_err(explain)
                 };
                 result = Some(admission.with_binding(|| {
+                    let written =
+                        crate::jujutsu::write(&admission, &operation, environment, &checkpoint)?;
+                    if let Some(written) = written {
+                        return Ok((written, None));
+                    }
                     let scope = crate::undo::undo_scope(path, &operation);
                     crate::undo::journalled_mutation(path, scope, environment, dispatch)
                 })?);
@@ -2110,6 +2124,9 @@ fn dispatch_mutation(
         MutationOperation::CheckoutCommit { commit_oid } => {
             engine_git::checkout_commit(path, &commit_oid, environment)
                 .map(MutationResult::CheckoutCommit)
+        }
+        MutationOperation::EditCommit { .. } => {
+            Err(Error::Validation { reason: EDIT_ONLY_IN_JUJUTSU.to_owned() })
         }
         MutationOperation::CreateBranch { request } => {
             engine_git::create_branch(path, &request, environment).map(MutationResult::CreateBranch)

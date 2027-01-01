@@ -892,7 +892,7 @@ impl WorkingTreeModel {
     }
 
     pub fn staged_count(&self) -> usize {
-        self.source.iter().filter(|row| row.group == WorkingGroup::Staged).count()
+        self.source.iter().filter(|row| self.jujutsu || row.group == WorkingGroup::Staged).count()
     }
 
     pub fn select(&mut self, index: usize) -> Option<&WorkingRow> {

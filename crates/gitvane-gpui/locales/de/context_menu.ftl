@@ -13,6 +13,7 @@ menu-view-pull-request-changes = Änderungen des Pull Requests ansehen
 menu-open-pull-request-in-browser = Pull Request im Browser öffnen
 menu-create-patch = Patch aus Commit erstellen (kopieren)
 menu-checkout-commit = Diesen Commit auschecken (losgelöster HEAD)
+menu-edit-commit = An diesem Commit weiterarbeiten
 menu-merge-into-current = In den aktuellen Branch mergen
 menu-merge-fast-forward-only = In den aktuellen Branch mergen (nur Fast-Forward)
 menu-rebase-current-onto = Aktuellen Branch hierauf rebasen

@@ -4,10 +4,10 @@ use shared_errors::Error;
 use shared_types::dependency_actions::{DependencyBumpPlan, LockRewriteBlocker};
 use shared_types::dependency_insights::{DependencyIdentity, Ecosystem, PackageSource};
 use shared_types::{
-    CheckoutRequest, CommitRequest, DeleteRemoteBranchRequest, FetchRequest, MissingContents,
-    PullPolicy, PullRequest, PushRefspecRequest, PushRequest, Signature, SubmoduleAddRequest,
-    SubtreeAddRequest, SubtreePullRequest, SubtreePushRequest, SwitchChangesChoice,
-    SwitchWithChangesRequest, WorkingFileSaveRequest, WorkingFileVersion,
+    DeleteRemoteBranchRequest, FetchRequest, MissingContents, PullPolicy, PullRequest,
+    PushRefspecRequest, PushRequest, SubmoduleAddRequest, SubtreeAddRequest, SubtreePullRequest,
+    SubtreePushRequest, SwitchChangesChoice, SwitchWithChangesRequest, WorkingFileSaveRequest,
+    WorkingFileVersion,
 };
 use std::sync::Arc;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
@@ -30,18 +30,6 @@ fn text(value: &str) -> String {
 }
 
 fn refused_mutations() -> Vec<MutationOperation> {
-    let commit = CommitRequest {
-        message: text("subject"),
-        author: Signature {
-            name: text("Fixture"),
-            email: text("fixture@example.test"),
-            timestamp: 0,
-            offset_minutes: 0,
-        },
-        author_date: None,
-        committer_date: None,
-        no_verify: false,
-    };
     vec![
         MutationOperation::FillLfsPointers {},
         MutationOperation::SkipNativeRebase {},
@@ -56,10 +44,6 @@ fn refused_mutations() -> Vec<MutationOperation> {
         MutationOperation::UnstagePaths { paths: vec![text("a")] },
         MutationOperation::IntentToAddPaths { paths: vec![text("a")] },
         MutationOperation::StagePathspec { paths: vec![text("a")], force: false },
-        MutationOperation::CreateCommit { request: commit.clone() },
-        MutationOperation::AmendCommit { request: commit, author: Default::default() },
-        MutationOperation::Checkout { request: CheckoutRequest { target: text("main") } },
-        MutationOperation::CheckoutCommit { commit_oid: "a".repeat(40) },
         MutationOperation::DeleteTag { name: text("v1") },
         MutationOperation::ClearIndexMarks { paths: vec![text("a")] },
         MutationOperation::RemoveRemote { name: text("origin") },

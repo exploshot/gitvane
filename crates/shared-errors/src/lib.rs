@@ -862,7 +862,7 @@ pub enum Error {
     RepositoryLeaseHandoffRefused,
     #[error("repository scope is busy")]
     RepositoryScopeBusy,
-    #[error("GitVane cannot change a Jujutsu repository yet; use jj")]
+    #[error("GitVane cannot do this in a Jujutsu repository yet; use jj")]
     JujutsuRepository,
     #[error(
         "commit {commit} is signed and publishing has to write it again because of the agent \

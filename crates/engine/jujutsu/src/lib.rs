@@ -1,13 +1,16 @@
+mod change;
 mod comparison;
 mod history;
 mod ignores;
 mod read;
 mod references;
 mod repository;
+mod settings;
 mod working_copy;
 
 use shared_errors::Error;
 
+pub use change::{JujutsuChange, JujutsuChanged};
 pub use comparison::{JujutsuChangedFile, JujutsuComparison, JujutsuFileContents, MAX_FILE_BYTES};
 pub use history::{JujutsuHistory, JujutsuRevision, WORKING_COPY_REVISION};
 pub use references::JujutsuReference;

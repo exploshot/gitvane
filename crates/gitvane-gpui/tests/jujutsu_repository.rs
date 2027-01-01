@@ -57,12 +57,11 @@ fn a_jujutsu_repository_takes_no_click_on_a_writing_entry(cx: &mut TestAppContex
 
     let entries = [
         (WriteAction::Stage, stage_all),
-        (WriteAction::Commit, toolbar_action_id(ToolbarAction::Commit.slug()).to_string()),
         (WriteAction::Branch, toolbar_action_id(ToolbarAction::Branch.slug()).to_string()),
         (WriteAction::Branch, BRANCH_SWITCHER_ID.to_owned()),
         (WriteAction::Stack, STACK_TOGGLE_ID.to_owned()),
     ];
-    assert!(entries.len() >= 5);
+    assert!(entries.len() >= 4);
     for (action, entry) in entries {
         assert!(kind.refusal(action).is_some(), "{action:?}");
         click_support::click(window, entry.clone());

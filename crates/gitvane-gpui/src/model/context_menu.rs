@@ -30,6 +30,7 @@ use super::{
     RepositorySurface, SavedAction, SavedKind, SavedRow, SidebarLayout, TAG_REF_PREFIX, ViewMove,
 };
 use crate::copy;
+use crate::element_ids::EDIT_COMMIT_SLUG;
 use crate::model::AgentFolders;
 use crate::model::NoteLine;
 use crate::shortcuts::{
@@ -319,6 +320,7 @@ super::enum_metadata! {
     pub enum ContextCommand {
         Checkout => (copy::COMMON_CHECKOUT.as_str(), "checkout"),
         CheckoutCommit => (copy::MENU_CHECKOUT_COMMIT.as_str(), "checkout-commit"),
+        EditCommit => (copy::MENU_EDIT_COMMIT.as_str(), EDIT_COMMIT_SLUG),
         Merge => (copy::MENU_MERGE_INTO_CURRENT.as_str(), "merge"),
         MergeFastForwardOnly => (
             copy::MENU_MERGE_FAST_FORWARD_ONLY.as_str(),
@@ -539,6 +541,7 @@ impl ContextCommand {
 
     fn job(self) -> Option<(::texts::Text, ::texts::Text)> {
         match self {
+            Self::EditCommit => Some((copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED)),
             Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
             Self::Delete | Self::DeleteTag => {
                 Some((copy::JOB_CONTEXT_DELETE, copy::COMMON_COULD_NOT_DELETE))
@@ -774,6 +777,7 @@ const COMMIT_GROUPS: &[Group] = &[
     &[
         C::CreateBranch,
         C::CheckoutCommit,
+        C::EditCommit,
         C::CreateWorktree,
         C::ResetSoft,
         C::ResetMixed,
@@ -1076,6 +1080,9 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
 }
 
 fn offered(kind: RepositoryKind, command: ContextCommand) -> bool {
+    if command == C::EditCommit {
+        return kind == RepositoryKind::Jujutsu;
+    }
     !kind.history_only()
         || matches!(command, C::SelectCommit | C::CopySha | C::CopyPath | C::OpenDiff)
         || command == C::OpenSettings
@@ -1086,9 +1093,8 @@ fn write_action(command: ContextCommand) -> Option<WriteAction> {
         C::StageFile | C::UnstageFile | C::RestoreFile | C::ApplyPatch | C::PastePatch => {
             Some(WriteAction::Stage)
         }
-        C::Checkout
-        | C::CheckoutCommit
-        | C::Rename
+        C::Checkout | C::CheckoutCommit | C::EditCommit => Some(WriteAction::Checkout),
+        C::Rename
         | C::Delete
         | C::DeleteTag
         | C::SetUpstream
@@ -1459,6 +1465,9 @@ fn effect_on_mainline(
         }
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
             ContextEffect::Switch(sha.clone())
+        }
+        (ContextTarget::Commit { sha, .. }, C::EditCommit) => {
+            plan(command, MutationOperation::EditCommit { revision: sha.clone() })?
         }
         (_, C::CreateBranch) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;

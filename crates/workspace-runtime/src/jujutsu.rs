@@ -1,14 +1,108 @@
 use std::path::Path;
 
-use engine_jujutsu::{Checkpoint, JujutsuChangedFile, JujutsuComparison, JujutsuRepository};
+use engine_git::GitEnvironmentPolicy;
+use engine_jujutsu::{
+    Checkpoint, JujutsuChange, JujutsuChangedFile, JujutsuComparison, JujutsuRepository,
+};
 use engine_shared::JUJUTSU_DIRECTORY;
 use shared_errors::Error;
 use shared_types::{
-    CommitMarks, CommitNode, DiffFile, DiffFileStats, DiffTarget, RepositoryStatus,
+    AmendedAuthor, CheckoutOutcome, CommitIdentity, CommitMarks, CommitNode, CommitOutcome,
+    CommitRequest, DiffFile, DiffFileStats, DiffTarget, RepositoryStatus, SwitchWithChangesOutcome,
 };
 
 use crate::foreign_diff::{DiffBudget, diff_file, stats_of};
+use crate::lease_gate::repository_str;
+use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
+use crate::repository_scope::RepositoryAdmission;
+
+pub(crate) fn writes(operation: &MutationOperation) -> bool {
+    matches!(
+        operation.guarded(),
+        MutationOperation::CreateCommit { .. }
+            | MutationOperation::AmendCommit { .. }
+            | MutationOperation::Checkout { .. }
+            | MutationOperation::CheckoutCommit { .. }
+            | MutationOperation::SwitchWithChanges { .. }
+            | MutationOperation::EditCommit { .. }
+    )
+}
+
+pub(crate) fn write(
+    admission: &RepositoryAdmission,
+    operation: &MutationOperation,
+    environment: GitEnvironmentPolicy,
+    checkpoint: Checkpoint<'_>,
+) -> Result<Option<MutationResult>, Error> {
+    if !writes(operation) {
+        return Ok(None);
+    }
+    match admission.require_without_jujutsu() {
+        Ok(()) => return Ok(None),
+        Err(Error::JujutsuRepository) => {}
+        Err(error) => return Err(error),
+    }
+    let root = admission.canonical();
+    if colocated(root)?.is_none() {
+        return Err(Error::JujutsuRepository);
+    }
+    let change = change_of(operation.guarded()).ok_or(Error::JujutsuRepository)?;
+    let identity = match &change {
+        JujutsuChange::Commit { author, .. } => Some(author.clone()),
+        _ => engine_git::get_commit_identity(repository_str(admission)?, environment)?,
+    };
+    let changed =
+        JujutsuRepository::open_to_write(root, identity.as_ref())?.change(&change, checkpoint)?;
+    let committed = CommitOutcome { commit_oid: changed.commit, stdout: None, stderr: None };
+    let checkout = CheckoutOutcome {
+        head_oid: Some(changed.working_copy),
+        branch_name: None,
+        refusal_reason: None,
+    };
+    Ok(Some(match operation.guarded() {
+        MutationOperation::CreateCommit { .. } => MutationResult::CreateCommit(committed),
+        MutationOperation::AmendCommit { .. } => MutationResult::AmendCommit(committed),
+        MutationOperation::Checkout { .. } => MutationResult::Checkout(checkout),
+        MutationOperation::CheckoutCommit { .. } => MutationResult::CheckoutCommit(checkout),
+        MutationOperation::EditCommit { .. } => MutationResult::EditCommit(checkout),
+        _ => MutationResult::SwitchWithChanges(SwitchWithChangesOutcome {
+            checkout,
+            stash: None,
+            switch_return: None,
+            post_checkout_warning: None,
+        }),
+    }))
+}
+
+fn change_of(operation: &MutationOperation) -> Option<JujutsuChange> {
+    let new = |revision: &String| Some(JujutsuChange::New { revision: revision.clone() });
+    match operation {
+        MutationOperation::CreateCommit { request } => {
+            own_dates(request).then(|| JujutsuChange::Commit {
+                message: request.message.clone(),
+                author: CommitIdentity {
+                    name: request.author.name.clone(),
+                    email: request.author.email.clone(),
+                },
+            })
+        }
+        MutationOperation::AmendCommit { request, author: AmendedAuthor::Kept } => {
+            own_dates(request).then(|| JujutsuChange::Describe { message: request.message.clone() })
+        }
+        MutationOperation::Checkout { request } => new(&request.target),
+        MutationOperation::CheckoutCommit { commit_oid } => new(commit_oid),
+        MutationOperation::SwitchWithChanges { request } => new(&request.target),
+        MutationOperation::EditCommit { revision } => {
+            Some(JujutsuChange::Edit { revision: revision.clone() })
+        }
+        _ => None,
+    }
+}
+
+fn own_dates(request: &CommitRequest) -> bool {
+    request.author_date.is_none() && request.committer_date.is_none()
+}
 
 enum Answer {
     Own(ReadResult),

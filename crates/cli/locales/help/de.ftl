@@ -69,6 +69,7 @@ about-forge = Repositories eines Anbieters durchsuchen
 about-branch = Branches ansehen und verwalten
 about-checkout = Einen Branch oder eine Revision auschecken
 arg-checkout-revision = Branch oder Revision zum Auschecken
+arg-checkout-edit = An diesem Commit selbst weiterarbeiten statt an einem neuen darüber; nur in Jujutsu-Repositories
 arg-checkout-commit = Genaue Commit-ID, die mit losgelöstem HEAD ausgecheckt wird
 about-switch = Den Branch wechseln und lokale Änderungen mitnehmen oder stashen
 arg-switch-revision = Ziel-Branch oder Revision; mit --create der Startpunkt

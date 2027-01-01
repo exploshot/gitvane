@@ -14,6 +14,7 @@ use crate::{Checkpoint, JujutsuRepository};
 pub const WORKING_COPY_REVISION: &str = "@";
 const HEAD_REVISION: &str = "HEAD";
 const PARENT_SUFFIX: char = '-';
+const REMOTE_SEPARATOR: char = '/';
 const MILLIS_PER_SECOND: i64 = 1_000;
 
 #[derive(Clone, Debug)]
@@ -124,7 +125,18 @@ impl JujutsuRepository {
 
     async fn named(&self, revision: &str) -> Result<Option<CommitId>, Error> {
         let bookmark = self.repo.view().get_local_bookmark(RefName::new(revision));
-        match bookmark.as_normal() {
+        let tag = self.repo.view().get_local_tag(RefName::new(revision));
+        let remote = self.repo.view().all_remote_bookmarks().find(|(symbol, _)| {
+            revision
+                .strip_prefix(symbol.remote.as_str())
+                .and_then(|rest| rest.strip_prefix(REMOTE_SEPARATOR))
+                == Some(symbol.name.as_str())
+        });
+        let named = bookmark
+            .as_normal()
+            .or_else(|| tag.as_normal())
+            .or_else(|| remote.and_then(|(_, remote)| remote.target.as_normal()));
+        match named {
             Some(id) => Ok(Some(id.clone())),
             None => self.id_starting_with(revision).await,
         }

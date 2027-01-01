@@ -1,5 +1,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JujutsuRefusal {
+    OtherIndex,
+    Published,
+    StaleWorkingCopy,
     TooLarge,
     Unreadable,
     UnsupportedStore,
@@ -8,6 +11,11 @@ pub enum JujutsuRefusal {
 impl std::fmt::Display for JujutsuRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::OtherIndex => "another version of jj works on this repository; GitVane only reads it",
+            Self::Published => "this commit is already published and stays as it is",
+            Self::StaleWorkingCopy => {
+                "the folder is behind the repository; bring it up to date with jj workspace update-stale"
+            }
             Self::TooLarge => "this Jujutsu content is too large to show",
             Self::Unreadable => "this Jujutsu repository could not be read",
             Self::UnsupportedStore => "this Jujutsu repository has a format GitVane does not know",

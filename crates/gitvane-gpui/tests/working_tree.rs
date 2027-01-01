@@ -492,13 +492,14 @@ fn a_closed_agent_task_text_comes_back_for_its_repository_only() {
 }
 
 #[test]
-fn a_kept_author_and_an_unedited_suggestion_are_not_unsaved_text() {
+fn a_one_commit_author_and_an_unedited_suggestion_are_not_unsaved_text() {
     use gitvane_gpui::model::{ComposerModel, ComposerSnapshot};
     let mut composer = ComposerModel::default();
     composer.use_author(identity());
     assert!(composer.holds_text());
     composer.reset_commit();
-    assert_eq!(composer.author_name(), "Ada");
+    assert!(!composer.author_editing());
+    assert_eq!(composer.author_name(), "");
     assert!(!composer.holds_text());
     composer.suggest(ComposerSnapshot { summary: "generated".into(), description: String::new() });
     assert!(!composer.holds_text());

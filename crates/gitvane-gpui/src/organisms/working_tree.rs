@@ -61,6 +61,8 @@ fn bulk_button(
 ) -> Stateful<Div> {
     let palette = theme::palette();
     let color = if group == WorkingGroup::Staged { palette.danger } else { palette.success };
+    let id = working_bulk_id(group.label());
+    let selector = id.clone();
     pressable(
         div()
             .px(px(theme::SPACE_8_PX))
@@ -71,9 +73,10 @@ fn bulk_button(
             .type_secondary()
             .text_color(rgb(color))
             .child(group.bulk_label(filtered)),
-        working_bulk_id(group.label()),
+        id,
         press_if(enabled, move |_, _, cx| on_bulk(group, cx)),
     )
+    .debug_selector(move || selector.to_string())
     .when(enabled, |button| button.hover(move |hover| hover.bg(rgb(palette.wash_hover))))
     .when_some(refused, |button, reason| button.hint(reason))
 }

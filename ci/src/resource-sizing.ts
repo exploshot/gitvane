@@ -4,6 +4,8 @@ const GIB = 1024 ** 3
 // Measured maximum RSS of one rustc is 2.15 GiB, so a job is budgeted at 2 GiB.
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES = GIB
+// A 10.7 GiB lease built gitvane-gpui with 2 jobs and was killed with 3
+const HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES = 4 * GIB
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const MIN_CARGO_JOBS_PER_LANE = 3
@@ -126,6 +128,12 @@ export function sizeReleaseBuild(capacity: EngineCapacity, requestedJobs: number
     throw new Error('Engine CPU or memory budget cannot fit the requested release build jobs')
   }
   return { cargoJobs, linkJobs: Math.min(jobCap, jobsWithin(RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES)) }
+}
+
+export function sizeHeavyRustcThreads(capacity: EngineCapacity, requestedJobs: number = AUTO_SIZING): number {
+  const { cargoJobs } = sizeReleaseBuild(capacity, requestedJobs)
+  const fitting = Math.floor((leaseBudget(capacity).memory_bytes - VERIFY_LANE_PROCESS_RESERVE_BYTES) / HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES)
+  return Math.max(1, Math.min(cargoJobs, fitting))
 }
 
 export function sizeRustTestThreads(cargoJobs: number, concurrentShards: number = 1): number {

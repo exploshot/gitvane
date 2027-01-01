@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { sizeGate, sizeReleaseBuild, sizeRustTestThreads } from '../src/resource-sizing.ts'
+import { sizeHeavyRustcThreads, sizeGate, sizeReleaseBuild, sizeRustTestThreads } from '../src/resource-sizing.ts'
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
 
 const GIB = 1024 ** 3
@@ -243,4 +243,10 @@ test('every rustc job is budgeted at 2 GiB so a measured 2.15 GiB peak does not 
     const sizing = sizeGate(capacity, 0, 0, lanes, CARGO_LANE_NAMES, new Map([['rust', 1]]))
     assert.ok(sizing.cargoConcurrency * (sizing.cargoJobs * 2.15 + 1) * GIB <= lease)
   }
+})
+
+test('the heavy crates get as many release threads as 4 GiB each fit', () => {
+  const engine = (gib) => ({ cpu_count: 12, memory_bytes: 64 * 1024 ** 3, lease_slots: 1, lease_memory_bytes: gib * 1024 ** 3 })
+  assert.deepEqual([10.671875, 12.5, 26, 4].map(gib => sizeHeavyRustcThreads(engine(gib))), [2, 2, 6, 1])
+  assert.equal(sizeHeavyRustcThreads(engine(26), 2), 2)
 })

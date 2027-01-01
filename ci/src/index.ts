@@ -5,7 +5,7 @@ import { nixCacheFetch, nixPackage, nixTests } from './nix_package.js'
 import { NIX_CACHE_ARCHITECTURE } from './nix_package_rules.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { debVersion, requireReleaseTag } from './deb-version.js'
-import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeHeavyRustcThreads, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
 import { MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, outsideTimeoutMs, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
@@ -170,6 +170,8 @@ const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const RUSTC_TOKENS_PATH = '/var/cache/ngg-rustc-tokens'
 const RUSTC_TOKENS_VOLUME = 'ngg-rustc-tokens'
 const RUSTC_TOKENS_WRAPPER = '/src/tools/ci/rustc_tokens.py'
+const HEAVY_RUSTC_WRAPPER = '/src/tools/ci/release_rustc.py'
+const HEAVY_RUSTC_LOCK_PATH = '/tmp/ngg-heavy-rustc.lock'
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const MACOS_RELEASE_VOLUME = `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`
 const GPUI_LINUX_RELEASE_VOLUME = `${CARGO_CACHE_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`
@@ -388,6 +390,11 @@ function withReleaseTag(tag: string): (container: Container) => Container {
   requireReleaseTag(tag)
   return container => tag === '' ? container : container.withEnvVariable(RELEASE_TAG_VARIABLE, tag)
 }
+
+const withHeavyRustcLimit = (threads: number) => (container: Container): Container => container
+  .withEnvVariable('RUSTC_WRAPPER', HEAVY_RUSTC_WRAPPER)
+  .withEnvVariable('NGG_HEAVY_RUSTC_THREADS', String(threads))
+  .withEnvVariable('NGG_HEAVY_RUSTC_LOCK', HEAVY_RUSTC_LOCK_PATH)
 
 function withInstalledGpuiBinaries(cargo: string, binaries: string[], linkJobs: number, directory: string, format: string, output: string): (container: Container) => Container {
   const install = binaries.flatMap((name) => [`file ${directory}/${name} | grep -E '${format}'`, `install -D -m 0755 ${directory}/${name} ${output}/${name}`])
@@ -616,6 +623,10 @@ export class Ci {
 
   private async probedReleaseSizing(source: Directory, requestedJobs: number = 0): Promise<ReleaseSizing> {
     return sizeReleaseBuild(await this.engineCapacity(source), requestedJobs)
+  }
+
+  private async probedHeavyRustcThreads(source: Directory, requestedJobs: number = 0): Promise<number> {
+    return sizeHeavyRustcThreads(await this.engineCapacity(source), requestedJobs)
   }
 
   private async fetchCargoRegistry(source: Directory): Promise<void> {
@@ -1990,6 +2001,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
       .with(withReleaseTag(releaseTag))
+      .with(withHeavyRustcLimit(await this.probedHeavyRustcThreads(source, requestedJobs)))
       .with(withInstalledGpuiBinaries(
         `zigbuild --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} -p ${CLI_PACKAGE} -p git-engine -p ${DAEMON_PACKAGE} --target ${target} --features ${features},${CLI_MACOS_CROSS_FEATURE}`,
         [...MACOS_APP_EXECUTABLES, DAEMON_BINARY],
@@ -2081,6 +2093,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
       .with(withReleaseTag(releaseTag))
+      .with(withHeavyRustcLimit(await this.probedHeavyRustcThreads(source)))
       .with(withInstalledGpuiBinaries(`build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, [GPUI_PACKAGE], linkJobs, `target/${GPUI_PROFILE}`, `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)

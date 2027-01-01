@@ -293,14 +293,22 @@ where
             }
             let fetch_publication = std::cell::RefCell::new(None);
             external_checkpoint(engine_git::TransportCheckpointPhase::BeforeDispatch)?;
-            let (operation, exchange) = match jujutsu_transport::prepared(
-                &admission,
-                operation,
-                environment,
-                credentials.as_ref(),
-                LazyPublication::new(gate.as_ref(), Arc::clone(&publication_admission))
-                    .try_only(unattended),
-            )? {
+            let prepared = engine_git::with_process_limit(process_limit, || {
+                jujutsu_transport::prepared(
+                    &admission,
+                    operation,
+                    environment,
+                    credentials.as_ref(),
+                    LazyPublication::new(gate.as_ref(), Arc::clone(&publication_admission))
+                        .try_only(unattended),
+                    &|phase| {
+                        scope.validate_repository_admission(&admission)?;
+                        context.checkpoint()?;
+                        external_checkpoint(phase)
+                    },
+                )
+            })?;
+            let (operation, exchange) = match prepared {
                 Prepared::Answered(result) => return Ok(result),
                 Prepared::Dispatched(operation, exchange) => (operation, exchange),
             };

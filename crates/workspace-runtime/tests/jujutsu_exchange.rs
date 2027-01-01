@@ -5,7 +5,6 @@ use crate::jujutsu_repository::{Opened, commit_request, load};
 use git2::Oid;
 use jj_lib::backend::CommitId;
 use jj_lib::merge::Merge;
-use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::RefName;
 use pollster::block_on;
 use shared_errors::{Error, JujutsuRefusal};

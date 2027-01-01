@@ -41,6 +41,7 @@ pub enum JujutsuExchange<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JujutsuLease {
+    pub tip: String,
     pub expected: String,
     pub default_branch_known: bool,
 }
@@ -186,6 +187,7 @@ impl JujutsuRepository {
                 return Ok(None);
             }
             Ok(Some(JujutsuLease {
+                tip: tip.hex(),
                 expected: theirs.hex(),
                 default_branch_known: default.is_some(),
             }))

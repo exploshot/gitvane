@@ -2329,19 +2329,7 @@ pub fn push_refspec_with_progress(
     progress: &dyn Fn(u32, Option<u32>) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
-    if let Some(expected) = &request.expected_address_digest
-        && *expected
-            != crate::push_target::push_address_digest(
-                repo_path,
-                &request.remote_name,
-                environment,
-            )?
-    {
-        let remote = request.remote_name.clone();
-        return Err(Error::Release {
-            reason: shared_errors::ReleaseRejection::AddressChanged { remote },
-        });
-    }
+    require_push_address(repo_path, request, environment)?;
     let expected = expected_remote_oid(request.expected_remote_oid.as_deref())?;
     push_named_branch_with_checkpoint(
         repo_path,
@@ -2361,6 +2349,27 @@ pub fn push_refspec_with_progress(
         progress,
         environment,
     )
+}
+
+fn require_push_address(
+    repo_path: &str,
+    request: &PushRefspecRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    if let Some(expected) = &request.expected_address_digest
+        && *expected
+            != crate::push_target::push_address_digest(
+                repo_path,
+                &request.remote_name,
+                environment,
+            )?
+    {
+        let remote = request.remote_name.clone();
+        return Err(Error::Release {
+            reason: shared_errors::ReleaseRejection::AddressChanged { remote },
+        });
+    }
+    Ok(())
 }
 
 fn push_named_branch_with_checkpoint(
@@ -2981,22 +2990,27 @@ pub fn remote_tip(
         .ok_or(Error::GitRefNotFound { operation: OP_LIST_REMOTE_HEADS, git_ref: branch_ref })
 }
 
-pub fn is_remote_default_branch(
+pub fn pushes_to_default_branch(
     repo_path: &str,
-    remote_name: &str,
-    branch_name: &str,
+    request: &PushRefspecRequest,
     source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<bool>, Error> {
+    require_push_address(repo_path, request, environment)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
-    let remote_name = validated_remote_name(remote_name)?;
-    let (branch_ref, _) = deletion_target(branch_name)?;
+    let remote_name = validated_remote_name(&request.remote_name)?;
+    let (branch_ref, _) = deletion_target(&request.destination_branch)?;
     let url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
-    let context =
-        SshContext { remote_name: Some(&remote_name), ..SshContext::new(&repo, environment) };
+    let context = SshContext {
+        remote_name: Some(&remote_name),
+        checkpoint: Some(checkpoint),
+        ..SshContext::new(&repo, environment)
+    };
     let (mut remote, session, _) =
         advertise(&repo, &url, &branch_ref, RemoteIntent::Push, source, context)?;
+    checkpoint(TransportCheckpointPhase::BeforeDispatch)?;
     remote_default_branch(&mut remote, &session, &branch_ref)
 }
 

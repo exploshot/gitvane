@@ -53,6 +53,7 @@ pub(crate) fn prepared(
     environment: GitEnvironmentPolicy,
     credentials: &dyn CredentialSource,
     publication: LazyPublication<'_>,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<Prepared, Error> {
     match admission.require_without_jujutsu() {
         Ok(()) => return Ok(Prepared::Dispatched(operation, Exchange::Apart)),
@@ -93,14 +94,17 @@ pub(crate) fn prepared(
             if request.expected_remote_oid.is_none()
                 && let Some(lease) = lease
                 && (lease.default_branch_known
-                    || engine_git::is_remote_default_branch(
-                        path_of(root)?,
-                        remote,
-                        destination,
-                        credentials,
-                        environment,
-                    )? == Some(false))
+                    || engine_git::with_repository_binding(root, admission.metadata(), || {
+                        engine_git::pushes_to_default_branch(
+                            path_of(root)?,
+                            &request,
+                            credentials,
+                            checkpoint,
+                            environment,
+                        )
+                    })? == Some(false))
             {
+                request.expected_local_oid.get_or_insert(lease.tip);
                 request.expected_remote_oid = Some(lease.expected);
             }
             (TransportOperation::PushRefspec { request }, exchange)

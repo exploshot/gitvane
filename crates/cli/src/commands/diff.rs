@@ -467,10 +467,13 @@ async fn listed_files_for_paths(
     let mut files = Vec::new();
     let mut seen = HashSet::new();
     for path in paths {
-        let source = committed
-            .as_ref()
-            .and_then(|committed| committed.holding(&path))
-            .unwrap_or(&diff_target);
+        let source = if let Some(committed) = &committed
+            && committed.holds(&path)
+        {
+            &committed.target
+        } else {
+            &diff_target
+        };
         for file in selected_files(target, source.clone(), &path, Some(listed)).await? {
             if seen.insert((file.old_path.clone(), file.new_path.clone())) {
                 files.push(file);
@@ -515,20 +518,19 @@ impl CommittedChanges {
         Ok(Some(Self { target: committed, files, uncommitted }))
     }
 
-    fn holding(&self, path: &str) -> Option<&DiffTarget> {
-        let mut changed =
-            self.files.iter().filter(|file| path_entry_matches(file, path)).peekable();
-        changed.peek()?;
+    fn holds(&self, path: &str) -> bool {
         let edited = |candidate: &str| {
             self.uncommitted.iter().any(|(current, original)| {
                 diff_path_matches(original.as_deref(), Some(current), candidate)
             })
         };
-        let touched = edited(path)
-            || changed.any(|file| {
+        let mut changed =
+            self.files.iter().filter(|file| path_entry_matches(file, path)).peekable();
+        changed.peek().is_some()
+            && !edited(path)
+            && !changed.any(|file| {
                 [&file.old_path, &file.new_path].into_iter().flatten().any(|side| edited(side))
-            });
-        (!touched).then_some(&self.target)
+            })
     }
 }
 

@@ -34,7 +34,7 @@ pub fn refuse_unsupported_magic(raw: &str) -> Result<(), Error> {
     let short = !magic.is_empty()
         && !magic.starts_with(LONG_MAGIC_PREFIX)
         && !(magic.len() > 1 && magic.ends_with(SHORT_MAGIC_END));
-    let reserved = short && body.starts_with(|first| RESERVED_SHORT_MAGIC.contains(first));
+    let reserved = short && body.starts_with(|first: char| RESERVED_SHORT_MAGIC.contains(first));
     if unclosed || reserved {
         return Err(Error::Git {
             operation: OPERATION,

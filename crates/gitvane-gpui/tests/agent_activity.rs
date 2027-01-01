@@ -219,6 +219,7 @@ fn change_set() -> AgentRunChangeSet {
             subject: "Add a file".to_owned(),
             committed_at_ms: 1,
             files: Vec::new(),
+            total_files: 0,
         }],
         commits_cut: false,
         files: Vec::new(),
@@ -255,6 +256,7 @@ fn each_turn_lists_only_the_files_of_its_own_commit() {
     };
     let turn = |path: &str, at_ms| AgentRunChangedCommit {
         files: vec![file(path)],
+        total_files: 1,
         committed_at_ms: at_ms,
         ..change_set().commits.remove(0)
     };
@@ -271,6 +273,11 @@ fn each_turn_lists_only_the_files_of_its_own_commit() {
 
     assert_eq!(listed, ["one", "two"]);
     assert_eq!(rows[1].kind, ActivityKind::File);
+
+    let cut = [AgentRunChangedCommit { files: Vec::new(), total_files: 3, ..turn("one", 1) }];
+    let worked = AgentWork { commits: &cut, ..AgentWork::default() };
+    let rows = activity_rows(&detail, [], [], &worked);
+    assert_eq!(rows.iter().filter(|row| row.kind == ActivityKind::File).count(), 1);
 }
 
 #[test]

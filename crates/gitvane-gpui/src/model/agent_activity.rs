@@ -230,7 +230,7 @@ pub fn activity_rows<'a>(
             let text = copy::agent_activity_commit(&commit.short_id, &commit.subject);
             let files = commit.files.iter().collect();
             std::iter::once(ActivityRow { kind: ActivityKind::Commit, at_ms, text })
-                .chain(file_rows(files, commit.files.len() as u64, at_ms))
+                .chain(file_rows(files, commit.total_files, at_ms))
         });
     let mut rows: Vec<ActivityRow> = Vec::new();
     let prepared = prepared_row(detail);

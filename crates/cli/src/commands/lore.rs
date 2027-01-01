@@ -15,6 +15,7 @@ const LOG_COMMAND: &str = "log";
 const SHOW_COMMAND: &str = "show";
 const STATUS_COMMAND: &str = "status";
 const SHOW_FORMAT: &str = "--format is not available for a Lore repository";
+const SHOW_THUMBNAIL: &str = "--thumbnail-output is not available for a Lore repository";
 const LOG_SELECTION: &str = "a Lore history takes only -n, --cursor and --oneline";
 
 pub fn repository(global: &GlobalArgs) -> Option<LoreRepository> {
@@ -72,6 +73,9 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
         }
         Command::Log { .. } => Err(refused(LOG_SELECTION)),
         Command::Show { args: ShowArgs { format: Some(_), .. } } => Err(refused(SHOW_FORMAT)),
+        Command::Show { args: ShowArgs { thumbnail_output: Some(_), .. } } => {
+            Err(refused(SHOW_THUMBNAIL))
+        }
         Command::Show { args: ShowArgs { revision, no_patch, stat, .. } } => {
             show(&lore, revision, *no_patch, *stat).map(Some)
         }

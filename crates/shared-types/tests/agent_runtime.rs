@@ -225,3 +225,64 @@ fn cli_stderr_tail_validates_its_boundary_and_rejects_credentials() {
     assert!(CliStderrTail::try_from("Authorization: Bearer secret".to_owned()).is_err());
     assert!(CliStderrTail::try_from("\u{1b}[31merror".to_owned()).is_err());
 }
+
+#[test]
+fn the_run_table_permits_exactly_the_known_steps() {
+    use RunState::*;
+    use RunStepKind::*;
+    let states = [
+        Queued,
+        WaitingForAccount,
+        Preparing,
+        Running,
+        Idle,
+        Pausing,
+        Paused,
+        Cancelling,
+        Completed,
+        Failed,
+        Cancelled,
+        RecoveryBlocked,
+    ];
+    let steps = [
+        Admission,
+        WorktreeCreate,
+        RunnerStart,
+        Execution,
+        EgressDenied,
+        GuestExit,
+        OutputArtifact,
+        Pause,
+        Stop,
+        Reconcile,
+        WorktreeCleanup,
+    ];
+    let permitted = |from: RunState, to: RunState| -> Vec<RunStepKind> {
+        steps.into_iter().filter(|step| from.permits(*step, to)).collect()
+    };
+    let total: usize =
+        states.iter().flat_map(|from| states.map(|to| permitted(*from, to).len())).sum();
+
+    assert_eq!(total, 212);
+    for from in states {
+        let over = matches!(from, Completed | Failed | Cancelled);
+        let to_failed = if over { 0 } else { steps.len() - 1 };
+        if from != Failed {
+            assert_eq!(permitted(from, Failed).len(), to_failed, "{from:?}");
+        }
+        let left = states.into_iter().filter(|to| *to != from && !permitted(from, *to).is_empty());
+        assert_eq!(left.count() == 0, over, "{from:?}");
+        assert_eq!(permitted(from, from).contains(&WorktreeCleanup), over, "{from:?}");
+    }
+    assert_eq!(permitted(Queued, Preparing), [Admission]);
+    assert_eq!(permitted(Preparing, Running), [RunnerStart]);
+    assert_eq!(permitted(Running, Idle), [GuestExit]);
+    assert_eq!(permitted(Running, Completed), [GuestExit]);
+    assert_eq!(permitted(Idle, Completed), [Reconcile]);
+    assert_eq!(permitted(Pausing, Paused), [Pause, Stop]);
+    assert_eq!(permitted(Pausing, Cancelling), [Stop]);
+    assert_eq!(permitted(Queued, Cancelled), [Stop]);
+    assert_eq!(permitted(Cancelling, Cancelled), [Stop, Reconcile]);
+    assert_eq!(permitted(Pausing, Cancelled), []);
+    assert_eq!(permitted(Queued, Running), []);
+}

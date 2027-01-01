@@ -180,11 +180,12 @@ fn commits_since(
         let oid = commit.id().to_string();
         let parent = commit.parent_ids().next().map(|parent| parent.to_string());
         let diff = tree_diff(repo, parent.as_deref(), &oid, true)?;
-        let (mut files, _) = changed_files(repo, &diff, false, &is_internal, checkpoint)?;
+        let (mut files, total_files) = changed_files(repo, &diff, false, &is_internal, checkpoint)?;
         files.truncate(MAX_CHANGED_FILES - listed);
         listed += files.len();
         commits.push(AgentRunChangedCommit {
             files,
+            total_files,
             short_id: oid.chars().take(SHORT_ID_LENGTH).collect(),
             oid,
             subject,

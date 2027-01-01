@@ -113,7 +113,7 @@ pub(crate) fn write_thumbnail(
         |error| {
             Error::Repo {
                 operation: WRITE_OPERATION,
-                path: Some(output.display().to_string()),
+                path: Some(output.to_path_buf()),
                 detail: error.to_string(),
             }
             .into()

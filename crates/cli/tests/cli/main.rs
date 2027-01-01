@@ -147,6 +147,7 @@ mod no_git_binary;
 mod record_seed;
 #[path = "../review_auto.rs"]
 mod review_auto;
+#[cfg(unix)]
 #[path = "../unit/review_local.rs"]
 mod review_local_binding;
 #[path = "../split_changes.rs"]

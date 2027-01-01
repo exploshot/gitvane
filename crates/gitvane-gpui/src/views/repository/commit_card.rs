@@ -32,7 +32,10 @@ impl RepositoryView {
         let bounds = self.graph_scroll.bounds();
         let row_bottom = px((index + 1) as f32 * theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         let offset = self.graph_scroll.offset().y;
-        self.card.track_pointer(point(bounds.left(), bounds.top() + row_bottom + offset));
+        self.card.track_pointer(point(
+            bounds.left(),
+            bounds.top() + row_bottom + offset + px(self.graph_covered_px),
+        ));
         self.card.open_pinned(sha);
         cx.notify();
     }
@@ -293,7 +296,7 @@ impl RepositoryView {
                 let below = px((row + 1) as f32 * theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
                 let position = point(
                     scroll.bounds().left() + px(theme::SPACE_12_PX),
-                    scroll.bounds().top() + scroll.offset().y + below,
+                    scroll.bounds().top() + scroll.offset().y + below + px(self.graph_covered_px),
                 );
                 self.open_commit_menu(&sha, position, cx);
             }

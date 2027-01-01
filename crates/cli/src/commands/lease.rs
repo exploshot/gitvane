@@ -1,6 +1,7 @@
 use crate::GlobalArgs;
 use crate::output::write_output;
 use crate::reply::{EXIT_SUCCESS, Failure, Output, Reply, to_value};
+use crate::repo_error;
 use crate::target::Target;
 use crate::views;
 use agents::{ChildCaptureOptions, capture_child};
@@ -162,11 +163,11 @@ async fn take(
     };
     let mut output = lease_output(view, None, Some(child), release_failure, release.is_ok())?;
     let child_failure = (exit_code != EXIT_SUCCESS).then(|| {
-        Failure::from(Error::Repo {
-            operation: CHILD_OPERATION,
-            path: None,
-            detail: format!("{CHILD_FAILED} with exit status {exit_code}"),
-        })
+        Failure::from(repo_error(
+            CHILD_OPERATION,
+            None,
+            format!("{CHILD_FAILED} with exit status {exit_code}"),
+        ))
     });
     let failure = match (child_failure, release) {
         (Some(primary), Err(cleanup)) => {
@@ -349,11 +350,10 @@ async fn wait_for_stdin_eof() -> Result<(), Error> {
     let mut stdin = tokio::io::stdin();
     let mut buffer = [0; STDIN_DRAIN_BUFFER_BYTES];
     loop {
-        let bytes_read = stdin.read(&mut buffer).await.map_err(|error| Error::Repo {
-            operation: STDIN_WAIT_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        })?;
+        let bytes_read = stdin
+            .read(&mut buffer)
+            .await
+            .map_err(|error| repo_error(STDIN_WAIT_OPERATION, None, error))?;
         if bytes_read == 0 {
             return Ok(());
         }

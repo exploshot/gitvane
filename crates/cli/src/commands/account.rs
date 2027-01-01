@@ -1,3 +1,4 @@
+use crate::repo_error;
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -1004,19 +1005,12 @@ fn provider_service() -> Result<gitvane_core::provider_service::ProviderService,
 fn trusted_root(path: std::path::PathBuf) -> Result<String, Error> {
     use std::io::Read;
 
-    let file = std::fs::File::open(&path).map_err(|error| Error::Repo {
-        operation: TRUSTED_ROOT_OPERATION,
-        path: Some(path.clone()),
-        detail: error.to_string(),
-    })?;
+    let file = std::fs::File::open(&path)
+        .map_err(|error| repo_error(TRUSTED_ROOT_OPERATION, Some(path.clone()), error))?;
     let mut bytes = Vec::new();
     file.take((providers::transport::MAX_CERTIFICATE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|error| Error::Repo {
-            operation: TRUSTED_ROOT_OPERATION,
-            path: Some(path),
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| repo_error(TRUSTED_ROOT_OPERATION, Some(path), error))?;
     if bytes.len() > providers::transport::MAX_CERTIFICATE_BYTES {
         return Err(Error::Validation { reason: TRUSTED_ROOT_TOO_LARGE.to_owned() });
     }

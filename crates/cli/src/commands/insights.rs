@@ -1,5 +1,6 @@
 use crate::commands::pr::linked_account;
 use crate::copy;
+use crate::repo_error;
 use clap::Subcommand;
 use shared_errors::{Error, InsightUnavailability};
 use shared_types::provider::{ProviderKind, ProviderRepository};
@@ -173,12 +174,7 @@ async fn local_prs(global: &GlobalArgs) -> Result<RepositoryPrInsightsState, Fai
                 });
             }
             Err(error) => {
-                return Err(Error::Repo {
-                    operation: PR_INSIGHTS_CURRENT_DIRECTORY,
-                    path: None,
-                    detail: error.to_string(),
-                }
-                .into());
+                return Err(repo_error(PR_INSIGHTS_CURRENT_DIRECTORY, None, error).into());
             }
         }
     }

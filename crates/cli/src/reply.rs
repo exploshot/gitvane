@@ -1,5 +1,6 @@
 use crate::copy;
 use crate::interrupted::Reach;
+use crate::repo_error;
 use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
@@ -619,11 +620,7 @@ fn mark_truncated_git_output(mut output: String, truncated: bool, marker: &str) 
 }
 
 pub fn result_mismatch(command: &'static str) -> Failure {
-    Failure::Local(Error::Repo {
-        operation: RESULT_MISMATCH_OPERATION,
-        path: None,
-        detail: command.to_owned(),
-    })
+    Failure::Local(repo_error(RESULT_MISMATCH_OPERATION, None, command))
 }
 
 macro_rules! expect_read {

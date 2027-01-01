@@ -4,6 +4,7 @@ use crate::commands::stage::RESTORE_WITHOUT_BACKUP_HELP;
 use crate::copy;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
+use crate::repo_error;
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -344,11 +345,8 @@ fn read_input(
             let source = if mcp_input_scope {
                 open_mcp_input(&path, target)?
             } else {
-                std::fs::File::open(&path).map_err(|error| Error::Repo {
-                    operation: INPUT_OPERATION,
-                    path: Some(path.clone()),
-                    detail: error.to_string(),
-                })?
+                std::fs::File::open(&path)
+                    .map_err(|error| repo_error(INPUT_OPERATION, Some(path.clone()), error))?
             };
             read_bounded(source, limit)?
         }
@@ -416,11 +414,7 @@ fn open_mcp_input(path: &Path, target: &Target) -> Result<std::fs::File, Failure
     );
     if !source
         .metadata()
-        .map_err(|error| Error::Repo {
-            operation: INPUT_OPERATION,
-            path: Some(opened_path),
-            detail: error.to_string(),
-        })?
+        .map_err(|error| repo_error(INPUT_OPERATION, Some(opened_path), error))?
         .is_file()
     {
         return Err(Error::Validation { reason: MCP_INPUT_NOT_REGULAR.to_owned() }.into());
@@ -442,11 +436,10 @@ fn mcp_input_open_error(error: Errno, path: PathBuf) -> Failure {
 
 pub(crate) fn read_bounded(source: impl Read, limit: usize) -> Result<String, Failure> {
     let mut bytes = Vec::new();
-    source.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|error| Error::Repo {
-        operation: INPUT_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
+    source
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| repo_error(INPUT_OPERATION, None, error))?;
     if bytes.len() > limit {
         return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
     }
@@ -564,11 +557,8 @@ pub(crate) async fn warn_rewrite_of(
 }
 
 fn structured_text<T: Serialize>(value: &T) -> Result<String, Failure> {
-    let text = serde_json::to_string_pretty(value).map_err(|error| Error::Repo {
-        operation: STRUCTURED_TEXT_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|error| repo_error(STRUCTURED_TEXT_OPERATION, None, error))?;
     Ok(format!("{}\n", crate::output::terminal_safe(&text)))
 }
 

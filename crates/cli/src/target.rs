@@ -3,6 +3,7 @@ use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::interrupted;
 use crate::reply::{Failure, expect_read, result_mismatch};
+use crate::repo_error;
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError, HostFailure};
 use gitvane_core::remote_consent::{ConsentEnvironment, DeploymentConsentService};
@@ -1085,11 +1086,7 @@ impl Target {
             Self::Local(local) => {
                 let history = Arc::clone(local.history_index()?);
                 tokio::task::spawn_blocking(move || history.shutdown()).await.map_err(|error| {
-                    Error::Repo {
-                        operation: HISTORY_SHUTDOWN_OPERATION,
-                        path: Some(local.path.clone()),
-                        detail: error.to_string(),
-                    }
+                    repo_error(HISTORY_SHUTDOWN_OPERATION, Some(local.path.clone()), error)
                 })?
             }
             Self::Remote(remote) => remote.close().await,
@@ -1262,18 +1259,11 @@ fn lexical_repository_path(root: &Path, value: &str) -> Result<String, Failure> 
 }
 
 fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBuf), Failure> {
-    let current = std::env::current_dir().map_err(|error| {
-        Failure::Local(Error::Repo {
-            operation: CURRENT_DIRECTORY_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        })
-    })?;
-    let current = current.canonicalize().map_err(|error| Error::Repo {
-        operation: CURRENT_DIRECTORY_OPERATION,
-        path: Some(current),
-        detail: error.to_string(),
-    })?;
+    let current = std::env::current_dir()
+        .map_err(|error| Failure::Local(repo_error(CURRENT_DIRECTORY_OPERATION, None, error)))?;
+    let current = current
+        .canonicalize()
+        .map_err(|error| repo_error(CURRENT_DIRECTORY_OPERATION, Some(current), error))?;
     match &global.repo {
         Some(path) => {
             let selected = canonicalized_repository_path(path, path.canonicalize())?;
@@ -1299,12 +1289,7 @@ pub fn canonicalized_repository_path(
         ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied => {
             Error::RepositoryPathUnavailable { path: path.to_path_buf() }.into()
         }
-        _ => Error::Repo {
-            operation: REPOSITORY_SELECTION_OPERATION,
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
-        }
-        .into(),
+        _ => repo_error(REPOSITORY_SELECTION_OPERATION, Some(path.to_path_buf()), error).into(),
     })
 }
 

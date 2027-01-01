@@ -2,6 +2,7 @@ use crate::GlobalArgs;
 use crate::copy;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_variant, settle_live};
+use crate::repo_error;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use clap::Subcommand;
@@ -288,11 +289,10 @@ async fn stream_blobs(
         let mut buffer = vec![0_u8; IMPORT_CHUNK_BYTES];
         let mut offset = 0_u64;
         loop {
-            let read = file.read(&mut buffer).await.map_err(|error| Error::Repo {
-                operation: IMPORT_READ_OPERATION,
-                path: None,
-                detail: error.to_string(),
-            })?;
+            let read = file
+                .read(&mut buffer)
+                .await
+                .map_err(|error| repo_error(IMPORT_READ_OPERATION, None, error))?;
             if read == 0 {
                 break;
             }

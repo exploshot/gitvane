@@ -1,4 +1,5 @@
 use crate::interrupted;
+use crate::repo_error;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -563,16 +564,19 @@ pub async fn run(
                 shared_types::LocalReviewAuthor::Human
             };
             let id = git_engine::LocalPullRequestId::parse(&id)?;
-            let created_at =
-                SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| Error::Repo {
-                    operation: REVIEW_TIME_OPERATION,
-                    path: None,
-                    detail: format!("{}: {error}", copy::REVIEW_CLOCK_INVALID),
-                })?;
-            let created_at = i64::try_from(created_at.as_secs()).map_err(|error| Error::Repo {
-                operation: REVIEW_TIME_OPERATION,
-                path: None,
-                detail: format!("{}: {error}", copy::REVIEW_CLOCK_INVALID),
+            let created_at = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| {
+                repo_error(
+                    REVIEW_TIME_OPERATION,
+                    None,
+                    format!("{}: {error}", copy::REVIEW_CLOCK_INVALID),
+                )
+            })?;
+            let created_at = i64::try_from(created_at.as_secs()).map_err(|error| {
+                repo_error(
+                    REVIEW_TIME_OPERATION,
+                    None,
+                    format!("{}: {error}", copy::REVIEW_CLOCK_INVALID),
+                )
             })?;
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let detail = local

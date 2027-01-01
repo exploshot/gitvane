@@ -1,5 +1,6 @@
 use crate::copy;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
+use crate::repo_error;
 use crate::target::Target;
 use crate::views;
 use clap::{Args, Subcommand};
@@ -168,30 +169,19 @@ fn replace_text_too_large() -> Failure {
 }
 
 fn patterns(path: &Path) -> Result<Vec<SecretPattern>, Failure> {
-    let file = std::fs::File::open(path).map_err(|error| Error::Repo {
-        operation: REPLACE_TEXT_OPERATION,
-        path: Some(path.to_path_buf()),
-        detail: error.to_string(),
-    })?;
+    let file = std::fs::File::open(path)
+        .map_err(|error| repo_error(REPLACE_TEXT_OPERATION, Some(path.to_path_buf()), error))?;
     let length = file
         .metadata()
-        .map_err(|error| Error::Repo {
-            operation: REPLACE_TEXT_OPERATION,
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
-        })?
+        .map_err(|error| repo_error(REPLACE_TEXT_OPERATION, Some(path.to_path_buf()), error))?
         .len();
     if length > REPLACE_TEXT_MAX_BYTES {
         return Err(replace_text_too_large());
     }
     let mut contents = Vec::new();
-    file.take(REPLACE_TEXT_MAX_BYTES + 1).read_to_end(&mut contents).map_err(|error| {
-        Error::Repo {
-            operation: REPLACE_TEXT_OPERATION,
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
-        }
-    })?;
+    file.take(REPLACE_TEXT_MAX_BYTES + 1)
+        .read_to_end(&mut contents)
+        .map_err(|error| repo_error(REPLACE_TEXT_OPERATION, Some(path.to_path_buf()), error))?;
     if contents.len() as u64 > REPLACE_TEXT_MAX_BYTES {
         return Err(replace_text_too_large());
     }

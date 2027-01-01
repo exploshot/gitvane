@@ -11,6 +11,7 @@ use crate::commands::log::LogArgs;
 use crate::mcp_model_keys::admit_model_accounts;
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
+use crate::repo_error;
 use crate::{Cli, Command, GlobalArgs, Target, commands};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Arg, ArgAction, CommandFactory, Parser};
@@ -493,11 +494,7 @@ impl PreviewReceipts {
 
     fn issue(&mut self, payload: Value) -> Result<String, Error> {
         let mut bytes = [0; RECEIPT_BYTES];
-        getrandom::fill(&mut bytes).map_err(|error| Error::Repo {
-            operation: RECEIPT_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        })?;
+        getrandom::fill(&mut bytes).map_err(|error| repo_error(RECEIPT_OPERATION, None, error))?;
         let token = URL_SAFE_NO_PAD.encode(bytes);
         self.expire();
         if self.0.len() >= MAX_PENDING_PREVIEW_RECEIPTS {
@@ -1248,11 +1245,7 @@ fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> 
         } else {
             output.result.as_str()
         }
-        .ok_or_else(|| Error::Repo {
-            operation: JSON_OPERATION,
-            path: None,
-            detail: INVALID_TOOL_PARAMS.to_owned(),
-        })?;
+        .ok_or_else(|| repo_error(JSON_OPERATION, None, INVALID_TOOL_PARAMS))?;
         Cow::Borrowed(content)
     };
     let digest = match output.command {
@@ -1340,11 +1333,7 @@ pub fn tool_response(id: Value, mut reply: Reply, mut is_error: bool) -> Result<
             continue;
         }
         if minimal_receipt {
-            return Err(Error::Repo {
-                operation: JSON_OPERATION,
-                path: None,
-                detail: MCP_RESPONSE_TOO_LARGE.to_owned(),
-            });
+            return Err(repo_error(JSON_OPERATION, None, MCP_RESPONSE_TOO_LARGE));
         }
         if !is_error && name == PATCH_APPLY_TOOL {
             let total_paths = receipt_path_count(&reply)?;
@@ -1378,11 +1367,7 @@ pub fn tool_response(id: Value, mut reply: Reply, mut is_error: bool) -> Result<
             (response_bytes - MCP_OUTPUT_BUDGET_BYTES) / MCP_EMBEDDED_REPLY_COPIES + 1,
         );
         if budget == 0 {
-            return Err(Error::Repo {
-                operation: JSON_OPERATION,
-                path: None,
-                detail: MCP_RESPONSE_TOO_LARGE.to_owned(),
-            });
+            return Err(repo_error(JSON_OPERATION, None, MCP_RESPONSE_TOO_LARGE));
         }
         bound_tool_reply_to_budget(&mut reply, budget)?;
     }

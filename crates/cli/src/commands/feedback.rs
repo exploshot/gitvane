@@ -1,3 +1,4 @@
+use crate::repo_error;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
@@ -39,11 +40,7 @@ pub enum FeedbackCommand {
 }
 
 fn confirm_logs(text: &str, yes: bool) -> Result<(), Error> {
-    let failure = |error: io::Error| Error::Repo {
-        operation: LOG_PREVIEW_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    };
+    let failure = |error: io::Error| repo_error(LOG_PREVIEW_OPERATION, None, error);
     let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
     if !interactive && !yes {
         return Err(Error::Validation { reason: LOG_CONFIRMATION_REQUIRED.to_owned() });

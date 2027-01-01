@@ -185,6 +185,14 @@ pub fn expand_log_count(arguments: &mut [OsString]) {
     }
 }
 
+pub(crate) fn repo_error(
+    operation: &'static str,
+    path: Option<PathBuf>,
+    detail: impl ToString,
+) -> Error {
+    Error::Repo { operation, path, detail: detail.to_string() }
+}
+
 pub fn parse_path(value: &str) -> Result<PathBuf, Error> {
     Ok(PathBuf::from(parse_text(value)?))
 }

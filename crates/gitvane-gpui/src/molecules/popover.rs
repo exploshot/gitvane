@@ -136,7 +136,6 @@ pub fn toned_hovercard_host(
                 .child(
                     sized_surface(opaque_surface(SurfaceVariant::Island), width)
                         .when_some(border, |surface, color| surface.border_color(rgb(color)))
-                        .occlude()
                         .child(panel),
                 ),
         ),

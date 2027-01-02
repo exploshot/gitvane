@@ -120,6 +120,8 @@ mod index_ready;
 mod index_wake;
 #[path = "../info_hint.rs"]
 mod info_hint;
+#[path = "../hovercard_pointer.rs"]
+mod hovercard_pointer;
 #[path = "../issue_detail_navigation.rs"]
 mod issue_detail_navigation;
 #[path = "../issue_intake.rs"]

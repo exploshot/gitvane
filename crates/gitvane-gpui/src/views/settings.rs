@@ -27,8 +27,8 @@ use gitvane_core::companion::PairingStage;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, ScrollHandle, SharedString, Subscription,
-    Task, WeakEntity, Window, div,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, Role, ScrollHandle, SharedString,
+    Subscription, Task, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_id::{SettingChoice, SettingId};
@@ -45,7 +45,7 @@ use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 use workspace_runtime::signing_rows::{self, SigningKey, SigningRow};
 
 use crate::atoms::{
-    ActionHandler, SearchInput, back_action, input_field, press, pressable, secondary_button,
+    ActionHandler, SearchInput, back_action, control, input_field, press, secondary_button,
     section_title, tab_pill, text_action, typing_in_field,
 };
 use crate::copy;
@@ -1837,9 +1837,11 @@ impl SettingsView {
                     (SettingScope::Repository, copy::COMMON_REPOSITORY),
                 ]
                 .map(|(scope, label)| {
-                    pressable(
+                    control(
                         tab_pill(section_title(label), self.model.scope() == scope),
                         settings_scope_id(scope),
+                        Role::Tab,
+                        label,
                         press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.set_scope(scope, cx)
                         })),

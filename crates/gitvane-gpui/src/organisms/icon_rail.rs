@@ -7,7 +7,7 @@ use shared_types::provider::ProviderKind;
 
 use crate::atoms::{
     ActionHandler, IconName, TooltipExt, action_click, avatar, control_chrome, counted_rail_item,
-    press, pressable, provider_icon, rail_item, tab_reachable,
+    named, press, pressable, provider_icon, rail_item, tab_reachable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,14 +24,16 @@ fn account_menu(
     accounts: &[(ProviderKind, String)],
     on_chrome: &ActionHandler<ChromeAction>,
 ) -> Div {
+    let avatar = avatar(symbols::ANONYMOUS_INITIALS, theme::ACCOUNT_AVATAR_PX);
     let trigger = control_chrome(
-        pressable(
-            h_flex()
-                .justify_center()
-                .rounded_full()
-                .child(avatar(symbols::ANONYMOUS_INITIALS, theme::ACCOUNT_AVATAR_PX)),
-            RAIL_ACCOUNT_ID,
-            press(action_click(on_chrome, ChromeAction::ToggleAccountMenu)),
+        named(
+            pressable(
+                h_flex().justify_center().rounded_full().child(avatar),
+                RAIL_ACCOUNT_ID,
+                press(action_click(on_chrome, ChromeAction::ToggleAccountMenu)),
+            ),
+            Role::Button,
+            copy::ACCOUNT_MENU,
         ),
         true,
     )
@@ -79,8 +81,8 @@ pub fn icon_rail(
     on_select: &ActionHandler<ShellPage>,
     on_chrome: &ActionHandler<ChromeAction>,
 ) -> Div {
-    let item = |page: ShellPage, id: &'static str, name: IconName, selected: bool| {
-        rail_item(id, name, selected)
+    let item = |page: ShellPage, id: &'static str, name: IconName, selected: bool, label| {
+        rail_item(id, name, selected, label)
             .debug_selector(|| id.to_owned())
             .cursor_pointer()
             .on_click(action_click(on_select, page))
@@ -100,9 +102,8 @@ pub fn icon_rail(
             RAIL_DASHBOARD_ID,
             IconName::House,
             active == ShellPage::Dashboard || (active == ShellPage::Workspace && !repository_open),
+            copy::TAB_DASHBOARD,
         ))
-        .role(Role::Button)
-        .aria_label(copy::TAB_DASHBOARD)
         .hint(copy::TAB_DASHBOARD),
     )
     .when(repository_open, |rail| {
@@ -111,6 +112,7 @@ pub fn icon_rail(
             RAIL_REPOSITORY_ID,
             IconName::Folder,
             active == ShellPage::Workspace,
+            copy::COMMON_REPOSITORY,
         ))
     })
     .child(
@@ -119,15 +121,22 @@ pub fn icon_rail(
             RAIL_PULL_REQUESTS_ID,
             IconName::GitPullRequest,
             active == ShellPage::PullRequests,
+            copy::COMMON_PULL_REQUESTS,
         )
         .hint(copy::COMMON_PULL_REQUESTS),
     )
     .child(counted_rail_item(
-        item(ShellPage::Agents, RAIL_AGENTS_ID, IconName::Bot, active == ShellPage::Agents),
+        item(
+            ShellPage::Agents,
+            RAIL_AGENTS_ID,
+            IconName::Bot,
+            active == ShellPage::Agents,
+            copy::COMMON_AGENTS,
+        ),
         agents_needing,
     ))
     .child(
-        rail_item(RAIL_FEEDBACK_ID, IconName::MessageSquarePlus, false)
+        rail_item(RAIL_FEEDBACK_ID, IconName::MessageSquarePlus, false, copy::COMMON_SEND_FEEDBACK)
             .mt_auto()
             .cursor_pointer()
             .debug_selector(|| RAIL_FEEDBACK_ID.to_owned())
@@ -139,6 +148,7 @@ pub fn icon_rail(
         RAIL_SETTINGS_ID,
         IconName::Settings,
         active == ShellPage::Settings,
+        copy::COMMON_SETTINGS,
     ))
     .child(account_menu(account_menu_open, accounts, on_chrome))
 }

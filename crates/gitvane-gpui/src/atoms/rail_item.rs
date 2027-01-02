@@ -1,10 +1,15 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, Stateful, px, rgb};
+use gpui::{Div, ElementId, Role, SharedString, Stateful, px, rgb};
 
-use crate::atoms::{IconName, IconSize, count_badge, icon_sized, selected_row};
+use crate::atoms::{IconName, IconSize, count_badge, icon_sized, named, selected_row};
 use crate::theme::{self, ThemeStyle};
 
-pub fn rail_item(id: impl Into<ElementId>, name: IconName, active: bool) -> Stateful<Div> {
+pub fn rail_item(
+    id: impl Into<ElementId>,
+    name: IconName,
+    active: bool,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     let rail = gpui_base::h_flex()
         .id(id)
         .justify_center()
@@ -16,7 +21,7 @@ pub fn rail_item(id: impl Into<ElementId>, name: IconName, active: bool) -> Stat
             IconSize::Rail,
             if active { theme::palette().text } else { theme::palette().text_muted },
         ));
-    selected_row(rail, active)
+    named(selected_row(rail, active), Role::Button, label)
 }
 
 pub fn counted_rail_item(item: Stateful<Div>, count: usize) -> Stateful<Div> {

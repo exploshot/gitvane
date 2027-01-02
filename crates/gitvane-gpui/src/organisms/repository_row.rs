@@ -2,12 +2,12 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use texts::Caption;
 
-use gpui::{ClickEvent, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{ClickEvent, Div, Role, SharedString, Stateful, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
     BadgeTone, ChipSize, ClickHandler, FocusWire, IconButtonKind, IconName, TooltipExt, badge,
-    icon_badge, icon_button, meta_text, muted_text, outline_chip, press, text_action,
+    icon_badge, icon_button, meta_text, muted_text, named, outline_chip, press, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -200,8 +200,8 @@ pub fn repository_row(
     let selector = repository_card_selector(&row.path);
     let wash = rgb(theme::palette().surface);
     let blocked = reopening && row.actions.primary == RecentAction::ReopenRemote;
-    div()
-        .id(repository_card_id(&row.path))
+    let card = div().id(repository_card_id(&row.path));
+    named(card, Role::Button, row.title.clone())
         .debug_selector(move || selector)
         .group(REPOSITORY_ROW_GROUP)
         .when(!blocked, |card| {

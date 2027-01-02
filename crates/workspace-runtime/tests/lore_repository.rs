@@ -3,12 +3,14 @@ pub mod fixture;
 
 use std::sync::Arc;
 
+use engine_lore_wire::LoreServer;
 use fixture::Fixture;
 use shared_errors::{DiscardRejection, Error, ForeignRepositoryKind, LoreRefusal};
 use shared_types::{DiffTarget, GraphPageRequest};
 use workspace_runtime::graph_rows::GraphRows;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lore::LoreRepository;
+use workspace_runtime::lore_missing::LoreServers;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
@@ -142,4 +144,35 @@ async fn a_write_names_the_missing_helper_and_a_discard_asks_first() {
         write(MutationOperation::DeleteDiscard { id: "one".to_owned() }),
         Error::UnsupportedRepository { kind: ForeignRepositoryKind::Lore, .. }
     ));
+}
+
+#[test]
+fn content_that_is_not_here_is_asked_from_the_server_of_the_repository() {
+    let mut fixture = Fixture::new();
+    let revision = fixture.revision(1, [0; 32], &[("a.txt", b"one\n".as_slice())]);
+    fixture.commit(&revision);
+    let path = fixture.root().canonicalize().unwrap();
+    let lore = LoreRepository::at(&path).unwrap();
+    let private = tempfile::tempdir().unwrap();
+    let target = DiffTarget::EmptyTreeToTree { new_sha: "ab".repeat(32) };
+    let operation = ReadOperation::Diff { target };
+    let read = |servers: Option<&LoreServers>| match lore.read_or_load(
+        &operation,
+        private.path(),
+        servers,
+        &|| Ok(()),
+    ) {
+        Err(Error::Lore { refusal, .. }) => refusal,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let unconfirmed: LoreServers = Arc::new(|_: &LoreRepository| {
+        Err(Error::Lore { refusal: LoreRefusal::HostNotConfirmed, detail: "host".to_owned() })
+    });
+    let confirmed: LoreServers = Arc::new(|_: &LoreRepository| {
+        Ok(LoreServer { url: "lore://127.0.0.1:1".to_owned(), confirmed: Vec::new(), token: None })
+    });
+
+    assert_eq!(read(None), LoreRefusal::NotOnThisComputer);
+    assert_eq!(read(Some(&unconfirmed)), LoreRefusal::HostNotConfirmed);
+    assert_eq!(read(Some(&confirmed)), LoreRefusal::HelperNotInstalled);
 }

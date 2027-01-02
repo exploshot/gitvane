@@ -38,6 +38,7 @@ use crate::jobs::{
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::lfs_files::ask_for_left_files;
 use crate::lore::LoreRepository;
+use crate::lore_missing::LoreServers;
 use crate::lore_sync::{self, LoreTransport};
 use crate::lore_write::{self, LoreMutation};
 use crate::mutations::{
@@ -333,6 +334,7 @@ impl DashboardSession {
             review_store: Some(crate::reads::ReviewStoreSource::ready(Arc::clone(&store))),
             code_index: None,
             history_hits: None,
+            lore_servers: None,
         };
         let watches = RepositoryWatchHub::new(runtime);
         let statuses = Arc::new(StatusCoalescer::default());
@@ -373,6 +375,11 @@ impl DashboardSession {
 
     pub fn with_code_index(mut self, code_index: Arc<CodeIndexService>) -> Self {
         self.services.code_index = Some(code_index);
+        self
+    }
+
+    pub fn with_lore_servers(mut self, servers: LoreServers) -> Self {
+        self.services.lore_servers = Some(servers);
         self
     }
 

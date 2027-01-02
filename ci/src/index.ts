@@ -1862,7 +1862,7 @@ cargo test --locked --no-run; passed build
 python3 ${LORE_SERVER_KIT_TOOL} ${LORE_SERVER_KIT} > ${LORE_SERVER_KIT}/issuer.log 2>&1 &
 for _ in $(seq 60); do test -e ${LORE_SERVER_KIT}/ready && break; sleep 1; done
 test -e ${LORE_SERVER_KIT}/ready || { cat ${LORE_SERVER_KIT}/issuer.log >&2; exit 1; }
-timeout ${LORE_SERVER_PROOF_SECONDS} cargo test --locked --test repository -- --ignored --nocapture --test-threads=4 server:: 2>&1; passed server-proof
+timeout ${LORE_SERVER_PROOF_SECONDS} cargo test --locked --test repository -- --include-ignored --nocapture --test-threads=4 2>&1; passed server-proof
 cargo clippy --locked --test repository -- -D warnings; passed clippy`])
       .stdout()
   }

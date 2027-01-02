@@ -29,6 +29,7 @@ use crate::paths::{
 use crate::scan::{located, scanned};
 
 const REMEMBERED_REVISIONS: u32 = MAX_HISTORY_REVISIONS as u32;
+const SIDE_LINE_REVISIONS: u32 = 64;
 const CLONE_FOLDER: &str = "clone";
 const PATH_SEPARATOR: char = '/';
 const OTHER_BRANCH: &str = "the revision of the server belongs to another branch";
@@ -276,6 +277,24 @@ impl Session {
         Ok(LoreOutcome::Exchanged(at.exchanged(None)))
     }
 
+    pub(crate) fn load_revision(
+        &self,
+        root: &Path,
+        server: &LoreServer,
+        revision: &str,
+    ) -> Result<LoreOutcome> {
+        self.write(root, async || {
+            self.prefetch(root, server, revision).await?;
+            self.settled(root).await?;
+            let shown = engine_lore::revision(root, revision, &|| Ok(()))?;
+            if let Some(before) = shown.parents.first() {
+                self.prefetch(root, server, before).await?;
+            }
+            self.settled(root).await
+        })?;
+        Ok(LoreOutcome::Loaded)
+    }
+
     async fn position(&self, root: &Path, server: &LoreServer) -> Result<Position> {
         let seen = self
             .called(root, String::new(), |globals, callback| {
@@ -301,9 +320,32 @@ impl Session {
     }
 
     async fn remember(&self, root: &Path, server: &LoreServer, revision: &str) -> Result<()> {
+        self.remember_line(root, server, revision, REMEMBERED_REVISIONS).await?;
+        let (mut asked, mut length) = (BTreeSet::new(), SIDE_LINE_REVISIONS);
+        loop {
+            self.settled(root).await?;
+            let mut missing = missing_lines(root, revision)?;
+            missing.retain(|side| asked.insert(side.clone()));
+            if missing.is_empty() {
+                return Ok(());
+            }
+            for side in &missing {
+                self.remember_line(root, server, side, length).await?;
+            }
+            length = length.saturating_mul(2).min(REMEMBERED_REVISIONS);
+        }
+    }
+
+    async fn remember_line(
+        &self,
+        root: &Path,
+        server: &LoreServer,
+        revision: &str,
+        length: u32,
+    ) -> Result<()> {
         let args = lore::revision::LoreRevisionHistoryArgs {
             revision: revision.into(),
-            length: REMEMBERED_REVISIONS,
+            length,
             ..Default::default()
         };
         let listed = self.called(root, String::new(), |globals, callback| {
@@ -400,6 +442,16 @@ fn found(seen: Vec<Seen>) -> Result<Position> {
             _ => None,
         })
         .ok_or_else(|| refused(LoreRefusal::Failed, "the repository names no position"))
+}
+
+fn missing_lines(root: &Path, revision: &str) -> Result<Vec<String>> {
+    let from = [revision.to_owned()];
+    let known = match engine_lore::history(root, Some(&from), MAX_HISTORY_REVISIONS, &|| Ok(())) {
+        Err(Error::Lore { refusal: LoreRefusal::TooLarge, .. }) => return Ok(Vec::new()),
+        known => known?,
+    };
+    let unread = known.revisions.into_iter().filter(|one| one.damage.is_some()).map(|one| one.id);
+    engine_lore::absent_revisions(root, known.awaited.into_iter().chain(unread), &|| Ok(()))
 }
 
 fn holds(root: &Path, revision: &str) -> Result<bool> {

@@ -24,8 +24,10 @@ use shared_types::{
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::lore::{LoreRepository, MAX_PAGE_REVISIONS};
+use workspace_runtime::lore_missing::LoreServers;
 use workspace_runtime::lore_write::LoreWorkplace;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -126,7 +128,6 @@ pub async fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output
         return Ok(None);
     }
     let Some(opened) = opened(global) else { return Ok(None) };
-    let lore = opened.lore.clone();
     match command {
         Command::Log {
             args:
@@ -159,7 +160,7 @@ pub async fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output
                 cursor: cursor.clone(),
                 limit,
             };
-            log(&lore, request, *graph).map(Some)
+            log(&opened, request, *graph).await.map(Some)
         }
         Command::Log { .. } => Err(refused(copy::LOG_SELECTION)),
         Command::Show { args: ShowArgs { format: Some(_), .. } } => Err(refused(SHOW_FORMAT)),
@@ -167,7 +168,7 @@ pub async fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output
             Err(refused(SHOW_THUMBNAIL))
         }
         Command::Show { args: ShowArgs { revision, no_patch, stat, .. } } => {
-            show(&lore, revision, *no_patch, *stat).map(Some)
+            show(&opened, revision, *no_patch, *stat).await.map(Some)
         }
         Command::Status { short } => opened.status(*short).await.map(Some),
         Command::Diff { args } => opened.diff(args).await.map(Some),
@@ -209,7 +210,13 @@ impl Opened {
     async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
         let lore = self.lore.clone();
         let data_dir = workspace_runtime::app_data::app_data_dir()?;
-        let read = move || lore.read_working(&operation, &data_dir, &|| Ok(()));
+        let read = move || {
+            let store_dir = data_dir.clone();
+            let servers: LoreServers = Arc::new(move |lore: &LoreRepository| {
+                lore_server::server_of(&store::open_peer_sql_store(&store_dir)?, lore)
+            });
+            lore.read_or_load(&operation, &data_dir, Some(&servers), &|| Ok(()))
+        };
         Ok(run_blocking(READ_OPERATION, read).await?)
     }
 
@@ -465,8 +472,8 @@ fn refused(reason: &str) -> Failure {
     Error::Validation { reason: reason.to_owned() }.into()
 }
 
-fn log(lore: &LoreRepository, request: GraphPageRequest, graph: bool) -> Result<Output, Failure> {
-    let result = lore.read(&ReadOperation::GraphPage { request }, &|| Ok(()))?;
+async fn log(opened: &Opened, request: GraphPageRequest, graph: bool) -> Result<Output, Failure> {
+    let result = opened.read(ReadOperation::GraphPage { request }).await?;
     expect_read!(&result, GraphPage(page), LOG_COMMAND);
     let text = if graph {
         views::graph(&page.nodes, &page.layout, &HashMap::new(), &page.opening_rails)?
@@ -476,8 +483,8 @@ fn log(lore: &LoreRepository, request: GraphPageRequest, graph: bool) -> Result<
     Output::new(LOG_COMMAND, &result, text)
 }
 
-fn show(
-    lore: &LoreRepository,
+async fn show(
+    opened: &Opened,
     revision: &str,
     no_patch: bool,
     stat: bool,
@@ -485,22 +492,22 @@ fn show(
     if let Some((revision, path)) = revision.split_once(':') {
         let read =
             ReadOperation::FileAtRevision { path: path.to_owned(), revision: revision.to_owned() };
-        let result = lore.read(&read, &|| Ok(()))?;
+        let result = opened.read(read).await?;
         expect_read!(&result, FileAtRevision(bytes), SHOW_COMMAND);
         let content = views::sanitize(&String::from_utf8_lossy(bytes));
         return Output::new(SHOW_COMMAND, &result, content);
     }
-    let commit = lore.commit(revision, &|| Ok(()))?;
+    let commit = opened.lore.commit(revision, &|| Ok(()))?;
     if stat {
         let target = against(commit.parents.first(), commit.sha.clone());
         let read = ReadOperation::DiffStats { target, paths: Vec::new(), tracked_only: false };
-        let result = lore.read(&read, &|| Ok(()))?;
+        let result = opened.read(read).await?;
         expect_read!(result, DiffStats(stats), SHOW_COMMAND);
         let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
         let data = ShowResult { commit, mark: None, files: Vec::new(), stats, text: None };
         return Output::new(SHOW_COMMAND, &OperationResult { operation: SHOW_COMMAND, data }, text);
     }
-    let files = if no_patch { Vec::new() } else { changes(lore, &commit)? };
+    let files = if no_patch { Vec::new() } else { changes(opened, &commit).await? };
     let mut text = header(&commit);
     if !no_patch {
         text.push_str("\n\n");
@@ -510,12 +517,12 @@ fn show(
     Output::new(SHOW_COMMAND, &OperationResult { operation: SHOW_COMMAND, data }, text)
 }
 
-fn changes(
-    lore: &LoreRepository,
+async fn changes(
+    opened: &Opened,
     commit: &shared_types::CommitNode,
 ) -> Result<Vec<DiffFile>, Failure> {
     let target = against(commit.parents.first(), commit.sha.clone());
-    let result = lore.read(&ReadOperation::Diff { target }, &|| Ok(()))?;
+    let result = opened.read(ReadOperation::Diff { target }).await?;
     expect_read!(result, Diff(mut files), SHOW_COMMAND);
     drop_raw_lines(&mut files);
     Ok(files)

@@ -83,6 +83,7 @@ pub mod local_review_import;
 pub mod local_review_quality;
 pub mod local_review_threads;
 pub mod lore;
+pub mod lore_missing;
 pub mod lore_sync;
 mod lore_working;
 pub mod lore_write;

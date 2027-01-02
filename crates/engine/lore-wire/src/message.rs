@@ -12,7 +12,7 @@ pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
 const REQUEST_TOO_LARGE: &str = "the request names too much at once";
 const REPLY_TOO_LARGE: &str = "the answer holds too much at once";
-const PROTOCOL_VERSION: u16 = 2;
+const PROTOCOL_VERSION: u16 = 3;
 const NOT_AN_ANSWER: &str = "the helper stopped while it was working";
 pub(crate) const LINE_END: u8 = b'\n';
 
@@ -36,6 +36,7 @@ pub enum LoreCall {
     Pull,
     Push,
     Clone { repository: String, waiting: PathBuf },
+    LoadRevision { revision: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +85,7 @@ pub enum LoreOutcome {
     Changed,
     Committed { revision: String, number: u64 },
     Exchanged(LoreExchange),
+    Loaded,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

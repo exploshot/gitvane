@@ -252,6 +252,25 @@ pub fn revision(
     describe(&repository, &hash, &State::load(&repository.store, &hash)?)
 }
 
+pub fn absent_revisions(
+    root: &Path,
+    named: impl IntoIterator<Item = String>,
+    checkpoint: Checkpoint<'_>,
+) -> Result<Vec<String>, Error> {
+    let repository = Repository::open(root, checkpoint)?;
+    let mut absent = Vec::new();
+    for revision in named {
+        match State::load(&repository.store, &revision_hash(&revision)?) {
+            Err(Error::Lore { refusal: LoreRefusal::NotOnThisComputer, .. }) => {
+                absent.push(revision);
+            }
+            Err(error) if !marks(&error) => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(absent)
+}
+
 pub fn changed_files<'a>(
     root: &Path,
     comparison: impl Into<LoreComparison<'a>>,

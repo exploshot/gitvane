@@ -141,6 +141,22 @@ impl Workspace {
             .collect()
     }
 
+    fn merged(&self) -> [String; 2] {
+        self.write("base.txt", b"base\n");
+        self.committed(&["base.txt"], "base");
+        self.library(CREATE_SIDE);
+        self.write("early.txt", b"early\n");
+        self.committed(&["early.txt"], "early");
+        self.write("side.txt", b"side\n");
+        let side = self.committed(&["side.txt"], "side").0;
+        self.library(SWITCH_TO_MAIN);
+        assert_eq!(self.content("side.txt"), None);
+        self.write("main.txt", b"main\n");
+        let main = self.committed(&["main.txt"], "main").0;
+        self.library(MERGE_SIDE);
+        [main, side]
+    }
+
     fn library(&self, call: &str) {
         self.library_at(call, "", "");
     }
@@ -305,7 +321,7 @@ fn foreign_content_behind_a_link_is_never_staged() {
     outside.assert_untouched();
 }
 
-fn refusal(outcome: Result<LoreOutcome>) -> LoreRefusal {
+fn refusal<Outcome: std::fmt::Debug>(outcome: Result<Outcome>) -> LoreRefusal {
     match outcome {
         Err(Error::Lore { refusal, .. }) => refusal,
         other => panic!("expected a refusal, got {other:?}"),
@@ -637,16 +653,7 @@ fn our_reader_follows_a_store_with_several_pack_files() {
 #[test]
 fn our_reader_shows_a_merge_with_both_parents() {
     let workspace = Workspace::create();
-    workspace.write("base.txt", b"base\n");
-    workspace.committed(&["base.txt"], "base");
-    workspace.library(CREATE_SIDE);
-    workspace.write("side.txt", b"side\n");
-    let side = workspace.committed(&["side.txt"], "side").0;
-    workspace.library(SWITCH_TO_MAIN);
-    assert_eq!(workspace.content("side.txt"), None);
-    workspace.write("main.txt", b"main\n");
-    let main = workspace.committed(&["main.txt"], "main").0;
-    workspace.library(MERGE_SIDE);
+    let [main, side] = workspace.merged();
     let read = history(workspace.root(), None, 10, &|| Ok(())).unwrap();
     let merge = &read.revisions[0];
     assert_eq!(merge.parents, [main.clone(), side.clone()]);
@@ -657,7 +664,8 @@ fn our_reader_shows_a_merge_with_both_parents() {
     let changes = changed_files(workspace.root(), &merge.id, &|| Ok(())).unwrap();
     let paths: Vec<_> =
         changes.files.iter().map(|file| (file.path.as_str(), file.action)).collect();
-    assert_eq!(paths, [("side.txt", LoreFileAction::Added)]);
+    let added = LoreFileAction::Added;
+    assert_eq!(paths, [("early.txt", added), ("side.txt", added)]);
 }
 
 #[test]

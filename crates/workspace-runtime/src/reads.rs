@@ -45,6 +45,7 @@ use crate::diff_stats_cache::DiffStatsCache;
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext, JobLane, named_job_for_request};
+use crate::lore_missing::LoreServers;
 use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
@@ -1264,6 +1265,7 @@ pub struct ReadServices {
     pub review_store: Option<ReviewStoreSource>,
     pub code_index: Option<Arc<CodeIndexService>>,
     pub history_hits: Option<HistoryHits>,
+    pub lore_servers: Option<LoreServers>,
 }
 
 pub type HistoryHits = tokio::sync::mpsc::UnboundedSender<HistorySearchHit>;
@@ -1368,7 +1370,9 @@ pub async fn execute_read_in_lane(
         let read = move |context: JobContext| -> Result<ReadResult, Error> {
             context.checkpoint()?;
             let data_dir = crate::app_data::app_data_dir()?;
-            let result = lore.read_working(&operation, &data_dir, &|| context.checkpoint())?;
+            let servers = services.lore_servers.as_ref();
+            let result =
+                lore.read_or_load(&operation, &data_dir, servers, &|| context.checkpoint())?;
             context.checkpoint()?;
             Ok(result)
         };

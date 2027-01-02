@@ -28,10 +28,12 @@ pub fn open_dashboard_session(
     };
     let meaning = Arc::new(ChosenCodeMeaning::new(Arc::clone(&store)));
     let code_index = CodeIndexService::new(data_dir.to_path_buf()).with_meaning(meaning);
+    let servers = gitvane_core::lore_server::servers(Arc::clone(&store));
     let session =
         DashboardSession::open_with_cache(store, profile, reopener, sessions, cache, engine)?
             .with_explain_answers(answers)
             .with_preview_values(gitvane_core::preview_values::preview_values())
-            .with_code_index(Arc::new(code_index));
+            .with_code_index(Arc::new(code_index))
+            .with_lore_servers(servers);
     Ok((session, failure))
 }

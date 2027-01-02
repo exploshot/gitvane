@@ -410,6 +410,7 @@ async fn serve_claimed(
                 owned,
             )))),
             history_hits: None,
+            lore_servers: None,
         };
         let leases = Arc::new(
             agents::LeaseService::new(MAX_AGENT_WORKERS, Arc::new(agents::SystemLeaseClock))

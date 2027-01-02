@@ -1369,6 +1369,7 @@ impl Local {
                 workspace_runtime::app_data::app_data_dir(),
             ))),
             history_hits: None,
+            lore_servers: None,
         };
         let credential_guard = credential_source.operation_guard();
         Ok(Self {

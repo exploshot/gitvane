@@ -1,4 +1,5 @@
 use std::net::Ipv6Addr;
+use std::sync::Arc;
 
 pub use engine_lore_wire::LoreHostQuestion;
 use engine_lore_wire::{LoreAddress, LoreServer, LoreToken, refused};
@@ -7,12 +8,17 @@ use providers::lore_tokens::{delete_lore_token, given_lore_token, lore_token, st
 use shared_errors::{LoreRefusal, Result};
 use store::SqlStore;
 use workspace_runtime::lore::LoreRepository;
+use workspace_runtime::lore_missing::LoreServers;
 
 pub fn server_of(store: &SqlStore, lore: &LoreRepository) -> Result<LoreServer> {
     match engine_lore::configured_server(lore.root())? {
         Some(address) => server_at(store, &address),
         None => Err(refused(LoreRefusal::NoServer, lore.root().display().to_string())),
     }
+}
+
+pub fn servers(store: Arc<SqlStore>) -> LoreServers {
+    Arc::new(move |lore: &LoreRepository| server_of(&store, lore))
 }
 
 pub fn server_at(store: &SqlStore, address: &str) -> Result<LoreServer> {

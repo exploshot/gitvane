@@ -307,6 +307,51 @@ fn a_push_arrives_whole_in_a_clone() {
 
 #[test]
 #[ignore = "needs the Lore server image"]
+fn an_older_revision_of_a_clone_is_loaded_when_it_is_opened() {
+    let mut server = Server::plain();
+    let first = server.repository("");
+    first.pushed(&server, "note.txt", &noise(1, MEGABYTE));
+    let older = first.pushed(&server, "note.txt", &noise(2, MEGABYTE));
+    first.pushed(&server, "note.txt", b"three\n");
+    let second = server.cloned(None);
+    let before = (second.files(), second.changes(), second.head());
+    let opened = || file_contents(second.root(), &older, "note.txt", &|| Ok(()));
+    assert_eq!(refusal(opened()), LoreRefusal::NotOnThisComputer);
+
+    let load = LoreCall::LoadRevision { revision: older.clone() };
+    server.stop("KILL");
+    let refused = second.reach(load.clone(), server.known(None));
+    assert_eq!(refusal(refused), LoreRefusal::ServerUnreachable);
+    assert_eq!(refusal(opened()), LoreRefusal::NotOnThisComputer);
+    server.start_again();
+    assert_eq!(second.reach(load, server.known(None)).unwrap(), LoreOutcome::Loaded);
+
+    let contents = opened().unwrap();
+    assert_eq!(contents.before, Some(noise(1, MEGABYTE)));
+    assert_eq!(contents.after, Some(noise(2, MEGABYTE)));
+    assert_eq!((second.files(), second.changes(), second.head()), before);
+}
+
+#[test]
+#[ignore = "needs the Lore server image"]
+fn a_clone_shows_both_lines_of_a_merge() {
+    let server = Server::plain();
+    let first = server.repository("");
+    let parents = first.merged();
+    let merge = first.head().unwrap();
+    assert_eq!(first.exchanged(LoreCall::Push, &server).revision, merge);
+
+    let second = server.cloned(None);
+
+    let history = second.history();
+    assert_eq!(history[0].parents, parents);
+    assert_eq!(history.len(), 5);
+    assert!(history.iter().all(|revision| revision.damage.is_none()));
+    assert_eq!(history, first.history());
+}
+
+#[test]
+#[ignore = "needs the Lore server image"]
 fn a_fetch_changes_no_file_no_mark_and_no_revision() {
     let server = Server::plain();
     let first = server.repository("");

@@ -24,6 +24,8 @@ AARCH64_LINUX_AGENT_NAME_DIGEST = '548ee3ae6ed4e225181c4eaba1bca039c1a982b175a48
 
 LORE_SERVER_TESTS = (
     'a_push_arrives_whole_in_a_clone',
+    'an_older_revision_of_a_clone_is_loaded_when_it_is_opened',
+    'a_clone_shows_both_lines_of_a_merge',
     'a_fetch_changes_no_file_no_mark_and_no_revision',
     'a_pull_keeps_local_changes_and_refuses_the_ones_in_its_way',
     'two_new_histories_are_never_joined_on_their_own',

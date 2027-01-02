@@ -43,12 +43,15 @@ fn answered(session: &Session, request: LoreRequest) -> Result<LoreOutcome> {
         LoreCall::Clone { repository, waiting } => {
             session.clone_into(&root, &repository, &waiting, &known(server)?)
         }
-        LoreCall::Fetch | LoreCall::Pull | LoreCall::Push => {
+        LoreCall::Fetch | LoreCall::Pull | LoreCall::Push | LoreCall::LoadRevision { .. } => {
             let server = known(server)?;
             let connection = session.require_server(&root, &server)?;
             let outcome = match call {
                 LoreCall::Push => session.push(&root, &server),
                 LoreCall::Pull => session.pull(&root, &server),
+                LoreCall::LoadRevision { revision } => {
+                    session.load_revision(&root, &server, &revision)
+                }
                 _ => session.fetch(&root, &server),
             };
             drop(connection);

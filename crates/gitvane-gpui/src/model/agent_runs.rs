@@ -788,6 +788,7 @@ pub struct AgentRunsModel {
     pub mode: AgentsMode,
     scope: AgentsScope,
     home: Option<String>,
+    chosen: HashMap<String, AgentRunId>,
     repositories: Vec<AgentRunRepository>,
     earlier_runs: HashMap<AgentRunId, AgentRunId>,
     runs: Vec<AgentRun>,
@@ -829,6 +830,7 @@ impl Default for AgentRunsModel {
             mode: AgentsMode::default(),
             scope: AgentsScope::default(),
             home: None,
+            chosen: HashMap::new(),
             repositories: Vec::new(),
             earlier_runs: HashMap::new(),
             runs: Vec::new(),
@@ -984,11 +986,15 @@ impl AgentRunsModel {
     }
 
     fn select_first(&mut self) {
-        let first = self
-            .visible_groups()
-            .into_iter()
-            .find(|(group, _)| !self.is_folded(*group))
-            .and_then(|(_, runs)| runs.first().map(|run| run.run_id));
+        let chosen = self.home.as_ref().and_then(|home| self.chosen.get(home)).copied();
+        let chosen =
+            chosen.filter(|run_id| self.run(*run_id).is_some_and(|run| self.in_scope(run)));
+        let first = chosen.or_else(|| {
+            self.visible_groups()
+                .into_iter()
+                .find(|(group, _)| !self.is_folded(*group))
+                .and_then(|(_, runs)| runs.first().map(|run| run.run_id))
+        });
         if let Some(first) = first {
             self.select(first);
         }
@@ -1586,6 +1592,9 @@ impl AgentRunsModel {
             self.newly_flagged = None;
         }
         self.selected = Some(run_id);
+        if let Some(repository) = self.run(run_id).map(|run| run.repository_id.clone()) {
+            self.chosen.insert(repository, run_id);
+        }
     }
 
     pub fn pin(&mut self, run_id: AgentRunId) {

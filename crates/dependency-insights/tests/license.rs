@@ -47,6 +47,7 @@ fn empty_diff() -> DependencyInventoryDiff {
 
 fn inventory(packages: &[(&str, &str, &str)]) -> DependencyInventory {
     DependencyInventory {
+        packages: Default::default(),
         revision_oid: OID.to_owned(),
         ecosystems: vec![Ecosystem::CratesIo],
         manifests: vec![MANIFEST.to_owned()],

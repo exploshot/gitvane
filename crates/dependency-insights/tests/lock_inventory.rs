@@ -563,3 +563,36 @@ fn pnpm_licences_come_from_installed_packages_inside_the_repository() {
         ])
     );
 }
+
+fn moved_documents(directories: &[&str]) -> BTreeMap<String, Vec<u8>> {
+    let lock = format!(
+        "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}",
+        registry_package("a", "1.0.0", &[]),
+    );
+    directories
+        .iter()
+        .flat_map(|directory| {
+            cargo_documents("a='1'", &lock)
+                .into_iter()
+                .map(move |(path, content)| (format!("{directory}/{path}"), content))
+        })
+        .collect()
+}
+
+#[test]
+fn diff_follows_a_moved_manifest_by_its_package_name() {
+    let (base, head, diff) =
+        diffed(moved_documents(&["old"]), moved_documents(&["new"])).expect("diff");
+    assert_eq!(base.nodes.len(), 1);
+    assert_eq!(head.nodes.len(), 1);
+    assert!(diff.changed.is_empty(), "{:?}", diff.changed);
+}
+
+#[test]
+fn diff_matches_nothing_when_two_manifests_fit() {
+    let (base, head, diff) =
+        diffed(moved_documents(&["old"]), moved_documents(&["one", "two"])).expect("diff");
+    assert_eq!(base.nodes.len(), 1);
+    assert_eq!(head.nodes.len(), 2);
+    assert_eq!(diff.changed.len(), 3);
+}

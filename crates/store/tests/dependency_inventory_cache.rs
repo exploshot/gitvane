@@ -25,6 +25,7 @@ fn read(commit: &str) -> DependencyInventoryRead {
     DependencyInventoryRead {
         license_concerns: Vec::new(),
         inventory: DependencyInventory {
+            packages: Default::default(),
             revision_oid: commit.to_owned(),
             ecosystems: vec![Ecosystem::CratesIo],
             manifests: Vec::new(),

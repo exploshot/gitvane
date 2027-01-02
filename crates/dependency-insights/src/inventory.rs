@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 use std::sync::Arc;
 
@@ -7,7 +8,11 @@ use text_sources::copy;
 
 use crate::cargo::StandardCargoDocumentParser;
 use crate::compare::{IdentityKey, compare_dependencies_with, identity_key};
-use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, invalid};
+use crate::npm::NPM_MANIFEST_NAME;
+use crate::npm::document::Document;
+use crate::revision::{
+    CARGO_MANIFEST, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, invalid, invalid_at,
+};
 use crate::sbom::package_of;
 use crate::tree::assign_users;
 
@@ -206,7 +211,9 @@ pub fn inventory_with_direct(
     }
     graphs.require(&mut nodes)?;
     let manifests = assign_users(&mut nodes)?;
+    let packages = package_names(&documents, &rows)?;
     let inventory = DependencyInventory {
+        packages,
         revision_oid: revision_oid.to_owned(),
         ecosystems: ecosystems.to_vec(),
         manifests,
@@ -214,6 +221,86 @@ pub fn inventory_with_direct(
         truncated,
     };
     Ok(LockInventory { inventory, direct: rows, omitted: truncated, notices })
+}
+
+fn package_names(
+    documents: &Documents,
+    rows: &[DependencyInsight],
+) -> Result<BTreeMap<String, String>> {
+    let mut names = BTreeMap::new();
+    let manifests: BTreeSet<&str> =
+        rows.iter().map(|row| row.identity.manifest_path.as_str()).collect();
+    for path in manifests {
+        let Some(bytes) = documents.get(path) else { continue };
+        let name = match file_name(path) {
+            CARGO_MANIFEST => {
+                let unreadable = || invalid_at(path, copy::INPUT_INVALID);
+                let text = std::str::from_utf8(bytes).map_err(|_| unreadable())?;
+                let manifest: toml::Table = toml::from_str(text).map_err(|_| unreadable())?;
+                let package = manifest.get("package").and_then(|package| package.get("name"));
+                package.and_then(toml::Value::as_str).map(str::to_owned)
+            }
+            NPM_MANIFEST_NAME => {
+                let manifest = Document { path, lockfile: false }.json(bytes)?;
+                manifest.get("name").and_then(serde_json::Value::as_str).map(str::to_owned)
+            }
+            _ => None,
+        };
+        names.extend(name.map(|name| (path.to_owned(), name)));
+    }
+    Ok(names)
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
+type Package<'a> = (&'a str, &'a str);
+
+fn only_in<'a>(
+    side: &'a DependencyInventory,
+    other: &DependencyInventory,
+) -> BTreeMap<Package<'a>, Vec<&'a str>> {
+    let mut found: BTreeMap<Package, Vec<&str>> = BTreeMap::new();
+    for (path, name) in &side.packages {
+        if !other.packages.contains_key(path) {
+            found.entry((file_name(path), name)).or_default().push(path);
+        }
+    }
+    found
+}
+
+fn moved_manifests<'a>(
+    base: &'a DependencyInventory,
+    head: &'a DependencyInventory,
+) -> BTreeMap<&'a str, &'a str> {
+    let added = only_in(head, base);
+    only_in(base, head)
+        .into_iter()
+        .filter_map(|(package, removed)| {
+            match (removed.as_slice(), added.get(&package)?.as_slice()) {
+                ([from], [to]) => Some((*from, *to)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn follow_moves<'a>(
+    identities: impl Iterator<Item = &'a mut DependencyIdentity>,
+    moves: &BTreeMap<&str, &str>,
+    head_rows: &[DependencyInsight],
+) {
+    let roots: BTreeMap<&str, &str> = head_rows
+        .iter()
+        .map(|row| (&*row.identity.manifest_path, &*row.identity.workspace_root))
+        .collect();
+    for identity in identities {
+        let Some(to) = moves.get(identity.manifest_path.as_str()) else { continue };
+        let Some(root) = roots.get(to) else { continue };
+        identity.manifest_path = (*to).to_owned();
+        identity.workspace_root = (*root).to_owned();
+    }
 }
 
 fn listed_node(row: &DependencyInsight) -> Option<DependencyNode> {
@@ -250,7 +337,15 @@ pub fn diff_inventories(
     (head, head_rows): (&DependencyInventory, &[DependencyInsight]),
     incomplete: Option<DependencyReadLimit>,
 ) -> Result<DependencyInventoryDiff> {
-    let comparison = compare_dependencies_with(base_rows, head_rows, incomplete)?;
+    let moves = moved_manifests(base, head);
+    let (mut base, mut base_rows) = (Cow::Borrowed(base), Cow::Borrowed(base_rows));
+    if !moves.is_empty() {
+        let nodes = base.to_mut().nodes.iter_mut().map(|node| &mut node.identity);
+        follow_moves(nodes, &moves, head_rows);
+        let rows = base_rows.to_mut().iter_mut().map(|row| &mut row.identity);
+        follow_moves(rows, &moves, head_rows);
+    }
+    let comparison = compare_dependencies_with(&base_rows, head_rows, incomplete)?;
     let unlocked: BTreeSet<IdentityKey> = base_rows
         .iter()
         .chain(head_rows)
@@ -258,10 +353,10 @@ pub fn diff_inventories(
         .map(|row| identity_key(&row.identity))
         .collect();
     let repeated: BTreeSet<Slot> =
-        inherited(base_rows).intersection(&inherited(head_rows)).cloned().collect();
-    let base_versions = versions(base, base_rows, &unlocked, &repeated);
+        inherited(&base_rows).intersection(&inherited(head_rows)).cloned().collect();
+    let base_versions = versions(&base, &base_rows, &unlocked, &repeated);
     let head_versions = versions(head, head_rows, &unlocked, &repeated);
-    let (base_advisories, head_advisories) = (advisories(base_rows), advisories(head_rows));
+    let (base_advisories, head_advisories) = (advisories(&base_rows), advisories(head_rows));
     let keys: BTreeSet<_> = base_versions.keys().chain(head_versions.keys()).collect();
     let ambiguous: BTreeSet<&IdentityKey> = keys
         .iter()

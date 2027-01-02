@@ -322,6 +322,7 @@ fn clear_inventory() -> MatchedInventory {
         outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
             license_concerns: Vec::new(),
             inventory: DependencyInventory {
+                packages: Default::default(),
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
                 manifests: vec![MANIFEST.to_owned()],
@@ -648,6 +649,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
             license_concerns: Vec::new(),
             inventory: DependencyInventory {
+                packages: Default::default(),
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
                 manifests: vec![MANIFEST.to_owned()],
@@ -880,6 +882,7 @@ fn a_manifest_filter_lists_what_the_manifest_uses_under_another_manifest() {
             outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
                 license_concerns: Vec::new(),
                 inventory: DependencyInventory {
+                    packages: Default::default(),
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],
                     manifests: vec![MANIFEST.to_owned(), other.to_owned()],
@@ -934,6 +937,7 @@ fn fixes_shown(installed: &str, findings: Vec<AdvisoryFinding>) -> Vec<Option<St
             outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
                 license_concerns: Vec::new(),
                 inventory: DependencyInventory {
+                    packages: Default::default(),
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],
                     manifests: vec![MANIFEST.to_owned()],
@@ -1070,6 +1074,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
             outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
                 license_concerns: Vec::new(),
                 inventory: DependencyInventory {
+                    packages: Default::default(),
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],
                     manifests: vec![MANIFEST.to_owned(), "crates/other/Cargo.toml".to_owned()],
@@ -1286,6 +1291,7 @@ fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
         outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
             license_concerns: Vec::new(),
             inventory: DependencyInventory {
+                packages: Default::default(),
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
                 manifests: vec![tree.manifest.clone()],
@@ -2082,6 +2088,7 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
             outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
                 license_concerns: Vec::new(),
                 inventory: DependencyInventory {
+                    packages: Default::default(),
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],
                     manifests: vec![MANIFEST.to_owned(), "crates/other/Cargo.toml".to_owned()],

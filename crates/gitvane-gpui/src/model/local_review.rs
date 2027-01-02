@@ -91,6 +91,7 @@ pub enum LocalReviewAction {
     SelectTab(LocalReviewTab),
     Close,
     Edit(LocalReviewField, String),
+    Menu(Option<LocalReviewField>),
     AdvanceHead,
     RunChecks,
     Ask(MergeChoice),
@@ -159,6 +160,7 @@ pub struct LocalReviewView<'a> {
     pub head: &'a str,
     pub target: &'a str,
     pub reply: &'a str,
+    pub menu: Option<LocalReviewField>,
     pub pending: Option<MergeChoice>,
     pub agent: Option<&'a AgentReviewDigest>,
     pub history: &'a [String],
@@ -177,6 +179,7 @@ pub struct LocalReviewModel {
     head: String,
     target: String,
     reply: String,
+    menu: Option<LocalReviewField>,
     selected: Option<String>,
     file: Option<usize>,
     tab: LocalReviewTab,
@@ -391,7 +394,12 @@ impl LocalReviewModel {
         }
     }
 
+    pub fn set_menu(&mut self, menu: Option<LocalReviewField>) {
+        self.menu = menu;
+    }
+
     pub fn set_text(&mut self, field: LocalReviewField, text: String) {
+        self.menu = None;
         match field {
             LocalReviewField::Head => self.head = text,
             LocalReviewField::Target => self.target = text,
@@ -589,6 +597,7 @@ impl LocalReviewModel {
             head: &self.head,
             target: &self.target,
             reply: &self.reply,
+            menu: self.menu,
             pending: self.pending,
             agent: snapshot.agent.as_ref(),
             history: &snapshot.history,

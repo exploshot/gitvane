@@ -6,6 +6,7 @@ use std::rc::Rc;
 use texts::Caption;
 use texts::errors::shown;
 
+use gitvane_core::stack_plan::local_branch_names;
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, IntoElement, ParentElement, Pixels, Point,
     SharedString, Styled, WeakEntity, div,
@@ -212,6 +213,7 @@ impl RepositoryView {
             }
             LocalReviewAction::SelectTab(tab) => self.local_review.select_tab(tab),
             LocalReviewAction::Edit(field, text) => self.local_review.set_text(field, text),
+            LocalReviewAction::Menu(menu) => self.local_review.set_menu(menu),
             LocalReviewAction::AdvanceHead => self.advance_local_review(cx),
             LocalReviewAction::RunChecks => self.run_local_checks(cx),
             LocalReviewAction::Ask(choice) => self.local_review.ask(choice),
@@ -491,8 +493,14 @@ impl RepositoryView {
             tree: self.split_handle(REVIEW_TREE_HANDLE_ID, SplitSide::ReviewTree, cx),
             side: self.split_handle(REVIEW_SIDE_HANDLE_ID, SplitSide::ReviewSide, cx),
         };
+        let branches = self
+            .repository_data()
+            .into_iter()
+            .flat_map(|data| local_branch_names(&data.branches))
+            .collect::<Vec<_>>();
         local_review_workspace(
             LocalReviewWorkspace {
+                branches: &branches,
                 view: view.as_ref(),
                 availability: self.local_review.availability(),
                 tree_width: self.review_panes.tree().width,

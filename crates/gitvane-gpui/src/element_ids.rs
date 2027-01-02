@@ -1354,6 +1354,8 @@ prefixed_id!(repo_pr_conversation_comment_id, REPO_PR_CONVERSATION_COMMENT_PREFI
 prefixed_id!(repo_pr_facet_id, REPO_PR_FACET_PREFIX = "repo-pr-facet-", usize);
 formatted_id!(repo_pr_facet_option_id(facet: usize, option: usize) -> SharedString, "{REPO_PR_FACET_PREFIX}{facet}-option-{option}");
 prefixed_id!(local_pull_request_row_id, REPO_PR_LOCAL_ROW_PREFIX = "repo-pr-local-row-", usize);
+pub const LOCAL_REVIEW_HEAD_ID: &str = "local-review-field-0";
+pub const LOCAL_REVIEW_TARGET_ID: &str = "local-review-field-1";
 prefixed_id!(local_review_field_id, LOCAL_REVIEW_FIELD_PREFIX = "local-review-field-", usize);
 prefixed_id!(local_review_thread_id, LOCAL_REVIEW_THREAD_PREFIX = "local-review-thread-", usize);
 prefixed_id!(local_review_resolve_id, LOCAL_REVIEW_RESOLVE_PREFIX = "local-review-resolve-", usize);

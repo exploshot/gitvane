@@ -17,14 +17,14 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CANCEL_AGENT_ID, LOCAL_REVIEW_MERGE_CONFIRMATION,
-    LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_REPORT_ID, LOCAL_REVIEW_REVISE_ID,
-    LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_AGENT_ID, LOCAL_REVIEW_SEND_REPLY_ID,
-    LOCAL_REVIEW_SQUASH_ID, LOCAL_REVIEW_TAB_AGENT_ID, LOCAL_REVIEW_TAB_CHECKS_ID,
-    LOCAL_REVIEW_TAB_COMMENTS_ID, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIDE_SELECTOR,
-    local_review_accept_id, local_review_check_row_id, local_review_comment_body_id,
-    local_review_field_id, local_review_file_id, local_review_reject_id, local_review_resolve_id,
-    local_review_thread_id,
+    LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CANCEL_AGENT_ID, LOCAL_REVIEW_HEAD_ID,
+    LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_REPORT_ID,
+    LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_AGENT_ID,
+    LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID, LOCAL_REVIEW_TAB_AGENT_ID,
+    LOCAL_REVIEW_TAB_CHECKS_ID, LOCAL_REVIEW_TAB_COMMENTS_ID, LOCAL_REVIEW_TARGET_ID,
+    REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIDE_SELECTOR, local_review_accept_id,
+    local_review_check_row_id, local_review_comment_body_id, local_review_field_id,
+    local_review_file_id, local_review_reject_id, local_review_resolve_id, local_review_thread_id,
 };
 use crate::model::{
     AgentReviewDigest, AgentSuggestionRow, CheckRowView, CheckSeverity, LocalReviewAction,
@@ -32,8 +32,8 @@ use crate::model::{
     ReviewRunsIntent, ThreadCommentView, ThreadView,
 };
 use crate::molecules::{
-    CentreTabView, RowContext, centre_tab, empty_state, file_selector, labeled_input,
-    open_run_control, tab_track,
+    CentreTabView, RowContext, SelectState, branch_select, centre_tab, empty_state, file_selector,
+    labeled_input, open_run_control, tab_track,
 };
 use crate::organisms::discard_confirmation;
 use crate::organisms::{ReportSuggestion, plain_comment_body, review_report};
@@ -111,29 +111,34 @@ fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandl
     .show()
 }
 
-fn field(
-    view: &LocalReviewView<'_>,
-    index: usize,
-    field: LocalReviewField,
-    on_action: &LocalReviewHandler,
-) -> Div {
-    let text = match field {
-        LocalReviewField::Head => view.head,
-        LocalReviewField::Target => view.target,
-        LocalReviewField::Reply => view.reply,
-    };
+fn reply_field(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+    let field = LocalReviewField::Reply;
     let input = text_input(
-        local_review_field_id(index),
-        text,
+        local_review_field_id(2),
+        view.reply,
         field.placeholder(),
         edit_action(on_action, move |text| LocalReviewAction::Edit(field, text)),
     );
-    let input = if field == LocalReviewField::Reply {
-        input.on_enter_action(on_action, LocalReviewAction::SendReply)
-    } else {
-        input
-    };
-    labeled_input(field.label(), input)
+    labeled_input(field.label(), input.on_enter_action(on_action, LocalReviewAction::SendReply))
+}
+
+fn branch_field(
+    view: &LocalReviewView<'_>,
+    (selector, field, chosen): (&'static str, LocalReviewField, &str),
+    branches: &[&str],
+    on_action: &LocalReviewHandler,
+) -> Div {
+    branch_select(
+        (selector, Some(field.label().into())),
+        (Some(chosen), Some(field.placeholder().into())),
+        branches,
+        SelectState { open: view.menu == Some(field), enabled: !view.busy },
+        (
+            move |open: bool| LocalReviewAction::Menu(open.then_some(field)),
+            move |branch| LocalReviewAction::Edit(field, branch),
+        ),
+        on_action,
+    )
 }
 
 fn settle_buttons(
@@ -263,6 +268,7 @@ fn checks(view: &LocalReviewView<'_>) -> Div {
 }
 
 fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+    let replying = view.threads.iter().any(|thread| thread.selected);
     layout::column(layout::COMPACT)
         .child(section_title(copy::COMMON_THREADS))
         .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))
@@ -274,9 +280,10 @@ fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
                 action_click(on_action, LocalReviewAction::ToggleResolved(view.id.clone())),
             )
         }))
-        .child(field(view, 2, LocalReviewField::Reply, on_action))
+        .children(replying.then(|| reply_field(view, on_action)))
         .child(button_row(
-            [send_reply_button()]
+            replying
+                .then(send_reply_button)
                 .into_iter()
                 .chain(view.sendable.then(send_to_agent_button))
                 .collect(),
@@ -446,7 +453,14 @@ fn open_run(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Optio
     open_run_control(view.runs, &on_runs).map(|control| div().flex().justify_end().child(control))
 }
 
-fn side(view: &LocalReviewView<'_>, width: f32, on_action: &LocalReviewHandler) -> Scrollable<Div> {
+fn side(
+    view: &LocalReviewView<'_>,
+    width: f32,
+    branches: &[&str],
+    on_action: &LocalReviewHandler,
+) -> Scrollable<Div> {
+    let head = (LOCAL_REVIEW_HEAD_ID, LocalReviewField::Head, view.head);
+    let target = (LOCAL_REVIEW_TARGET_ID, LocalReviewField::Target, view.target);
     pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
         .gap_3()
@@ -454,8 +468,8 @@ fn side(view: &LocalReviewView<'_>, width: f32, on_action: &LocalReviewHandler) 
         .scroll_y(REVIEW_SIDE_SELECTOR)
         .children(open_run(view, on_action))
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
-        .child(field(view, 0, LocalReviewField::Head, on_action))
-        .child(field(view, 1, LocalReviewField::Target, on_action))
+        .child(branch_field(view, head, branches, on_action))
+        .child(branch_field(view, target, branches, on_action))
         .child(tabs(view, on_action))
         .child(tab_body(view, on_action))
 }
@@ -476,6 +490,7 @@ pub struct LocalReviewWorkspace<'a> {
     pub tree_width: f32,
     pub side_width: f32,
     pub diff: Option<Div>,
+    pub branches: &'a [&'a str],
 }
 
 pub fn local_review_workspace(
@@ -494,7 +509,7 @@ pub fn local_review_workspace(
             .child(gutters.tree)
             .child(centre(props.diff))
             .child(gutters.side)
-            .child(side(view, props.side_width, on_action)),
+            .child(side(view, props.side_width, props.branches, on_action)),
         (_, None) => loading_panes(props.tree_width, props.side_width, gutters),
     };
     review_frame(header, active, body)

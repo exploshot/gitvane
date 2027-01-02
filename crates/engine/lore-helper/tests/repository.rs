@@ -44,7 +44,7 @@ const LIBRARY_TOKEN: &str = "GITVANE_LORE_TEST_TOKEN";
 const CREATE_ON_SERVER: &str = "create on server";
 const ADD_LINK: &str = "add link";
 const COMMIT_OFTEN: &str = "commit often";
-const OLDER_REVISIONS: usize = 20;
+const OLDER_REVISIONS: usize = 300;
 
 struct Workspace {
     folder: TempDir,

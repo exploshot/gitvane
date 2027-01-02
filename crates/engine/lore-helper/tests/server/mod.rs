@@ -333,6 +333,7 @@ fn an_older_revision_of_a_clone_loads_only_what_is_opened() {
     let absent = LoreRefusal::NotOnThisComputer;
     assert_eq!(refusal(opened("note.bin")), absent);
 
+    std::thread::sleep(FLUSHED);
     server.stop("KILL");
     assert_eq!(refusal(load(&server, changes(None))), LoreRefusal::ServerUnreachable);
     assert_eq!(refusal(opened("note.bin")), absent);
@@ -374,15 +375,16 @@ fn history_past_the_first_revisions_is_loaded_when_it_is_asked_for() {
     let newest = read(&second, None);
     assert_eq!(newest, read(&first, None));
     assert_eq!(newest.revisions.len(), MAX_HISTORY_REVISIONS);
-    let revisions = newest.awaited;
-    let absent = absent_revisions(second.root(), revisions.clone(), &|| Ok(())).unwrap();
-    assert_eq!((absent.len(), &absent), (1, &revisions));
+    let next = newest.awaited;
+    let known = read(&second, Some(&next)).revisions.into_iter().map(|revision| revision.id);
+    let revisions = absent_revisions(second.root(), known, &|| Ok(())).unwrap();
+    assert_eq!(revisions.len(), 1);
 
-    let load = LoreCall::LoadHistory { revisions: revisions.clone() };
+    let load = LoreCall::LoadHistory { revisions };
     assert_eq!(second.reach(load, server.known(None)).unwrap(), LoreOutcome::Loaded);
 
-    let older = read(&second, Some(&revisions));
-    assert_eq!(older, read(&first, Some(&revisions)));
+    let older = read(&second, Some(&next));
+    assert_eq!(older, read(&first, Some(&next)));
     assert_eq!(older.revisions.len(), OLDER_REVISIONS);
     assert!(older.revisions.iter().all(|revision| revision.damage.is_none()));
 }

@@ -28,7 +28,7 @@ field() { printf '%s' "$request" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
 waiting=$(field waiting)
 mkdir "$waiting/clone"
 cp -R SOURCE/. "$waiting/clone"
-echo '{"Working":{"done":2048,"total":4096}}'
+echo '{"Working":{"done":2048,"total":4096,"steps":1}}'
 if [ "$(field repository)" = partial ]; then
   cat > /dev/null
   exit 0

@@ -169,8 +169,8 @@ async fn unsupported_and_unauthorized_are_distinct() {
 
 #[tokio::test]
 async fn silent_server_hits_idle_deadline() {
-    let (mut watch, server) = fixture(Vec::new()).await;
     let started = tokio::time::Instant::now();
+    let (mut watch, server) = fixture(Vec::new()).await;
     let result = tokio::time::timeout(TEST_TIMEOUT, watch.next_event()).await.unwrap();
     assert!(started.elapsed() >= Duration::from_millis(limits().server_milliseconds as u64));
     assert_failure(result.unwrap_err(), RelayWatchError::IdleTimeout);

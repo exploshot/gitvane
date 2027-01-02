@@ -4,6 +4,7 @@ use super::{
     SETTINGS_NUMBER_REJECTED, SETTINGS_RESET_DEFAULT, SETTINGS_RESET_INHERITED,
     SETTINGS_VALUE_KIND_MISMATCH, SETTINGS_VALUE_MISSING,
 };
+use engine_git::signing::{APPLICATION_LEVEL, GLOBAL_LEVEL, LOCAL_LEVEL, SYSTEM_LEVEL};
 use shared_errors::{NEWER_SETTINGS_REASON, UNKNOWN_SETTING_REASON};
 
 use crate::element_ids::{SETTINGS_GLOBAL_INVALID_GROUP, SETTINGS_REPOSITORY_INVALID_GROUP};
@@ -251,10 +252,10 @@ pub fn signing_effective(effective: &SourcedSigningValue) -> String {
         None => COMMON_NOT_SET.as_str(),
     };
     let source = match effective.level.as_deref() {
-        Some("local") => super::COMMON_THIS_REPOSITORY.as_str().to_owned(),
-        Some("global") => super::IDENTITY_SCOPE_EVERYWHERE.as_str().to_owned(),
-        Some("system") => super::SIGNING_LEVEL_SYSTEM.as_str().to_owned(),
-        Some("application") => super::COMMON_APPLICATION.as_str().to_owned(),
+        Some(LOCAL_LEVEL) => super::COMMON_THIS_REPOSITORY.as_str().to_owned(),
+        Some(GLOBAL_LEVEL) => super::IDENTITY_SCOPE_EVERYWHERE.as_str().to_owned(),
+        Some(SYSTEM_LEVEL) => super::SIGNING_LEVEL_SYSTEM.as_str().to_owned(),
+        Some(APPLICATION_LEVEL) => super::COMMON_APPLICATION.as_str().to_owned(),
         Some(file) => super::home_relative(file),
         None => COMMON_DEFAULT_STANDARD.as_str().to_owned(),
     };

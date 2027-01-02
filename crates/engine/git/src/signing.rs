@@ -26,6 +26,10 @@ pub const SSH: &str = "ssh";
 pub const X509: &str = "x509";
 pub const TRUE: &str = "true";
 pub const FALSE: &str = "false";
+pub const LOCAL_LEVEL: &str = "local";
+pub const GLOBAL_LEVEL: &str = "global";
+pub const SYSTEM_LEVEL: &str = "system";
+pub const APPLICATION_LEVEL: &str = "application";
 
 fn invalid(detail: &str) -> Error {
     Error::Signing { detail: detail.to_owned() }
@@ -91,10 +95,10 @@ fn sourced(config: &Config, key: &str) -> Result<SourcedSigningValue, Error> {
                 Some(file) => Some(file),
                 None => Some(
                     match entry.level() {
-                        ConfigLevel::Local | ConfigLevel::Worktree => "local",
-                        ConfigLevel::Global | ConfigLevel::XDG => "global",
-                        ConfigLevel::System => "system",
-                        ConfigLevel::App | ConfigLevel::Highest => "application",
+                        ConfigLevel::Local | ConfigLevel::Worktree => LOCAL_LEVEL,
+                        ConfigLevel::Global | ConfigLevel::XDG => GLOBAL_LEVEL,
+                        ConfigLevel::System => SYSTEM_LEVEL,
+                        ConfigLevel::App | ConfigLevel::Highest => APPLICATION_LEVEL,
                     }
                     .to_owned(),
                 ),

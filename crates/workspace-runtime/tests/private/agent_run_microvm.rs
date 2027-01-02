@@ -70,7 +70,7 @@ fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
     fs::write(guest.join(MANIFEST), substituted_manifest()).expect("substituted manifest");
     fs::write(guest.join("kernel"), KERNEL_BYTES).expect("matching kernel");
     fs::write(guest.join("rootfs.squashfs"), DISK_BYTES).expect("matching disk");
-    assert_refusal(&resource, &app_data, MicroVmRefusal::MissingGuestImage);
+    assert_refusal(&resource, &app_data, MicroVmRefusal::GuestImageOutdated);
     assert_eq!(fs::read(guest.join("kernel")).expect("kernel preserved"), KERNEL_BYTES);
     assert_eq!(fs::read(guest.join("rootfs.squashfs")).expect("disk preserved"), DISK_BYTES);
 }
@@ -105,13 +105,13 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
                 let mut bytes = substituted_manifest();
                 bytes.fill(b'{');
                 fs::write(&manifest, bytes).expect("malformed manifest");
-                expected = MicroVmRefusal::MissingGuestImage;
+                expected = MicroVmRefusal::GuestImageOutdated;
             }
             "oversized" => {
                 let mut bytes = substituted_manifest();
                 bytes.push(b' ');
                 fs::write(&manifest, bytes).expect("oversized manifest");
-                expected = MicroVmRefusal::MissingGuestImage;
+                expected = MicroVmRefusal::GuestImageOutdated;
             }
             "symlink" | "hardlink" => {
                 let foreign = resource.join("foreign-manifest");

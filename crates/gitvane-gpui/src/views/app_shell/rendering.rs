@@ -305,6 +305,9 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &crate::messages::OpenSandboxingSettings, _, cx| {
                 this.open_settings(SettingsDestination::Category(SettingCategory::Sandboxing), cx)
             }))
+            .on_action(cx.listener(|this, _: &crate::messages::OpenGuestImageSettings, _, cx| {
+                this.open_settings(SettingsDestination::Managed(ManagedPage::GuestImage), cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::messages::AskCommitIdentity, _, cx| {
                 this.open_commit_identity(cx)
             }))

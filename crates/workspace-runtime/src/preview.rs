@@ -126,6 +126,7 @@ impl PreviewGuestLauncher for ReloadingPreviewLauncher {
                     Error::MicroVmRefused {
                         reason:
                             MicroVmRefusal::MissingGuestImage
+                            | MicroVmRefusal::GuestImageOutdated
                             | MicroVmRefusal::GuestLayerUnavailable,
                         ..
                     } => PreviewUnavailable::GuestImage,
@@ -1160,9 +1161,9 @@ impl PreviewService {
         match images.await {
             Ok(images) => Ok(Ok(images)),
             Err(Error::MicroVmRefused { stage, reason }) => Ok(Err(match reason {
-                MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::MissingGuestImage => {
-                    PreviewUnavailable::GuestImage
-                }
+                MicroVmRefusal::GuestLayerUnavailable
+                | MicroVmRefusal::GuestImageOutdated
+                | MicroVmRefusal::MissingGuestImage => PreviewUnavailable::GuestImage,
                 MicroVmRefusal::InvalidGuestDigest => PreviewUnavailable::GuestImageInvalid,
                 MicroVmRefusal::MissingSidecar
                 | MicroVmRefusal::SidecarDigestMismatch

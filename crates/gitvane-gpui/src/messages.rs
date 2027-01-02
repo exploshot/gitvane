@@ -40,7 +40,7 @@ use crate::model::{
 use crate::molecules::{ToastCardProps, ToastKind, copy_notice, toast_card, toast_overflow};
 use crate::theme;
 
-gpui::actions!(gitvane, [OpenSandboxingSettings, AskCommitIdentity]);
+gpui::actions!(gitvane, [OpenSandboxingSettings, OpenGuestImageSettings, AskCommitIdentity]);
 
 pub fn ask_commit_identity(window: &mut Window, cx: &mut App) {
     window.dispatch_action(Box::new(AskCommitIdentity), cx)
@@ -231,7 +231,12 @@ pub fn guest_image_refused(error: &Error) -> bool {
     matches!(
         root_cause(error),
         Error::GuestImageAccessDenied { .. }
-            | Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerFetchFailed(_), .. }
+            | Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestLayerFetchFailed(_)
+                    | MicroVmRefusal::MissingGuestImage
+                    | MicroVmRefusal::GuestImageOutdated,
+                ..
+            }
     )
 }
 
@@ -262,6 +267,12 @@ pub fn failure_note(error: &Error) -> String {
                 }),
             ..
         } => copy::GUEST_IMAGE_NOT_THERE.to_owned(),
+        Error::MicroVmRefused { reason: MicroVmRefusal::GuestImageOutdated, .. } => {
+            copy::GUEST_IMAGE_OUTDATED.to_owned()
+        }
+        Error::MicroVmRefused { reason: MicroVmRefusal::MissingGuestImage, .. } => {
+            copy::GUEST_IMAGE_NOT_INSTALLED.to_owned()
+        }
         Error::Commit { detail, .. } => output_note(copy::COMMIT_STOPPED.as_str(), detail),
         Error::Signing { detail } => output_note(copy::SIGNING_STOPPED.as_str(), detail),
         Error::AgentCommitSignatureRefused { commit } => {
@@ -332,6 +343,12 @@ fn remedy_action(error: &Error) -> Option<ToastAction> {
             ..
         } => Some(ToastAction::new(copy::OPEN_WORK_FOLDER_SETTING, |window, cx| {
             window.dispatch_action(Box::new(OpenSandboxingSettings), cx)
+        })),
+        Error::MicroVmRefused {
+            reason: MicroVmRefusal::MissingGuestImage | MicroVmRefusal::GuestImageOutdated,
+            ..
+        } => Some(ToastAction::new(copy::AGENT_SETUP_OPEN_IMAGE, |window, cx| {
+            window.dispatch_action(Box::new(OpenGuestImageSettings), cx)
         })),
         Error::Commit { detail, .. } if detail == engine_git::COMMIT_IDENTITY_MISSING => {
             Some(identity_remedy())

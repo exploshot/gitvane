@@ -1039,7 +1039,7 @@ fn read_manifest(path: &Path) -> Result<Vec<u8>> {
     let trusted_manifest_digest = pin.manifest_sha256().to_owned();
     let bytes = read_artifact(path, MAX_MANIFEST_BYTES)?;
     if bytes.len() as u64 != manifest_limit {
-        return Err(artifact_error(MicroVmRefusal::MissingGuestImage));
+        return Err(artifact_error(MicroVmRefusal::GuestImageOutdated));
     }
     let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
     if trusted_manifest_digest.len() != SHA256_HEX_BYTES
@@ -1050,7 +1050,7 @@ fn read_manifest(path: &Path) -> Result<Vec<u8>> {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
     if manifest_digest != trusted_manifest_digest {
-        return Err(artifact_error(MicroVmRefusal::MissingGuestImage));
+        return Err(artifact_error(MicroVmRefusal::GuestImageOutdated));
     }
     Ok(bytes)
 }

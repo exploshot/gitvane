@@ -23,6 +23,7 @@ test = false
 engine-lore-wire = { path = "../lore-wire" }
 lore = { git = "https://github.com/EpicGames/lore", rev = "b878bc10334b639f4dd5dd89b591eb16f510cb9a" }
 lore-base = { git = "https://github.com/EpicGames/lore", rev = "b878bc10334b639f4dd5dd89b591eb16f510cb9a" }
+lore-credential = { git = "https://github.com/EpicGames/lore", rev = "b878bc10334b639f4dd5dd89b591eb16f510cb9a" }
 lore-revision = { git = "https://github.com/EpicGames/lore", rev = "b878bc10334b639f4dd5dd89b591eb16f510cb9a" }
 lore-transport = { git = "https://github.com/EpicGames/lore", rev = "b878bc10334b639f4dd5dd89b591eb16f510cb9a" }
 engine-lore = { path = "../lore" }

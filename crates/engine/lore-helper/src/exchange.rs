@@ -3,12 +3,14 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
+use engine_lore::MAX_HISTORY_REVISIONS;
 use engine_lore_wire::{
     LoreAddress, LoreExchange, LoreOutcome, LoreProgress, LoreReply, LoreServer, refused,
 };
 use lore::interface::{LoreEvent, LoreGlobalArgs, LoreSharedStoreMode, LoreString};
 use lore::repository::LoreVfsType;
 use lore_base::runtime::LORE_CONTEXT;
+use lore_credential::identity_from_token;
 use lore_revision::event::LoreErrorDetail;
 use lore_revision::interface::ExecutionContext;
 use lore_revision::lore::RepositoryId;
@@ -26,9 +28,12 @@ use crate::paths::{
 };
 use crate::scan::{located, scanned};
 
+const REMEMBERED_REVISIONS: u32 = MAX_HISTORY_REVISIONS as u32;
 const CLONE_FOLDER: &str = "clone";
 const PATH_SEPARATOR: char = '/';
 const OTHER_BRANCH: &str = "the revision of the server belongs to another branch";
+const UNREADABLE_ON_SERVER: &str = "the newest revision of the server is unreadable";
+const NAMELESS_TOKEN: &str = "the sign-in token names nobody";
 const NO_WAITING_FOLDER: &str = "the folder for the unfinished clone does not lie beside the clone";
 
 pub(crate) struct Position {
@@ -70,17 +75,22 @@ impl Position {
         self.branch
     }
 
-    fn checked(self, server: &LoreServer) -> Result<Self> {
+    fn checked(mut self, root: &Path, server: &LoreServer) -> Result<Self> {
         if let Some(refusal) = self.answer {
             return Err(refused(refusal, &server.url));
         }
         let is_compared = self.is_local_ahead || self.is_remote_ahead;
-        match &self.remote {
-            Some((remote, _)) if *remote != self.latest && !is_compared => {
-                Err(refused(LoreRefusal::Failed, "the newest revision of the server is unreadable"))
+        if let Some((remote, _)) = &self.remote
+            && *remote != self.latest
+            && !is_compared
+        {
+            if !holds(root, remote)? {
+                let detail = format!("{UNREADABLE_ON_SERVER}: {remote}");
+                return Err(refused(LoreRefusal::Failed, detail));
             }
-            _ => Ok(self),
+            self.is_local_ahead = true;
         }
+        Ok(self)
     }
 
     fn arriving(&self) -> Option<(String, u64)> {
@@ -121,9 +131,11 @@ impl Session {
         identity: String,
         server: &LoreServer,
     ) -> Result<Arc<Connection>> {
-        let mut globals = connected(self.globals(root, identity), server);
-        globals.validate().map_err(|error| refused(LoreRefusal::NotSignedIn, error.to_string()))?;
+        let globals = connected(self.globals(root, identity), server);
         let identity = globals.identity.to_string();
+        if server.token.is_some() && identity.is_empty() {
+            return Err(refused(LoreRefusal::NotSignedIn, NAMELESS_TOKEN));
+        }
         let execution = ExecutionContext::new_client(globals, silent_dispatcher());
         let reaching = LORE_CONTEXT.scope(Arc::new(execution), async {
             require_hosts(&environment(url).await.map_err(unreached)?, server).await?;
@@ -140,6 +152,7 @@ impl Session {
             let at = self.position(root, server).await?;
             if let Some((revision, _)) = &at.remote {
                 self.prefetch(root, server, revision).await?;
+                self.remember(root, server, revision).await?;
             }
             let arriving = at.arriving();
             Ok(at.exchanged(arriving))
@@ -162,6 +175,7 @@ impl Session {
             require_nothing_staged(&changed)?;
             let (revision, _) = &arriving;
             self.prefetch(root, server, revision).await?;
+            self.remember(root, server, revision).await?;
             self.settled(root).await?;
             let links = |revision| engine_lore::links(root, revision, &|| Ok(()));
             require_known_links(&links(None)?, &links(Some(revision.as_str()))?)?;
@@ -234,13 +248,16 @@ impl Session {
         self.run(&folder, String::new(), |globals, callback| {
             lore::repository::clone(connected(globals, server), args, callback)
         })?;
-        drop(connection);
-        lore::runtime().block_on(self.settled(&folder))?;
         require_known(&folder)?;
         let cloned = self.run(&folder, String::new(), |globals, callback| {
             located(only_looking(globals), callback)
         })?;
         let at = found(cloned)?;
+        lore::runtime().block_on(async {
+            self.remember(&folder, server, &at.latest).await?;
+            self.settled(&folder).await
+        })?;
+        drop(connection);
         require_no_git_inside(&folder)?;
         std::fs::rename(&folder, root).map_err(|error| match error.kind() {
             ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists | ErrorKind::NotADirectory => {
@@ -266,7 +283,7 @@ impl Session {
                 located(globals, callback)
             })
             .await?;
-        found(seen)?.checked(server)
+        found(seen)?.checked(root, server)
     }
 
     async fn prefetch(&self, root: &Path, server: &LoreServer, revision: &str) -> Result<()> {
@@ -281,6 +298,18 @@ impl Session {
             lore::repository::prefetch(connected(globals, server), args, callback)
         });
         fetched.await.map(drop)
+    }
+
+    async fn remember(&self, root: &Path, server: &LoreServer, revision: &str) -> Result<()> {
+        let args = lore::revision::LoreRevisionHistoryArgs {
+            revision: revision.into(),
+            length: REMEMBERED_REVISIONS,
+            ..Default::default()
+        };
+        let listed = self.called(root, String::new(), |globals, callback| {
+            lore::revision::history(connected(globals, server), args, callback)
+        });
+        listed.await.map(drop)
     }
 
     async fn sync(
@@ -354,8 +383,14 @@ fn named_by(environment: &EnvironmentConfig) -> Vec<(&str, bool)> {
 }
 
 fn connected(globals: LoreGlobalArgs, server: &LoreServer) -> LoreGlobalArgs {
-    let token = server.token.as_ref().map(|token| token.expose().to_owned());
-    LoreGlobalArgs { offline: OFF, identity_token: token.into(), ..globals }
+    let globals = LoreGlobalArgs { offline: OFF, ..globals };
+    let Some(token) = &server.token else { return globals };
+    let token = token.expose();
+    LoreGlobalArgs {
+        identity: identity_from_token(token).into(),
+        identity_token: token.into(),
+        ..globals
+    }
 }
 
 fn found(seen: Vec<Seen>) -> Result<Position> {
@@ -365,6 +400,11 @@ fn found(seen: Vec<Seen>) -> Result<Position> {
             _ => None,
         })
         .ok_or_else(|| refused(LoreRefusal::Failed, "the repository names no position"))
+}
+
+fn holds(root: &Path, revision: &str) -> Result<bool> {
+    let known = engine_lore::history(root, None, MAX_HISTORY_REVISIONS, &|| Ok(()))?;
+    Ok(known.revisions.iter().any(|known| known.id == revision))
 }
 
 fn require_empty(root: &Path) -> Result<()> {

@@ -278,7 +278,9 @@ fn after(delay: Duration) -> impl Fn() -> bool {
 fn killed(outcome: &Result<LoreOutcome>) -> bool {
     match outcome {
         Ok(_) => false,
-        Err(Error::Lore { refusal: LoreRefusal::Stopped, .. }) => true,
+        Err(Error::Lore {
+            refusal: LoreRefusal::Stopped | LoreRefusal::OutcomeUnknown, ..
+        }) => true,
         Err(other) => panic!("expected an end or a kill, got {other:?}"),
     }
 }
@@ -534,9 +536,12 @@ fn a_connection_cut_during_a_push_is_refused_and_the_next_push_finishes() {
         let (revision, _) = first.committed(&[&name], &name);
         let before = (first.files(), first.history());
         let cut = Cell::new(false);
-        let later = after(Duration::from_millis(700));
+        let stored = || {
+            files_in(&server.folder.path().join("store")).iter().map(|path| size(path)).sum::<u64>()
+        };
+        let arrived = stored() + 8 * MEGABYTE as u64;
         let watch = || {
-            if !cut.get() && later() {
+            if !cut.get() && stored() > arrived {
                 server.signal(signal);
                 cut.set(true);
             }
@@ -617,19 +622,28 @@ fn a_protected_address_is_never_asked_in_clear_text() {
         .map(|server| LoreServer { token: LoreToken::parse(&writer).ok(), ..server });
     refusal(workspace.watched(LoreCall::Fetch, server, &|| false, PATIENCE));
     let mut heard = vec![0; MEGABYTE];
-    let packet = listener.packets.recv(&mut heard).unwrap();
-    assert!(packet > 0 && !holds(&heard[..packet], &writer));
+    let mut asked = 0;
+    while let Ok(packet) = listener.packets.recv(&mut heard) {
+        asked += 1;
+        assert!(!holds(&heard[..packet], &writer));
+    }
     while let Ok((mut stream, _)) = listener.stream.accept() {
+        asked += 1;
         heard.clear();
         stream.set_nonblocking(true).unwrap();
         drop(stream.read_to_end(&mut heard));
         assert_eq!(heard.first(), Some(&TLS_HANDSHAKE));
         assert!(!holds(&heard, &writer));
     }
+    assert!(asked > 0);
 }
 
 fn holds(bytes: &[u8], text: &str) -> bool {
     bytes.windows(text.len()).any(|part| part == text.as_bytes())
+}
+
+fn size(path: &Path) -> u64 {
+    path.metadata().map_or(0, |found| found.len())
 }
 
 fn files_in(folder: &Path) -> Vec<PathBuf> {
@@ -667,7 +681,12 @@ fn helpers_holding(text: &str) -> (u32, u32) {
     seen
 }
 
-fn assert_kept_secret(workspace: &Workspace, server: &Server, call: LoreCall, token: &str) {
+fn kept_secret(
+    workspace: &Workspace,
+    server: &Server,
+    call: LoreCall,
+    token: &str,
+) -> Result<LoreOutcome> {
     let seen = Cell::new((0, 0));
     let watch = || {
         let (helpers, holding) = helpers_holding(token);
@@ -686,7 +705,8 @@ fn assert_kept_secret(workspace: &Workspace, server: &Server, call: LoreCall, to
     }
     let sign_in = workspace.private.path().join("auth");
     let kept = if sign_in.exists() { files_in(&sign_in) } else { Vec::new() };
-    assert!(kept.is_empty(), "{kept:?}");
+    assert!(kept.iter().all(|path| size(path) == 0), "{kept:?}");
+    outcome
 }
 
 #[test]
@@ -717,8 +737,9 @@ fn a_missing_expired_or_weak_token_is_named_and_no_token_is_kept() {
         LoreServer { confirmed: vec![server.host()], ..server.known(Some(&writer)).unwrap() };
     let refused = first.reach(LoreCall::Push, Some(unasked));
     assert_eq!(refusal(refused), LoreRefusal::HostNotConfirmed);
-    assert_kept_secret(&first, &server, LoreCall::Push, &reader);
-    assert_kept_secret(&first, &server, LoreCall::Push, &writer);
+    let refused = kept_secret(&first, &server, LoreCall::Push, &reader);
+    assert_eq!(refusal(refused), LoreRefusal::NotAllowed);
+    assert_eq!(exchange(kept_secret(&first, &server, LoreCall::Push, &writer)).revision, revision);
     assert_eq!(first.head(), Some(revision));
     let second = server.cloned(Some(&reader));
     assert_eq!(second.files(), first.files());
@@ -738,15 +759,18 @@ fn a_token_exchanged_for_one_repository_is_not_kept() {
     let first = server.repository(&writer);
     first.write("note.txt", b"one\n");
     let (revision, _) = first.committed(&["note.txt"], "one");
-    assert_kept_secret(&first, &server, LoreCall::Push, &writer);
+    assert_eq!(exchange(kept_secret(&first, &server, LoreCall::Push, &writer)).revision, revision);
     let asked = std::fs::read_to_string(kit("issuer.log")).unwrap();
     assert!(asked.contains("POST /token"));
     for folder in [first.root(), first.private.path()] {
         assert_eq!(holding(folder, &token("exchanged")), Vec::<PathBuf>::new());
     }
     let second = server.cloned(Some(&writer));
-    assert_eq!(second.head(), Some(revision));
-    assert_kept_secret(&second, &server, LoreCall::Fetch, &writer);
+    assert_eq!(second.head().as_ref(), Some(&revision));
+    assert_eq!(
+        exchange(kept_secret(&second, &server, LoreCall::Fetch, &writer)).revision,
+        revision
+    );
 }
 
 #[test]

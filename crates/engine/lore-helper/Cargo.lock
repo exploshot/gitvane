@@ -617,6 +617,7 @@ dependencies = [
  "engine-lore-wire",
  "lore",
  "lore-base",
+ "lore-credential",
  "lore-revision",
  "lore-transport",
  "shared-errors",

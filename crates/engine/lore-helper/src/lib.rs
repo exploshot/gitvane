@@ -4,14 +4,32 @@ mod format;
 mod paths;
 mod scan;
 
-use engine_lore_wire::{LoreCall, LoreOutcome, LoreRequest, LoreServer, refused};
-use shared_errors::{LoreRefusal, Result};
+use engine_lore_wire::{LoreCall, LoreOutcome, LoreRequest, LoreServer, LoreToken, refused};
+use lore_credential::{is_token_expired, user_info_from_token};
+use shared_errors::{Error, LoreRefusal, Result};
 
 pub use calls::{Session, finish};
 pub use paths::{require_known_links, require_no_git, require_no_git_inside};
 
 pub fn answer(session: &Session, request: LoreRequest) -> Result<LoreOutcome> {
-    let LoreRequest { root, call, server, .. } = request.accept()?;
+    let request = request.accept()?;
+    let token = request.server.as_ref().and_then(|server| server.token.as_ref());
+    let expired = token.is_some_and(has_expired);
+    answered(session, request).map_err(|error| match error {
+        Error::Lore { refusal: LoreRefusal::NotAllowed, detail } if expired => {
+            refused(LoreRefusal::NotSignedIn, detail)
+        }
+        error => error,
+    })
+}
+
+fn has_expired(token: &LoreToken) -> bool {
+    user_info_from_token(token.expose().to_owned())
+        .is_some_and(|user| is_token_expired(user.issued_at, user.expires, None, None))
+}
+
+fn answered(session: &Session, request: LoreRequest) -> Result<LoreOutcome> {
+    let LoreRequest { root, call, server, .. } = request;
     if !matches!(call, LoreCall::Create { .. } | LoreCall::Clone { .. }) {
         format::require_known(&root)?;
     }

@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lore::interface::{LoreEventCallback, LoreGlobalArgs};
-use lore_base::error::LoreErrorCode;
 use lore_base::runtime::LORE_CONTEXT;
 use lore_revision::event::LoreErrorDetail;
 use lore_revision::interface::ExecutionContext;
@@ -15,7 +14,6 @@ use lore_revision::runtime::execution_context;
 
 use crate::calls::BUSY;
 
-const REFUSED_TOKEN: i32 = LoreErrorCode::NotAuthenticated as i32;
 const MARKED_CHANGES: StatusOptions = StatusOptions {
     staged: true,
     scan: false,
@@ -35,12 +33,8 @@ pub(crate) async fn scanned(
     looked(root, globals, callback, StatusOptions { scan, ..MARKED_CHANGES }).await
 }
 
-pub(crate) async fn located(mut globals: LoreGlobalArgs, callback: LoreEventCallback) -> i32 {
+pub(crate) async fn located(globals: LoreGlobalArgs, callback: LoreEventCallback) -> i32 {
     let root = PathBuf::from(globals.repository_path());
-    if let Err(error) = globals.validate() {
-        eprintln!("{error}");
-        return REFUSED_TOKEN;
-    }
     let options = StatusOptions { staged: false, revision_only: true, ..MARKED_CHANGES };
     looked(&root, globals, callback, options).await
 }

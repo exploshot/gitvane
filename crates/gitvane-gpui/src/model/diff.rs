@@ -137,11 +137,11 @@ pub enum FileLocation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHeader {
-    pub revert_file: Option<(usize, Option<&'static str>)>,
+    pub revert_file: Option<(usize, Option<::texts::Text>)>,
     pub title: SharedString,
-    pub status: &'static str,
-    pub encoding: Option<&'static str>,
-    pub comment_hint: Option<&'static str>,
+    pub status: StatusCode,
+    pub encoding: Option<::texts::Text>,
+    pub comment_hint: Option<::texts::Text>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1115,15 +1115,14 @@ pub fn flatten(
             }
         };
         rows.push(DiffRow::File(FileHeader {
-            revert_file: reverts_whole(entry)
-                .then(|| (file, revert_blocked(entry).map(|text| text.as_str()))),
+            revert_file: reverts_whole(entry).then(|| (file, revert_blocked(entry))),
             title: SharedString::from(file_title(entry)),
-            status: StatusCode::from(entry.status).label(),
-            encoding: entry.encoding.map(encoding_label).map(|text| text.as_str()),
+            status: StatusCode::from(entry.status),
+            encoding: entry.encoding.map(encoding_label),
             comment_hint: (anchoring == Anchoring::Commenting
                 && lfs_status(entry).is_some()
                 && !entry.binary)
-                .then_some(copy::LFS_FILE_COMMENTS_ONLY.as_str()),
+                .then_some(copy::LFS_FILE_COMMENTS_ONLY),
         }));
         if let Some(table) = tables.rows(file, entry) {
             rows.extend(table);

@@ -38,6 +38,7 @@ async fn split_runtime_round_trips_operations_and_undoes_all_commits_in_one_step
             history_hits: None,
             review_store: None,
             code_index: None,
+            lore_servers: None,
         },
         path.clone(),
         decoded,

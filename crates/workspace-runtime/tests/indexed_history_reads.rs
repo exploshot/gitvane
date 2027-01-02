@@ -131,6 +131,7 @@ impl Fixture {
             review_store: None,
             code_index: None,
             history_hits: None,
+            lore_servers: None,
         };
         Self { _root: root, path, scope, scheduler, services, events }
     }

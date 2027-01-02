@@ -8,7 +8,8 @@ use crate::theme;
 pub fn timeline_row(time: Option<String>, marker: impl IntoElement, content: Div) -> Div {
     let column = time.map(|time| {
         let time = mono_text(time, theme::palette().text_muted);
-        div().flex_none().w(px(theme::AGENT_PAGE_TIME_COLUMN_PX)).child(time)
+        let column = div().flex_none().w(px(theme::AGENT_PAGE_TIME_COLUMN_PX)).whitespace_nowrap();
+        column.child(time)
     });
     h_flex()
         .items_start()

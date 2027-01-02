@@ -250,8 +250,12 @@ pub fn signing_effective(effective: &SourcedSigningValue) -> String {
         Some(value) => value.as_str(),
         None => COMMON_NOT_SET.as_str(),
     };
-    let source = match &effective.level {
-        Some(level) => super::home_relative(level),
+    let source = match effective.level.as_deref() {
+        Some("local") => super::COMMON_THIS_REPOSITORY.as_str().to_owned(),
+        Some("global") => super::IDENTITY_SCOPE_EVERYWHERE.as_str().to_owned(),
+        Some("system") => super::SIGNING_LEVEL_SYSTEM.as_str().to_owned(),
+        Some("application") => super::COMMON_APPLICATION.as_str().to_owned(),
+        Some(file) => super::home_relative(file),
         None => COMMON_DEFAULT_STANDARD.as_str().to_owned(),
     };
     format!("{value} ({source})")

@@ -57,6 +57,7 @@ settings-danger-confirm = Überschreibungen zurücksetzen
 job-saving-setting = Einstellung wird gespeichert
 job-loading-signing = Einstellungen zur Commit-Signierung werden gelesen
 signing-effective-group = Aktives Repository
+signing-level-system = System
 effect-disabled = Ausgeschaltet
 appearance-preview-text = Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich. Änderungen erscheinen hier, bevor sie gespeichert werden.
 appearance-preview-action = Hauptaktion

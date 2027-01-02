@@ -57,6 +57,7 @@ settings-danger-confirm = Reset overrides
 job-saving-setting = Saving setting
 job-loading-signing = Reading commit signing settings
 signing-effective-group = Active repository
+signing-level-system = System
 effect-disabled = Disabled
 appearance-preview-text = The quick brown fox jumps over the lazy dog. Changes show here before they are saved.
 appearance-preview-action = Primary action

@@ -74,6 +74,6 @@ pub fn commit_identity_modal(
             button(ButtonKind::Primary, IDENTITY_SAVE_ID, copy::COMMON_SAVE, save),
         )
         .held()
-        .width(theme::CONFIRM_MODAL_WIDTH_PX)
+        .width(theme::FORM_DIALOG_WIDTH_PX)
         .show()
 }

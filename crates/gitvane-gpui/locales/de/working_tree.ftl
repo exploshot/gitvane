@@ -49,7 +49,7 @@ composer-skip-hooks = Git-Hooks überspringen
 composer-committing = Commit läuft…
 composer-empty-message = Gib eine Zusammenfassung für den Commit ein
 composer-nothing-staged = Stage zuerst Änderungen für den Commit
-composer-identity-missing = Git hat noch keinen Namen und keine E-Mail-Adresse für deine Commits. Trage sie hier für diesen Commit ein oder speichere sie in den Einstellungen.
+composer-identity-missing = Git fehlt noch dein Name oder deine E-Mail-Adresse für Commits. Trage beides hier für diesen Commit ein oder speichere es in den Einstellungen.
 composer-author-incomplete = Gib Name und E-Mail-Adresse des Autors ein
 composer-author-reset = Autor aus Git verwenden
 identity-load-failed = Name und E-Mail für Commits konnten nicht gelesen werden
@@ -72,7 +72,7 @@ composer-unfold = Commit-Bereich ausklappen
 composer-amend-toggle = Amend
 composer-describe-toggle = Beschreiben
 composer-describe = Aktuellen Commit (@) beschreiben
-composer-identity-absent = Name und E-Mail fehlen
+composer-identity-absent = Name oder E-Mail fehlt
 composer-identity-enter = Eintragen
 composer-commit-push-files = { $count ->
     [one] { $count } Datei committen und pushen

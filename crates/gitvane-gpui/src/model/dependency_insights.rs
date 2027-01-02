@@ -3762,7 +3762,7 @@ impl DependencyInsightsModel {
     fn compared_line(&self, line: Line) -> Option<DependencyLineView> {
         let state = &self.inventory;
         let result = state.result()?;
-        let profile = |identity: &DependencyIdentity| head_profile(&state.load, identity);
+        let profile = |delta: &DependencyDelta| head_profile(&state.load, delta);
         let header = |group, count, collapsed| state.group_view(group, count, collapsed);
         let marked = (state.compare_selected, state.menu);
         let mut built = delta_line(result, &profile, line, marked, header)?;

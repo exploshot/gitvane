@@ -5,9 +5,7 @@ use std::ops::Range;
 use gitvane_core::dependency_policy::{
     RiskGroup, UpdateKind, change_update_kind, compare_versions,
 };
-use shared_types::{
-    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff, PolicyKind,
-};
+use shared_types::{AdvisoryIdentifier, DependencyDelta, DependencyInventoryDiff, PolicyKind};
 
 use super::dependency_facets::{
     DELTA_FACET_GROUPS, FacetGroupView, FacetSelection, FacetSubject, FacetValue, NeedGroup,

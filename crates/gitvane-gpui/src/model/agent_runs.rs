@@ -705,10 +705,16 @@ fn keep_loaded(fresh: &mut AgentRunDetail, held: AgentRunDetail) {
 pub type ControlRequest = (AgentRunId, u64, RunControl);
 pub type HistoryRequest = (AgentRunId, Option<u64>, Option<String>);
 
+const FIRST_REVISION: u64 = 1;
+
 pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, String) {
     let text = match outcome {
-        AuthorPublishOutcome::Published { .. } => {
-            return (MessageSeverity::Info, copy::AGENT_RUNS_PUBLISHED.to_owned());
+        AuthorPublishOutcome::Published { record } => {
+            let text = match record.revision {
+                FIRST_REVISION => copy::AGENT_RUNS_PUBLISHED,
+                _ => copy::AGENT_RUNS_REVISED,
+            };
+            return (MessageSeverity::Info, text.to_owned());
         }
         AuthorPublishOutcome::ProjectionPending { .. } => copy::AGENT_RUNS_PUBLISH_PENDING,
         AuthorPublishOutcome::Unavailable {

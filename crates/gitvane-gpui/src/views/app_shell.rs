@@ -971,6 +971,13 @@ impl AppShell {
             this.open_run_ticket(event, cx)
         })
         .detach();
+        cx.subscribe(&agents, |this, _, event: &LocalPullRequestRequested, cx| {
+            let (opened, id) = (event.path.clone(), event.id.clone());
+            this.open_checked_repository(event.path.clone(), cx, move |shell, cx| {
+                shell.open_local_pull_request(&opened, id, cx)
+            });
+        })
+        .detach();
         cx.subscribe(&agents, |this, _, event: &AgentChangesRequested, cx| {
             this.open_run_changes(event, cx)
         })

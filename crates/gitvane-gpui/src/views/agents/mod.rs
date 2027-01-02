@@ -1,9 +1,10 @@
 use crate::element_ids;
 use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, dismiss_group,
-    escape_control, guest_image_refused, live_detail, live_note, push_note, push_severity,
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, deliver_from_task,
+    dismiss_group, escape_control, guest_image_refused, live_detail, live_note, push_note,
+    push_severity,
 };
-use crate::views::bind;
+use crate::views::{LocalPullRequestRequested, bind};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -122,6 +123,20 @@ pub struct AgentAttachedTerminalOpened {
 }
 
 impl EventEmitter<AgentAttachedTerminalOpened> for AgentsView {}
+
+fn open_pull_request_action(
+    repository: PathBuf,
+    id: String,
+    cx: &mut Context<AgentsView>,
+) -> ToastAction {
+    let view = cx.entity();
+    ToastAction::new(copy::COMMON_OPEN_PULL_REQUEST, move |_, cx| {
+        let (path, id) = (repository.clone(), id.clone());
+        view.update(cx, |_, cx| cx.emit(LocalPullRequestRequested { path, id }));
+    })
+}
+
+impl EventEmitter<LocalPullRequestRequested> for AgentsView {}
 
 enum LoadedOutput {
     Read(RunOutputRead),
@@ -858,7 +873,7 @@ impl AgentsView {
         let Some(folder) = self.runs.folder_of(run_id) else {
             return;
         };
-        let work = self.runs_backend.publish(folder, run_id, replace);
+        let work = self.runs_backend.publish(folder.clone(), run_id, replace);
         self.runs_job(
             RunsJob::new(
                 Some(copy::JOB_PUBLISHING_AGENT_RUN),
@@ -875,7 +890,13 @@ impl AgentsView {
                     cx.notify();
                 } else {
                     let (severity, summary) = publish_notice(&outcome);
-                    push_severity(&view.messages, severity, summary, None, None, cx);
+                    let open = match outcome {
+                        AuthorPublishOutcome::Published { record } => Some(
+                            open_pull_request_action(folder, record.id.as_str().to_owned(), cx),
+                        ),
+                        _ => None,
+                    };
+                    push_severity(&view.messages, severity, summary, None, open, cx);
                 }
                 if view.selected_run_id() == Some(run_id) {
                     view.load_detail(run_id, false, cx);

@@ -63,7 +63,6 @@ pub fn code_search_panel(
                 gpui_base::v_flex().id(CODE_SEARCH_HITS_ID).children(hits).children(lines),
             )
             .flex_1()
-            .min_h_0()
-            .flex_none(),
+            .min_h_0(),
         )
 }

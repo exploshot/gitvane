@@ -439,8 +439,8 @@ pub fn dependency_tree_cells(
     let license = tree.license.clone().map(|license| meta_text(SharedString::from(license)));
     let mark = mark.filter(|_| !tree.reference || tree.troubled);
     let name = tree_name(tree).py(px(theme::SPACE_4_PX));
-    let license = license.filter(|_| !compact).map(|license| {
-        fixed_column(theme::DEPENDENCY_COLUMN_MANIFEST_PX).self_center().child(license)
+    let license = (!compact).then(|| {
+        fixed_column(theme::DEPENDENCY_COLUMN_MANIFEST_PX).self_center().children(license)
     });
     let status_width = if compact {
         theme::DEPENDENCY_TREE_STATUS_COMPACT_PX

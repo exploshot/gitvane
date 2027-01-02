@@ -326,7 +326,7 @@ fn position(row: usize, lanes: &[Option<String>]) -> String {
     format!("{row}{ROW_SEPARATOR}{}", lanes.join(&LANE_SEPARATOR.to_string()))
 }
 
-fn position_of(cursor: &GraphCursor) -> Result<(usize, Vec<Option<String>>), Error> {
+pub(crate) fn position_of(cursor: &GraphCursor) -> Result<(usize, Vec<Option<String>>), Error> {
     let rejected = || Error::GraphCursorRejected {
         snapshot_id: cursor.snapshot_id.clone(),
         detail: MALFORMED_CURSOR.to_owned(),

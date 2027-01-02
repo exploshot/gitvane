@@ -123,7 +123,7 @@ fn server(url: &str, token: Option<&str>) -> LoreServer {
 fn follow(counts: &str, deadline: Duration, limit: Duration) -> (Result<LoreOutcome>, Vec<u64>) {
     let _turn = ONE_PROGRAM_AT_A_TIME.lock().unwrap();
     let folder = TempDir::new().unwrap();
-    let working = r#"printf '{"Working":{"done":%s,"total":3}}\n' $done"#;
+    let working = r#"printf '{"Working":{"done":%s,"total":3,"steps":7}}\n' $done"#;
     let done = r#"echo '{"Done":"Created"}'"#;
     let script =
         format!("read request\nfor done in {counts}; do sleep 0.3; {working}; done\n{done}");

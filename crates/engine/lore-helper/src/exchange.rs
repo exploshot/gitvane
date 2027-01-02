@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use engine_lore::MAX_HISTORY_REVISIONS;
 use engine_lore_wire::{
@@ -20,6 +21,7 @@ use lore_revision::repository::status::LoreRepositoryStatusRevisionEventData;
 use lore_transport::auth::oidc::discovery::discover;
 use lore_transport::{Connection, EnvironmentConfig, ProtocolError};
 use shared_errors::{Error, LoreRefusal, Result};
+use tempfile::NamedTempFile;
 
 use crate::calls::{OFF, ON, Seen, Session, failed, only_looking};
 use crate::format::require_known;
@@ -32,6 +34,8 @@ const REMEMBERED_REVISIONS: u32 = MAX_HISTORY_REVISIONS as u32;
 const SIDE_LINE_REVISIONS: u32 = 64;
 const CLONE_FOLDER: &str = "clone";
 const PATH_SEPARATOR: char = '/';
+const ROOT_LINE: &str = "/\n";
+const ARRIVAL_INTERVAL: Duration = Duration::from_secs(1);
 const OTHER_BRANCH: &str = "the revision of the server belongs to another branch";
 const UNREADABLE_ON_SERVER: &str = "the newest revision of the server is unreadable";
 const NAMELESS_TOKEN: &str = "the sign-in token names nobody";
@@ -152,7 +156,7 @@ impl Session {
         let fetched = self.write(root, async || {
             let at = self.position(root, server).await?;
             if let Some((revision, _)) = &at.remote {
-                self.prefetch(root, server, revision).await?;
+                self.prefetch(root, server, revision, None).await?;
                 self.remember(root, server, revision).await?;
             }
             let arriving = at.arriving();
@@ -175,7 +179,7 @@ impl Session {
                 .await?;
             require_nothing_staged(&changed)?;
             let (revision, _) = &arriving;
-            self.prefetch(root, server, revision).await?;
+            self.prefetch(root, server, revision, None).await?;
             self.remember(root, server, revision).await?;
             self.settled(root).await?;
             let links = |revision| engine_lore::links(root, revision, &|| Ok(()));
@@ -277,22 +281,83 @@ impl Session {
         Ok(LoreOutcome::Exchanged(at.exchanged(None)))
     }
 
-    pub(crate) fn load_revision(
+    pub(crate) fn load_history(
+        &self,
+        root: &Path,
+        server: &LoreServer,
+        revisions: &[String],
+    ) -> Result<LoreOutcome> {
+        self.write(root, async || {
+            for revision in revisions {
+                let absent = engine_lore::absent_revisions(root, [revision.clone()], &|| Ok(()))?;
+                if !absent.is_empty() {
+                    self.remember(root, server, revision).await?;
+                }
+            }
+            Ok(LoreOutcome::Loaded)
+        })
+    }
+
+    pub(crate) fn load_changes(
         &self,
         root: &Path,
         server: &LoreServer,
         revision: &str,
+        paths: Option<&[String]>,
     ) -> Result<LoreOutcome> {
         self.write(root, async || {
-            self.prefetch(root, server, revision).await?;
-            self.settled(root).await?;
+            self.load_files(root, server, revision, &[]).await?;
             let shown = engine_lore::revision(root, revision, &|| Ok(()))?;
-            if let Some(before) = shown.parents.first() {
-                self.prefetch(root, server, before).await?;
+            let before = shown.parents.first();
+            if let Some(before) = before {
+                self.load_files(root, server, before, &[]).await?;
             }
-            self.settled(root).await
-        })?;
-        Ok(LoreOutcome::Loaded)
+            let files = engine_lore::absent_files(root, revision, paths, &|| Ok(()))?;
+            if files.is_empty() {
+                return Ok(LoreOutcome::Loaded);
+            }
+            let new: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
+            self.load_files(root, server, revision, &new).await?;
+            if let Some(before) = before {
+                let old = files.iter().map(|file| match &file.moved_from {
+                    Some(from) => from.as_str(),
+                    None => file.path.as_str(),
+                });
+                self.load_files(root, server, before, &old.collect::<Vec<_>>()).await?;
+            }
+            Ok(LoreOutcome::Loaded)
+        })
+    }
+
+    pub(crate) fn load_file(
+        &self,
+        root: &Path,
+        server: &LoreServer,
+        revision: &str,
+        path: &str,
+    ) -> Result<LoreOutcome> {
+        self.write(root, async || {
+            self.load_files(root, server, revision, &[]).await?;
+            match engine_lore::file_at(root, revision, path, &|| Ok(())) {
+                Err(Error::Lore { refusal: LoreRefusal::NotOnThisComputer, .. }) => {
+                    self.load_files(root, server, revision, &[path]).await?;
+                }
+                found => drop(found?),
+            }
+            Ok(LoreOutcome::Loaded)
+        })
+    }
+
+    async fn load_files(
+        &self,
+        root: &Path,
+        server: &LoreServer,
+        revision: &str,
+        files: &[&str],
+    ) -> Result<()> {
+        let list = listed(files)?;
+        self.prefetch(root, server, revision, Some(list.path())).await?;
+        self.settled(root).await
     }
 
     async fn position(&self, root: &Path, server: &LoreServer) -> Result<Position> {
@@ -305,16 +370,23 @@ impl Session {
         found(seen)?.checked(root, server)
     }
 
-    async fn prefetch(&self, root: &Path, server: &LoreServer, revision: &str) -> Result<()> {
+    async fn prefetch(
+        &self,
+        root: &Path,
+        server: &LoreServer,
+        revision: &str,
+        only: Option<&Path>,
+    ) -> Result<()> {
         let args = lore::repository::LoreRepositoryPrefetchArgs {
             repository_url: LoreString::default(),
             revision: revision.into(),
-            prefetch: LoreString::default(),
-            all: ON,
+            prefetch: only.map_or_default(LoreString::from),
+            all: u8::from(only.is_none()),
             shared_store_path: LoreString::default(),
         };
         let fetched = self.called(root, String::new(), |globals, callback| {
-            lore::repository::prefetch(connected(globals, server), args, callback)
+            let globals = LoreGlobalArgs { cache: ON, ..connected(globals, server) };
+            lore::repository::prefetch(globals, args, callback)
         });
         fetched.await.map(drop)
     }
@@ -444,6 +516,17 @@ fn found(seen: Vec<Seen>) -> Result<Position> {
         .ok_or_else(|| refused(LoreRefusal::Failed, "the repository names no position"))
 }
 
+fn listed(files: &[&str]) -> Result<NamedTempFile> {
+    let mut lines = String::from(ROOT_LINE);
+    for file in files.iter().filter(|file| !file.contains(char::is_control)) {
+        lines.push_str(file);
+        lines.push('\n');
+    }
+    let mut list = NamedTempFile::new().map_err(unwritten)?;
+    list.write_all(lines.as_bytes()).and_then(|()| list.flush()).map_err(unwritten)?;
+    Ok(list)
+}
+
 fn missing_lines(root: &Path, revision: &str) -> Result<Vec<String>> {
     let from = [revision.to_owned()];
     let known = match engine_lore::history(root, Some(&from), MAX_HISTORY_REVISIONS, &|| Ok(())) {
@@ -520,16 +603,41 @@ fn unwritten(error: std::io::Error) -> Error {
 }
 
 pub(crate) fn tell(event: &LoreEvent) {
-    let (done, total) = match event {
-        LoreEvent::RevisionSyncProgress(sync) => (sync.bytes_update, sync.bytes_update_total),
-        LoreEvent::BranchPushFragmentProgress(push) => (push.bytes_transferred, push.bytes_total),
-        LoreEvent::RepositoryCloneProgress(clone) => {
-            (clone.count.bytes_transferred, clone.count.bytes_total)
+    let (done, total, steps) = match event {
+        LoreEvent::RevisionSyncProgress(sync) => {
+            let files = sync.file_update + sync.file_delete;
+            (sync.bytes_update, sync.bytes_update_total, files as u64)
         }
-        LoreEvent::RepositoryPrefetchProgress(fetch) => (fetch.count.bytes_fetched, 0),
+        LoreEvent::BranchPushFragmentProgress(push) => {
+            (push.bytes_transferred, push.bytes_total, push.complete)
+        }
+        LoreEvent::RepositoryCloneProgress(clone) => {
+            let count = &clone.count;
+            (count.bytes_transferred, count.bytes_total, count.file_count + count.file_complete)
+        }
+        LoreEvent::RepositoryPrefetchProgress(fetch) => {
+            (fetch.count.bytes_fetched, 0, fetch.count.files)
+        }
+        LoreEvent::RevisionHistoryEntry(entry) => (0, 0, entry.revision_number),
         _ => return,
     };
-    if let Ok(line) = LoreReply::Working(LoreProgress { done, total }).line() {
+    say(LoreProgress { done, total, steps });
+}
+
+pub fn tell_what_arrives() {
+    let mut told = 0;
+    loop {
+        std::thread::sleep(ARRIVAL_INTERVAL);
+        let arrived = lore_storage::remote_fetch_bytes();
+        if arrived != told {
+            told = arrived;
+            say(LoreProgress { done: 0, total: 0, steps: arrived });
+        }
+    }
+}
+
+fn say(progress: LoreProgress) {
+    if let Ok(line) = LoreReply::Working(progress).line() {
         let mut output = std::io::stdout().lock();
         drop(output.write_all(&line).and_then(|()| output.flush()));
     }

@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command};
 
-use engine_lore::{LoreRevision, revision};
+use engine_lore::{LoreFileContents, LoreRevision, absent_revisions, revision};
 use engine_lore_wire::LoreExchange;
 
 use super::*;
@@ -307,29 +307,84 @@ fn a_push_arrives_whole_in_a_clone() {
 
 #[test]
 #[ignore = "needs the Lore server image"]
-fn an_older_revision_of_a_clone_is_loaded_when_it_is_opened() {
+fn an_older_revision_of_a_clone_loads_only_what_is_opened() {
     let mut server = Server::plain();
     let first = server.repository("");
-    first.pushed(&server, "note.txt", &noise(1, MEGABYTE));
-    let older = first.pushed(&server, "note.txt", &noise(2, MEGABYTE));
-    first.pushed(&server, "note.txt", b"three\n");
+    let names = ["note.bin", "other.bin", "still.bin"];
+    for (index, name) in names.iter().enumerate() {
+        first.write(name, &noise(1 + index as u64, MEGABYTE));
+    }
+    first.committed(&names, "one");
+    first.write("note.bin", &noise(11, MEGABYTE));
+    first.write("other.bin", &noise(12, MEGABYTE));
+    first.committed(&names[..2], "two");
+    let older = first.head().unwrap();
+    for name in names {
+        first.write(name, b"new\n");
+    }
+    first.committed(&names, "three");
+    first.exchanged(LoreCall::Push, &server);
     let second = server.cloned(None);
     let before = (second.files(), second.changes(), second.head());
-    let opened = || file_contents(second.root(), &older, "note.txt", &|| Ok(()));
-    assert_eq!(refusal(opened()), LoreRefusal::NotOnThisComputer);
+    let opened = |name: &str| file_contents(second.root(), &older, name, &|| Ok(()));
+    let whole = |name: &str| file_at(second.root(), &older, name, &|| Ok(()));
+    let changes = |paths| LoreCall::LoadChanges { revision: older.clone(), paths };
+    let load = |server: &Server, call| second.reach(call, server.known(None));
+    let absent = LoreRefusal::NotOnThisComputer;
+    assert_eq!(refusal(opened("note.bin")), absent);
 
-    let load = LoreCall::LoadRevision { revision: older.clone() };
     server.stop("KILL");
-    let refused = second.reach(load.clone(), server.known(None));
-    assert_eq!(refusal(refused), LoreRefusal::ServerUnreachable);
-    assert_eq!(refusal(opened()), LoreRefusal::NotOnThisComputer);
+    assert_eq!(refusal(load(&server, changes(None))), LoreRefusal::ServerUnreachable);
+    assert_eq!(refusal(opened("note.bin")), absent);
     server.start_again();
+
+    assert_eq!(load(&server, changes(Some(Vec::new()))).unwrap(), LoreOutcome::Loaded);
+    assert_eq!(changed_files(second.root(), &older, &|| Ok(())).unwrap().files.len(), 2);
+    assert_eq!(refusal(opened("note.bin")), absent);
+
+    load(&server, changes(Some(vec!["note.bin".to_owned()]))).unwrap();
+    assert_eq!(opened("note.bin").unwrap(), file_contents_of(&first, &older, "note.bin"));
+    assert_eq!(refusal(opened("other.bin")), absent);
+
+    load(&server, changes(None)).unwrap();
+    assert_eq!(opened("other.bin").unwrap(), file_contents_of(&first, &older, "other.bin"));
+    assert_eq!(refusal(whole("still.bin")), absent);
+
+    let file = LoreCall::LoadFile { revision: older.clone(), path: "still.bin".to_owned() };
+    load(&server, file).unwrap();
+    assert_eq!(whole("still.bin").unwrap(), noise(3, MEGABYTE));
+    assert_eq!((second.files(), second.changes(), second.head()), before);
+}
+
+fn file_contents_of(workspace: &Workspace, revision: &str, path: &str) -> LoreFileContents {
+    file_contents(workspace.root(), revision, path, &|| Ok(())).unwrap()
+}
+
+#[test]
+#[ignore = "needs the Lore server image"]
+fn history_past_the_first_revisions_is_loaded_when_it_is_asked_for() {
+    let server = Server::plain();
+    let first = server.repository("");
+    first.library(COMMIT_OFTEN);
+    first.exchanged(LoreCall::Push, &server);
+    let second = server.cloned(None);
+    let read = |from: &Workspace, awaited| {
+        history(from.root(), awaited, MAX_HISTORY_REVISIONS, &|| Ok(())).unwrap()
+    };
+    let newest = read(&second, None);
+    assert_eq!(newest, read(&first, None));
+    assert_eq!(newest.revisions.len(), MAX_HISTORY_REVISIONS);
+    let revisions = newest.awaited;
+    let absent = absent_revisions(second.root(), revisions.clone(), &|| Ok(())).unwrap();
+    assert_eq!((absent.len(), &absent), (1, &revisions));
+
+    let load = LoreCall::LoadHistory { revisions: revisions.clone() };
     assert_eq!(second.reach(load, server.known(None)).unwrap(), LoreOutcome::Loaded);
 
-    let contents = opened().unwrap();
-    assert_eq!(contents.before, Some(noise(1, MEGABYTE)));
-    assert_eq!(contents.after, Some(noise(2, MEGABYTE)));
-    assert_eq!((second.files(), second.changes(), second.head()), before);
+    let older = read(&second, Some(&revisions));
+    assert_eq!(older, read(&first, Some(&revisions)));
+    assert_eq!(older.revisions.len(), OLDER_REVISIONS);
+    assert!(older.revisions.iter().all(|revision| revision.damage.is_none()));
 }
 
 #[test]
@@ -556,6 +611,12 @@ fn a_silent_or_stopped_server_is_refused_in_time_and_changes_nothing() {
     for call in &EXCHANGES {
         assert_refused_in_time(&first, call, &server);
     }
+    let clone = empty();
+    let started = Instant::now();
+    let refused = refusal(clone.clone_from(&server, None, &|| false, PATIENCE));
+    assert!(matches!(refused, LoreRefusal::ServerUnreachable | LoreRefusal::Stopped));
+    assert!(started.elapsed() < ANSWER_LIMIT);
+    assert!(clone.bytes().is_empty());
     server.signal("CONT");
     server.stop("TERM");
     for call in &EXCHANGES {

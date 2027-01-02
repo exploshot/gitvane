@@ -9,6 +9,7 @@ use lore_credential::{is_token_expired, user_info_from_token};
 use shared_errors::{Error, LoreRefusal, Result};
 
 pub use calls::{Session, finish};
+pub use exchange::tell_what_arrives;
 pub use paths::{require_known_links, require_no_git, require_no_git_inside};
 
 pub fn answer(session: &Session, request: LoreRequest) -> Result<LoreOutcome> {
@@ -43,14 +44,25 @@ fn answered(session: &Session, request: LoreRequest) -> Result<LoreOutcome> {
         LoreCall::Clone { repository, waiting } => {
             session.clone_into(&root, &repository, &waiting, &known(server)?)
         }
-        LoreCall::Fetch | LoreCall::Pull | LoreCall::Push | LoreCall::LoadRevision { .. } => {
+        LoreCall::Fetch
+        | LoreCall::Pull
+        | LoreCall::Push
+        | LoreCall::LoadHistory { .. }
+        | LoreCall::LoadChanges { .. }
+        | LoreCall::LoadFile { .. } => {
             let server = known(server)?;
             let connection = session.require_server(&root, &server)?;
             let outcome = match call {
                 LoreCall::Push => session.push(&root, &server),
                 LoreCall::Pull => session.pull(&root, &server),
-                LoreCall::LoadRevision { revision } => {
-                    session.load_revision(&root, &server, &revision)
+                LoreCall::LoadHistory { revisions } => {
+                    session.load_history(&root, &server, &revisions)
+                }
+                LoreCall::LoadChanges { revision, paths } => {
+                    session.load_changes(&root, &server, &revision, paths.as_deref())
+                }
+                LoreCall::LoadFile { revision, path } => {
+                    session.load_file(&root, &server, &revision, &path)
                 }
                 _ => session.fetch(&root, &server),
             };

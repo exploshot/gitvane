@@ -36,13 +36,16 @@ pub enum LoreCall {
     Pull,
     Push,
     Clone { repository: String, waiting: PathBuf },
-    LoadRevision { revision: String },
+    LoadHistory { revisions: Vec<String> },
+    LoadChanges { revision: String, paths: Option<Vec<String>> },
+    LoadFile { revision: String, path: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoreProgress {
     pub done: u64,
     pub total: u64,
+    pub steps: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

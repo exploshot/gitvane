@@ -5,9 +5,9 @@ use std::time::Duration;
 use engine_lore::Checkpoint;
 use engine_lore_wire::{LoreCall, LoreOutcome, LoreRequest, LoreServer, refused};
 use shared_errors::{Error, LoreRefusal};
-use shared_types::{DiffFileStats, DiffTarget};
+use shared_types::{DiffFileStats, DiffTarget, GraphPage};
 
-use crate::lore::{LoreRepository, REVISION_ID_LENGTH};
+use crate::lore::{LoreRepository, REVISION_ID_LENGTH, position_of};
 use crate::lore_write::{LoreWorkplace, UNEXPECTED_ANSWER, ask};
 use crate::reads::{ReadOperation, ReadResult};
 
@@ -34,8 +34,8 @@ impl LoreRepository {
         }
         let turn = turn(checkpoint)?;
         let found = read();
-        let Some(revision) = self.missing(operation, &found, checkpoint)? else { return found };
-        match self.load(revision, data_dir, servers, checkpoint) {
+        let Some(call) = self.missing(operation, &found, checkpoint)? else { return found };
+        match self.load(call, data_dir, servers, checkpoint) {
             Err(error) if is_absent(&error) && found.is_ok() => return found,
             loaded => loaded?,
         }
@@ -48,7 +48,15 @@ impl LoreRepository {
         operation: &ReadOperation,
         found: &Result<ReadResult, Error>,
         checkpoint: Checkpoint<'_>,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<Option<LoreCall>, Error> {
+        if let ReadOperation::GraphPage { request } = operation {
+            return match found {
+                Ok(ReadResult::GraphPage(page)) if request.cursor.is_some() => {
+                    self.missing_history(page, checkpoint)
+                }
+                _ => Ok(None),
+            };
+        }
         let is_missing = match found {
             Ok(ReadResult::Diff(files) | ReadResult::DiffPath(files)) => files
                 .iter()
@@ -63,15 +71,42 @@ impl LoreRepository {
         let Some(named) = shown_revision(operation).filter(|_| is_missing) else {
             return Ok(None);
         };
-        Ok(Some(match named.len() == REVISION_ID_LENGTH {
+        let revision = match named.len() == REVISION_ID_LENGTH {
             true => named.to_ascii_lowercase(),
             false => self.commit(named, checkpoint)?.sha,
-        }))
+        };
+        let paths = match operation {
+            ReadOperation::FileAtRevision { path, .. } => {
+                return Ok(Some(LoreCall::LoadFile { revision, path: path.clone() }));
+            }
+            ReadOperation::DiffFiles { .. } => Some(Vec::new()),
+            ReadOperation::DiffFile { path, .. } | ReadOperation::DiffPath { path, .. } => {
+                Some(vec![path.clone()])
+            }
+            ReadOperation::DiffStats { paths, .. } => {
+                Some(paths.clone()).filter(|paths| !paths.is_empty())
+            }
+            _ => None,
+        };
+        Ok(Some(LoreCall::LoadChanges { revision, paths }))
+    }
+
+    fn missing_history(
+        &self,
+        page: &GraphPage,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<Option<LoreCall>, Error> {
+        let next = page.next_cursor.as_ref().map(position_of).transpose()?;
+        let awaited = next.into_iter().flat_map(|(_, lanes)| lanes).flatten();
+        let ends = page.nodes.iter().filter(|node| node.parents.is_empty());
+        let named = ends.map(|node| node.sha.clone()).chain(awaited);
+        let revisions = engine_lore::absent_revisions(self.root(), named, checkpoint)?;
+        Ok((!revisions.is_empty()).then_some(LoreCall::LoadHistory { revisions }))
     }
 
     fn load(
         &self,
-        revision: String,
+        call: LoreCall,
         data_dir: &Path,
         servers: &LoreServers,
         checkpoint: Checkpoint<'_>,
@@ -80,7 +115,6 @@ impl LoreRepository {
         let url = server.url.clone();
         let stop = || checkpoint().is_err();
         let workplace = LoreWorkplace { data_dir, stop: &stop, told: &|_| {} };
-        let call = LoreCall::LoadRevision { revision };
         let request = LoreRequest::reaching(self.root().to_path_buf(), call, server);
         let answer = ask(&request, &workplace);
         checkpoint()?;

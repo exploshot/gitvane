@@ -117,9 +117,16 @@ enum Source {
 impl Source {
     fn content(&self, repository: &Repository<'_>) -> Result<Vec<u8>, Error> {
         match self {
-            Self::Stored(node) => repository.store.content(&node.content, MAX_FILE_BYTES),
+            Self::Stored(node) => node.bytes(&repository.store),
             Self::Disk(path) => read::file(path, MAX_FILE_BYTES)?
                 .ok_or_else(|| absent(format!("{} is missing", path.display()))),
+        }
+    }
+
+    fn shown_bytes(&self) -> u64 {
+        match self {
+            Self::Stored(node) if node.size <= MAX_FILE_BYTES => node.size,
+            _ => 0,
         }
     }
 }
@@ -327,6 +334,40 @@ pub fn file_changes<'a>(
     Ok(LoreFileChanges { files, more })
 }
 
+pub fn absent_files(
+    root: &Path,
+    revision: &str,
+    paths: Option<&[String]>,
+    checkpoint: Checkpoint<'_>,
+) -> Result<Vec<LoreChangedFile>, Error> {
+    let repository = Repository::open(root, checkpoint)?;
+    let mut shown = 0_u64;
+    let mut files = Vec::new();
+    for change in changes_of(root, &repository, revision.into())?.into_values() {
+        let Change { file, before, after } = change;
+        if paths.is_some_and(|paths| !paths.contains(&file.path)) {
+            continue;
+        }
+        if shown >= MAX_REVISION_BYTES || files.len() == MAX_CHANGED_FILES {
+            break;
+        }
+        let mut is_absent = false;
+        for side in [before, after].into_iter().flatten() {
+            shown = shown.saturating_add(side.shown_bytes());
+            is_absent |= is_not_here(&side.content(&repository));
+        }
+        checkpoint()?;
+        if is_absent {
+            files.push(file);
+        }
+    }
+    Ok(files)
+}
+
+fn is_not_here<Content>(read: &Result<Content, Error>) -> bool {
+    matches!(read, Err(Error::Lore { refusal: LoreRefusal::NotOnThisComputer, .. }))
+}
+
 pub fn file_at(
     root: &Path,
     revision: &str,
@@ -338,7 +379,7 @@ pub fn file_at(
         .files(&repository.store)?
         .remove(path)
         .ok_or_else(|| unreadable(format!("the revision has no file '{path}'")))?;
-    repository.store.content(&node.content, MAX_FILE_BYTES)
+    node.bytes(&repository.store)
 }
 
 pub fn links(

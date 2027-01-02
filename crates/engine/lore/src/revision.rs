@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use shared_errors::Error;
 
+use crate::MAX_FILE_BYTES;
 use crate::read::{Budget, array, too_large, u16_at, u32_at, u64_at, unreadable};
 use crate::store::{Hash, Id, Store};
 
@@ -52,6 +53,7 @@ pub(crate) struct State {
 pub(crate) struct FileNode {
     pub(crate) content: Hash,
     pub(crate) id: Id,
+    pub(crate) size: u64,
     pub(crate) mode: u16,
     pub(crate) marks: u16,
 }
@@ -201,6 +203,13 @@ impl FileNode {
         self.has(CONFLICT) && !self.has(RESOLVED)
     }
 
+    pub(crate) fn bytes(&self, store: &Store<'_>) -> Result<Vec<u8>, Error> {
+        if self.size > MAX_FILE_BYTES {
+            return Err(too_large(format!("the file has {} bytes", self.size)));
+        }
+        store.content(&self.content, MAX_FILE_BYTES)
+    }
+
     fn is_deleted(&self) -> bool {
         self.has(STAGED | DELETED)
     }
@@ -321,6 +330,7 @@ impl<'a> Tree<'a> {
             file: FileNode {
                 content: array(&record, 48)?,
                 id: array(&record, 80)?,
+                size: u64_at(&record, 40)?,
                 mode: u16_at(&record, 2)?,
                 marks: 0,
             },

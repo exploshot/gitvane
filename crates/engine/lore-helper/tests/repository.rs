@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use engine_lore::{
-    LoreComparison, LoreFileAction, LoreLink, LoreStagedFile, changed_files, compare_staged,
-    file_at, file_changes, file_contents, history,
+    LoreComparison, LoreFileAction, LoreLink, LoreStagedFile, MAX_HISTORY_REVISIONS, changed_files,
+    compare_staged, file_at, file_changes, file_contents, history,
 };
 use engine_lore_helper::{require_known_links, require_no_git, require_no_git_inside};
 use engine_lore_wire::{
@@ -22,6 +22,7 @@ use tempfile::TempDir;
 
 const HELPER: &str = env!("CARGO_BIN_EXE_gitvane-lore");
 const DEADLINE: Duration = Duration::from_secs(60);
+const CALL_LIMIT: Duration = Duration::from_secs(300);
 const SCHEME: &str = "lore://";
 const GRACE: Duration = Duration::from_secs(15);
 const AUTHOR: &str = "Ada <ada@example.com>";
@@ -42,6 +43,8 @@ const LIBRARY_SERVER: &str = "GITVANE_LORE_TEST_SERVER";
 const LIBRARY_TOKEN: &str = "GITVANE_LORE_TEST_TOKEN";
 const CREATE_ON_SERVER: &str = "create on server";
 const ADD_LINK: &str = "add link";
+const COMMIT_OFTEN: &str = "commit often";
+const OLDER_REVISIONS: usize = 20;
 
 struct Workspace {
     folder: TempDir,
@@ -79,7 +82,7 @@ impl Workspace {
             program: Path::new(HELPER),
             private: self.private.path(),
             deadline,
-            limit: DEADLINE,
+            limit: CALL_LIMIT,
             grace,
         };
         let root = self.root().canonicalize().unwrap();
@@ -744,6 +747,25 @@ fn a_library_call_runs_here() {
             };
             runtime.block_on(lore::link::add(globals, args, None))
         }
+        COMMIT_OFTEN => runtime.block_on(async {
+            let globals = LoreGlobalArgs { sync_data: 0, ..globals };
+            let note = root.join("note.txt");
+            for number in 0..MAX_HISTORY_REVISIONS + OLDER_REVISIONS {
+                std::fs::write(&note, format!("{number}\n")).unwrap();
+                let args = lore::file::LoreFileStageArgs {
+                    paths: LoreArray::from_vec(vec![note.as_path().into()]),
+                    case_change: 0,
+                    scan: 1,
+                };
+                assert_eq!(lore::file::stage(globals.clone(), args, None).await, 0);
+                let args = lore::revision::LoreRevisionCommitArgs {
+                    message: number.to_string().into(),
+                    ..Default::default()
+                };
+                assert_eq!(lore::revision::commit(globals.clone(), args, None).await, 0);
+            }
+            0
+        }),
         other => panic!("unknown call {other}"),
     };
     assert_eq!(status, 0);

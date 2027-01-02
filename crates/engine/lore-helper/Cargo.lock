@@ -619,6 +619,7 @@ dependencies = [
  "lore-base",
  "lore-credential",
  "lore-revision",
+ "lore-storage",
  "lore-transport",
  "shared-errors",
  "tempfile",

@@ -22,7 +22,7 @@ use crate::mutations::{MutationOperation, MutationResult};
 
 const PRIVATE_DIRECTORY: &str = "lore-helper";
 const CHANGE_DEADLINE: Duration = Duration::from_secs(30 * 60);
-const READ_DEADLINE: Duration = Duration::from_secs(60);
+const PROGRESS_DEADLINE: Duration = Duration::from_secs(60);
 const CALL_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const WHOLE_TREE: &str = ".";
@@ -191,8 +191,12 @@ pub(crate) fn ask(
         detail: error.to_string(),
     })?;
     let deadline = match request.call {
-        LoreCall::Status | LoreCall::LoadRevision { .. } => READ_DEADLINE,
-        _ => CHANGE_DEADLINE,
+        LoreCall::Create { .. }
+        | LoreCall::Stage { .. }
+        | LoreCall::Unstage { .. }
+        | LoreCall::Discard { .. }
+        | LoreCall::Commit { .. } => CHANGE_DEADLINE,
+        _ => PROGRESS_DEADLINE,
     };
     let helper = LoreHelper {
         program: &program,

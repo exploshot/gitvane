@@ -1,7 +1,7 @@
 use std::io::{BufReader, Write};
 use std::process::ExitCode;
 
-use engine_lore_helper::{Session, answer, finish};
+use engine_lore_helper::{Session, answer, finish, tell_what_arrives};
 use engine_lore_wire::{LoreReply, LoreRequest, refused, require_environment};
 use shared_errors::{LoreRefusal, Result};
 
@@ -25,6 +25,7 @@ fn run() -> Result<()> {
         drop(std::io::copy(&mut input, &mut std::io::sink()));
         lore::cancel::cancel(token);
     });
+    std::thread::spawn(tell_what_arrives);
     let answer = request.and_then(|request| answer(&session, request));
     let reply = LoreReply::of(answer).line()?;
     finish();

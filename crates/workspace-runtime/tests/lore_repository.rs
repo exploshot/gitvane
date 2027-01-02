@@ -176,3 +176,26 @@ fn content_that_is_not_here_is_asked_from_the_server_of_the_repository() {
     assert_eq!(read(Some(&unconfirmed)), LoreRefusal::HostNotConfirmed);
     assert_eq!(read(Some(&confirmed)), LoreRefusal::HelperNotInstalled);
 }
+
+#[test]
+fn only_scrolling_asks_the_server_for_older_history() {
+    let mut fixture = Fixture::new();
+    let revision = fixture.revision(2, [9; 32], &[]);
+    fixture.commit(&revision);
+    let lore = LoreRepository::at(&fixture.root().canonicalize().unwrap()).unwrap();
+    let private = tempfile::tempdir().unwrap();
+    let asked: LoreServers = Arc::new(|_: &LoreRepository| {
+        Err(Error::Lore { refusal: LoreRefusal::HostNotConfirmed, detail: "host".to_owned() })
+    });
+    let page = |cursor| {
+        let request = GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 1 };
+        let operation = ReadOperation::GraphPage { request };
+        lore.read_or_load(&operation, private.path(), Some(&asked), &|| Ok(()))
+    };
+
+    let Ok(ReadResult::GraphPage(first)) = page(None) else { panic!("not a history page") };
+    let refused = page(first.next_cursor.clone());
+
+    assert!(first.next_cursor.is_some());
+    assert!(matches!(refused, Err(Error::Lore { refusal: LoreRefusal::HostNotConfirmed, .. })));
+}

@@ -75,16 +75,17 @@ impl LoreHelper<'_> {
             drop(sent.send(outcome.map(|()| input)));
         });
         let started = Instant::now();
-        let (mut heard, mut done) = (started, 0);
+        let (mut heard, mut counted) = (started, (0, 0));
         let mut asked_to_stop: Option<Instant> = None;
         let mut input = None;
         loop {
             match replies.recv_timeout(POLL_INTERVAL) {
                 Ok(Ok(LoreReply::Working(progress))) => {
-                    if progress.done > done {
+                    let counts = (progress.done, progress.steps);
+                    if counts != counted {
                         heard = Instant::now();
                     }
-                    done = progress.done;
+                    counted = counts;
                     told(progress);
                 }
                 Ok(reply) => return reply,

@@ -52,8 +52,9 @@ fn known<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
     value.map_or_else(|| symbols::AGENT_USAGE_UNKNOWN.to_owned(), text)
 }
 
-fn success_text(completed: u64, finished: u64) -> String {
-    known(percent(completed, finished), copy::percent_label)
+fn success_text(stats: &AgentTypeRunStats) -> String {
+    let judged = stats.completed_count + stats.failed_count;
+    known(percent(stats.completed_count, judged), copy::percent_label)
 }
 
 fn duration_text(total_ms: u64, measured: u64) -> String {
@@ -61,15 +62,11 @@ fn duration_text(total_ms: u64, measured: u64) -> String {
     known(average, |millis| elapsed_label(millis / MILLIS_PER_SECOND))
 }
 
-fn finished(stats: &AgentTypeRunStats) -> u64 {
-    stats.completed_count + stats.failed_count + stats.cancelled_count
-}
-
 fn kind_row(stats: &AgentTypeRunStats) -> StatsRow {
     [
         run_kind_label(stats.kind).to_owned(),
         stats.run_count.to_string(),
-        success_text(stats.completed_count, finished(stats)),
+        success_text(stats),
         duration_text(stats.total_duration_ms, stats.measured_duration_count),
         known(sum_reported([stats.input_tokens, stats.output_tokens].into_iter()), group_thousands),
         known(cost_label(stats.cost_micros_usd, [stats]), |cost| cost),

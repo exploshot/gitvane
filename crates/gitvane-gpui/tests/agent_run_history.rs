@@ -1,7 +1,8 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{AgentRunsModel, RunAnswer};
+use gitvane_gpui::model::{AgentRunsModel, RunAnswer, usage_view};
 use shared_types::agent_history::{AgentArtifact, AgentRunDetail};
-use shared_types::agent_runtime::RunAttempt;
+use shared_types::agent_runtime::{RunAttempt, RunKind};
+use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStats};
 use shared_types::{AgentRunId, RunState, RunStepKind};
 
 use crate::support;
@@ -95,4 +96,35 @@ fn a_later_turn_does_not_replace_the_first_result() {
     assert_eq!(model.answer(), Some(&RunAnswer::Text("Committed five files.".to_owned())));
     assert_eq!(model.later_answer(), Some(&RunAnswer::Text("The inbox is empty.".to_owned())));
     assert_eq!(model.request_first_result(), None);
+}
+
+#[test]
+fn a_cancelled_run_is_neither_a_success_nor_a_failure() {
+    let mut model = AgentRunsModel::default();
+    model.apply_stats(vec![RepositoryAgentRunStats {
+        repository_id: "repository".to_owned(),
+        by_agent_type: vec![AgentTypeRunStats {
+            kind: RunKind::Author,
+            run_count: 5,
+            completed_count: 1,
+            failed_count: 1,
+            cancelled_count: 3,
+            active_count: 0,
+            total_duration_ms: 0,
+            measured_duration_count: 0,
+            input_tokens: None,
+            output_tokens: None,
+            cached_input_tokens: None,
+            cache_creation_input_tokens: None,
+            measured_usage_count: 0,
+            cost_micros_usd: None,
+            measured_cost_count: 0,
+            subscription_run_count: 0,
+        }],
+        by_agent: Vec::new(),
+    }]);
+
+    let usage = usage_view(&model).expect("usage");
+
+    assert_eq!(usage.kinds[0][2], copy::percent_label(50));
 }

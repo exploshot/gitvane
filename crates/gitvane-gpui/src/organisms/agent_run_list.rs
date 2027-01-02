@@ -174,7 +174,7 @@ fn usage_footer(model: &AgentRunsModel, on_action: &ActionHandler<AgentRunAction
             .border_color(rgb(theme::palette().border))
             .child(heading)
             .children(bars)
-            .child(meta_text(usage.summary).truncate()),
+            .child(meta_text(usage.summary)),
     )
 }
 

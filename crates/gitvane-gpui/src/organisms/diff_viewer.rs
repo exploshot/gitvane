@@ -768,6 +768,8 @@ fn breadcrumb(paths: FilePaths, compact: bool) -> Div {
                 .child(
                     div()
                         .flex_none()
+                        .max_w_full()
+                        .truncate()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.text))
                         .child(name),

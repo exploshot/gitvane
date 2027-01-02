@@ -339,6 +339,12 @@ const LORE_HELPER_NOTICES_TOOL = 'tools/ci/lore_helper_notices.py'
 const LORE_HELPER_STEP = 'lore-helper-release'
 // more rustc threads do not fit lore-revision into an 11.4 GB engine: 9.3 GB at 2
 const LORE_HELPER_RELEASE_JOBS = 2
+const LORE_SERVER_IMAGE = 'ghcr.io/epicgames/lore/loreserver:0.16.0@sha256:7a2fb1ba6e68f4e1a3dff8583aabf9e345d8d535b75e3517f9043af620b9fbe2'
+const LORE_SERVER_FILES = ['usr/local/bin/loreserver', 'usr/lib/x86_64-linux-gnu/**']
+const LORE_SERVER_KIT = '/lore-server-kit'
+const LORE_SERVER_KIT_TOOL = '/src/tools/ci/lore_server_kit.py'
+const LORE_SERVER_SMALL_DISK_BYTES = 24 * 1024 * 1024
+const LORE_SERVER_PROOF_SECONDS = 900
 const LORE_HELPER_VOLUME = `${CARGO_CACHE_PREFIX}-lore-helper`
 const LORE_HELPER_MACOS_TARGET = 'aarch64-apple-darwin'
 const LORE_HELPER_LINUX_PLATFORMS: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'linux/amd64', 'aarch64-unknown-linux-gnu': 'linux/arm64' }
@@ -1840,6 +1846,24 @@ cargo fmt --check -- --config-path /src/rustfmt.toml
 ${CARGO_DENY_BINARY} --locked --all-features check --config /src/deny.toml licenses bans; passed licences
 cargo clippy --locked --all-targets -- -D warnings; passed clippy
 cargo test --locked -- --nocapture; passed tests`])
+      .stdout()
+  }
+
+  @func()
+  async loreServerProof(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    const server = dag.container({ platform: ENGINE_PLATFORM_AMD64 }).from(LORE_SERVER_IMAGE).rootfs()
+    const rust = this.rustToolchainContainer(source, await this.probedCargoJobs(source), LORE_HELPER_VOLUME, ENGINE_PLATFORM_AMD64)
+    return this.withLoreHelper(this.withLaneRunId(rust, runId))
+      .withDirectory(`${LORE_SERVER_KIT}/image`, server, { include: LORE_SERVER_FILES })
+      .withMountedTemp(`${LORE_SERVER_KIT}/full`, { size: LORE_SERVER_SMALL_DISK_BYTES })
+      .withEnvVariable('GITVANE_LORE_SERVER_KIT', LORE_SERVER_KIT)
+      .withExec(['sh', '-ec', `${LORE_HELPER_STEPS}
+cargo test --locked --no-run; passed build
+python3 ${LORE_SERVER_KIT_TOOL} ${LORE_SERVER_KIT} > ${LORE_SERVER_KIT}/issuer.log 2>&1 &
+for _ in $(seq 60); do test -e ${LORE_SERVER_KIT}/ready && break; sleep 1; done
+test -e ${LORE_SERVER_KIT}/ready || { cat ${LORE_SERVER_KIT}/issuer.log >&2; exit 1; }
+timeout ${LORE_SERVER_PROOF_SECONDS} cargo test --locked --test repository -- --ignored --nocapture --test-threads=4 server:: 2>&1; passed server-proof
+cargo clippy --locked --test repository -- -D warnings; passed clippy`])
       .stdout()
   }
 

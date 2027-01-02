@@ -22,7 +22,26 @@ AARCH64_LINUX_AGENT_TEST_COUNT = 230
 AARCH64_LINUX_AGENT_NAME_DIGEST = '548ee3ae6ed4e225181c4eaba1bca039c1a982b175a48d91607ead33c278c271'
 
 
-IGNORED_IN_OTHER_LANES = ('native_coordinator_forwarder', 'release_build_ignores_invalid_dev_override')
+LORE_SERVER_TESTS = (
+    'a_push_arrives_whole_in_a_clone',
+    'a_fetch_changes_no_file_no_mark_and_no_revision',
+    'a_pull_keeps_local_changes_and_refuses_the_ones_in_its_way',
+    'two_new_histories_are_never_joined_on_their_own',
+    'a_push_killed_anywhere_is_finished_by_the_next_one',
+    'a_pull_killed_anywhere_keeps_local_work_and_is_finished_by_the_next_one',
+    'a_killed_clone_leaves_nothing_under_the_chosen_name',
+    'a_silent_or_stopped_server_is_refused_in_time_and_changes_nothing',
+    'a_connection_cut_during_a_push_is_refused_and_the_next_push_finishes',
+    'a_full_server_is_refused_and_changes_nothing',
+    'only_a_trusted_certificate_for_this_name_is_accepted',
+    'a_protected_address_is_never_asked_in_clear_text',
+    'a_missing_expired_or_weak_token_is_named_and_no_token_is_kept',
+    'a_token_exchanged_for_one_repository_is_not_kept',
+    'a_pull_never_writes_through_a_link_out_of_the_repository',
+    'a_pull_that_brings_a_linked_repository_writes_nothing',
+)
+IGNORED_IN_OTHER_LANES = (
+    *LORE_SERVER_TESTS, 'native_coordinator_forwarder', 'release_build_ignores_invalid_dev_override')
 IGNORED_FUNCTION = re.compile(r'#\[ignore\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async )?fn (\w+)')
 
 

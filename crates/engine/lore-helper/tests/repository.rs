@@ -1,3 +1,5 @@
+mod server;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::net::{TcpListener, UdpSocket};
@@ -36,6 +38,10 @@ const CREATE_SIDE: &str = "create side";
 const SWITCH_TO_MAIN: &str = "switch to main";
 const MERGE_SIDE: &str = "merge side";
 const MARK_MOVED: &str = "mark moved";
+const LIBRARY_SERVER: &str = "GITVANE_LORE_TEST_SERVER";
+const LIBRARY_TOKEN: &str = "GITVANE_LORE_TEST_TOKEN";
+const CREATE_ON_SERVER: &str = "create on server";
+const ADD_LINK: &str = "add link";
 
 struct Workspace {
     folder: TempDir,
@@ -59,12 +65,22 @@ impl Workspace {
     }
 
     fn reach(&self, call: LoreCall, server: Option<LoreServer>) -> Result<LoreOutcome> {
+        self.watched(call, server, &|| false, (DEADLINE, GRACE))
+    }
+
+    fn watched(
+        &self,
+        call: LoreCall,
+        server: Option<LoreServer>,
+        stop: &dyn Fn() -> bool,
+        (deadline, grace): (Duration, Duration),
+    ) -> Result<LoreOutcome> {
         let helper = LoreHelper {
             program: Path::new(HELPER),
             private: self.private.path(),
-            deadline: DEADLINE,
+            deadline,
             limit: DEADLINE,
-            grace: GRACE,
+            grace,
         };
         let root = self.root().canonicalize().unwrap();
         let started = Instant::now();
@@ -73,7 +89,7 @@ impl Workspace {
             Some(server) => LoreRequest::reaching(root, call, server),
             None => LoreRequest::new(root, call),
         };
-        let outcome = helper.run(&request, &|| false);
+        let outcome = helper.run(&request, stop);
         println!("{} ms {name}", started.elapsed().as_millis());
         outcome
     }
@@ -126,10 +142,16 @@ impl Workspace {
     }
 
     fn library(&self, call: &str) {
+        self.library_at(call, "", "");
+    }
+
+    fn library_at(&self, call: &str, url: &str, token: &str) {
         let ran = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", LIBRARY_TEST, "--nocapture"])
             .envs(environment(self.private.path()))
             .env(LIBRARY_CALL, call)
+            .env(LIBRARY_SERVER, url)
+            .env(LIBRARY_TOKEN, token)
             .env(LIBRARY_ROOT, self.root().canonicalize().unwrap())
             .status()
             .unwrap();
@@ -642,11 +664,13 @@ fn our_reader_shows_a_merge_with_both_parents() {
 fn a_library_call_runs_here() {
     let Ok(call) = std::env::var(LIBRARY_CALL) else { return };
     let root = PathBuf::from(std::env::var_os(LIBRARY_ROOT).unwrap());
+    let [url, token] = [LIBRARY_SERVER, LIBRARY_TOKEN].map(|name| std::env::var(name).unwrap());
     let globals = LoreGlobalArgs {
         repository_path: root.as_path().into(),
         working_directory: root.as_path().into(),
         identity: AUTHOR.to_owned().into(),
-        offline: 1,
+        identity_token: token.into(),
+        offline: url.is_empty().into(),
         no_gc: 1,
         sync_data: 1,
         ..Default::default()
@@ -690,6 +714,27 @@ fn a_library_call_runs_here() {
                 to_path: root.join("moved").into(),
             };
             runtime.block_on(lore::file::dirty_move(globals, args, None))
+        }
+        CREATE_ON_SERVER => {
+            let args = lore::repository::LoreRepositoryCreateArgs {
+                repository_url: url.into(),
+                description: LoreString::default(),
+                id: LoreString::default(),
+                vfs: lore::repository::LoreVfsType::None,
+                use_shared_store: lore::interface::LoreSharedStoreMode::Disabled,
+                shared_store_path: LoreString::default(),
+            };
+            runtime.block_on(lore::repository::create(globals, args, None))
+        }
+        ADD_LINK => {
+            let args = lore::link::LoreLinkAddArgs {
+                link: url.into(),
+                link_path: root.join("linked").into(),
+                source_path: "/".to_owned().into(),
+                pin: LoreString::default(),
+                disable_branching: 1,
+            };
+            runtime.block_on(lore::link::add(globals, args, None))
         }
         other => panic!("unknown call {other}"),
     };

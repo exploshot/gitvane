@@ -2214,3 +2214,19 @@ fn cached_releases_without_a_provider_setup_read_as_offline() {
 
     assert!(matches!(fetch, Ok(ReleaseFetch::Offline)), "{fetch:?}");
 }
+
+#[test]
+fn a_removed_package_is_not_counted_as_unchecked() {
+    let delta = |name: &str, to: Option<&str>| DependencyDelta {
+        identity: DependencyIdentity { name: name.to_owned(), ..root_identity() },
+        section: None,
+        from: Some("1.0.0".to_owned()),
+        to: to.map(str::to_owned),
+        introduced: Vec::new(),
+        fixed: Vec::new(),
+        license: None,
+    };
+    let model = compared(vec![delta("gone", None), delta("kept", Some("2.0.0"))]);
+    let view = model.inventory_view(|total| 0..total);
+    assert_eq!(view.summary.expect("summary").unchecked, 1);
+}

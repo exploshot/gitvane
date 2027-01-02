@@ -4,8 +4,8 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 use gpui_component::scroll::Scrollable;
 
 use super::dependency_package_facts::{
-    changelog_section, comparison_section, dependency_package_facts, lines, policy_section,
-    timeline_section,
+    advisory_section, changelog_section, comparison_section, dependency_package_facts, lines,
+    policy_section, timeline_section,
 };
 use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
@@ -122,6 +122,8 @@ pub fn dependency_delta_pane(
         return frame;
     };
     frame
+        .children(advisory_section(facts, on_action))
+        .children(lines(copy::DEPENDENCY_HELPS_TITLE.as_str(), &facts.help))
         .children(timeline_section(&facts.timeline))
         .children(changelog_section(copy::DEPENDENCY_DELTA_CHANGELOG_TITLE.as_str(), facts))
         .children(policy_section(facts, host, on_action))

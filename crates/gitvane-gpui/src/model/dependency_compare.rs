@@ -80,13 +80,14 @@ pub struct DeltaStatus {
     pub unreported: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct DeltaProfile {
     pub need: NeedGroup,
     pub risk: RiskGroup,
     pub status: StatusFacet,
     pub relation: RelationFacet,
     pub cell: DeltaStatus,
+    pub known: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -122,7 +123,6 @@ impl ClassifiedDelta {
 #[derive(Debug)]
 pub struct CompareResult {
     pub partial: bool,
-    pub incomparable: usize,
     pub licenses_unread: Option<String>,
     pub deny_toml_changed: bool,
     pub deltas: Vec<ClassifiedDelta>,
@@ -132,7 +132,6 @@ impl CompareResult {
     pub fn new(diff: DependencyInventoryDiff) -> Self {
         let mut result = Self {
             partial: diff.comparison.incomplete.is_some(),
-            incomparable: diff.comparison.incomparable.len(),
             licenses_unread: diff.licenses_unread,
             deny_toml_changed: diff.deny_toml_changed,
             deltas: diff
@@ -172,6 +171,9 @@ fn delta_state(
 }
 
 fn rank_of(profile: Option<DeltaProfile>, delta: &DependencyDelta) -> (NeedGroup, RiskGroup) {
+    if delta.to.is_none() {
+        return (NeedGroup::Removed, RiskGroup::Unassessed);
+    }
     let (need, risk, status) = profile
         .map_or((NeedGroup::NotChecked, RiskGroup::Unassessed, NOT_CHECKED_STATUS), |profile| {
             (profile.need, profile.risk, profile.cell.status)
@@ -210,6 +212,7 @@ pub struct DependencyDeltaRowView {
     pub licence: Option<String>,
     pub introduced: Vec<String>,
     pub fixed: Vec<String>,
+    pub known: Vec<String>,
     pub selected: bool,
     pub menu_open: bool,
     pub policy_actions: Vec<(PolicyKind, String)>,
@@ -223,7 +226,7 @@ pub struct DependencyCompareSummary {
     pub kinds: Vec<(DeltaKind, usize)>,
     pub introduced: usize,
     pub fixed: usize,
-    pub incomparable: usize,
+    pub unchecked: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,7 +248,7 @@ pub struct DependencyRefsView {
 }
 
 pub struct DeltaFilter<'a> {
-    pub profile: &'a dyn Fn(&DependencyIdentity) -> Option<DeltaProfile>,
+    pub profile: &'a dyn Fn(&DependencyDelta) -> Option<DeltaProfile>,
     pub selected: &'a [FacetValue],
     pub query: &'a str,
     pub manifests: &'a [String],
@@ -262,14 +265,21 @@ impl DeltaFilter<'_> {
 
     fn subject<'a>(&self, package: usize, entry: &'a ClassifiedDelta) -> FacetSubject<'a> {
         let identity = &entry.delta.identity;
-        let profile = (self.profile)(identity);
+        let profile = (self.profile)(&entry.delta);
+        let held = profile.as_ref();
+        let status = match rank_of(profile.clone(), &entry.delta).0 {
+            NeedGroup::Removed => None,
+            NeedGroup::Licence => Some(StatusFacet::Licence),
+            NeedGroup::NotChecked => Some(StatusFacet::Unassessed),
+            _ => held.map(|profile| profile.status),
+        };
         FacetSubject {
             package,
             ecosystem: identity.ecosystem,
             used_in: std::slice::from_ref(&identity.manifest_path),
-            status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
+            status,
             update: entry.update,
-            relation: profile.map(|profile| profile.relation),
+            relation: held.map(|profile| profile.relation),
             change: Some(entry.kind),
             in_query: self.query.is_empty() || identity.name.to_lowercase().contains(self.query),
         }
@@ -287,6 +297,12 @@ impl DeltaFilter<'_> {
             .filter(move |(key, entry)| selection.passes(&self.subject(*key, entry), None))
     }
 
+    fn unchecked(&self, result: &CompareResult) -> usize {
+        let unassessed = Some(StatusFacet::Unassessed);
+        let subjects = result.deltas.iter().enumerate();
+        subjects.filter(|&(key, entry)| self.subject(key, entry).status == unassessed).count()
+    }
+
     pub fn keys(&self, result: &CompareResult) -> Vec<usize> {
         self.visible(result).map(|(key, _)| key).collect()
     }
@@ -295,9 +311,8 @@ impl DeltaFilter<'_> {
         &'a self,
         result: &'a CompareResult,
     ) -> impl Iterator<Item = (usize, (NeedGroup, RiskGroup), &'a ClassifiedDelta)> + 'a {
-        self.visible(result).map(|(key, entry)| {
-            (key, rank_of((self.profile)(&entry.delta.identity), &entry.delta), entry)
-        })
+        self.visible(result)
+            .map(|(key, entry)| (key, rank_of((self.profile)(&entry.delta), &entry.delta), entry))
     }
 
     pub fn groups(&self, deltas: &[ClassifiedDelta]) -> Vec<FacetGroupView> {
@@ -406,7 +421,7 @@ pub fn delta_body(
             .collect(),
         introduced: result.deltas.iter().map(|entry| entry.delta.introduced.len()).sum(),
         fixed: result.deltas.iter().map(|entry| entry.delta.fixed.len()).sum(),
-        incomparable: result.incomparable,
+        unchecked: filter.unchecked(result),
     };
     if lines.is_empty() {
         return (DependencyInventoryBody::NoMatches, Some(summary));
@@ -426,7 +441,7 @@ pub fn delta_body(
 
 pub fn delta_line(
     result: &CompareResult,
-    profile: &dyn Fn(&DependencyIdentity) -> Option<DeltaProfile>,
+    profile: &dyn Fn(&DependencyDelta) -> Option<DeltaProfile>,
     line: Line,
     (selected, menu): (Option<usize>, Option<usize>),
     header: impl Fn(NeedGroup, usize, bool) -> DependencyGroupView,
@@ -438,6 +453,10 @@ pub fn delta_line(
         Line::Row(key) => key,
     };
     let entry = result.deltas.get(key)?;
+    let held = profile(&entry.delta);
+    let introduced = advisory_lines(&entry.delta.introduced);
+    let known = held.iter().flat_map(|profile| &profile.known);
+    let known = known.filter(|known| !introduced.contains(known)).cloned().collect();
     let row = DependencyDeltaRowView {
         key: PackageId::of_delta(&entry.delta),
         name: entry.delta.identity.name.clone(),
@@ -447,12 +466,13 @@ pub fn delta_line(
         kind: entry.kind,
         from: entry.delta.from.clone(),
         to: entry.delta.to.clone(),
-        status: profile(&entry.delta.identity).map(|profile| {
+        status: held.map(|profile| {
             let (_, status) = delta_state(profile.need, profile.cell.status, &entry.delta);
             DeltaStatus { status, ..profile.cell }
         }),
         licence: licence_change(&entry.delta),
-        introduced: advisory_lines(&entry.delta.introduced),
+        introduced,
+        known,
         fixed: advisory_lines(&entry.delta.fixed),
         selected: selected == Some(key),
         menu_open: menu == Some(key),

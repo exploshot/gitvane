@@ -263,17 +263,27 @@ pub(super) fn policy_section(
     })
 }
 
+pub(super) fn advisory_section(
+    facts: &PackageFactsView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Option<Div> {
+    let advisories = facts
+        .advisories
+        .iter()
+        .enumerate()
+        .map(|(index, card)| advisory_card(index, card, on_action));
+    listed_section(
+        &copy::dependency_advisories_heading(facts.advisories.len()),
+        advisories.collect(),
+    )
+}
+
 pub fn dependency_package_facts(
     facts: &PackageFactsView,
     origin: Option<AnyElement>,
     host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let advisories = facts
-        .advisories
-        .iter()
-        .enumerate()
-        .map(|(index, card)| advisory_card(index, card, on_action));
     let versions = (facts.versions.len() > 1).then(|| facts.versions.iter().map(version_row));
     let chain = chain_row(&facts.chain)
         .into_iter()
@@ -284,10 +294,7 @@ pub fn dependency_package_facts(
         None => (None, licence_section(facts)),
     };
     v_flex()
-        .children(listed_section(
-            &copy::dependency_advisories_heading(facts.advisories.len()),
-            advisories.collect(),
-        ))
+        .children(advisory_section(facts, on_action))
         .children(wrong)
         .children(dependency_help_section(&facts.help, &facts.explore.fix, on_action))
         .children(listed_section(

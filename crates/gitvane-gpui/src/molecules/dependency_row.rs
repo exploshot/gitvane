@@ -23,7 +23,7 @@ use crate::element_ids::{
     DEPENDENCY_SURFACE_ROW, dependencies_part_id, dependencies_row_id,
 };
 use crate::model::{
-    DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
+    DeltaKind, DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
     DependencyInventoryRowView, DependencySort, DependencyStatus, PackageId, StatusNote,
     TreeRowView, ecosystem_tag,
 };
@@ -606,13 +606,14 @@ pub fn dependency_group_row(
     )
 }
 
-pub fn advisory_chips(introduced: Vec<String>, fixed: Vec<String>) -> Div {
+pub fn advisory_chips(introduced: Vec<String>, known: Vec<String>, fixed: Vec<String>) -> Div {
     layout::inline(layout::COMPACT)
         .children(
             introduced
                 .into_iter()
                 .map(|label| badge(copy::dependency_introduced_chip(label), BadgeTone::Danger)),
         )
+        .children(known.into_iter().map(|label| badge(label, BadgeTone::Warning)))
         .children(
             fixed
                 .into_iter()
@@ -637,8 +638,10 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
             palette.text_secondary,
         )),
         DependencyColumn::Update => {
-            frame.child(div().child(badge(row.kind.label(), row.kind.tone())))
+            let kind = badge(row.kind.label(), row.kind.tone());
+            frame.child(layout::inline(layout::COMPACT).child(kind))
         }
+        DependencyColumn::Status if row.kind == DeltaKind::Removed => frame,
         DependencyColumn::Status => match row.status {
             Some(cell) if !cell.unreported => {
                 frame.child(status_mark(row.key, cell.status, &StatusNote::None))
@@ -649,7 +652,11 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
                     .child(other.map_or(copy::COMMON_NOT_CHECKED, |cell| cell.status.label)),
             ),
         },
-        _ => frame.child(advisory_chips(row.introduced.clone(), row.fixed.clone())),
+        _ => frame.child(advisory_chips(
+            row.introduced.clone(),
+            row.known.clone(),
+            row.fixed.clone(),
+        )),
     }
 }
 

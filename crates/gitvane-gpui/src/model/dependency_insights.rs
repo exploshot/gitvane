@@ -1456,11 +1456,11 @@ impl NodeFacts {
             package,
             ecosystem: node.identity.ecosystem,
             used_in,
-            status: match self.need() {
+            status: Some(match self.need() {
                 NeedGroup::Licence => StatusFacet::Licence,
                 NeedGroup::NotChecked => StatusFacet::Unassessed,
                 _ => self.facet,
-            },
+            }),
             update: self.update(),
             relation: Some(RelationFacet::of(&node.relation)),
             change: None,
@@ -1558,9 +1558,9 @@ fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, 
     }
 }
 
-fn head_profile(load: &InventoryLoad, identity: &DependencyIdentity) -> Option<DeltaProfile> {
+fn head_profile(load: &InventoryLoad, delta: &DependencyDelta) -> Option<DeltaProfile> {
     match load {
-        InventoryLoad::Ready(data) => data.profile(identity),
+        InventoryLoad::Ready(data) => data.profile(delta),
         _ => None,
     }
 }
@@ -1592,15 +1592,15 @@ impl InventoryData {
         self.loaded.direct.iter().chain(&self.transitive).cloned().collect()
     }
 
-    fn profile(&self, identity: &DependencyIdentity) -> Option<DeltaProfile> {
-        let key = *self.by_identity.get(identity)?;
-        let (node, facts) = (self.nodes.get(key)?, self.facts.get(key)?);
+    fn profile(&self, delta: &DependencyDelta) -> Option<DeltaProfile> {
+        let (node, facts) = self.node_at(self.head_index(delta)?)?;
         Some(DeltaProfile {
             need: facts.need(),
             risk: facts.risk,
             status: facts.facet,
             relation: RelationFacet::of(&node.relation),
             cell: DeltaStatus { status: facts.shown(), unreported: facts.status_unreported() },
+            known: facts.findings.iter().map(|card| card.id.clone()).collect(),
         })
     }
 
@@ -1612,23 +1612,24 @@ impl InventoryData {
         let invalid = || Error::DependencyInsights {
             reason: Rejection::InventoryStatusInvalid { package: identity.name.clone() },
         };
-        let mut key = *self.by_identity.get(identity).ok_or_else(missing)?;
-        if self.nodes.get(key).ok_or_else(invalid)?.resolved_version != version {
-            let same = |node: &DependencyNode| {
-                node.identity == *identity && node.resolved_version == version
-            };
-            key = self.nodes.iter().position(same).ok_or_else(missing)?;
-        }
+        let key = self.key_of(identity, version).ok_or_else(missing)?;
         let node = self.nodes.get(key).ok_or_else(invalid)?;
         let facts = self.facts.get(key).ok_or_else(invalid)?;
         facts.node_state(node, version).map_err(|_| invalid())
     }
 
+    fn key_of(&self, identity: &DependencyIdentity, version: &str) -> Option<usize> {
+        let first = *self.by_identity.get(identity)?;
+        if self.nodes.get(first)?.resolved_version == version {
+            return Some(first);
+        }
+        self.nodes
+            .iter()
+            .position(|node| node.identity == *identity && node.resolved_version == version)
+    }
+
     fn head_index(&self, delta: &DependencyDelta) -> Option<usize> {
-        self.nodes.iter().position(|node| {
-            node.identity == delta.identity
-                && delta.to.as_deref() == Some(node.resolved_version.as_str())
-        })
+        self.key_of(&delta.identity, delta.to.as_deref()?)
     }
 
     fn node_at(&self, key: usize) -> Option<(&DependencyNode, &NodeFacts)> {
@@ -2312,7 +2313,8 @@ fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) ->
         | NeedGroup::Licence
         | NeedGroup::Unmaintained
         | NeedGroup::Fine
-        | NeedGroup::Added => None,
+        | NeedGroup::Added
+        | NeedGroup::Removed => None,
         NeedGroup::Update => facts.latest().map(copy::dependency_why_newer),
         NeedGroup::NotChecked => {
             let reason = state
@@ -2384,6 +2386,7 @@ fn risk_label(group: NeedGroup, syncing: bool) -> ::texts::Text {
         NeedGroup::NotChecked => copy::COMMON_NOT_CHECKED,
         NeedGroup::Fine => copy::DEPENDENCY_GROUP_FINE,
         NeedGroup::Added => copy::COMMON_ADDED,
+        NeedGroup::Removed => copy::COMMON_REMOVED,
     }
 }
 
@@ -2394,7 +2397,7 @@ fn risk_tone(group: NeedGroup) -> BadgeTone {
         NeedGroup::Unmaintained => BadgeTone::Info,
         NeedGroup::Update => BadgeTone::Accent,
         NeedGroup::NotChecked => BadgeTone::Quiet,
-        NeedGroup::Fine | NeedGroup::Added => BadgeTone::Success,
+        NeedGroup::Fine | NeedGroup::Added | NeedGroup::Removed => BadgeTone::Success,
     }
 }
 
@@ -2504,8 +2507,7 @@ impl DependencyInsightsModel {
     pub fn delta_detail_view(&self) -> Option<DependencyDeltaDetailView> {
         let result = self.inventory.result()?;
         let entry = result.deltas.get(self.inventory.compare_selected?)?;
-        let relation =
-            head_profile(&self.inventory.load, &entry.delta.identity).map(|held| held.relation);
+        let relation = head_profile(&self.inventory.load, &entry.delta).map(|held| held.relation);
         let mut view = delta_detail(entry, relation);
         view.facts = self.package_facts();
         if view.facts.as_ref().is_some_and(|facts| !facts.changelog.is_empty()) {
@@ -2569,8 +2571,7 @@ impl DependencyInsightsModel {
         let memo = self.inventory.data().map(|data| &data.compared);
         memoized(memo, self.shape_key(), |key| {
             let manifests = result.manifests();
-            let profile =
-                |identity: &DependencyIdentity| head_profile(&self.inventory.load, identity);
+            let profile = |delta: &DependencyDelta| head_profile(&self.inventory.load, delta);
             let filter = DeltaFilter {
                 profile: &profile,
                 selected: &self.inventory.facets,
@@ -3503,7 +3504,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn advisory_link(&self, index: usize) -> Option<String> {
-        Some(self.selected_node()?.1.findings.get(index)?.link.as_ref()?.address.clone())
+        Some(self.policy_node()?.1.findings.get(index)?.link.as_ref()?.address.clone())
     }
 
     pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {
@@ -3808,7 +3809,7 @@ impl DependencyInsightsModel {
             }
             CompareLoad::Ready(result) => {
                 let manifests = result.manifests();
-                let profile = |identity: &DependencyIdentity| head_profile(&state.load, identity);
+                let profile = |delta: &DependencyDelta| head_profile(&state.load, delta);
                 let filter = DeltaFilter {
                     profile: &profile,
                     selected: &state.facets,

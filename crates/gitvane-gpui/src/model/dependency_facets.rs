@@ -55,6 +55,7 @@ pub enum NeedGroup {
     NotChecked,
     Fine,
     Added,
+    Removed,
 }
 
 impl NeedGroup {
@@ -305,7 +306,7 @@ impl FacetValue {
     fn matches(self, subject: &FacetSubject, manifests: &[String]) -> bool {
         match self {
             Self::Change(kind) => subject.change == Some(kind),
-            Self::Status(status) => subject.status == status,
+            Self::Status(status) => subject.status == Some(status),
             Self::Update(kind) => subject.update == Some(kind),
             Self::Ecosystem(ecosystem) => subject.ecosystem == ecosystem,
             Self::Manifest(index) => {
@@ -357,7 +358,7 @@ pub(super) struct FacetSubject<'a> {
     pub(super) package: usize,
     pub(super) ecosystem: Ecosystem,
     pub(super) used_in: &'a [String],
-    pub(super) status: StatusFacet,
+    pub(super) status: Option<StatusFacet>,
     pub(super) update: Option<UpdateKind>,
     pub(super) relation: Option<RelationFacet>,
     pub(super) change: Option<DeltaKind>,

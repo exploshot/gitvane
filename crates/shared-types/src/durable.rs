@@ -562,6 +562,10 @@ pub struct AgentSettingsStatus {
     pub claude_code_installed: Option<bool>,
     #[serde(default)]
     pub antigravity_installed: Option<bool>,
+    #[serde(default)]
+    pub codex_update_needed: bool,
+    #[serde(default)]
+    pub claude_code_update_needed: bool,
     pub effective_backend: Option<crate::agent_runtime::IsolationClass>,
     pub fallback_reason: Option<shared_errors::MicroVmRefusal>,
     pub mcp_endpoint_enabled: bool,

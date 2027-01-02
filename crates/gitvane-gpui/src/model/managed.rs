@@ -1322,15 +1322,20 @@ pub fn cli_gate(
     if !id.is_some_and(|id| AGENT_CLI_KEYS.contains(&id)) {
         return CliGate { enabled: true, status: None };
     }
-    let installed = match (option, status) {
-        (SettingChoice::Codex, Some(status)) => status.codex_installed,
-        (SettingChoice::ClaudeCode, Some(status)) => status.claude_code_installed,
+    let (installed, outdated) = match (option, status) {
+        (SettingChoice::Codex, Some(status)) => {
+            (status.codex_installed, status.codex_update_needed)
+        }
+        (SettingChoice::ClaudeCode, Some(status)) => {
+            (status.claude_code_installed, status.claude_code_update_needed)
+        }
         _ => return CliGate { enabled: false, status: None },
     };
     let guest =
         status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm));
     let label = match (installed, guest) {
         (Some(true), _) => None,
+        (Some(false), true) if outdated => Some(copy::GUEST_LAYER_UPDATE_NEEDED),
         (Some(false), true) => Some(copy::AGENT_CLI_GUEST_MISSING),
         (Some(false), false) => Some(copy::COMMON_MISSING_2),
         (None, _) => Some(copy::COMMON_NOT_CHECKED_NICHT_GEPRUEFT),

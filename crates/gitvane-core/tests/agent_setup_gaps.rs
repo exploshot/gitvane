@@ -12,6 +12,8 @@ fn status_without_guest() -> AgentSettingsStatus {
         codex_installed: None,
         claude_code_installed: None,
         antigravity_installed: None,
+        codex_update_needed: false,
+        claude_code_update_needed: false,
         effective_backend: None,
         fallback_reason: None,
         mcp_endpoint_enabled: false,

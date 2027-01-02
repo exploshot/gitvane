@@ -940,7 +940,10 @@ pub async fn agent_settings_status(
             .await?
         }
     };
+    let outdated = |name| layers.iter().any(|layer| layer.name == name && layer.corrupt);
     Ok(AgentSettingsStatus {
+        codex_update_needed: outdated(CODEX_LAYER_NAME),
+        claude_code_update_needed: outdated(CLAUDE_CODE_LAYER_NAME),
         codex_installed,
         claude_code_installed,
         antigravity_installed,

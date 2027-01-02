@@ -3108,7 +3108,7 @@ impl DependencyInsightsModel {
                 let advisory_npm_packages = dependency_config::advisory_npm_packages(&read.direct);
                 let packages = Packages::new(&read.inventory.nodes, &read.inventory.manifests);
                 let nodes = std::mem::take(&mut read.inventory.nodes);
-                let loaded = LoadedRows::from(read);
+                let loaded = LoadedRows::from(*read);
                 let mut data = InventoryData {
                     advisory_npm_packages,
                     by_identity: Arc::new(by_identity),

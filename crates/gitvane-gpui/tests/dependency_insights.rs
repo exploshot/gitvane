@@ -319,7 +319,7 @@ fn matched_insight(
 fn clear_inventory() -> MatchedInventory {
     let identity = root_identity();
     MatchedInventory {
-        outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+        outcome: DependencyInventoryOutcome::Ready(Box::new(DependencyInventoryRead {
             license_concerns: Vec::new(),
             inventory: DependencyInventory {
                 packages: Default::default(),
@@ -347,7 +347,7 @@ fn clear_inventory() -> MatchedInventory {
             )],
             incomplete: None,
             notices: Vec::new(),
-        }),
+        })),
         transitive: vec![matched_insight(
             child_identity(),
             "1.4.2",
@@ -646,7 +646,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     model.toggle_group_by_risk();
     let first = model.begin_inventory();
     let matched = |child_status| MatchedInventory {
-        outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+        outcome: DependencyInventoryOutcome::Ready(Box::new(DependencyInventoryRead {
             license_concerns: Vec::new(),
             inventory: DependencyInventory {
                 packages: Default::default(),
@@ -659,7 +659,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
             direct: vec![matched_insight(root.clone(), "2.0.0", DependencyInsightStatus::Clear)],
             incomplete: None,
             notices: Vec::new(),
-        }),
+        })),
         transitive: vec![matched_insight(child.clone(), "1.4.2", child_status)],
     };
     let _ = model.apply_inventory(first.generation, matched(DependencyInsightStatus::Clear));
@@ -879,7 +879,7 @@ fn a_manifest_filter_lists_what_the_manifest_uses_under_another_manifest() {
     let _ = model.apply_inventory(
         load.generation,
         MatchedInventory {
-            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            outcome: DependencyInventoryOutcome::Ready(Box::new(DependencyInventoryRead {
                 license_concerns: Vec::new(),
                 inventory: DependencyInventory {
                     packages: Default::default(),
@@ -892,7 +892,7 @@ fn a_manifest_filter_lists_what_the_manifest_uses_under_another_manifest() {
                 direct: Vec::new(),
                 incomplete: None,
                 notices: Vec::new(),
-            }),
+            })),
             transitive: Vec::new(),
         },
     );
@@ -934,7 +934,7 @@ fn fixes_shown(installed: &str, findings: Vec<AdvisoryFinding>) -> Vec<Option<St
     let _ = model.apply_inventory(
         load.generation,
         MatchedInventory {
-            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            outcome: DependencyInventoryOutcome::Ready(Box::new(DependencyInventoryRead {
                 license_concerns: Vec::new(),
                 inventory: DependencyInventory {
                     packages: Default::default(),
@@ -947,7 +947,7 @@ fn fixes_shown(installed: &str, findings: Vec<AdvisoryFinding>) -> Vec<Option<St
                 direct: vec![vulnerable],
                 incomplete: None,
                 notices: Vec::new(),
-            }),
+            })),
             transitive: Vec::new(),
         },
     );
@@ -1071,7 +1071,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
     let _ = model.apply_inventory(
         load.generation,
         MatchedInventory {
-            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            outcome: DependencyInventoryOutcome::Ready(Box::new(DependencyInventoryRead {
                 license_concerns: Vec::new(),
                 inventory: DependencyInventory {
                     packages: Default::default(),
@@ -1084,7 +1084,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
                 direct: vec![vulnerable],
                 incomplete: None,
                 notices: Vec::new(),
-            }),
+            })),
             transitive: Vec::new(),
         },
     );
@@ -1288,7 +1288,7 @@ fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
         })
         .collect();
     MatchedInventory {
-        outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+        outcome: DependencyInventoryOutcome::Ready(Box::new(DependencyInventoryRead {
             license_concerns: Vec::new(),
             inventory: DependencyInventory {
                 packages: Default::default(),
@@ -1301,7 +1301,7 @@ fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
             direct,
             incomplete: None,
             notices: Vec::new(),
-        }),
+        })),
         transitive: Vec::new(),
     }
 }
@@ -2085,7 +2085,7 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
     let _ = model.apply_inventory(
         load.generation,
         MatchedInventory {
-            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            outcome: DependencyInventoryOutcome::Ready(Box::new(DependencyInventoryRead {
                 license_concerns: Vec::new(),
                 inventory: DependencyInventory {
                     packages: Default::default(),
@@ -2098,7 +2098,7 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
                 direct: Vec::new(),
                 incomplete: None,
                 notices: Vec::new(),
-            }),
+            })),
             transitive: Vec::new(),
         },
     );

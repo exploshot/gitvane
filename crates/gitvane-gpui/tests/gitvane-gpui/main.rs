@@ -112,6 +112,8 @@ mod history_purge_runtime;
 mod history_purge_scroll;
 #[path = "../history_scroll_scope.rs"]
 mod history_scroll_scope;
+#[path = "../hovercard_pointer.rs"]
+mod hovercard_pointer;
 #[path = "../idle_support/mod.rs"]
 mod idle_support;
 #[path = "../index_ready.rs"]
@@ -120,8 +122,6 @@ mod index_ready;
 mod index_wake;
 #[path = "../info_hint.rs"]
 mod info_hint;
-#[path = "../hovercard_pointer.rs"]
-mod hovercard_pointer;
 #[path = "../issue_detail_navigation.rs"]
 mod issue_detail_navigation;
 #[path = "../issue_intake.rs"]

@@ -655,7 +655,7 @@ where
 {
     let typed = DependencyRevision::try_new(revision.to_owned())?;
     match fetch_dependency_inventory(read, typed, ecosystems.to_vec(), true).await? {
-        DependencyInventoryOutcome::Ready(read) => Ok(read),
+        DependencyInventoryOutcome::Ready(read) => Ok(*read),
         DependencyInventoryOutcome::Unavailable { reason } => {
             Err(unavailable(reason, repository, revision))
         }
@@ -829,7 +829,7 @@ pub async fn stored_inventory(
     let Some(read) = stored else { return Ok(None) };
     let listed = MatchedInventory {
         transitive: transitive_rows(&read.inventory.nodes)?,
-        outcome: DependencyInventoryOutcome::Ready(read),
+        outcome: DependencyInventoryOutcome::Ready(Box::new(read)),
     };
     match_listed(directory, &settings, listed).await.map(Some)
 }
@@ -1360,7 +1360,7 @@ where
     let settings_ref = &settings;
     let rows = move |revision: String| async move {
         match matched_with(read, directory, settings_ref, revision.clone()).await? {
-            DependencyInventoryOutcome::Ready(inventory) => Ok(LoadedRows::from(inventory)),
+            DependencyInventoryOutcome::Ready(inventory) => Ok(LoadedRows::from(*inventory)),
             DependencyInventoryOutcome::Unavailable { reason } => {
                 Err(unavailable(reason, repository, &revision))
             }

@@ -370,7 +370,7 @@ pub fn read_inventory(
             read.notices.extend(failure.map(|error| DependencyNotice::UnreadableLicenseRules {
                 detail: error.to_string(),
             }));
-            Ok(DependencyInventoryOutcome::Ready(read))
+            Ok(DependencyInventoryOutcome::Ready(Box::new(read)))
         })();
     settle(read, |reason| DependencyInventoryOutcome::Unavailable { reason })
 }

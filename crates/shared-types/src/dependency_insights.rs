@@ -831,7 +831,7 @@ pub enum DependencyReadLimit {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "status", content = "data", rename_all = "camelCase")]
 pub enum DependencyInventoryOutcome {
-    Ready(DependencyInventoryRead),
+    Ready(Box<DependencyInventoryRead>),
     Unavailable { reason: DependencyUnavailable },
 }
 

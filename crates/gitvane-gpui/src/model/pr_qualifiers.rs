@@ -13,6 +13,7 @@ use super::pr_list_query::{
 };
 use super::pr_query_expr::{GROUP_CLOSE, GROUP_OPEN, KEYWORD_AND, KEYWORD_OR};
 use super::pull_requests::PullRequestRowView;
+use super::repository_pull_requests::LocalRowView;
 use super::times::SECONDS_PER_DAY;
 use crate::copy;
 
@@ -120,6 +121,13 @@ impl Built {
             Self::Query(query) => admits(query, row),
             Self::Fact(fact) => fact.admits(row),
             Self::Sort(_) | Self::Unsupported | Self::Invalid => false,
+        }
+    }
+
+    pub(super) fn admits_local(&self, row: &LocalRowView) -> bool {
+        match self {
+            Self::Query(query) => admits_local(query, row),
+            Self::Fact(_) | Self::Sort(_) | Self::Unsupported | Self::Invalid => false,
         }
     }
 
@@ -585,6 +593,19 @@ pub(super) fn is_approved(state: Option<PullRequestReviewerDisplayState>) -> boo
 
 fn is_viewer(login: &str) -> bool {
     login == VIEWER_ALIAS
+}
+
+fn admits_local(query: &PrQuery, row: &LocalRowView) -> bool {
+    match query {
+        PrQuery::And(items) => items.iter().all(|item| admits_local(item, row)),
+        PrQuery::Or(items) => items.iter().any(|item| admits_local(item, row)),
+        PrQuery::Not(inner) => !admits_local(inner, row),
+        PrQuery::Anything => true,
+        PrQuery::State(PrQueryState::Open) => !row.merged,
+        PrQuery::State(PrQueryState::Merged) => row.merged,
+        PrQuery::TitleContains(text) => row.title.to_lowercase().contains(text.as_str()),
+        _ => false,
+    }
 }
 
 pub(super) fn admits(query: &PrQuery, row: &PullRequestRowView) -> bool {

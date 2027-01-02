@@ -337,8 +337,8 @@ fn linked(
 ) -> Div {
     let filter = panel.filter;
     let visible = &panel.shown;
-    let mut local = view.local.iter().filter(|row| filter.state.admits_local(row)).peekable();
-    let local = local.peek().is_some().then(|| {
+    let local = filter.local(&view.local);
+    let local = (!local.is_empty()).then(|| {
         local_list(local, panel.links, on_action)
             .max_h(gpui::relative(theme::REPO_PR_LOCAL_MAX_HEIGHT_FRACTION))
     });
@@ -391,7 +391,9 @@ fn body_content(
             .child(empty_state(*line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Unavailable => unavailable(on_action),
-        RepositoryPullRequestsBody::Local(rows) => local_list(rows, view.links, on_action).flex_1(),
+        RepositoryPullRequestsBody::Local(rows) => {
+            local_list(view.filter.local(rows), view.links, on_action).flex_1()
+        }
         RepositoryPullRequestsBody::Linked(linked_view) => linked(linked_view, view, on_action),
     }
 }

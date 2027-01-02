@@ -354,6 +354,15 @@ impl PullRequestFilter {
     fn matches(&self, row: &PullRequestRowView) -> bool {
         self.parsed.admits(row)
     }
+
+    pub fn local<'a>(&self, rows: &'a [LocalRowView]) -> Vec<&'a LocalRowView> {
+        let mut rows: Vec<_> = rows
+            .iter()
+            .filter(|row| self.state.admits_local(row) && self.parsed.admits_local(row))
+            .collect();
+        self.parsed.sort.sort_local(&mut rows);
+        rows
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -623,10 +632,9 @@ impl RepositoryPullRequestsModel {
     pub fn listed_count(&self) -> usize {
         match &self.body {
             Some(RepositoryPullRequestsBody::Linked(view)) => {
-                let local = view.local.iter().filter(|row| self.filter.state.admits_local(row));
-                self.visible_order.len() + local.count()
+                self.visible_order.len() + self.filter.local(&view.local).len()
             }
-            Some(RepositoryPullRequestsBody::Local(rows)) => rows.len(),
+            Some(RepositoryPullRequestsBody::Local(rows)) => self.filter.local(rows).len(),
             _ => 0,
         }
     }

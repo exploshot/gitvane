@@ -22,6 +22,7 @@ use super::pr_qualifiers::{
 };
 use super::pr_query_expr::{Expr, GroupFault, lex};
 use super::pull_requests::{PullRequestRowView, ci_tone};
+use super::repository_pull_requests::LocalRowView;
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::messages::escape_control;
@@ -199,6 +200,15 @@ impl PrListSort {
                 let row = row.borrow();
                 Reverse((row_size(row), row.number))
             }),
+        }
+    }
+
+    pub fn sort_local(self, rows: &mut [&LocalRowView]) {
+        match self {
+            Self::Oldest => rows.sort_by_key(|row| row.committed_at),
+            Self::Newest | Self::Updated | Self::Comments | Self::Size => {
+                rows.sort_by_key(|row| Reverse(row.committed_at))
+            }
         }
     }
 
@@ -606,6 +616,11 @@ impl QueryTerm {
         self.constrains().then(|| self.built.iter().any(|item| item.admits(row)) != self.negated)
     }
 
+    fn local_verdict(&self, row: &LocalRowView) -> Option<bool> {
+        self.constrains()
+            .then(|| self.built.iter().any(|item| item.admits_local(row)) != self.negated)
+    }
+
     fn query(&self) -> Option<PrQuery> {
         let mut queries: Vec<PrQuery> = self.built.iter().filter_map(Built::query).collect();
         let joined = match queries.len() {
@@ -778,6 +793,13 @@ impl PrListQuery {
         self.refusal.is_none()
             && self.expr.as_ref().is_none_or(|expr| {
                 expr.eval(&|index| self.terms.get(index)?.verdict(row)) != Some(false)
+            })
+    }
+
+    pub fn admits_local(&self, row: &LocalRowView) -> bool {
+        self.refusal.is_none()
+            && self.expr.as_ref().is_none_or(|expr| {
+                expr.eval(&|index| self.terms.get(index)?.local_verdict(row)) != Some(false)
             })
     }
 

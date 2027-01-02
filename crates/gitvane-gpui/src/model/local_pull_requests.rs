@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -34,12 +33,7 @@ impl LocalPullRequestGroup {
 
     pub fn sorted(&self, sort: PrListSort) -> Vec<&LocalRowView> {
         let mut rows: Vec<_> = self.rows.iter().collect();
-        match sort {
-            PrListSort::Oldest => rows.sort_by_key(|row| row.committed_at),
-            PrListSort::Newest | PrListSort::Updated | PrListSort::Comments | PrListSort::Size => {
-                rows.sort_by_key(|row| Reverse(row.committed_at))
-            }
-        }
+        sort.sort_local(&mut rows);
         rows
     }
 }
